@@ -398,7 +398,7 @@ struct Sidebar: View {
           Button("Go to Pane…") { ws.perform("pane.go_to") }
           Button("Switch Session…") { ws.perform("session.switch") }
           Divider()
-          Button(ws.activity ? "Show Tabs" : "Show Activity") { ws.activity.toggle() }
+          Button(ws.showsActivity ? "Show Tabs" : "Show Activity") { ws.toggleActivity() }
           Button("Toggle Tab Style") { ws.perform("client.tab_style.toggle") }
           Button("Terminal Canvas") { ws.perform("canvas.toggle") }
           Divider()
@@ -418,10 +418,9 @@ struct Sidebar: View {
           Image(systemName: "magnifyingglass")
           TextField("Filter Tabs", text: $ws.filter).textFieldStyle(.plain).focused($filterFocus)
             .onAppear { filterFocus = true }
+            .onChange(of: ws.filterFocusRequest) { filterFocus = true }
           Button {
-            ws.filter = ""
-            ws.filtering = false
-            ws.focus()
+            ws.endTabFilter()
           } label: {
             Image(systemName: "xmark.circle.fill")
           }.buttonStyle(.plain)

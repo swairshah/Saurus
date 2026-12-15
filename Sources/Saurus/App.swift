@@ -221,6 +221,7 @@ struct RootView: View {
       }
       if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 16).ignoresSafeArea() }
       if ws.canvas { TerminalCanvas(ws: ws) }
+      if ws.activityPopup != nil { ActivityPopup(ws: ws).zIndex(4) }
       if let p = ws.palette {
         if let picker = p.pathPicker {
           PathBrowserView(model: picker).id(p.id).zIndex(5)
@@ -357,6 +358,10 @@ struct TopBar: View {
         }.frame(height: 30)
       } else {
         Spacer()
+      }
+      if ws.horizontal {
+        IconButton("waveform.path.ecg", "Show Activity (⌘.)") { ws.toggleActivity() }
+          .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
       }
       IconButton("plus", "New Tab") { ws.perform("client.tab.new") }
       IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }

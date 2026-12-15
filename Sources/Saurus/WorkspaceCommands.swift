@@ -191,9 +191,7 @@ extension Workspace {
       palette = Palette(
         title: "Keyboard Shortcuts", choices: choices().filter { !$0.shortcut.isEmpty })
     case "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
-      sidebar = true
-      activity = true
-      activityPriority = name.hasSuffix("priority")
+      showActivity(priority: name.hasSuffix("priority"))
     case "client.toolbar.reveal", "client.pane_header.reveal":
       if name.contains("toolbar") { revealToolbar = true } else { revealHeaders = true }
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in

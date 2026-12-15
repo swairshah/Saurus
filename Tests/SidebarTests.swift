@@ -181,7 +181,8 @@ import Testing
     return ws
   }
   let ws = make()
-  let a = ws.hosts[1], b = ws.hosts[2]
+  let a = ws.hosts[1]
+  let b = ws.hosts[2]
   #expect(ws.hostFilter == .all)
   #expect(ws.sidebarHosts.map(\.id) == ["local", "alpha", "beta"])
   ws.chooseHosts(.online)
@@ -213,47 +214,50 @@ import Testing
   #expect(make().hostFilter == .all)
 }
 
-@Test @MainActor func sidebarFilterPickerClicks() async throws {
-  _ = NSApplication.shared
-  let suite = "saurus.tests." + UUID().uuidString
-  let defaults = try #require(UserDefaults(suiteName: suite))
-  defer { defaults.removePersistentDomain(forName: suite) }
-  let ws = Workspace(hostPreferences: HostPreferences(defaults))
-  ws.hosts += [Host("a", "Alpha", "unix:///tmp/a"), Host("b", "Beta", "unix:///tmp/b")]
-  ws.local.connected = true
-  let view = NSHostingView(rootView: SidebarHostPicker(ws: ws, open: .constant(true)))
-  let size = view.fittingSize
-  let window = NSWindow(
-    contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-    backing: .buffered, defer: false)
-  window.isReleasedWhenClosed = false
-  window.alphaValue = 0
-  window.contentView = view
-  window.isExcludedFromWindowsMenu = true
-  window.orderBack(nil)
-  defer { window.orderOut(nil) }
-  try await Task.sleep(for: .milliseconds(80))
-  view.layoutSubtreeIfNeeded()
-  func click(_ x: CGFloat, _ y: CGFloat) async throws {
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      let event = try #require(
-        NSEvent.mouseEvent(
-          with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-      window.sendEvent(event)
-    }
-    try await Task.sleep(for: .milliseconds(35))
+// AppKit uses a shared field editor and mouse tracking state in native event tests.
+@Suite(.serialized) struct WorkspaceInteractionTests {
+  @Test @MainActor func sidebarFilterPickerClicks() async throws {
+    _ = NSApplication.shared
+    let suite = "saurus.tests." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let ws = Workspace(hostPreferences: HostPreferences(defaults))
+    ws.hosts += [Host("a", "Alpha", "unix:///tmp/a"), Host("b", "Beta", "unix:///tmp/b")]
+    ws.local.connected = true
+    let view = NSHostingView(rootView: SidebarHostPicker(ws: ws, open: .constant(true)))
+    let size = view.fittingSize
+    let window = NSWindow(
+      contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.contentView = view
+    window.isExcludedFromWindowsMenu = true
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(80))
     view.layoutSubtreeIfNeeded()
+    func click(_ x: CGFloat, _ y: CGFloat) async throws {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(
+          NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        window.sendEvent(event)
+      }
+      try await Task.sleep(for: .milliseconds(35))
+      view.layoutSubtreeIfNeeded()
+    }
+    try await click(80, 52)
+    #expect(ws.hostFilter == .only(["a"]))
+    try await click(20, 26)
+    #expect(ws.hostFilter == .only(["a", "b"]))
+    try await click(80, 108)
+    #expect(ws.hostFilter == .online)
+    try await click(80, 135)
+    #expect(ws.hostFilter == .all)
   }
-  try await click(80, 52)
-  #expect(ws.hostFilter == .only(["a"]))
-  try await click(20, 26)
-  #expect(ws.hostFilter == .only(["a", "b"]))
-  try await click(80, 108)
-  #expect(ws.hostFilter == .online)
-  try await click(80, 135)
-  #expect(ws.hostFilter == .all)
 }
 
 @Test @MainActor func sidebarHostGroupsAndFiltering() throws {
@@ -277,7 +281,8 @@ import Testing
     "block_id": "pane", "state": "working", "program": "zsh", "cwd": "/tmp/Saurus",
   ]
   let session: Object = [
-    "session_id": "lab", "label": "tools", "windows": [
+    "session_id": "lab", "label": "tools",
+    "windows": [
       ["window_id": "one", "layers": [["blocks": [pane]]]], ["window_id": "two", "label": "Notes"],
     ] as [Object],
   ]

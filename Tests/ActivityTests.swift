@@ -121,3 +121,126 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
     try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output))
   }
 }
+
+@MainActor private func activityKey(
+  _ text: String, _ code: UInt16,
+  _ modifiers: NSEvent.ModifierFlags = []
+) throws -> NSEvent {
+  try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 2,
+      windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+      isARepeat: false, keyCode: code))
+}
+
+@Test @MainActor func activityPopupKeyboardAndLayout() throws {
+  let ws = activityFixture()
+  ws.horizontal = true
+  ws.sidebar = false
+  ws.shortcutOverrides = ["client.sidebar.toggle": "ctrl+j", "client.tab.previous": "cmd+y"]
+  let original = ws.block?.id
+  #expect(ws.handle(try activityKey("f", 3, [.command, .option])))
+  #expect(ws.activityPopup != nil && !ws.sidebar && !ws.filtering && MenuSnapshot(ws).activity)
+  let list = ProgramActivity(ws, query: "")
+  func selected() -> String? { ws.activityPopup?.highlighted(in: list)?.pane.id }
+  #expect(selected() == "review")
+  for (key, code, flags, result): (String, UInt16, NSEvent.ModifierFlags, String) in [
+    ("j", 38, .control, "build"), ("k", 40, .control, "review"),
+    ("n", 45, .control, "build"), ("p", 35, .control, "review"),
+    ("\t", 48, [], "build"), ("\t", 48, .shift, "review"),
+    ("\t", 48, .control, "build"), ("y", 16, .command, "review"),
+    ("]", 30, [.command, .shift], "build"),
+    ("\u{f701}", 125, [], "quiet"), ("\u{f700}", 126, [], "build"),
+  ] {
+    #expect(ws.handle(try activityKey(key, code, flags)))
+    #expect(selected() == result, "key \(key) produced \(selected() ?? "nothing")")
+  }
+  #expect(!ws.sidebar && ws.block?.id == original)
+  #expect(!ws.handle(try activityKey("a", 0)))
+  ws.filterActivity("impossible")
+  #expect(ws.handle(try activityKey("\r", 36)))
+  #expect(ws.activityPopup != nil && ws.block?.id == original)
+  ws.filterActivity("Codex")
+  #expect(ws.handle(try activityKey("\r", 36)))
+  #expect(ws.activityPopup == nil && ws.block?.id == "build")
+  #expect(ws.handle(try activityKey(".", 47, .command)))
+  #expect(ws.activityPopup != nil)
+  #expect(ws.handle(try activityKey("\u{1b}", 53)))
+  #expect(ws.activityPopup == nil && ws.block?.id == "build")
+  #expect(ws.handle(try activityKey("j", 38, .control)))
+  #expect(ws.sidebar)
+  ws.perform("client.palette.toggle")
+  #expect(ws.handle(try activityKey("j", 38, .control)))
+  #expect(ws.paletteStep == 1 && ws.sidebar)
+  ws.dismiss()
+  ws.horizontal = false
+  ws.sidebar = false
+  ws.perform("client.sidebar.filter.focus")
+  #expect(ws.sidebar && ws.filtering && ws.activityPopup == nil)
+  ws.filter = "Work"
+  #expect(ws.handle(try activityKey("\u{1b}", 53)))
+  #expect(ws.filter.isEmpty && !ws.filtering)
+  ws.perform("client.sidebar.activity.toggle")
+  #expect(ws.activity && ws.activityPopup == nil)
+}
+
+extension WorkspaceInteractionTests {
+  @Test @MainActor func activityPopupNativeFieldAndOutsideClick() async throws {
+    let ws = activityFixture()
+    ws.horizontal = true
+    ws.sidebar = false
+    ws.dayTheme = "Buttercream Diner"
+    ws.dark = false
+    let original = ws.block?.id
+    ws.perform("client.palette.toggle")
+    let command = try #require(ws.palette?.choices.first { $0.id == "client.sidebar.filter.focus" })
+    ws.dismiss(cancel: false)
+    command.run()
+    let frame = CGRect(x: 0, y: 0, width: 700, height: 520)
+    let window = NSWindow(
+      contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    window.alphaValue = 0
+    window.isExcludedFromWindowsMenu = true
+    window.isReleasedWhenClosed = false
+    ws.window = window
+    let view = NSHostingView(
+      rootView: ActivityPopup(ws: ws)
+        .frame(width: frame.width, height: frame.height).background(ws.chrome))
+    window.contentView = view
+    window.orderBack(nil)
+    window.makeKey()
+    defer { window.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(120))
+    view.layoutSubtreeIfNeeded()
+    func findField(_ v: NSView) -> NSTextField? {
+      if let f = v as? SearchInput.Field { return f }
+      for child in v.subviews {
+        if let f = findField(child) { return f }
+      }
+      return nil
+    }
+    let field = try #require(findField(view))
+    let editor = try #require(field.currentEditor() as? NSTextView)
+    #expect(window.firstResponder === editor)
+    if let path = ProcessInfo.processInfo.environment["SAURUS_ACTIVITY_POPUP"] {
+      let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: rep)
+      try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+    editor.insertText("Saurus", replacementRange: NSRange(location: 0, length: 0))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(ws.activityPopup?.query == "Saurus")
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let mouse = try #require(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: 12, y: 80), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      window.sendEvent(mouse)
+      try await Task.sleep(for: .milliseconds(35))
+    }
+    #expect(ws.activityPopup == nil)
+    #expect(ws.block?.id == original)
+    #expect(!ws.sidebar)
+  }
+}

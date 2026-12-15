@@ -168,13 +168,19 @@ struct SearchInput: NSViewRepresentable {
   let placeholder: String
   let submit: () -> Void
   let step: (Int) -> Void
+  var ink: NSColor? = nil
+  var accent: NSColor? = nil
   final class Field: NSTextField {
+    var accent: NSColor?
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       guard window != nil else { return }
       DispatchQueue.main.async { [weak self] in
         guard let self, let w = self.window else { return }
         w.makeFirstResponder(self)
+        if let accent = self.accent {
+          (self.currentEditor() as? NSTextView)?.insertionPointColor = accent
+        }
       }
     }
   }
@@ -209,6 +215,9 @@ struct SearchInput: NSViewRepresentable {
   }
   func updateNSView(_ f: NSTextField, context: Context) {
     context.coordinator.parent = self
+    if let ink { f.textColor = ink }
+    (f as? Field)?.accent = accent
+    if let accent { (f.currentEditor() as? NSTextView)?.insertionPointColor = accent }
     if f.stringValue != text { f.stringValue = text }
   }
 }

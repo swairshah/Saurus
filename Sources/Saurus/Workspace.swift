@@ -84,7 +84,17 @@ final class Workspace: ObservableObject {
   @Published var systemSidebarSize = SidebarGrid.systemSize()
   @Published var sidebar = true
   @Published var activity = false { didSet { if oldValue != activity { tabSelection = nil } } }
-  @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal")
+  @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal") {
+    didSet {
+      if oldValue != horizontal {
+        activityPopup = nil
+        activity = false
+        endTabFilter()
+      }
+    }
+  }
+  @Published var activityPopup: ActivityPopupState?
+  @Published var filterFocusRequest = 0
   @Published var filter = "" { didSet { if oldValue != filter { tabSelection = nil } } }
   @Published var filtering = false
   @Published var copyBuffer: CopyBuffer?
@@ -540,9 +550,9 @@ final class Workspace: ObservableObject {
     window?.title = title.nonempty ?? "Saurus"
   }
   func focus() {
-    guard palette == nil && !filtering && !search && !canvas else { return }
+    guard palette == nil && activityPopup == nil && !filtering && !search && !canvas else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self, self.palette == nil, !self.search, !self.filtering, !self.canvas else {
+      guard let self, self.palette == nil, self.activityPopup == nil, !self.search, !self.filtering, !self.canvas else {
         return
       }
       self.surface?.requestFocus()
@@ -667,7 +677,7 @@ final class Workspace: ObservableObject {
     guard !id.isEmpty else { return }
     let opts = msg.object(legacy ? "options" : "prompt")
     let kind = legacy ? msg.text("kind") : opts.text("kind")
-    guard palette == nil, !isQuick || window?.isVisible == true,
+    guard palette == nil, activityPopup == nil, !isQuick || window?.isVisible == true,
       h === local || enabled("general.client.remote_control"),
       let p = Palette.question(
         kind: kind, options: opts, requestID: id, hostID: h.id,

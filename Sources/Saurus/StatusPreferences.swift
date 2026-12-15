@@ -18,6 +18,7 @@ extension Workspace {
   }
   func showSidebar(_ show: Bool) {
     if !show { cancelSidebarDrag?() }
+    if !show && filtering { endTabFilter() }
     guard sidebar != show else {
       resetSidebarPreview()
       return

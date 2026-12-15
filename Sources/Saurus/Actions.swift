@@ -124,6 +124,7 @@ extension Workspace {
       return true
     }
     let physical = ForwardedKey.physical(event.keyCode, flags: event.modifierFlags)
+    if activityPopup != nil && palette == nil { return handleActivityKey(key, physical: physical) }
     if let picker = palette?.pathPicker {
       switch key {
       case "escape": dismiss()
@@ -139,6 +140,10 @@ extension Workspace {
       return true
     }
     if palette != nil {
+      if ["ctrl+n", "ctrl+p", "ctrl+k", "ctrl+j"].contains(key) {
+        paletteStep += key == "ctrl+j" || key == "ctrl+n" ? 1 : -1
+        return true
+      }
       if palette?.multiple != nil && key == "cmd+enter" {
         paletteConfirm += 1
         return true
@@ -150,12 +155,6 @@ extension Workspace {
         action = item.action
       } else {
         action = ""
-      }
-      if action.isEmpty, enabled("interface.keyboard_trackpad.vim_motions"),
-        ["ctrl+k", "ctrl+j"].contains(key)
-      {
-        paletteStep += key == "ctrl+j" ? 1 : -1
-        return true
       }
       if ["client.list.next", "client.list.previous"].contains(action) {
         perform(action)
@@ -204,9 +203,7 @@ extension Workspace {
         return true
       }
       if filtering {
-        filtering = false
-        filter = ""
-        focus()
+        endTabFilter()
         return true
       }
       if tabSelection != nil {
@@ -653,12 +650,8 @@ extension Workspace {
     case "client.sidebar.toggle": showSidebar(!sidebar)
     case "client.list.next": paletteStep += 1
     case "client.list.previous": paletteStep -= 1
-    case "client.sidebar.activity.toggle":
-      sidebar = true
-      activity.toggle()
-    case "client.sidebar.filter.focus":
-      sidebar = true
-      filtering = true
+    case "client.sidebar.activity.toggle": toggleActivity()
+    case "client.sidebar.filter.focus": focusTabFilter()
     case "client.tab_style.toggle":
       perform("client.setting.interface.toolbar.layout", ["value": horizontal ? "left" : "above"])
     case "client.host.add":

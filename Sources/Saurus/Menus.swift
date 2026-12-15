@@ -12,7 +12,7 @@ struct MenuSnapshot: Equatable {
   init() {}
   @MainActor init(_ ws: Workspace) {
     prefs = ws.prefs
-    activity = ws.activity && ws.sidebar
+    activity = ws.showsActivity
     offersHosts = ws.hosts.count > 1
     horizontal = ws.horizontal
     searching = ws.search
