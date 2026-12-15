@@ -29,11 +29,10 @@ struct MenuSnapshot: Equatable {
     return Self.parse(spec)
   }
   static func parse(_ spec: String) -> KeyboardShortcut? {
-    guard !spec.contains(">") else { return nil }
-    var components = spec.components(separatedBy: "+")
-    guard let key = components.popLast(), !key.isEmpty else { return nil }
+    guard let stroke = ShortcutStroke(spec) else { return nil }
+    let key = stroke.base
     var modifiers: EventModifiers = []
-    for part in components {
+    for part in stroke.modifiers {
       switch part {
       case "shift": modifiers.insert(.shift)
       case "alt": modifiers.insert(.option)
@@ -45,8 +44,14 @@ struct MenuSnapshot: Equatable {
     let special: [String: KeyEquivalent] = [
       "left": .leftArrow, "right": .rightArrow, "up": .upArrow, "down": .downArrow, "tab": .tab,
       "enter": .return, "space": .space, "home": .home, "end": .end, "pageup": .pageUp,
-      "pagedown": .pageDown, "escape": .escape, "esc": .escape, "backspace": .delete,
+      "pagedown": .pageDown, "esc": .escape, "backspace": .delete,
+      "delete": KeyEquivalent(Character(Unicode.Scalar(NSDeleteFunctionKey)!)),
     ]
+    if key.hasPrefix("f"), let number = Int(key.dropFirst()), (1...25).contains(number),
+      let scalar = Unicode.Scalar(NSF1FunctionKey + number - 1)
+    {
+      return KeyboardShortcut(KeyEquivalent(Character(scalar)), modifiers: modifiers)
+    }
     guard !modifiers.isEmpty,
       let equivalent = special[key] ?? (key.count == 1 ? KeyEquivalent(Character(key)) : nil)
     else { return nil }

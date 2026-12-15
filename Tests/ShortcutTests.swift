@@ -392,3 +392,36 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(try press("u", 32, .control))
   #expect(ws.copyBuffer == nil)
 }
+
+@Test @MainActor func shortcutRecorderAndMenus() throws {
+  #expect(ShortcutStroke.normalize("Command + Option + CONTROL + Escape") == "ctrl+alt+cmd+esc")
+  #expect(ShortcutStroke.normalize("command+shift+=") == "shift+cmd+=")
+  #expect(ShortcutStroke.normalize("win+ctrl+[keyy]") == "ctrl+cmd+[KeyY]")
+  #expect(ShortcutStroke.normalize("opt++") == "alt++")
+  #expect(ShortcutStroke.spoken("ctrl+alt+esc>cmd+f2") == "Control Option Escape, then Command F2")
+  #expect(MenuSnapshot.parse("meta+f12")?.key == KeyEquivalent("\u{f70f}"))
+  #expect(MenuSnapshot.parse("option+delete")?.key == KeyEquivalent("\u{f728}"))
+  #expect(MenuSnapshot.parse("ctrl+escape")?.key == .escape)
+  #expect(MenuSnapshot.parse("cmd++")?.key == "+")
+  #expect(MenuSnapshot.parse("ctrl+[KeyG]") == nil)
+  #expect(MenuSnapshot.parse("ctrl+e>p") == nil)
+  #expect(pretty("cmd+backspace") == "⌘⌫")
+  #expect(GlobalShortcuts.keyCode("ctrl+shift+esc")?.0 == 53)
+  #expect(GlobalShortcuts.keyCode("command+f12")?.0 == 111)
+  #expect(GlobalShortcuts.keyCode("control+delete")?.0 == 117)
+  let bindings = ShortcutBindings(config: [:], overrides: ["session.new": "ctrl+escape"])
+  let key = ForwardedKey.logical(53, base: "", flags: .control)
+  guard case .run(let command, _) = bindings.resolve(
+    key, physical: "", modes: [], sequence: ShortcutSequence())
+  else {
+    Issue.record("A previously recorded Control Escape should fire")
+    return
+  }
+  #expect(command.action == "session.new")
+  let map = ShortcutMap(saved: ["session.new": "ctrl+escape"], lua: [])
+  for key in ["ctrl+esc", "cmd+9", "ctrl+tab", "cmd+d", "meta+shift+=", "command+t"] {
+    #expect(map.problem(key, for: "pane.zoom") != nil)
+  }
+  #expect(map.problem("control+esc", for: "session.new") == nil)
+  #expect(map.problem("ctrl+tab", for: "client.tab.next") == nil)
+}

@@ -79,7 +79,8 @@ struct ShortcutBindings {
       let mode = row.text("mode")
       let op = row.text("op")
       guard ["bind", "remove"].contains(op) else { continue }
-      let keys = row["keys"] as? [String] ?? []
+      let rawKeys = row["keys"] as? [String] ?? []
+      let keys = rawKeys.map(ShortcutStroke.normalize)
       if keys.isEmpty {
         if op == "remove" && !mode.isEmpty {
           definitions = definitions.filter { $0.key.mode != mode }
@@ -103,7 +104,7 @@ struct ShortcutBindings {
         let handler = row["handler"] as? Bool == true
         definitions[path, default: []].append(
           Binding(
-            action: handler ? "__key_" + keys.joined(separator: ">") : action,
+            action: handler ? "__key_" + rawKeys.joined(separator: ">") : action,
             args: row.object("args"), order: order))
       }
     }
@@ -126,7 +127,7 @@ struct ShortcutBindings {
       }
       if let key = overrides[id]?.nonempty {
         order += 1
-        definitions[ShortcutSequence(keys: [key]), default: []].append(
+        definitions[ShortcutSequence(keys: [ShortcutStroke.normalize(key)]), default: []].append(
           Binding(action: id, args: [:], order: order))
       }
     }

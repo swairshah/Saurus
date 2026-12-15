@@ -1,0 +1,68 @@
+import AppKit
+
+// A single logical or physical stroke in the same order as server/key_syntax.go.
+// Stored settings, recorder events and server bindings can use different spellings.
+struct ShortcutStroke {
+  private static let positions: [String: String] = Dictionary(
+    uniqueKeysWithValues: ForwardedKey.names.keys.map {
+      let key = ForwardedKey.physical($0, flags: [])
+      return (key.lowercased(), key)
+    })
+  private static let order = ["ctrl", "alt", "shift", "cmd"]
+  private static let aliases = [
+    "control": "ctrl", "option": "alt", "opt": "alt", "command": "cmd", "super": "cmd",
+    "meta": "cmd", "win": "cmd", "escape": "esc", "plus": "+", "arrow_left": "left",
+    "arrow_right": "right", "arrow_up": "up", "arrow_down": "down", "page_up": "pageup",
+    "page_down": "pagedown",
+  ]
+  let modifiers: [String]
+  let base: String
+  var name: String { (modifiers + [base]).joined(separator: "+") }
+
+  init?(_ raw: String) {
+    let text = raw.trimmingCharacters(in: .whitespaces)
+    var parts = text.components(separatedBy: "+")
+    if text == "+" || text.hasSuffix("++") {
+      parts.replaceSubrange((parts.count - 2)..., with: ["+"])
+    }
+    var flags = Set<String>()
+    var key: String?
+    for token in parts {
+      let part = token.trimmingCharacters(in: .whitespaces)
+      let lower = part.lowercased()
+      let normalized = Self.aliases[lower] ?? lower
+      if Self.order.contains(normalized) {
+        flags.insert(normalized)
+      } else {
+        guard key == nil, !normalized.isEmpty,
+          normalized == ">" || !normalized.contains(">")
+        else { return nil }
+        key =
+          part.hasPrefix("[") && part.hasSuffix("]")
+          ? Self.positions[lower] ?? part : normalized
+      }
+    }
+    guard let key else { return nil }
+    modifiers = Self.order.filter { flags.contains($0) }
+    base = key
+  }
+
+  static func normalize(_ key: String) -> String { Self(key)?.name ?? key }
+
+  var spoken: String {
+    let labels = [
+      "ctrl": "Control", "alt": "Option", "shift": "Shift", "cmd": "Command", "esc": "Escape",
+      "pageup": "Page Up", "pagedown": "Page Down", "delete": "Forward Delete",
+    ]
+    return (modifiers + [base]).map {
+      labels[$0]
+        ?? ($0.hasPrefix("[") ? $0 : $0.replacingOccurrences(of: "_", with: " ").capitalized)
+    }.joined(separator: " ")
+  }
+
+  static func spoken(_ key: String) -> String {
+    if let single = Self(key) { return single.spoken }
+    return key.components(separatedBy: ">").map { Self($0)?.spoken ?? $0 }.joined(
+      separator: ", then ")
+  }
+}

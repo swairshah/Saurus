@@ -106,6 +106,7 @@ func pretty(_ key: String) -> String {
   let symbols = [
     "cmd": "⌘", "alt": "⌥", "ctrl": "⌃", "shift": "⇧", "down": "↓", "up": "↑", "left": "←",
     "right": "→", "enter": "↩", "escape": "⎋", "esc": "⎋", "space": "Space", "tab": "⇥",
+    "delete": "⌦", "backspace": "⌫", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
   ]
   if key.contains(">") && !key.hasSuffix(">") {
     return key.components(separatedBy: ">").map(pretty).joined(separator: "  ")

@@ -26,25 +26,30 @@ struct ShortcutMap {
     }.joined(separator: "\n")
   }
   func problem(_ key: String, for action: String) -> String? {
-    let parts = key.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
-    guard let last = parts.last, !last.isEmpty, parts.count > 1,
-      parts.dropLast().allSatisfy({ ["ctrl", "alt", "shift", "cmd"].contains($0) }),
-      parts.contains("ctrl") || parts.contains("cmd") || parts.contains("alt")
+    guard let stroke = ShortcutStroke(key),
+      stroke.modifiers.contains(where: { $0 != "shift" })
     else {
       return "Include Command, Control or Option."
     }
+    let key = stroke.name
     if [
       "cmd+q", "cmd+h", "cmd+m", "cmd+c", "cmd+v", "cmd+x", "cmd+a", "cmd+z", "cmd+space",
       "cmd+tab",
     ].contains(key) {
       return "This shortcut is reserved by macOS or the Edit menu."
     }
-    if let other = saved.first(where: { $0.value == key && $0.key != action }) {
+    if let other = saved.first(where: { ShortcutStroke.normalize($0.value) == key && $0.key != action }) {
       return "Assigned to " + other.key
     }
     if let item = commands.first(where: { $0.id != action && $0.key == key && saved[$0.id] == nil })
     {
       return "Assigned to " + item.title
+    }
+    if let alias = ShortcutBindings.aliases[key], alias != action {
+      return "Assigned to " + (commands.first { $0.id == alias }?.title ?? alias)
+    }
+    if ShortcutBindings.defaultCommand(key) == "client.tab.goto" && action != "client.tab.goto" {
+      return "Assigned to switching tabs"
     }
     return nil
   }
@@ -81,7 +86,7 @@ private struct KeyCapture: NSViewRepresentable {
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
   }
   func makeNSView(context: Context) -> Receiver { Receiver() }
-  func updateNSView(_ view: Receiver, context: Context) { view.record = { value = $0 } }
+  func updateNSView(_ view: Receiver, context: Context) { view.record = { value = ShortcutStroke.normalize($0) } }
 }
 
 struct ShortcutSheet: View {
