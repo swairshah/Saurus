@@ -1,0 +1,207 @@
+import AppKit
+import GhosttyTerminal
+import GhosttyTheme
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+@Test @MainActor func rexColorCatalog() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [:]
+  #expect(TerminalSchemes.all.filter(\.dark).count == 27)
+  #expect(TerminalSchemes.all.filter { !$0.dark }.count == 14)
+  #expect(Set(ws.themeNames).count == ws.themeNames.count)
+  for item in TerminalSchemes.all {
+    for wide in [false, true] {
+      let t = item.definition(wide)
+      #expect(t.palette.count == 256)
+      #expect(t.isDark == item.dark)
+      #expect(t.palette.values.allSatisfy { ThemeFile.rgb($0) != nil })
+      #expect(ThemeDraft(t, copy: false).item == t)
+      ws.prefs["terminal.colors.display_p3"] = String(wide)
+      ws.dark = item.dark
+      ws.theme = t.name
+      ws.updateAppearance()
+      #expect(
+        ws.controller.lastConfigurationIssue == nil,
+        "\(t.name): \(ws.controller.lastConfigurationIssue ?? "")")
+      let config = ws.controller.renderedConfig
+      #expect(
+        config.contains(t.background) && config.contains(t.foreground)
+          && config.contains(t.palette[255]!), "\(t.name)")
+    }
+  }
+  ws.dark = false
+  ws.prefs = ["themes.light.extended_palette": "false"]
+  ws.dayTheme = "Coastal Linen"
+  ws.nightTheme = "Charcoal Atelier"
+  #expect(
+    ws.definition(dark: false).palette.count == 16 && ws.definition(dark: true).palette.count == 256
+  )
+  #expect(ws.definition(dark: false).background == "FAF6EE")
+  #expect(ws.definition(dark: true).cursorColor == "E05D3A")
+  ws.updateAppearance()
+  #expect(!ws.controller.renderedConfig.contains("palette = 255="))
+}
+
+@Test @MainActor func terminalRenderControls() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [
+    "terminal.selection.foreground": "cell_background",
+    "terminal.selection.background": "cell_foreground",
+    "terminal.colors.palette": "true",
+    "terminal.colors.contrast": "1",
+    "terminal.colors.bold_bright": "dark_themes",
+    "terminal.advanced_fonts.character_spacing": "2",
+    "terminal.advanced_fonts.character_spacing_unit": "%",
+    "terminal.advanced_fonts.ligatures": "false",
+    "terminal.advanced_fonts.bold_face": "Bold",
+    "terminal.typography.line_height": "10",
+    "terminal.cursor.thickness": "3",
+    "terminal.cursor.corners": "true",
+  ]
+  ws.dark = true
+  ws.style = "underline"
+  ws.size = 18
+  ws.updateAppearance()
+  let config = ws.controller.renderedConfig
+  #expect(ws.controller.lastConfigurationIssue == nil)
+  for line in [
+    "bold-color = bright", "cursor-style = underline", "adjust-cursor-thickness = 3",
+    "minimum-contrast = 3", "font-size = 18", "adjust-cell-height = 10%", "adjust-cell-width = 2%",
+    "font-feature = -liga", "font-style-bold = Bold", "selection-background = cell-foreground",
+    "selection-foreground = cell-background",
+  ] {
+    #expect(config.contains(line), "Missing \(line)")
+  }
+  #expect(config.components(separatedBy: "selection-background = ").count == 2)
+  ws.dark = false
+  ws.updateAppearance()
+  #expect(!ws.controller.renderedConfig.contains("bold-color = bright"))
+  let second = Workspace()
+  second.copyAppearance(from: ws)
+  #expect(second.size == 18 && second.style == "underline" && second.theme == ws.theme)
+}
+
+@Test @MainActor func themeSettingsProof() async throws {
+  guard let folder = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] else { return }
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [:]
+  ws.dayTheme = "Coastal Linen"
+  ws.nightTheme = "Charcoal Atelier"
+  ws.size = 22
+  ws.font = Workspace.preferredTerminalFont
+  ws.local.connected = true
+  for mode in [false, true] {
+    ws.dark = mode
+    for page in ["Themes", "Terminal", "Advanced Fonts"] {
+      let view = NSHostingView(
+        rootView: Preferences(ws: ws, section: page).frame(width: 740, height: 520))
+      view.appearance = NSAppearance(named: mode ? .darkAqua : .aqua)
+      view.frame = CGRect(x: 0, y: 0, width: 740, height: 520)
+      let window = NSWindow(
+        contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+      window.appearance = view.appearance
+      window.contentView = view
+      window.alphaValue = 0
+      window.isExcludedFromWindowsMenu = true
+      window.orderBack(nil)
+      defer { window.orderOut(nil) }
+      view.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(160))
+      let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: rep)
+      let file = page + (mode ? "-dark" : "-light") + ".png"
+      try rep.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+    }
+  }
+}
+
+@Test @MainActor func liveThemeAndTypography() async throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = ["terminal.cursor.blink": "off"]
+  ws.dayTheme = "Coastal Linen"
+  ws.nightTheme = "Charcoal Atelier"
+  ws.dark = false
+  ws.size = 14
+  ws.updateAppearance()
+  let surface = Surface("test", bridge: Bridge(""), controller: ws.controller)
+  ws.local.connected = true
+  ws.local.surfaces["test"] = surface
+  surface.preferences(ws)
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 680, height: 280), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  let container = NSHostingView(
+    rootView: TerminalSurfaceView(context: surface.state).frame(width: 680, height: 280))
+  window.contentView = container
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  defer {
+    window.orderOut(nil)
+    window.close()
+  }
+  container.layoutSubtreeIfNeeded()
+  func wait(_ name: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<140 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: name, code: 1)
+  }
+  try await wait("surface") {
+    surface.state.surfaceSize != nil && surface.state.attachedPlatformView != nil
+  }
+  surface.session.receive("kept through changes")
+  try await wait("text") {
+    surface.session.readViewportText()?.contains("kept through changes") == true
+  }
+  let grid = try #require(surface.state.surfaceSize)
+  let view = try #require(surface.state.attachedPlatformView)
+  ws.size = 24
+  ws.dark = true
+  ws.nightTheme = "Abyssal Trench"
+  ws.prefs["terminal.cursor.smooth"] = "true"
+  ws.prefs["terminal.cursor.corners"] = "true"
+  ws.prefs["terminal.typography.line_height"] = "15"
+  ws.updateAppearance()
+  try await wait("larger glyphs") {
+    (surface.state.surfaceSize?.cellHeightPixels ?? 0) > grid.cellHeightPixels
+  }
+  try await wait("dark background") {
+    surface.state.backgroundColor == TerminalColor(red: 6, green: 16, blue: 26)
+  }
+  #expect(surface.state.attachedPlatformView === view)
+  #expect(surface.session.readViewportText()?.contains("kept through changes") == true)
+  ws.dark = false
+  ws.prefs = ["terminal.cursor.blink": "off"]
+  ws.size = 14
+  ws.updateAppearance()
+  try await wait("restored light mode") {
+    surface.state.backgroundColor == TerminalColor(red: 250, green: 246, blue: 238)
+  }
+  try await wait("restored font") {
+    surface.state.surfaceSize?.cellHeightPixels == grid.cellHeightPixels
+  }
+  #expect(surface.session.readViewportText()?.contains("kept through changes") == true)
+  let next = Surface("next", bridge: Bridge(""), controller: ws.controller)
+  #expect(next.state.backgroundColor == surface.state.backgroundColor)
+}
+
+@Test @MainActor func cursorOverlayGeometry() {
+  let cell = CGRect(x: 12, y: 30, width: 11, height: 24)
+  #expect(TerminalDisplay.cursorFrame(cell, shape: 2, width: 2, flipped: false) == cell)
+  #expect(
+    TerminalDisplay.cursorFrame(cell, shape: 6, width: 2, flipped: false)
+      == CGRect(x: 12, y: 30, width: 2, height: 24))
+  #expect(TerminalDisplay.cursorFrame(cell, shape: 4, width: 2, flipped: true).maxY == cell.maxY)
+  #expect(TerminalDisplay.cursorFrame(cell, shape: 4, width: 2, flipped: false).minY == cell.minY)
+}

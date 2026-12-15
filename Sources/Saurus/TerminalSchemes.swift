@@ -10,7 +10,8 @@ struct TerminalSchemes {
   let accent: String
   let button, raised, sidebar, stroke: String
   private let standard: GhosttyThemeDefinition
-  
+  private let wide: GhosttyThemeDefinition
+
   private struct Record: Decodable {
     let name, colors, p3, accent, button, raised, sidebar, stroke: String
     let dark: Bool
@@ -36,11 +37,11 @@ struct TerminalSchemes {
       TerminalSchemes(
         name: $0.name, dark: $0.dark, accent: $0.accent, button: $0.button, raised: $0.raised,
         sidebar: $0.sidebar, stroke: $0.stroke,
-        standard: $0.decode($0.colors))
+        standard: $0.decode($0.colors), wide: $0.decode($0.p3))
     }
   }()
   static let byName = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
-  func definition(_ p3: Bool) -> GhosttyThemeDefinition { standard }
+  func definition(_ p3: Bool) -> GhosttyThemeDefinition { p3 ? wide : standard }
 }
 
 extension Color {
@@ -54,7 +55,7 @@ extension Color {
 }
 
 extension Workspace {
-  var wideGamut: Bool { false }
+  var wideGamut: Bool { enabled("terminal.colors.display_p3") }
   var tinted: Bool { enabled("interface.appearance.tint") }
   var background: Color { Color(terminalHex: colors(theme).background, wide: wideGamut) }
   var chrome: Color {
