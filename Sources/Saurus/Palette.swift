@@ -84,7 +84,7 @@ struct PaletteView: View {
               Spacer()
               Image(systemName: "return")
             }.padding(10).background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-          }.buttonStyle(.plain).padding(8)
+          }.buttonStyle(.plain).padding(8).disabled(model.submitIssue(text) != nil)
         } else {
           Text("No matches").foregroundStyle(.secondary).frame(height: 68)
         }
@@ -130,7 +130,7 @@ struct PaletteView: View {
       }
       ws.dismiss(cancel: false)
       choice.run()
-    } else if let accept = model.accept, !model.allowsOther {
+    } else if let accept = model.accept, !model.allowsOther, model.submitIssue(text) == nil {
       ws.dismiss(cancel: false)
       accept(text)
     }

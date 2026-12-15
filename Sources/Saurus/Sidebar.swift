@@ -278,9 +278,7 @@ struct TabRow: View {
           SelectedTabsMenu(ws: ws, range: range)
         } else {
           Button("Rename Tab…") {
-            ws.input("Rename Tab", value: tab.label, confirm: "Rename") {
-              h.call("session.set_window_label", ["window_id": tab.id, "label": $0])
-            }
+            ws.rename(.tab(tab.id), on: h)
           }
           Button("New Tab") {
             if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
@@ -547,9 +545,7 @@ struct Sidebar: View {
           .contextMenu {
             Button("New Tab") { ws.newTab(h, s) }
             Button("Rename Session…") {
-              ws.input("Rename Session", value: s.label, confirm: "Rename") {
-                h.call("session.set_label", ["session_id": s.id, "label": $0])
-              }
+              ws.rename(.session(s.id), on: h)
             }
             Button("Collapse Others") {
               ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))

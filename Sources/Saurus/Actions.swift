@@ -476,16 +476,7 @@ extension Workspace {
     let sign = ["left", "up", "above"].contains(dir) ? -1.0 : 1.0
     let label = a.text("label").nonempty ?? a.text("name").nonempty
     func binding(_ action: String) { _ = surface?.performBindingAction(action) }
-    func rename(_ title: String, _ value: String, _ method: String, _ target: Object) {
-      let save: (String) -> Void = { text in
-        h.call(method, target.merging(["label": text]) { _, v in v })
-      }
-      if let label {
-        save(label)
-      } else {
-        input(title, value: value, confirm: "Rename", accept: save)
-      }
-    }
+    let renameLabel = a["label"] as? String ?? a["name"] as? String
     switch name {
     case "client.palette.toggle":
       if palette != nil {
@@ -512,7 +503,7 @@ extension Workspace {
         if let t = next.tab { select(h, t) }
       }
     case "session.rename":
-      rename("Rename Session", s?.label ?? "", "session.set_label", ["session_id": sid])
+      rename(.session(sid), on: h, to: renameLabel)
     case "session.close":
       closeItem(h, session: sid)
     case "session.collapse": collapsed.insert(sid)
@@ -528,7 +519,7 @@ extension Workspace {
       if let s { newTab(h, s, cwd: a.text("cwd").nonempty) } else { newSession(h) }
     case "client.tab.close": closeItem(h, tab: wid)
     case "client.tab.rename":
-      rename("Rename Tab", w?.label ?? "", "session.set_window_label", ["window_id": wid])
+      rename(.tab(wid), on: h, to: renameLabel)
     case "client.tab.next", "client.tab.previous":
       switchTab(step: name == "client.tab.next" ? 1 : -1)
     case "client.tab.goto":
@@ -603,7 +594,7 @@ extension Workspace {
         window?.performClose(nil)
       }
     case "pane.rename":
-      rename("Rename Pane", b?.label ?? "", "session.set_block_label", ["block_id": key])
+      rename(.pane(key), on: h, to: renameLabel)
     case "pane.copy_id":
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(key, forType: .string)

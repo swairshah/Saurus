@@ -384,9 +384,7 @@ struct Pane: View {
     )
     .contextMenu {
       Button("Rename Pane…") {
-        ws.input("Rename Pane", value: block.label) {
-          ws.host.call("session.set_block_label", ["block_id": block.id, "label": $0])
-        }
+        ws.rename(.pane(block.id), on: ws.host)
       }
       Button("Copy Pane ID") { ws.perform("pane.copy_id", ["block_id": block.id]) }
       Button("Move Pane to New Tab") { ws.perform("pane.move_to_new_tab", ["block_id": block.id]) }

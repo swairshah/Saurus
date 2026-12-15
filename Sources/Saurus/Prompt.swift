@@ -49,8 +49,15 @@ extension Palette {
     }
     return p
   }
+  func submitIssue(_ value: String) -> String? {
+    renameTarget == nil ? nil : RenameTarget.issue(value)
+  }
   func submitLabel(_ value: String) -> String {
-    confirm.nonempty ?? "Use \"\(value)\""
+    if let target = renameTarget {
+      if let issue = submitIssue(value) { return issue }
+      return RenameTarget.clean(value).isEmpty ? target.reset : target.title
+    }
+    return confirm.nonempty ?? "Use \"\(value)\""
   }
   func visibleChoices(_ text: String) -> [Choice] {
     let query = text.lowercased().split(separator: " ")

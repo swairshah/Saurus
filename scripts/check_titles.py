@@ -1,10 +1,11 @@
 """Compare label reset, whitespace and Unicode handling on private servers."""
 
 import json
+import subprocess
 from pathlib import Path
 import re
 
-from compare import endpoint, REX, SAURUS
+from compare import endpoint, REX, ROOT, SAURUS
 
 
 def check(server):
@@ -54,6 +55,32 @@ def check(server):
         print(f"{Path(server).name} passed session, window and pane label resets and validation.")
 
 
+def check_desktop(server):
+    with endpoint(server) as call:
+        call("new", "--shell=none", "--", "/bin/cat")
+        session = json.loads(call("ls", "--json"))["sessions"][0]
+        sid = session["session_id"]
+        call("window", "new", "selected", "-s", sid, "--shell=none", "--", "/bin/cat")
+        env = dict(call.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_TITLE_ADDRESS=call.address, SAURUS_TITLE_LAB="1")
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopTabTitles"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, timeout=60,
+        )
+        assert run.returncode == 0 and "desktopTabTitles() passed" in run.stdout, run.stdout[-1800:]
+        current = json.loads(call("session", "inspect", sid, "--json"))
+        assert session["label"] == current["label"]
+        first, selected = current["windows"]
+        assert current["active_window_id"] == selected["window_id"]
+        assert selected["label"] == "selected"
+        assert first["label"] == "Window " + first["window_id"][-8:]
+        pane = first["layers"][0]["blocks"][0]
+        assert pane["label"] == "Block " + pane["block_id"][-8:]
+        print(f"{Path(server).name} restored desktop titles and kept the second tab focused.")
+
+
 if __name__ == "__main__":
     for server in (REX, SAURUS):
         check(server)
+        check_desktop(server)

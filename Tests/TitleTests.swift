@@ -1,0 +1,96 @@
+import AppKit
+import Testing
+
+@testable import Saurus
+
+@Test func automaticTitlesFollowTheProgram() {
+  let pane: Object = [
+    "creator_name": "com.superlogical.terminal", "block_id": "block:12345678",
+    "program": "zsh", "cwd": "/tmp", "label": "Block 12345678",
+  ]
+  let tab = Tab([
+    "window_id": "window:abcdefgh", "label": "Window abcdefgh",
+    "layers": [["blocks": [pane]]],
+  ])
+  #expect(tab.name == "zsh")
+  #expect(tab.path == "/tmp")
+  #expect(Block(["block_id": "a", "label": "Block 12345678"]).name == "Block 12345678")
+  #expect(Block(["creator_name": "custom", "label": "shell"]).name == "shell")
+  #expect(RenameTarget.issue(String(repeating: "🌿", count: 128)) == nil)
+  #expect(RenameTarget.issue(String(repeating: "🌿", count: 129)) != nil)
+  #expect(RenameTarget.issue("a\tb") != nil)
+  #expect(RenameTarget.issue("👩‍💻") == nil)
+  #expect(Palette(title: "Other", confirm: "Use").submitLabel("") == "Use")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_TITLE_LAB"] == "1"))
+@MainActor func desktopTabTitles() async throws {
+  let env = ProcessInfo.processInfo.environment
+  _ = NSApplication.shared
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = [:]
+  ws.hostFilter = .all
+  let h = Host("titles", "Lab", try #require(env["SAURUS_TITLE_ADDRESS"]))
+  ws.hosts = [h]
+  ws.host = h
+  ws.connect(h)
+  defer { ws.stop() }
+  func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "\(label) \(h.status) \(ws.notice) \(h.sessions.map(\.label))", code: 1)
+  }
+  try await waitFor("ready") { h.connected && h.sessions.first?.tabs.count == 2 }
+  let session = try #require(h.sessions.first)
+  let first = session.tabs[0]
+  let second = session.tabs[1]
+  let pane = try #require(first.focused)
+  func original() -> Tab? { h.sessions.first?.tabs.first { $0.id == first.id } }
+  func submit(_ value: String) throws {
+    let prompt = try #require(ws.palette)
+    ws.dismiss(cancel: false)
+    prompt.accept?(value)
+  }
+  ws.select(h, second)
+  try await waitFor("focus") { h.pendingTabFocus == nil && h.tab?.id == second.id }
+  ws.perform("client.tab.rename", ["window_id": first.id])
+  let prompt = try #require(ws.palette)
+  #expect(prompt.text == "")
+  #expect(prompt.submitLabel(" ") == "Restore Default Title")
+  #expect(prompt.submitLabel("Testing") == "Rename Tab")
+  #expect(prompt.submitIssue("a\nb") != nil)
+  try submit("  Testing  ")
+  try await waitFor("renamed") { original()?.name == "Testing" }
+  #expect(original()?.path == "")
+  ws.perform("pane.rename", ["block_id": pane.id, "label": "Tasks"])
+  try await waitFor("pane title") { original()?.focused?.label == "Tasks" }
+  ws.rename(.tab(first.id), on: h)
+  #expect(ws.palette?.text == "Testing")
+  try submit(" ")
+  try await waitFor("restored tab") { original()?.name == "Tasks" }
+  ws.perform("pane.rename", ["block_id": pane.id, "label": ""])
+  try await waitFor("restored pane") { original()?.focused?.label == "" }
+  #expect(ws.palette == nil)
+  #expect(original()?.path == first.path && original()?.name == first.name)
+  ws.perform("session.rename", ["label": "Custom"])
+  try await waitFor("session label") { h.session?.label == "Custom" }
+  ws.perform("session.rename")
+  #expect(ws.palette?.submitLabel("") == "Restore Default Name")
+  try submit("")
+  try await waitFor("session default") { h.session?.label == session.label }
+  #expect(h.tab?.id == second.id && h.tab?.label == second.label)
+  ws.rename(.tab(first.id), on: h)
+  h.markClosing([pane.id], pending: true)
+  try submit("stale")
+  h.markClosing([pane.id], pending: false)
+  ws.rename(.tab(first.id), on: h)
+  h.connectionGeneration += 1
+  try submit("disconnected")
+  h.connectionGeneration -= 1
+  var reply: Object?
+  h.call("saurus.state") { reply = $0 }
+  try await waitFor("sync") { reply != nil }
+  #expect(original()?.label == "" && h.tab?.id == second.id)
+}

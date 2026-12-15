@@ -29,6 +29,7 @@ struct Palette: Identifiable {
   var requestID = ""
   var promptHostID = ""
   var allowsOther = false
+  var renameTarget: RenameTarget?
 }
 
 struct WindowTarget: Hashable, Codable {
