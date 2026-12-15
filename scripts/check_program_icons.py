@@ -13,7 +13,18 @@ def check(server, label, legacy=False):
         # Named test programs stay in the foreground until the test sends Return.
         binary = lab.home / "pi"
         subprocess.run(["/usr/bin/cc", "-x", "c", "-", "-o", binary], check=True,
-                       input=b"#include <unistd.h>\nint main(){char c; return read(0,&c,1)!=1;}\n")
+                       input=br'''#include <unistd.h>
+#include <stdio.h>
+#include <string.h>
+int main(int n, char **argv) {
+    if (strstr(argv[0], "/codex")) {
+        printf("\033]7501;state=working:app=codex\007");
+        fflush(stdout);
+    }
+    char c;
+    return read(0, &c, 1) != 1;
+}
+''')
         for name in ("codex", "2.1.347", "agy", "nvim"):
             shutil.copy(binary, lab.home / name)
         (lab.home / "claude").symlink_to(lab.home / "2.1.347")

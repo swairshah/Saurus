@@ -84,15 +84,45 @@ func legacyIconReply(buf []byte) []byte {
 	return encoded(reply)
 }
 
+// An agent may exit without sending an OSC 7501 clear. Keep records from
+// the active process and its parents while a nested program is running.
+func (b *Block) expireProgramStatus(pid int, ancestors []M) []string {
+	var removed []string
+	for key, record := range b.records {
+		owner, ok := obj(record, "owner")["pid"].(int)
+		if !ok || owner == pid || owner == b.PID {
+			continue
+		}
+		parent := false
+		for _, info := range ancestors {
+			if info["pid"] == owner {
+				parent = true
+				break
+			}
+		}
+		if !parent {
+			delete(b.records, key)
+			removed = append(removed, key)
+		}
+	}
+	if len(removed) > 0 {
+		b.summarize()
+	}
+	return removed
+}
+
 // Polling TIOCGPGRP also detects silent programs. Only inspect the full
 // process chain on a transition or occasionally to catch exec in place.
 func (d *Server) scanForeground(now time.Time) {
 	d.Lock()
 	defer d.Unlock()
-	if len(d.peers) == 0 && (d.config == nil || !flag(d.config.meta, "process_events", false)) {
-		return
-	}
+	observed := len(d.peers) > 0 || d.config != nil && flag(d.config.meta, "process_events", false)
 	for _, b := range d.blocks {
+		// A status can outlive the client that launched its program. Expire it
+		// even if the next client only connects for a single status query.
+		if !observed && len(b.records) == 0 {
+			continue
+		}
 		if b.Creator != terminal || b.pty == nil || b.closed || b.held || b.Exited || b.Placement == "detached" {
 			continue
 		}
@@ -109,14 +139,18 @@ func (d *Server) scanForeground(now time.Time) {
 		if next.PID != pid {
 			continue
 		}
+		ancestors, _ := process["ancestors"].([]M)
+		for _, id := range b.expireProgramStatus(pid, ancestors) {
+			d.event("terminal.program_status_removed", M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "id": id})
+		}
 		if b.Foreground != nil && *b.Foreground == next {
 			continue
 		}
 		b.Foreground = &next
 		b.processGeneration++
-		fields := fields(process, "foreground ancestors")
-		fields["session_id"], fields["block_id"], fields["creator_name"] = b.Session, b.ID, terminal
-		fields["generation"] = b.processGeneration
-		d.event("terminal.process_changed", fields)
+		event := fields(process, "foreground ancestors")
+		event["session_id"], event["block_id"], event["creator_name"] = b.Session, b.ID, terminal
+		event["generation"] = b.processGeneration
+		d.event("terminal.process_changed", event)
 	}
 }

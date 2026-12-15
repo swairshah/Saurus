@@ -121,6 +121,13 @@ import Testing
   ] {
     h.terminal("write", ["data": "\(root)/\(exe)\r"])
     try await wait(slug)
+    if exe == "codex" {
+      for _ in 0..<60 {
+        if h.block?.app == "codex" { break }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      #expect(h.block?.app == "codex")
+    }
     #expect(h.block?.id == id)
     h.terminal("write", ["data": "\r"])
     try await wait("shell")

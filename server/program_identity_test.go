@@ -50,3 +50,34 @@ func TestForegroundNames(t *testing.T) {
 		t.Fatal("rewrote unrelated response")
 	}
 }
+
+func TestStatusFollowsProcessLifetime(t *testing.T) {
+	b := &Block{PID: 22, records: map[string]M{
+		"agent":  {"owner": M{"pid": 45}, "app": "codex", "state": "working"},
+		"editor": {"owner": M{"pid": 46}, "app": "nvim", "state": "idle"},
+	}}
+	b.summarize()
+	if removed := b.expireProgramStatus(46, []M{{"pid": 45}}); len(removed) != 0 || b.StatusApp != "codex" {
+		t.Fatal("lost active parent", removed)
+	}
+	if removed := b.expireProgramStatus(22, nil); len(removed) != 2 || b.StatusApp != "" || b.RecordCount != 0 {
+		t.Fatal("agent still shown at prompt", removed)
+	}
+}
+
+func TestExpireStatusWithoutDesktop(t *testing.T) {
+	f := setup(t)
+	id := f.create()
+	f.d.Lock()
+	delete(f.d.peers, f.p.ID)
+	b := f.d.blocks[id]
+	b.records["agent"] = M{"owner": M{"pid": -1}, "app": "pi", "state": "working"}
+	b.summarize()
+	f.d.Unlock()
+	f.d.scanForeground(time.Now())
+	f.d.Lock()
+	defer f.d.Unlock()
+	if b.StatusApp != "" || b.RecordCount != 0 {
+		t.Fatal("stale report survived a disconnected client")
+	}
+}

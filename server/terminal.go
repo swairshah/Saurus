@@ -260,6 +260,12 @@ func (b *Block) status(body string) bool {
 			}
 			delete(b.records, oldest)
 		}
+		if owner := b.reportingProgram(); owner != nil {
+			m["owner"] = owner
+			if b.Foreground == nil || owner["pid"] != b.Foreground.PID {
+				b.nextProcessCheck = time.Time{}
+			}
+		}
 		m["updated_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		b.records[key] = m
 	default:

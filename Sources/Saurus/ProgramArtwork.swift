@@ -123,10 +123,15 @@ enum ProgramArtwork {
 
 extension Host {
   func icon(for block: Block) -> String {
-    if let slug = legacyIcons[block.id], block.app.isEmpty || block.iconName == "shell" {
-      return slug
+    // Older servers can retain an agent's last report after its process exits.
+    // Prefer the current executable, except when the report identifies a runtime.
+    guard let slug = legacyIcons[block.id] else { return block.iconName }
+    if ["node", "bun", "python", "ruby"].contains(slug), !block.app.isEmpty,
+      block.iconName != "shell"
+    {
+      return block.iconName
     }
-    return block.iconName
+    return slug
   }
 }
 
