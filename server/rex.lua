@@ -391,7 +391,18 @@ function _emit(name,ev,context,onError)
   if not ok then error(err,0) end
 end
 function _dispatch(name,fields) _emit(name,_event(name,fields)) end
-rex.exec=setmetatable({session=_session_exec,start=_start},{__call=function(_,argv,opts)return _exec(argv,opts) end})
+-- CLI actions deliberately have no rex.session_id global. Resolve the
+-- command against the same action context as rex.session.* without
+-- modifying an options table that might be reused in another tab.
+local function sessionExec(argv, opts)
+  if ctx.session_id and (opts==nil or type(opts)=="table" and not opts.session_id) then
+    local resolved={session_id=ctx.session_id}
+    for k,v in pairs(opts or {}) do resolved[k]=v end
+    opts=resolved
+  end
+  return _session_exec(argv,opts)
+end
+rex.exec=setmetatable({session=sessionExec,start=_start},{__call=function(_,argv,opts)return _exec(argv,opts) end})
 rex.log=_log
 rex.match=setmetatable({}, {__index=function(_,k)
   if k == "under" then return function(dir) return {match=k,dir=dir} end end

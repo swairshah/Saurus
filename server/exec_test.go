@@ -85,3 +85,24 @@ func TestLuaActionExec(t *testing.T) {
 		t.Fatal("action lost result")
 	}
 }
+
+func TestCLIActionSessionExec(t *testing.T) {
+	f := setup(t)
+	key := f.create()
+	f.p.Info = M{"kind": "cli"}
+	code := `rex.action{name="context_job",title="Context",run=function(ctx)
+  assert(rex.session_id == nil and ctx.session_id)
+  local opts={block=ctx.block_id,shell="none"}
+  local result=assert(rex.exec.session({"/bin/echo","selected"}, opts))
+  assert(opts.session_id==nil)
+  return result.output
+end}`
+	if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	got := f.call("client.action", M{"action": "context_job", "block_id": key})
+	if str(got, "result") != "selected\n" {
+		t.Fatalf("session command lost the CLI action context: %v", got)
+	}
+}
