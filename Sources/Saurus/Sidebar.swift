@@ -317,6 +317,11 @@ struct TabRow: View {
           return true
         }
         guard id.hasPrefix("window:") else { return false }
+        if let range = ws.rangeIncluding(h, id) {
+          guard !range.ids.contains(tab.id) else { return false }
+          ws.moveRange(range, to: session, before: tab.id)
+          return true
+        }
         h.call(
           "session.transfer_window",
           ["window_id": id, "to_session_id": session, "before_window_id": tab.id, "focus": true])
@@ -569,7 +574,11 @@ struct Sidebar: View {
                 $0.id != s.id && $0.tabs.contains(where: { $0.id == id })
               })
             else { return false }
-            h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
+            if let range = ws.rangeIncluding(h, id) {
+              ws.moveRange(range, to: s.id)
+            } else {
+              h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
+            }
             return true
           }
           if (!ws.horizontal || ws.activity)

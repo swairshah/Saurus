@@ -69,6 +69,7 @@ struct SidebarReorder {
   let host: String
   let generation: UInt64
   let rows: [Row]
+  let selection: TabSelection?
   private let positions: [String: Int]
   let source: Int
   var index: Int
@@ -80,10 +81,20 @@ struct SidebarReorder {
 
   init?(
     host: String, generation: UInt64, sessions: [Session], collapsed: Set<String>,
-    id: String, group: Bool, horizontal: Bool, grid: SidebarGrid = SidebarGrid()
+    id: String, group: Bool, horizontal: Bool, grid: SidebarGrid = SidebarGrid(),
+    selection: TabSelection? = nil
   ) {
     self.host = host
     self.generation = generation
+    self.selection = selection
+    if let selection {
+      guard !group, !horizontal, selection.host == host, selection.generation == generation,
+        selection.ids.contains(id),
+        let session = sessions.first(where: { $0.id == selection.session }),
+        let start = session.tabs.firstIndex(where: { $0.id == selection.ids.first }),
+        session.tabs.dropFirst(start).prefix(selection.ids.count).map(\.id) == selection.ids
+      else { return nil }
+    }
     var list = [Row]()
     for s in sessions {
       let visible = !horizontal && !collapsed.contains(s.id)
@@ -91,7 +102,18 @@ struct SidebarReorder {
       let height = grid.pitch * CGFloat(rowCount)
       list.append(Row(id: s.id, session: s.id, height: height))
       if !group && visible {
-        list += s.tabs.map { Row(id: $0.id, session: s.id, height: grid.pitch) }
+        // A contiguous selection occupies a single gap, regardless of which
+        // member the pointer grabbed. The other rows move by the full height.
+        for tab in s.tabs {
+          if let selection, s.id == selection.session, selection.ids.contains(tab.id) {
+            if tab.id == id {
+              list.append(
+                Row(id: id, session: s.id, height: CGFloat(selection.ids.count) * grid.pitch))
+            }
+          } else {
+            list.append(Row(id: tab.id, session: s.id, height: grid.pitch))
+          }
+        }
       }
     }
     var positions = [String: Int]()
@@ -117,8 +139,10 @@ struct SidebarReorder {
       index = next
     }
   }
+  func lifts(_ id: String) -> Bool { origin.id == id || selection?.ids.contains(id) == true }
+
   func displacement(_ id: String) -> CGFloat {
-    if origin.id == id { return distance }
+    if lifts(id) { return distance }
     guard let row = positions[id] else { return 0 }
     if source < row && row <= index { return -origin.height }
     if index <= row && row < source { return origin.height }
@@ -143,9 +167,14 @@ extension Workspace {
       let current = SidebarReorder(
         host: h.id, generation: h.connectionGeneration, sessions: sidebarSessions(on: h),
         collapsed: collapsed, id: change.id, group: change.isGroup, horizontal: horizontal,
-        grid: sidebarGrid),
+        grid: sidebarGrid, selection: drag.selection),
       current.rows == drag.rows, let bridge = h.bridge
     else { return false }
+    if let range = drag.selection {
+      guard h === host, range == tabSelection, range.matches(h) else { return false }
+      moveRange(range, to: change.destination, before: change.before)
+      return true
+    }
     let selected = host === h ? tab?.id : nil
     let token = UUID().uuidString
     h.routes[token] = { [weak self, weak h] response in
@@ -222,10 +251,10 @@ extension Sidebar {
       return SidebarShift(offset: 0, lifted: false, animation: nil)
     }
     return SidebarShift(
-      offset: drag.displacement(id), lifted: drag.origin.id == id, animation: ws.layoutAnimation)
+      offset: drag.displacement(id), lifted: drag.lifts(id), animation: ws.layoutAnimation)
   }
   func dragging(_ h: Host, _ id: String) -> Bool {
-    drag?.host == h.id && drag?.origin.id == id
+    drag?.host == h.id && drag?.lifts(id) == true
   }
   func reorder(_ h: Host, _ id: String, group: Bool) -> some Gesture {
     DragGesture(minimumDistance: 4, coordinateSpace: .named("sidebarList"))
@@ -236,7 +265,8 @@ extension Sidebar {
           drag = SidebarReorder(
             host: h.id, generation: h.connectionGeneration,
             sessions: ws.sidebarSessions(on: h), collapsed: ws.collapsed, id: id,
-            group: group, horizontal: ws.horizontal, grid: ws.sidebarGrid)
+            group: group, horizontal: ws.horizontal, grid: ws.sidebarGrid,
+            selection: group ? nil : ws.rangeIncluding(h, id))
           guard drag != nil else { return }
           drag?.scrollStart = viewport.visible.minY
           let pending = $drag

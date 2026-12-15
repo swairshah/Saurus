@@ -91,7 +91,8 @@ import Testing
   defer { window.orderOut(nil) }
   try await Task.sleep(for: .milliseconds(180))
   view.layoutSubtreeIfNeeded()
-  func event(_ type: NSEvent.EventType, y: CGFloat, flags: NSEvent.ModifierFlags = []) async throws {
+  func event(_ type: NSEvent.EventType, y: CGFloat, flags: NSEvent.ModifierFlags = []) async throws
+  {
     let event = try #require(
       NSEvent.mouseEvent(
         with: type, location: NSPoint(x: 52, y: 556 - y), modifierFlags: flags,
@@ -132,8 +133,30 @@ import Testing
   }
   try await shiftClick(122)
   ws.perform("client.tab.move.forward")
-  try await waitFor("move selected tabs forward") { h.sessions[0].tabs.map(\.id) == initial.map(\.id) }
+  try await waitFor("move selected tabs forward") {
+    h.sessions[0].tabs.map(\.id) == initial.map(\.id)
+  }
   #expect(h.tab?.id == initial[2].id)
+  try await shiftClick(154)
+  try await drag("range-up", from: 154, to: 122)
+  try await waitFor("lift both from first member") {
+    h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
+  }
+  try await shiftClick(122)
+  try await drag("range-down", from: 154, to: 186)
+  try await waitFor("lift both from last member") {
+    h.sessions[0].tabs.map(\.id) == initial.map(\.id)
+  }
+  try await shiftClick(154)
+  try await drag("range-transfer", from: 154, to: 218)
+  try await waitFor("transfer selected tabs") {
+    h.sessions[1].tabs.suffix(2).map(\.id) == selected.ids && h.tab?.id == initial[2].id
+  }
+  try await shiftClick(218)
+  try await drag("range-return", from: 250, to: 186)
+  try await waitFor("return both tabs") {
+    h.sessions[0].tabs.map(\.id) == initial.map(\.id) && h.tab?.id == initial[2].id
+  }
   ws.select(h, initial[2])
   try await drag("session-drag", from: 218, to: 282)
   try await waitFor("group") { h.sessions.map(\.label) == ["one", "three", "two"] }
@@ -173,6 +196,49 @@ import Testing
   try await event(.leftMouseDown, y: 88)
   try await event(.leftMouseUp, y: 88)
   #expect(ws.collapsed == [h.sessions[0].id])
+
+  // Select through a real horizontal tab row, close the range using the
+  // keyboard and verify that both original terminals return in order.
+  ws.horizontal = true
+  ws.shortcutOverrides = [:]
+  let ordered = h.sessions[1].tabs
+  let bar = NSHostingView(
+    rootView: HStack(spacing: 0) {
+      ForEach(ordered) { tab in
+        TabRow(ws: ws, h: h, tab: tab, horizontalBar: true).frame(width: 120)
+      }
+    })
+  window.contentView = bar
+  window.setContentSize(CGSize(width: 360, height: 30))
+  try await Task.sleep(for: .milliseconds(100))
+  bar.layoutSubtreeIfNeeded()
+  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    let event = try #require(
+      NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: 168, y: 15), modifierFlags: .shift,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    window.sendEvent(event)
+    try await Task.sleep(for: .milliseconds(45))
+  }
+  let horizontal = try #require(ws.tabSelection)
+  #expect(horizontal.ids == ordered.prefix(2).map(\.id))
+  let close = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.option, .command], timestamp: 1,
+      windowNumber: window.windowNumber, context: nil, characters: "w",
+      charactersIgnoringModifiers: "w",
+      isARepeat: false, keyCode: 13))
+  #expect(ws.handle(close))
+  try await waitFor("close two tabs") { h.sessions[1].tabs.map(\.id) == [ordered[2].id] }
+  ws.reopen()
+  try await waitFor("undo focused tab") {
+    h.sessions[1].tabs.map(\.id) == [ordered[0].id, ordered[2].id]
+  }
+  ws.reopen()
+  try await waitFor("undo remaining tab") { h.sessions[1].tabs.map(\.id) == ordered.map(\.id) }
+  ws.select(h, ordered[0])
+  try await waitFor("original focus") { h.pendingTabFocus == nil && h.tab?.id == ordered[0].id }
 }
 
 @Test func sidebarScrollEdgeSpeed() {
