@@ -148,6 +148,15 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(ws.handle(repeated))
   #expect(ws.releaseForwardedKey(released))
   #expect(!ws.releaseForwardedKey(released))
+  let original = ws.block?.id
+  #expect(MenuSnapshot(ws).shortcut("client.tab.new") == nil)
+  try press("t", 17, .command)
+  let tabUp = try #require(NSEvent.keyEvent(
+    with: .keyUp, location: .zero, modifierFlags: .command, timestamp: 5, windowNumber: 0,
+    context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17))
+  #expect(ws.releaseForwardedKey(tabUp))
+  #expect(!ws.releaseForwardedKey(tabUp))
+  #expect(ws.block?.id == original)
   try press("r", 15, .control)
   try press("i", 34)
   #expect(ws.modes.map { $0.0 } == ["outer", "inner"])

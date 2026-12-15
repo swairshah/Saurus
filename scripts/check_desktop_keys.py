@@ -50,7 +50,8 @@ rex.bind("outer/a>b","client.sidebar.toggle")
 rex.bind("ctrl+E>g","client.tab.new")
 rex.bind("ctrl+e","client.sidebar.toggle")
 rex.bind("cmd+K>j","client.sidebar.toggle")
-rex.bind("F4","client.sidebar.toggle")"""
+rex.bind("F4","client.sidebar.toggle")
+rex.unbind("cmd+t","client.tab.new")"""
 
 
 def check():
@@ -91,7 +92,8 @@ def check():
         print(run.stdout)
         assert run.returncode == 0 and "desktopKeyCallbacks() passed" in run.stdout
         actual = out.read_bytes()
-        assert actual == b"\x1b[122;;122u\x1b[122;1:2;122u\x1b[122;1:3u", actual
+        assert actual == (b"\x1b[122;;122u\x1b[122;1:2;122u\x1b[122;1:3u"
+                          b"\x1b[116;9u\x1b[116;9:3u"), actual
         print("One forwarded press, repeat and release reached the terminal.")
 
 

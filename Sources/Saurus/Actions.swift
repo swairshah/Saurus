@@ -221,7 +221,15 @@ extension Workspace {
       endSequence()
       return true
     case .unbound:
-      return event.modifierFlags.contains(.command)
+      // Normal typing can pass through AppKit and the input method. A Command
+      // equivalent can be consumed by a menu or Ghostty before keyDown, so send
+      // those directly to the same PTY as a forwarded Lua key.
+      guard event.modifierFlags.contains(.command) else { return false }
+      guard !search, !filtering, !canvas, copyBuffer == nil, let target = block,
+        !target.onboarding, !host.closingBlocks.contains(target.id) else { return false }
+      if let window, window.firstResponder !== surface?.attachedPlatformView { return false }
+      forwardKey(event, prefix: [])
+      return true
     case .pass:
       if search && key == "shift+cmd+g" {
         perform("client.find.previous")
