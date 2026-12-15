@@ -4,7 +4,33 @@ import GhosttyTheme
 import SwiftUI
 import UserNotifications
 
+// SwiftPM runs a bare executable. AppKit services, resources and the server
+// helper all require the bundle layout. Bootstrap before constructing SwiftUI.
 @main
+enum SaurusEntryPoint {
+  @MainActor static func main() {
+    if Bundle.main.bundleURL.pathExtension != "app" {
+      guard let executable = Bundle.main.executableURL else { exit(1) }
+      let project = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      let script = project.appendingPathComponent("scripts/build.sh").path
+      guard FileManager.default.fileExists(atPath: script) else {
+        fputs(
+          "Run swift run from the Saurus source checkout, or open the packaged Saurus.app.\n",
+          stderr)
+        exit(1)
+      }
+      let args =
+        ["/bin/bash", script, "--swift-run", executable.path] + CommandLine.arguments.dropFirst()
+      var argv = args.map { strdup($0) } + [nil]
+      execv("/bin/bash", &argv)
+      perror("Could not launch the development bundle")
+      exit(1)
+    }
+    SaurusApp.main()
+  }
+}
+
 struct SaurusApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var app
   var body: some Scene {

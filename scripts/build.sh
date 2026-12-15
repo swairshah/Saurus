@@ -5,6 +5,23 @@ mkdir -p .build
 products="$PWD/.build/release"
 destination="$PWD/dist"
 running=0
+if [[ "${1:-}" == --swift-run ]]; then
+    running=1
+    products="$(dirname "$2")"
+    shift 2
+    destination="$PWD/.build/swift-run/$(basename "$products")"
+    if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then destination="$destination/Test"; fi
+    executable="$destination/Saurus.app/Contents/MacOS/Saurus"
+    if [[ -x "$executable" && ! "$products/Saurus" -nt "$executable" ]] &&
+       cmp -s "$products/Saurus_Saurus.bundle/Contents/Resources/ColorSchemes.json" \
+         "$destination/Saurus.app/Contents/Resources/Saurus_Saurus.bundle/Contents/Resources/ColorSchemes.json" &&
+       [[ -z "$(find server audio scripts -type f ! -name '*.pyc' ! -name '*.py' -newer "$executable" -print -quit)" ]] &&
+       codesign --verify --strict --deep "$destination/Saurus.app" 2>/dev/null; then
+        echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
+        exec "$executable" "$@"
+    fi
+    echo 'Preparing Saurus development app and server helper…'
+fi
 mkdir -p "$destination"
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -23,6 +40,14 @@ ditto "$products/GhosttyKit_GhosttyTerminal.bundle" "$app/Contents/Resources/Gho
 ditto "$products/Saurus_Saurus.bundle" "$app/Contents/Resources/Saurus_Saurus.bundle"
 info="$app/Contents/Info.plist"
 cp scripts/Info.plist "$info"
+if [[ "$running" == 1 ]]; then
+    plutil -replace CFBundleIdentifier -string local.saurus.development "$info"
+    plutil -insert CFBundleDisplayName -string "Saurus Dev" "$info"
+    if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then
+        plutil -replace CFBundleIdentifier -string local.saurus.development.test "$info"
+        plutil -replace CFBundleDisplayName -string "Saurus Launch Check" "$info"
+    fi
+fi
 framework=$(echo .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework)
 test -d "$framework"
 mkdir -p "$app/Contents/Frameworks"
@@ -61,6 +86,12 @@ if [ -e "$target" ]; then mv "$target" "$stage/previous.app"; fi
 if ! mv "$app" "$target"; then
     if [ -e "$stage/previous.app" ]; then mv "$stage/previous.app" "$target"; fi
     exit 1
+fi
+if [[ "$running" == 1 ]]; then
+    rm -rf "$stage"
+    trap - EXIT
+    echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
+    exec "$executable" "$@"
 fi
 ln -sfn Saurus.app/Contents/Helpers/saurus dist/saurus
 ln -sfn Saurus.app/Contents/Helpers/saurus-open dist/saurus-open
