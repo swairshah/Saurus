@@ -82,3 +82,19 @@ import Testing
   #expect(half.opacity == 0.5 && half.blur == 0 && half.saturation == 1.3 && half.brightness == 0.8)
   #expect(PageHistory("Advanced Customization").category == "Interface")
 }
+
+@Test func shortcutLuaExportPreservesScope() {
+  let exported = ShortcutMap(
+    saved: [
+      "host:local-only-id:my_action": "ctrl+cmd+r", "client.visibility.toggle": "ctrl+escape",
+      "session.new": "Command+Control+N",
+    ], lua: []
+  ).export
+  #expect(!exported.contains("local-only-id"))
+  #expect(exported.contains("remote action \"my_action\""))
+  #expect(exported.contains("available from other apps"))
+  #expect(exported.contains(#"rex.bind("ctrl+esc", "client.visibility.toggle")"#))
+  #expect(exported.contains(#"rex.unbind("shift+cmd+n", "session.new")"#))
+  #expect(exported.contains(#"rex.bind("ctrl+cmd+n", "session.new")"#))
+  #expect(exported.components(separatedBy: "rex.bind(").count == 3)
+}

@@ -18,11 +18,20 @@ struct ShortcutMap {
       return "\"" + bytes.joined() + "\""
     }
     return saved.keys.sorted().compactMap { id in
-      guard let key = saved[id], !key.isEmpty else { return nil }
+      guard let raw = saved[id], !raw.isEmpty else { return nil }
+      let key = ShortcutStroke.normalize(raw)
+      // A remote action belongs to one configured Mac connection. Exporting
+      // its synthetic ID would create an invalid or misdirected local action.
+      if id.hasPrefix("host:") {
+        let action = String(id.split(separator: ":").last ?? "")
+        return "-- Record \(quote(key)) for remote action \(quote(action)) in Saurus Settings."
+      }
       let original = commands.first(where: { $0.id == id })?.key ?? ""
       let unbind =
         original.isEmpty || original == key ? "" : "rex.unbind(\(quote(original)), \(quote(id)))\n"
-      return unbind + "rex.bind(\(quote(key)), \(quote(id)))"
+      let note = GlobalShortcuts.actions.contains(id)
+        ? "-- Use Saurus Settings to make this shortcut available from other apps.\n" : ""
+      return note + unbind + "rex.bind(\(quote(key)), \(quote(id)))"
     }.joined(separator: "\n")
   }
   func problem(_ key: String, for action: String) -> String? {

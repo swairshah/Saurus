@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 @MainActor
 final class GlobalShortcuts {
   static let shared = GlobalShortcuts()
-  static let actions = ["client.visibility.toggle", "client.quick_terminal.toggle"]
+  nonisolated static let actions = ["client.visibility.toggle", "client.quick_terminal.toggle"]
   private var registered: [String: EventHotKeyRef] = [:]
   private var tokens: [String: String] = [:]
   private var handler: EventHandlerRef?
