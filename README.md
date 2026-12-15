@@ -131,6 +131,19 @@ Check a trusted configuration with `./dist/saurus config check [PATH] --json`. I
 
 Press **⌃⇧⌘R** or choose **Reload** under **Settings → Developer → Configuration** with Developer Mode on to reload each connected server’s own `init.lua`. Errors and warnings include the host and source line. The Mac keeps the details in Settings until the next reload. Use `./dist/saurus config reload` to target one server. A Lua load failure keeps the previous runtime. Invalid individual settings or actions produce diagnostics, and valid declarations still apply. Use lowercase letters, digits and underscores for action names. Dotted names are reserved for clients and block types.
 
+List server actions with `./dist/saurus actions`. Use `./dist/saurus actions -C CLIENT` for the commands a connected app offers. The final column lists argument names. A trailing `?` marks an optional argument. Add `--json` to see the full schemas.
+
+```sh
+./dist/saurus do -e 'return rex.args' word=hello count=3
+./dist/saurus do -e 'return rex.args' --args '{"word":"007","count":3}'
+./dist/saurus do -s work examples/jobs.lua --json
+./dist/saurus do --all --for 30s -e 'rex.on("session_created", function(c,e) print(e.session.label) end)'
+```
+
+Pass a configured action name after `do`, or use `do file.lua -a NAME` to call an action declared in a script. For a declaration such as `args={word="string",flag="boolean?"}`, `word=123 flag=yes` passes a string and a boolean to `run(ctx,args)`. Explicit JSON preserves the supplied types. Use `--args @input.json` for a file or `--args -` for stdin. A script can also come from stdin via `do -`. Only one source can read stdin per invocation.
+
+On Unix sockets and HTTPS connections, the CLI runs inline and file scripts in its own process. Configured actions run on the server. A script receives `rex.args` and any selected session, block or client IDs. It prints the return value before its timers and event handlers run. Use `--for` to limit the listener phase or `--fail-fast` to stop on a callback error. Press Control-C to stop a listener.
+
 In scripts, `print` goes to stdout and `rex.log` goes to stderr. Add `-v` to show debug messages. Use `rex.exec` for processes. The Lua runtime rejects `io.popen` and `os.execute`.
 
 By default, `saurus run -- COMMAND` uses the login shell environment. Add `--interactive` before the separator to read interactive startup files or `--shell=none` to run the command directly.
@@ -360,6 +373,7 @@ python3 scripts/check_diagnostics.py
 ./scripts/coverage.sh
 python3 scripts/compare.py
 python3 scripts/check_lua.py
+python3 scripts/check_do.py
 python3 scripts/check_resume.py
 python3 scripts/check_config_reload.py
 python3 scripts/check_resources.py
