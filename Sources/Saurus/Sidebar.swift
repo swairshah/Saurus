@@ -388,29 +388,7 @@ struct Sidebar: View {
   func toggle(_ id: String) { if !ws.collapsed.insert(id).inserted { ws.collapsed.remove(id) } }
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 14) {
-        Spacer()
-        IconButton("sidebar.left", "Hide Sidebar (⌘/)") { ws.showSidebar(false) }
-        Menu {
-          Button("Command Palette…") { ws.perform("client.palette.toggle") }
-          Button("Go to Pane…") { ws.perform("pane.go_to") }
-          Button("Switch Session…") { ws.perform("session.switch") }
-          Divider()
-          Button(ws.showsActivity ? "Show Tabs" : "Show Activity") { ws.toggleActivity() }
-          Button("Toggle Tab Style") { ws.perform("client.tab_style.toggle") }
-          Button("Terminal Canvas") { ws.perform("canvas.toggle") }
-          Divider()
-          Button("Settings…") { ws.perform("client.settings") }
-        } label: {
-          Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).frame(
-            width: 24, height: 24)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More")
-        .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
-      }.padding(.trailing, 14).padding(.top, 2 * WorkspaceChrome.centerY - SidebarGrid.top).frame(
-        height: SidebarGrid.top
-      ).background(
-        WindowDragArea())
+      SidebarHeader(ws: ws)
       if ws.filtering {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass")

@@ -81,3 +81,69 @@ extension WorkspaceInteractionTests {
     }
   }
 }
+
+@Test func sidebarHeaderBreakpoints() {
+  #expect(SidebarHeaderLayout(width: 167) == .compact)
+  #expect(SidebarHeaderLayout(width: 196) == .compact)
+  #expect(SidebarHeaderLayout(width: 197) == .medium)
+  #expect(SidebarHeaderLayout(width: 226) == .medium)
+  #expect(SidebarHeaderLayout(width: 228) == .full)
+  #expect(SidebarHeaderLayout(width: 480) == .full)
+}
+
+extension WorkspaceInteractionTests {
+  @Test @MainActor func sidebarHeaderRespondsToResize() async throws {
+    let ws = activityFixture()
+    ws.sidebar = true
+    ws.width = 167
+    ws.dark = false
+    ws.dayTheme = "Coastal Linen"
+    let win = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 900, height: 492),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    win.alphaValue = 0
+    win.isReleasedWhenClosed = false
+    win.isExcludedFromWindowsMenu = true
+    let view = NSHostingView(rootView: DividerFixture(ws: ws, save: { _ in }))
+    win.contentView = view
+    win.orderBack(nil)
+    defer {
+      win.orderOut(nil)
+      win.close()
+    }
+    func click(_ x: CGFloat) async throws {
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(
+          NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: x, y: 492 - WorkspaceChrome.centerY),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: 1))
+        win.sendEvent(event)
+        try await Task.sleep(for: .milliseconds(60))
+      }
+    }
+    for width: CGFloat in [167, 222, 480] {
+      ws.width = width
+      try await Task.sleep(for: .milliseconds(125))
+      view.layoutSubtreeIfNeeded()
+      if let dir = ProcessInfo.processInfo.environment["SAURUS_HEADER_RENDER"] {
+        let area = NSRect(x: 0, y: view.isFlipped ? 0 : 492 - 86, width: width, height: 86)
+        let pixels = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+        view.cacheDisplay(in: area, to: pixels)
+        let data = try #require(pixels.representation(using: .png, properties: [:]))
+        try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("header-\(Int(width)).png"))
+      }
+    }
+    try await click(397)
+    #expect(ws.showsActivity)
+    try await click(397)
+    #expect(!ws.showsActivity)
+    try await click(426)
+    #expect(ws.palette != nil)
+    ws.dismiss()
+    ws.prefs["interface.window.window_width"] = "true"
+    try await click(107)
+    #expect(!ws.sidebar)
+  }
+}

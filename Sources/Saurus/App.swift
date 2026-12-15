@@ -376,7 +376,9 @@ extension Workspace {
       }
     }
     let leftHeader = sidebar && !sidebarOnRight && !horizontal
-    let emptyWidth = leftHeader ? max(80, sidebarExtent - 76) : WorkspaceChrome.toggleX - 16
+    let layout = SidebarHeaderLayout(width: sidebarExtent)
+    let emptyWidth = leftHeader ? sidebarExtent - layout.trailingWidth - 4 : WorkspaceChrome.toggleX - 16
+    if leftHeader && abs(p.x - WorkspaceChrome.toggleX) < 15 && y >= 10 { return false }
     let blankTop = y < 10 && p.x < (leftHeader ? sidebarExtent - 3 : WorkspaceChrome.toggleX + 16)
     guard blankTop || p.x < emptyWidth else { return false }
     window.performZoom(nil)
