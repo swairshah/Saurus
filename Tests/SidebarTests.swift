@@ -7,7 +7,7 @@ import Testing
   _ = NSApplication.shared
   func make(_ dark: Bool) -> Workspace {
     let ws = Workspace()
-    ws.prefs = [:]
+    ws.prefs = [SidebarGrid.key: "13"]
     ws.dayTheme = "Coastal Linen"
     ws.nightTheme = "Charcoal Atelier"
     ws.dark = dark
@@ -111,4 +111,53 @@ import Testing
   light.isQuick = true
   light.local.active = "Quick Terminal"
   #expect(light.tabOrder.count == 1)
+}
+
+@Test @MainActor func sidebarSizingAndDragThresholds() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [:]
+  let setting = try #require(preferences.first { $0.id == SidebarGrid.key })
+  #expect(setting.limits == 13...15)
+  #expect(ws.choices().first { $0.id == setting.action }?.title == "Change Sidebar Text Size")
+  ws.systemSidebarSize = 15
+  #expect(ws.option(setting.id) == "15")
+  ws.prefs[setting.id] = "9"
+  #expect(ws.option(setting.id) == "13")
+  ws.prefs[setting.id] = "20"
+  #expect(ws.option(setting.id) == "15")
+
+  let session = Session(["session_id": "s", "windows": [["window_id": "a"], ["window_id": "b"]]])
+  let tab = try #require(session.tabs.first)
+  for points in SidebarGrid.limits {
+    ws.prefs[setting.id] = String(points)
+    let grid = ws.sidebarGrid
+    let height = CGFloat(30 + 2 * (points - 13))
+    #expect(grid.font == CGFloat(points))
+    #expect(grid.row == height)
+    #expect(grid.scale == CGFloat(points) / 13)
+    let vertical = NSHostingView(rootView: TabRow(ws: ws, h: ws.local, tab: tab).frame(width: 167))
+    let horizontal = NSHostingView(
+      rootView: TabRow(ws: ws, h: ws.local, tab: tab, horizontalBar: true).frame(width: 175))
+    #expect(vertical.fittingSize.height == height)
+    #expect(horizontal.fittingSize.height == 30)
+    let header = NSHostingView(
+      rootView: GroupLine(
+        grid: grid, ink: ws.ink, label: "work", icon: "", plusTitle: "New Tab", collapsed: true,
+        toggle: {}, add: {}
+      ).frame(width: 167))
+    #expect(header.fittingSize.height == height)
+    var drag = try #require(
+      SidebarReorder(
+        host: "local", generation: 1, sessions: [session], collapsed: [], id: tab.id, group: false,
+        horizontal: false, grid: grid))
+    drag.move(by: grid.pitch / 2 - 0.5)
+    #expect(drag.result == nil)
+    drag.move(by: grid.pitch / 2)
+    #expect(drag.result?.method == "session.move_window")
+    #expect(drag.displacement("b") == -grid.pitch)
+  }
+  ws.prefs[setting.id] = nil
+  ws.systemSidebarSize = 14
+  #expect(ws.sidebarGrid == SidebarGrid(14))
 }

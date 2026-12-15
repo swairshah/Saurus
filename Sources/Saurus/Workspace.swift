@@ -79,6 +79,7 @@ final class Workspace: ObservableObject {
   private var pendingTarget: WindowTarget?
   @Published var collapsed = Set<String>()
   @Published var hiddenHosts = Set<String>()
+  @Published var systemSidebarSize = SidebarGrid.systemSize()
   @Published var sidebar = true
   @Published var activity = false
   @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal")

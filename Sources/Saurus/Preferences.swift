@@ -151,7 +151,7 @@ let preferences = [
   Preference(
     "interface.panes.headers", "Pane header behavior", "always_show",
     ["always_show", "on_hover", "hidden"]),
-  Preference("interface.window.sidebar_text_size", "Sidebar text size", "13", [], 10...20),
+  Preference(SidebarGrid.key, "Sidebar text size", "13", [], SidebarGrid.limits),
   Preference("interface.pane_padding.horizontal", "Horizontal padding", "10", [], 0...60),
   Preference("interface.pane_padding.vertical", "Vertical padding", "9", [], 0...60),
   Preference("interface.active_panes.active_border", "Highlight active border", "false"),
@@ -197,6 +197,7 @@ let preferences = [
 
 extension Workspace {
   func option(_ key: String) -> String {
+    if key == SidebarGrid.key { return String(sidebarGrid.points) }
     if isQuick {
       if key == "interface.panes.headers" { return quick("toolbar") }
       if key == "interface.panes.density" && quick("style") == "custom" { return quick("density") }
@@ -245,7 +246,7 @@ extension Workspace {
   }
   func setPreference(_ item: Preference, _ value: String) {
     let key = item.id
-    prefs[key] = value
+    prefs[key] = key == SidebarGrid.key ? value.nonempty : value
     if key == "terminal.cursor.shader" { prefs["terminal.cursor.shaders"] = "true" }
     UserDefaults.standard.set(prefs, forKey: "preferences")
     if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
@@ -296,6 +297,10 @@ extension Workspace {
       return
     }
     if let range = item.limits {
+      if item.id == SidebarGrid.key && args["reset"] as? Bool == true {
+        setPreference(item, "")
+        return
+      }
       if args["reset"] as? Bool == true { value = item.initial }
       var n = max(-1_000_000, min(1_000_000, Int(value) ?? Int(current) ?? 0))
       if let amount = args["increase"] as? NSNumber { n += min(1000, max(0, amount.intValue)) }

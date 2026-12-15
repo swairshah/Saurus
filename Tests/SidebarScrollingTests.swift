@@ -11,7 +11,7 @@ import Testing
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
-  ws.prefs = [:]
+  ws.prefs = [SidebarGrid.key: "13"]
   ws.horizontal = false
   ws.dark = false
   ws.width = 167

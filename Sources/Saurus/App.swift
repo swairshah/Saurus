@@ -350,7 +350,7 @@ struct TopBar: View {
           ScrollView(.horizontal) {
             HStack(spacing: 5) {
               ForEach(ws.host.session?.tabs ?? []) { t in
-                TabRow(ws: ws, h: ws.host, tab: t).frame(width: width)
+                TabRow(ws: ws, h: ws.host, tab: t, horizontalBar: true).frame(width: width)
               }
             }
           }.scrollIndicators(.hidden)

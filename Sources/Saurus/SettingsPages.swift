@@ -52,6 +52,12 @@ extension Preferences {
             in: Double(range.lowerBound)...Double(range.upperBound), step: 1
           ).frame(width: 155).accessibilityLabel(item.title)
           Text(value.wrappedValue).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 20)
+          if id == SidebarGrid.key {
+            Button("Use System Size", systemImage: "arrow.counterclockwise") {
+              ws.change(item, ["reset": true])
+            }.labelStyle(.iconOnly).buttonStyle(.plain).help("Use System Size")
+              .disabled(ws.prefs[id] == nil)
+          }
         } else if !item.options.isEmpty {
           Picker(item.title, selection: value) {
             ForEach(item.options, id: \.self) { key in Text(settingTitle(key)).tag(key) }

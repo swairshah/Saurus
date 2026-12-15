@@ -318,7 +318,8 @@ extension Workspace {
       ) { [weak self] in self?.openPlugin() })
     items += preferences.map { p in
       Choice(
-        id: p.action, title: p.title, detail: p.group, icon: "slider.horizontal.3",
+        id: p.action, title: p.id == SidebarGrid.key ? "Change Sidebar Text Size" : p.title,
+        detail: p.group, icon: "slider.horizontal.3",
         keywords: p.action, shortcut: pretty(bindings[p.action] ?? ""),
         run: { [weak self] in self?.change(p, [:]) })
     }

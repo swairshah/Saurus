@@ -1,13 +1,40 @@
 import SwiftUI
 
 // The sidebar and its hit testing share one grid, including session headings.
-enum SidebarGrid {
-  static let row: CGFloat = 30
-  static let gap: CGFloat = 2
-  static let pitch = row + gap
-  static let host: CGFloat = 28
+struct SidebarGrid: Equatable {
+  static let key = "interface.window.sidebar_text_size"
+  static let limits = 13...15
   static let top: CGFloat = 45
   static let footer: CGFloat = 49
+  let points: Int
+
+  init(_ size: Int = 13) {
+    points = min(Self.limits.upperBound, max(Self.limits.lowerBound, size))
+  }
+
+  @MainActor static func systemSize() -> Int {
+    let outline = NSOutlineView()
+    outline.style = .sourceList
+    outline.rowSizeStyle = .default
+    switch outline.effectiveRowSizeStyle {
+    case .small: return 13
+    case .large: return 15
+    default: return 14
+    }
+  }
+
+  var font: CGFloat { CGFloat(points) }
+  var scale: CGFloat { font / 13 }
+  var row: CGFloat { 30 + 2 * (font - 13) }
+  var gap: CGFloat { 2 + (font - 13) }
+  var pitch: CGFloat { row + gap }
+  var host: CGFloat { row - 2 }
+}
+
+extension Workspace {
+  var sidebarGrid: SidebarGrid {
+    SidebarGrid(prefs[SidebarGrid.key].flatMap(Int.init) ?? systemSidebarSize)
+  }
 }
 
 // Hold the original geometry fixed while the pointer moves. Changing the
@@ -53,7 +80,7 @@ struct SidebarReorder {
 
   init?(
     host: String, generation: UInt64, sessions: [Session], collapsed: Set<String>,
-    id: String, group: Bool, horizontal: Bool
+    id: String, group: Bool, horizontal: Bool, grid: SidebarGrid = SidebarGrid()
   ) {
     self.host = host
     self.generation = generation
@@ -61,10 +88,10 @@ struct SidebarReorder {
     for s in sessions {
       let visible = !horizontal && !collapsed.contains(s.id)
       let rowCount = 1 + (group && visible ? s.tabs.count : 0)
-      let height = SidebarGrid.pitch * CGFloat(rowCount)
+      let height = grid.pitch * CGFloat(rowCount)
       list.append(Row(id: s.id, session: s.id, height: height))
       if !group && visible {
-        list += s.tabs.map { Row(id: $0.id, session: s.id, height: SidebarGrid.pitch) }
+        list += s.tabs.map { Row(id: $0.id, session: s.id, height: grid.pitch) }
       }
     }
     var positions = [String: Int]()
@@ -115,7 +142,8 @@ extension Workspace {
       h.connectionGeneration == drag.generation, let change = drag.result,
       let current = SidebarReorder(
         host: h.id, generation: h.connectionGeneration, sessions: sidebarSessions(on: h),
-        collapsed: collapsed, id: change.id, group: change.isGroup, horizontal: horizontal),
+        collapsed: collapsed, id: change.id, group: change.isGroup, horizontal: horizontal,
+        grid: sidebarGrid),
       current.rows == drag.rows, let bridge = h.bridge
     else { return false }
     let selected = host === h ? tab?.id : nil
@@ -208,7 +236,7 @@ extension Sidebar {
           drag = SidebarReorder(
             host: h.id, generation: h.connectionGeneration,
             sessions: ws.sidebarSessions(on: h), collapsed: ws.collapsed, id: id,
-            group: group, horizontal: ws.horizontal)
+            group: group, horizontal: ws.horizontal, grid: ws.sidebarGrid)
           guard drag != nil else { return }
           drag?.scrollStart = viewport.visible.minY
           let pending = $drag

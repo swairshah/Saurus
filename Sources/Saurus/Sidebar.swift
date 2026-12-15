@@ -177,6 +177,8 @@ struct TabRow: View {
   @ObservedObject var ws: Workspace
   let h: Host
   let tab: Tab
+  var horizontalBar = false
+  var grid: SidebarGrid { horizontalBar ? SidebarGrid() : ws.sidebarGrid }
   var reordering = false
   var lifted = false
   var suppressHover = false
@@ -184,19 +186,23 @@ struct TabRow: View {
   var hover: Bool { hovering && !lifted && !suppressHover }
   var selected: Bool { ws.host === h && ws.tab?.id == tab.id }
   var appearance: some View {
-    HStack(spacing: 7) {
+    HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
       TabIconStack(count: min(maximum, icons.count)) { index in
         let icon = icons[index]
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
-      }.overlay(alignment: .topTrailing) {
-        if ws.unread.contains(tab.id) && !selected {
-          Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-            .overlay(Circle().stroke(ws.chrome, lineWidth: 1)).offset(x: 1, y: -1)
+      }.scaleEffect(grid.scale)
+        .frame(
+          width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : nil, height: 22 * grid.scale
+        )
+        .overlay(alignment: .topTrailing) {
+          if ws.unread.contains(tab.id) && !selected {
+            Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+              .overlay(Circle().stroke(ws.chrome, lineWidth: 1)).offset(x: 1, y: -1)
+          }
         }
-      }
-      Color.clear.frame(height: 22).overlay(alignment: .leading) {
+      Color.clear.frame(height: 22 * grid.scale).overlay(alignment: .leading) {
         (Text(
           ws.enabled("terminal.titles.prefer_generated")
             ? tab.label.nonempty ?? tab.focused?.label.nonempty ?? tab.focused?.program ?? tab.name
@@ -207,7 +213,7 @@ struct TabRow: View {
           .fixedSize(horizontal: true, vertical: false)
       }.clipped()
     }
-    .font(.system(size: ws.metric("interface.window.sidebar_text_size"), weight: .medium))
+    .font(.system(size: grid.font, weight: .medium))
     .lineLimit(1)
     .frame(maxWidth: .infinity, alignment: .leading)
     .mask(
@@ -215,14 +221,16 @@ struct TabRow: View {
         stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
         startPoint: .leading, endPoint: .trailing)
     )
-    .padding(.trailing, hover || ws.muted.contains(tab.id) || tab.alert != nil ? 17 : 0)
+    .padding(
+      .trailing, hover || ws.muted.contains(tab.id) || tab.alert != nil ? 17 * grid.scale : 0
+    )
     .overlay(alignment: .trailing) {
       if hover {
         Button {
           ws.closeItem(h, tab: tab.id)
         } label: {
-          Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(
-            width: 16, height: 20)
+          Image(systemName: "xmark").font(.system(size: 10 * grid.scale, weight: .bold)).frame(
+            width: 16 * grid.scale, height: 20 * grid.scale)
         }.buttonStyle(.plain).help("Close Tab")
       } else if ws.muted.contains(tab.id) {
         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
@@ -232,14 +240,16 @@ struct TabRow: View {
         Status(block: alert)
       }
     }
-    .padding(.horizontal, 10).frame(height: SidebarGrid.row)
+    .padding(.horizontal, 10).frame(height: grid.row)
     .background {
       if selected || lifted {
         Capsule().fill(ws.selectedTab)
           .shadow(color: .black.opacity(ws.dark ? 0.23 : 0.078), radius: 6, y: 2)
           .overlay(Capsule().stroke(ws.tabStroke.opacity(0.72), lineWidth: 0.6))
           .overlay(Capsule().strokeBorder(.white.opacity(ws.dark ? 0.10 : 0.68), lineWidth: 0.9))
-          .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 15) } }
+          .overlay {
+            if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: grid.row / 2) }
+          }
       } else if hover {
         Capsule().fill(ws.ink.opacity(0.05))
       }
@@ -299,6 +309,8 @@ struct TabRow: View {
   }
 }
 struct GroupLine: View {
+  let grid: SidebarGrid
+  let ink: Color
   let label, icon, plusTitle: String
   let collapsed: Bool
   let toggle, add: () -> Void
@@ -306,20 +318,22 @@ struct GroupLine: View {
   @State private var hovering = false
   var hover: Bool { hovering && !suppressHover }
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 6 * grid.scale) {
       if !icon.isEmpty {
-        Image(systemName: icon).font(.system(size: 14, weight: .medium)).frame(width: 21)
+        Image(systemName: icon).font(.system(size: 14 * grid.scale, weight: .medium)).frame(
+          width: 21 * grid.scale)
       }
-      Text(label).font(.system(size: icon.isEmpty ? 11.5 : 12.5, weight: .semibold)).lineLimit(1)
+      Text(label).font(.system(size: (icon.isEmpty ? 11.5 : 12.5) * grid.scale, weight: .semibold))
+        .lineLimit(1)
       Spacer(minLength: 0)
       if hover { IconButton("plus.circle", plusTitle, add) }
       if hover || collapsed {
         Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(
-          .system(size: 9, weight: .bold))
+          .system(size: 9 * grid.scale, weight: .bold))
       }
     }
-    .padding(.horizontal, 10).frame(height: icon.isEmpty ? SidebarGrid.row : SidebarGrid.host)
-    .foregroundStyle(.primary.opacity(icon.isEmpty ? 0.5 : 0.74))
+    .padding(.horizontal, 10).frame(height: icon.isEmpty ? grid.row : grid.host)
+    .foregroundStyle(ink.opacity(icon.isEmpty ? 0.5 : 0.74))
     .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hovering = $0 }
     .accessibilityElement(children: .contain).accessibilityLabel(label)
     .accessibilityAction(named: Text(plusTitle), add)
@@ -402,7 +416,7 @@ struct Sidebar: View {
         ScrollView {
           // A lazy stack can evict the source session while its row is being
           // dragged. Keep a stable scroll height and gesture owner across groups.
-          VStack(alignment: .leading, spacing: SidebarGrid.gap) {
+          VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
             ForEach(ws.hosts) { h in
               if !ws.hiddenHosts.contains(h.id) {
                 if ws.activity && ws.activityPriority { priorities(h) } else { hostSection(h) }
@@ -439,6 +453,13 @@ struct Sidebar: View {
           }
         }
         .onDisappear { ws.cancelSidebarDrag = nil }
+        .onChange(of: ws.sidebarGrid) { ws.cancelSidebarDrag?() }
+        .onReceive(
+          NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+          let size = SidebarGrid.systemSize()
+          if ws.systemSidebarSize != size { ws.systemSidebarSize = size }
+        }
         .onChange(of: canReorder) { _, allowed in if !allowed { ws.cancelSidebarDrag?() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
           if let window = $0.object as? NSWindow, window === ws.window, drag != nil {
@@ -503,6 +524,7 @@ struct Sidebar: View {
   }
   @ViewBuilder func hostSection(_ h: Host) -> some View {
     GroupLine(
+      grid: ws.sidebarGrid, ink: ws.ink,
       label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
       plusTitle: "New Session", collapsed: ws.collapsed.contains(h.id), toggle: { toggle(h.id) },
       add: { ws.newSession(h) }, suppressHover: drag != nil
@@ -533,8 +555,9 @@ struct Sidebar: View {
                   || ws.enabled("notifications.activity.idle_in_activity"))))
         }
         if !matches.isEmpty || (!ws.activity && ws.filter.isEmpty) {
-          VStack(alignment: .leading, spacing: SidebarGrid.gap) {
+          VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
             GroupLine(
+              grid: ws.sidebarGrid, ink: ws.ink,
               label: s.label, icon: "", plusTitle: "New Tab",
               collapsed: ws.collapsed.contains(s.id),
               toggle: {
