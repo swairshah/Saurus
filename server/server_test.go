@@ -161,6 +161,39 @@ func TestStatusLifetime(t *testing.T) {
 		t.Fatal(b.records)
 	}
 }
+func TestProgramStatusEvents(t *testing.T) {
+	b := Block{records: map[string]M{}}
+	var reports []M
+	emit := func(name string, fields M) {
+		fields["session_id"], fields["block_id"], fields["creator_name"] = "test", "pane", terminal
+		event := obj(obj(wireEvent("terminal."+name, fields), "payload"), "event")
+		reports = append(reports, obj(event, "payload"))
+	}
+	for _, body := range []string{"state=working:app=codex", "id=child:state=done", "state=done", "state=clear"} {
+		if !b.reportStatus(body, emit) {
+			t.Fatalf("rejected %s", body)
+		}
+	}
+	if len(reports) != 4 {
+		t.Fatal(reports)
+	}
+	for i, id := range []string{"", "child", ""} {
+		p := obj(reports[i], "payload")
+		if reports[i]["name"] != "program_status_changed" || p["reason"] != "report" || p["id"] != id || len(p) != 3 {
+			t.Fatal(reports[i])
+		}
+	}
+	if obj(obj(reports[0], "payload"), "record")["state"] != "working" ||
+		obj(obj(reports[1], "payload"), "record")["effective_app"] != "codex" ||
+		obj(obj(reports[2], "payload"), "record")["state"] != "done" {
+		t.Fatal(reports)
+	}
+	clear := obj(reports[3], "payload")
+	if reports[3]["name"] != "program_status_removed" || clear["reason"] != "clear" || string(encoded(clear["ids"])) != `["","child"]` {
+		t.Fatal(reports[3])
+	}
+}
+
 func TestLuaBindingsEventsAndReload(t *testing.T) {
 	f := setup(t)
 	k := f.create()

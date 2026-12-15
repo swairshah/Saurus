@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -186,7 +188,30 @@ func (b *Block) snapshot() []byte {
 var statusID = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,7}$`)
 var statusValue = regexp.MustCompile(`^[A-Za-z0-9_.,+/=-]*$`)
 
+func (b *Block) statusRecord(id string) M {
+	record := maps.Clone(b.records[id])
+	for {
+		if app := str(b.records[id], "app"); app != "" {
+			record["effective_app"] = app
+			break
+		}
+		if id == "" {
+			break
+		}
+		if i := strings.LastIndexByte(id, '/'); i >= 0 {
+			id = id[:i]
+		} else {
+			id = ""
+		}
+	}
+	return record
+}
+
 func (b *Block) status(body string) bool {
+	return b.reportStatus(body, nil)
+}
+
+func (b *Block) reportStatus(body string, emit func(string, M)) bool {
 	if len(body) > 4086 {
 		return false
 	}
@@ -241,11 +266,13 @@ func (b *Block) status(body string) bool {
 		}
 	}
 	key := str(m, "id")
+	var removed []string
 	switch str(m, "state") {
 	case "clear":
 		for k := range b.records {
 			if k == key || key == "" || strings.HasPrefix(k, key+"/") {
 				delete(b.records, k)
+				removed = append(removed, k)
 			}
 		}
 	case "idle", "blocked", "done", "working", "error":
@@ -272,6 +299,14 @@ func (b *Block) status(body string) bool {
 		return false
 	}
 	b.summarize()
+	if emit != nil {
+		if str(m, "state") != "clear" {
+			emit("program_status_changed", M{"id": key, "reason": "report", "record": b.statusRecord(key)})
+		} else if len(removed) > 0 {
+			slices.Sort(removed)
+			emit("program_status_removed", M{"ids": removed, "reason": "clear"})
+		}
+	}
 	return true
 }
 func (b *Block) summarize() {
@@ -305,13 +340,17 @@ func (b *Block) summarize() {
 		}
 	}
 }
-func (b *Block) prompt() {
+func (b *Block) prompt() []string {
+	var removed []string
 	for k, v := range b.records {
 		if s := str(v, "state"); s == "blocked" || s == "working" {
 			delete(b.records, k)
+			removed = append(removed, k)
 		}
 	}
 	b.summarize()
+	slices.Sort(removed)
+	return removed
 }
 func (d *Server) spawn(b *Block, o M) error {
 	b.Cwd = expand(b.Cwd)
@@ -495,19 +534,15 @@ func (d *Server) spawn(b *Block, o M) error {
 		body := strings.TrimPrefix(string(data), "7501;")
 		if body == "?" {
 			b.write([]byte("\x1b]7501;?\x1b\\"))
-		} else if b.status(body) {
-			event("program_status_changed", M{"records": b.records})
+		} else {
+			b.reportStatus(body, event)
 		}
 		return true
 	})
 	b.vt.RegisterOscHandler(133, func(data []byte) bool {
 		if strings.HasPrefix(string(data), "133;A") {
-			old := b.State
-			// A prompt mark carries no proof of ownership. Lifetime is checked
-			// against the foreground process when the server refreshes its records.
-			b.prompt()
-			if old != b.State {
-				event("program_status_changed", M{"records": b.records})
+			if ids := b.prompt(); len(ids) > 0 {
+				event("program_status_removed", M{"ids": ids, "reason": "prompt"})
 			}
 		}
 		return true

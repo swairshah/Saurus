@@ -140,8 +140,8 @@ func (d *Server) scanForeground(now time.Time) {
 			continue
 		}
 		ancestors, _ := process["ancestors"].([]M)
-		for _, id := range b.expireProgramStatus(pid, ancestors) {
-			d.event("terminal.program_status_removed", M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "id": id})
+		if ids := b.expireProgramStatus(pid, ancestors); len(ids) > 0 {
+			d.event("terminal.program_status_removed", M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "ids": ids, "reason": "exit"})
 		}
 		if b.Foreground != nil && *b.Foreground == next {
 			continue

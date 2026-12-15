@@ -1098,26 +1098,8 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		return b.resumeRecords(), nil
 	case "program_status":
 		records := []M{}
-		for id, r := range b.records {
-			copy := M{}
-			for k, v := range r {
-				copy[k] = v
-			}
-			for {
-				if app := str(b.records[id], "app"); app != "" {
-					copy["effective_app"] = app
-					break
-				}
-				if id == "" {
-					break
-				}
-				if i := strings.LastIndexByte(id, '/'); i >= 0 {
-					id = id[:i]
-				} else {
-					id = ""
-				}
-			}
-			records = append(records, copy)
+		for id := range b.records {
+			records = append(records, b.statusRecord(id))
 		}
 		return M{"records": records}, nil
 	case "format":

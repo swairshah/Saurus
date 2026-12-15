@@ -648,7 +648,11 @@ func wireEvent(name string, data M) M {
 		event["payload"] = fields(data, "block_id creator_name name payload")
 	}
 	if prefix, key, ok := strings.Cut(name, "."); ok {
-		event = M{"type": "block_event", "payload": M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": key, "payload": data}}
+		payload := data
+		if name == "terminal.program_status_changed" || name == "terminal.program_status_removed" {
+			payload = fields(data, "id ids record reason")
+		}
+		event = M{"type": "block_event", "payload": M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": key, "payload": payload}}
 	}
 	return M{"type": "session_event", "payload": M{"session_id": sid, "event": event}}
 }
