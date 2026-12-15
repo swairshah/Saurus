@@ -30,6 +30,18 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	stopped := false
 	code := 0
 	set := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
+	if cmd != nil {
+		set("_script_notice", func(L *lua.LState) int {
+			r.scriptLog(L.CheckString(1))
+			return 0
+		})
+	}
+	set("_timer_token", func(L *lua.LState) int {
+		token := L.NewUserData()
+		L.SetMetatable(token, L.CheckTable(1))
+		L.Push(token)
+		return 1
+	})
 	set("_now", func(L *lua.LState) int { return push(L, time.Since(started).Seconds(), nil) })
 	set("_stopped", func(L *lua.LState) int { return push(L, stopped, nil) })
 	set("_end_script", func(L *lua.LState) int {
@@ -122,7 +134,15 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		}
 	}
 	if err == nil && !stopped && (cmd == nil || cmd.action == "") {
-		_, err = r.invoke("_drain")
+		if cmd == nil {
+			_, err = r.invoke("_drain")
+		} else {
+			scope := "every session"
+			if sid := str(ctx, "session_id"); sid != "" {
+				scope = "session " + first(str(r.public.views[sid], "label"), sid)
+			}
+			_, err = r.invoke("_drain", cmd.duration.Seconds(), cmd.failFast, scope)
+		}
 	}
 	if stopped {
 		if code < 0 || code > 255 {

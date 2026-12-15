@@ -641,6 +641,9 @@ func wireEvent(name string, data M) M {
 	if sid == "" || name == "session_destroyed" {
 		return event
 	}
+	if name == "window_created" {
+		event["payload"] = fields(data, "window_id label")
+	}
 	if name == "block_event" {
 		event["payload"] = fields(data, "block_id creator_name name payload")
 	}

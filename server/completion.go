@@ -72,7 +72,7 @@ var completionFlags = map[string]string{
 	"cp":                    "--recursive",
 	"forward new":           "--local --remote",
 	"wait":                  "--for",
-	"do":                    "--eval --action --args --origin --all --json --verbose",
+	"do":                    "--eval --action --args --origin --all --for --fail-fast --json --verbose",
 }
 
 func suggestions(previous []string) []string {

@@ -84,7 +84,8 @@ func (r *publicClient) signal() {
 func (r *publicClient) event(e M) {
 	name, p := str(e, "type"), obj(e, "payload")
 	sid := str(p, "session_id")
-	if name == "session_event" {
+	sessionEvent := name == "session_event"
+	if sessionEvent {
 		e = obj(p, "event")
 		name, p = str(e, "type"), obj(e, "payload")
 	}
@@ -92,7 +93,7 @@ func (r *publicClient) event(e M) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.script != nil {
-		r.script.publishPublic(sid, name, p)
+		r.script.publishPublic(sid, name, p, sessionEvent)
 	}
 	switch name {
 	case "session_created", "session_destroyed", "session_moved", "session_label_changed", "session_state_changed":

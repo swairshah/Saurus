@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 	"github.com/yuin/gopher-lua/parse"
@@ -26,6 +27,8 @@ Use - as the script name to read Lua from stdin.
   -b, --block NAME      Select a block
   -C, --client NAME     Select a connected client
       --all             Listen to every session
+      --for DURATION    Limit listener time after the script returns
+      --fail-fast       Stop on the first callback error
   -v, --verbose         Include debug logs
       --json            Pretty-print the return value, including null`
 
@@ -47,13 +50,16 @@ type doInvocation struct {
 	code       string
 	origin     string
 	json       bool
+	failFast   bool
+	duration   time.Duration
 }
 
 func parseDo(args []string, options map[string]string, stdin io.Reader) (*doInvocation, error) {
 	cmd := &doInvocation{
-		action: first(options["-a"], options["--action"]),
-		origin: first(options["--origin"], "cli"),
-		json:   options["--json"] == "true",
+		action:   first(options["-a"], options["--action"]),
+		origin:   first(options["--origin"], "cli"),
+		json:     options["--json"] == "true",
+		failFast: options["--fail-fast"] == "true",
 	}
 	inline, hasCode := options["-e"]
 	if !hasCode {
@@ -84,13 +90,23 @@ func parseDo(args []string, options map[string]string, stdin io.Reader) (*doInvo
 	if !hasCode {
 		args = args[1:]
 	}
-	if options["--all"] == "true" {
-		if !file && !hasCode {
-			return nil, doUsage("--all needs a SCRIPT")
+	_, timed := options["--for"]
+	all := options["--all"] == "true"
+	for _, option := range []struct {
+		name string
+		set  bool
+	}{{"--all", all}, {"--for", timed}, {"--fail-fast", cmd.failFast}} {
+		if !option.set {
+			continue
+		}
+		if !hasCode && !file {
+			return nil, doUsage("%s needs a SCRIPT", option.name)
 		}
 		if cmd.action != "" {
-			return nil, doUsage("use --all or --action, not both")
+			return nil, doUsage("use %s or --action, not both", option.name)
 		}
+	}
+	if all {
 		if first(options["-s"], options["--session"]) != "" {
 			return nil, doUsage("use --all or --session, not both")
 		}
@@ -100,6 +116,16 @@ func parseDo(args []string, options map[string]string, stdin io.Reader) (*doInvo
 		if first(options["-w"], options["--window"]) != "" {
 			return nil, doUsage("use --all or --window, not both")
 		}
+	}
+	if timed {
+		d, err := time.ParseDuration(options["--for"])
+		if err != nil {
+			return nil, doUsage(`invalid argument %q for "--for" flag: must be a duration like "30s" or "5m"`, options["--for"])
+		}
+		if d <= 0 {
+			return nil, doUsage("--for must be greater than zero")
+		}
+		cmd.duration = d
 	}
 	values, err := readDoArguments(args, options, stdin)
 	if err != nil {

@@ -365,12 +365,17 @@ function _matches_event(name,ev,filter)
   return filter==name or filter==ev.type or
     (ev.type=="block_event" and filter==ev.creator_name.."."..ev.name)
 end
-function _emit(name,ev,context)
+function _emit(name,ev,context,onError)
   local prev,oldSession,oldBlock,oldClient=ctx,rex.session_id,rex.block_id,rex.client_id
   ctx=context or ctx
   rex.session_id,rex.block_id,rex.client_id=ctx.session_id,ctx.block_id,ctx.client_id
   local function dispatch(event)
-    for _,fn in ipairs(handlers[event] or {}) do fn(ctx,ev) end
+    for _,fn in ipairs(handlers[event] or {}) do
+      if onError then
+        local ok,err=pcall(fn,ctx,ev)
+        if not ok then onError(err) end
+      else fn(ctx,ev) end
+    end
   end
   local ok,err=pcall(function()
     dispatch(name)

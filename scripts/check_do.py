@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import select
 
 from compare import endpoint, REX, SAURUS
 
@@ -85,6 +86,63 @@ def check(lab, client):
     run("-s", "missing", "-e", read, status=3, error='session target "missing" not found')
     run("-e", "error('fail')", status=1, error="-e:1: fail")
 
+    timer = "running: 1 timer; Ctrl-C to stop\n"
+    assert run("-e", 'rex.after(.01,function()print("tick")end);rex.sleep(.04);return 3',
+               stderr=timer) == "3\ntick\n"
+    assert run("-e", 'rex.after(2,function()print("late")end);return 7',
+               "--for=50ms", stderr=timer) == "7\n"
+    assert run("-e", "rex.after(.01,function() rex.stop(4) end);return 2",
+               "--json", status=4, stderr=timer) == "2\n"
+    every = 'local n=0; local t; t=rex.every(.01,function() n=n+1;print(n);if n==2 then t:cancel() end end)'
+    assert run("-e", every, stderr=timer) == "1\n2\n"
+    broken = 'rex.after(.01,function()error("boom")end);rex.after(.04,function()print("later")end)'
+    warning = "running: 2 timers; Ctrl-C to stop\nError: -e:1: boom\n"
+    assert run("-e", broken, stderr=warning) == "later\n"
+    assert run("-e", broken, "--fail-fast", status=1, stderr=warning) == ""
+    assert run("-e", "rex.on('session_created',function()end);return 42", "--all",
+               "--for", "30ms", stderr="listening: 1 handler, every session; Ctrl-C to stop\n") == "42\n"
+    run("show", "--for", "1s", status=2, error="--for needs a SCRIPT")
+    run("-e", read, "--for=0", status=2, error="--for must be greater than zero")
+    run("-e", read, "--all", "-s", "study", status=2, error="use --all or --session, not both")
+    run("init.lua", "-a", "show", "--fail-fast", status=2,
+        error="use --fail-fast or --action, not both")
+
+    # Wait for the listener's ready message, then generate real control
+    # frames on separate connections. No title polling or startup sleep.
+    source = '''rex.on("session_created", function() error("first") end)
+rex.on("session_created", function(c,e)
+  print(e.source, c.origin, c.session_id==nil, e.payload.session.label)
+end)
+rex.on("window_created", function(c,e)
+  print(e.source, e.label, e.payload.window_id==e.window_id, c.block_id==nil)
+  rex.stop(0)
+end)
+return "ready"'''
+    for fail in (False, True):
+        flags = ["--fail-fast"] if fail else []
+        label = "other_" + Path(client).name + str(int(fail))
+        with subprocess.Popen([*cli, "-s", "study", "-e", source, "--for=3s", *flags],
+                              cwd=lab.home, env=lab.env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc:
+            try:
+                assert select.select([proc.stderr], [], [], 3)[0], "listener did not start"
+                line = proc.stderr.readline()
+                assert line == "listening: 3 handlers, session study; Ctrl-C to stop\n", line
+                lab("new", label, "--shell=none", "--", "/bin/cat")
+                if not fail:
+                    lab("window", "new", "-s", label, "skip", "--shell=none", "--", "/bin/cat")
+                    lab("window", "new", "-s", "study", "wanted", "--shell=none", "--", "/bin/cat")
+                out, err = proc.communicate(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        assert proc.returncode == int(fail), (proc.returncode, out, err)
+        assert err == "Error: -e:1: first\n", err
+        expected = f'"ready"\nserver\tevent\ttrue\t{label}\n'
+        if not fail:
+            expected += "session\twanted\ttrue\ttrue\n"
+        assert out == expected, (out, expected)
+
 
 def main():
     for server in (SAURUS, REX):
@@ -95,7 +153,7 @@ def main():
             lab("config", "reload")
             for client in (SAURUS, REX):
                 check(lab, client)
-                print(f"Lua scripts, arguments, actions and status passed with {Path(client).name} on {Path(server).name}.")
+                print(f"Lua arguments, actions, timers, listeners and status passed with {Path(client).name} on {Path(server).name}.")
 
 
 if __name__ == "__main__":

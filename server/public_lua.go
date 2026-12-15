@@ -18,11 +18,14 @@ func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 		}
 	}
 	scoped := str(p, "block_id") != "" || str(p, "session_id") != ""
-	if flag(p, "all", false) || (cmd != nil && !scoped) {
+	// Scoped scripts still receive server-wide events. Filter session
+	// event frames against the explicit target in publishPublic.
+	if flag(p, "all", false) || cmd != nil {
 		if _, err := r.call("session.attach_all", M{"event_scope": "all"}); err != nil {
 			return nil, err
 		}
-	} else {
+	}
+	if scoped || (cmd == nil && !flag(p, "all", false)) {
 		sid, _, bid, err := r.scope(p)
 		if err != nil && scoped {
 			return nil, err
@@ -58,21 +61,42 @@ func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 	out, _ := result.(M)
 	return out, nil
 }
-func (r *Runtime) publishPublic(sid, name string, raw M) {
-	data := maps.Clone(raw)
-	if name == "block_event" && strings.HasPrefix(str(raw, "creator_name"), "com.superlogical.") {
-		data = maps.Clone(obj(raw, "payload"))
-		name = strings.TrimPrefix(str(raw, "creator_name"), "com.superlogical.") + "." + str(raw, "name")
-		data["block_id"], data["creator_name"] = raw["block_id"], raw["creator_name"]
+
+// Preserve the wire payload alongside the fields available directly to Lua.
+// Server-wide events have no implicit session, even for a scoped listener.
+func (r *Runtime) publishPublic(sid, name string, raw M, sessionEvent bool) {
+	ev := maps.Clone(raw)
+	ev["source"], ev["type"], ev["payload"] = "server", name, raw
+	if sessionEvent {
+		if r.eventSession != "" && r.eventSession != sid {
+			return
+		}
+		ev["source"], ev["session_id"] = "session", sid
+		// Saurus includes the session ID in some inner event frames.
+		if _, ok := raw["session_id"]; ok {
+			payload := maps.Clone(raw)
+			delete(payload, "session_id")
+			ev["payload"] = payload
+		}
 	}
-	if name == "session_created" {
-		data = maps.Clone(obj(raw, "session"))
+	if name == "block_event" {
+		payload := obj(raw, "payload")
+		ev["payload"] = payload
+		for k, v := range payload {
+			if _, present := ev[k]; !present {
+				ev[k] = v
+			}
+		}
+		if creator, ok := strings.CutPrefix(str(raw, "creator_name"), "com.superlogical."); ok {
+			name = creator + "." + str(raw, "name")
+		}
 	}
-	if sid != "" {
-		data["session_id"] = sid
+	select {
+	case r.events <- encoded(M{"name": name, "event": ev}):
+	default:
 	}
-	r.publish(name, data)
 }
+
 func (r *publicClient) actionParameters(p M) (M, error) {
 	args := fields(p, "action args origin server servers")
 	if str(p, "server") != "" {

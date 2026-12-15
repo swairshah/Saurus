@@ -557,9 +557,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			d.Active = sid
 		}
 		ok = M{"window_id": win.ID, "block_ids": win.keys(), "block_id": win.Focus}
-		ev["window_id"] = win.ID
-		ev["block_id"] = win.Focus
-		ev["label"] = win.Label
+		ev = M{"session_id": sid, "window_id": win.ID, "label": win.Label}
 		return done("window_created")
 	case "session.move":
 		idx := int(num(p, "index", float64(len(d.Sessions))))
