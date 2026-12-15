@@ -19,6 +19,7 @@ extension Workspace {
   func showSidebar(_ show: Bool) {
     if !show { cancelSidebarDrag?() }
     guard sidebar != show else {
+      resetSidebarPreview()
       return
     }
     if !enabled("interface.window.window_width"), let window,

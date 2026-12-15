@@ -115,6 +115,7 @@ final class Workspace: ObservableObject {
   var forwardedPresses = [UInt16: ForwardedPress]()
   private var retries = [String: Int]()
   var paneNavigation = PaneNavigation()
+  var sidebarGesture = SidebarGesture()
   var cancelSidebarDrag: (() -> Void)?
   @Published var sidebarPreview: CGFloat?
   var sidebarExtent: CGFloat { sidebarPreview ?? (sidebar ? width : 0) }
@@ -232,11 +233,12 @@ final class Workspace: ObservableObject {
     guard monitor == nil else { return }
     signal(SIGPIPE, SIG_IGN)
     monitor = NSEvent.addLocalMonitorForEvents(matching: [
-      .keyDown, .keyUp,
+      .keyDown, .keyUp, .swipe, .scrollWheel,
     ]) {
       [weak self] event in
       guard let self, event.window == self.window else { return event }
       if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
+      if event.type != .keyDown { return self.handleSidebarGesture(event) ? nil : event }
       guard self.handle(event) else { return event }
       return nil
     }

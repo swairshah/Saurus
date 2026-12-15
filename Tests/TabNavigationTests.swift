@@ -3,6 +3,31 @@ import Testing
 
 @testable import Saurus
 
+@Test func twoFingerSidebarGesture() {
+  var gesture = SidebarGesture()
+  func move(
+    _ dx: CGFloat, _ dy: CGFloat = 0, phase: NSEvent.Phase = .changed,
+    momentum: NSEvent.Phase = [], natural: Bool = true, right: Bool = false
+  ) -> SidebarGesture.Result {
+    gesture.scroll(dx: dx, dy: dy, natural: natural, phase: phase, momentum: momentum, right: right)
+  }
+  #expect(move(-7, phase: .began) == .consume)
+  #expect(move(-40) == .show(false))
+  #expect(move(90) == .consume)
+  #expect(move(0, phase: .ended) == .consume)
+  #expect(move(90, phase: [], momentum: .changed) == .consume)
+  #expect(move(44, phase: .began) == .show(true))
+  #expect(move(-45, phase: .began, natural: false) == .show(true))
+  #expect(move(45, phase: .began, natural: false) == .show(false))
+  #expect(move(-45, phase: .began, right: true) == .show(true))
+  #expect(move(1, 10, phase: .began) == .pass)
+  #expect(move(45, 4) == .pass)
+  #expect(move(100, phase: []) == .pass)
+  #expect(move(-10, -10, phase: .began) == .pass)
+  #expect(move(-20, phase: .began) == .consume)
+  #expect(move(0, phase: .cancelled) == .consume)
+}
+
 // Test window routing without moving the user's active desktop. The test
 // observes the AppKit activation request, not Mission Control's animation.
 @MainActor private final class SpaceWindow: NSWindow {
@@ -101,3 +126,58 @@ import Testing
 
 }
 
+private final class SidebarScroll: NSEvent {
+  var delta: CGFloat = 0
+  var modifiers: ModifierFlags = []
+  var phases: Phase = .began
+  var precise = true
+  override var type: EventType { .scrollWheel }
+  override var modifierFlags: ModifierFlags { modifiers }
+  override var hasPreciseScrollingDeltas: Bool { precise }
+  override var isDirectionInvertedFromDevice: Bool { true }
+  override var phase: Phase { phases }
+  override var momentumPhase: Phase { [] }
+  override var scrollingDeltaX: CGFloat { delta }
+  override var scrollingDeltaY: CGFloat { 0 }
+}
+
+@Test @MainActor func sidebarGesturePreferences() {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.horizontal = false
+  ws.sidebar = true
+  ws.prefs = [:]
+  let event = SidebarScroll()
+  event.delta = -21
+  #expect(ws.handleSidebarGesture(event))
+  if ws.layoutAnimation != nil { #expect(abs(ws.sidebarExtent - (ws.width - 21)) < 0.001) }
+  event.phases = .cancelled
+  #expect(ws.handleSidebarGesture(event))
+  #expect(ws.sidebar && ws.sidebarExtent == ws.width)
+  event.phases = .began
+  event.delta = -55
+  #expect(ws.handleSidebarGesture(event))
+  #expect(!ws.sidebar)
+  #expect(ws.sidebarExtent == 0)
+  event.delta = 17
+  #expect(ws.handleSidebarGesture(event))
+  if ws.layoutAnimation != nil { #expect(ws.sidebarExtent == 17) }
+  event.phases = .changed
+  event.delta = 55
+  #expect(ws.handleSidebarGesture(event))
+  event.phases = .began
+  #expect(ws.sidebar)
+  event.delta = -55
+  ws.prefs["interface.window.sidebar_swipe"] = "option_swipe"
+  #expect(!ws.handleSidebarGesture(event))
+  event.modifiers = .option
+  #expect(ws.handleSidebarGesture(event))
+  #expect(!ws.sidebar)
+  event.delta = 55
+  event.precise = false
+  #expect(!ws.handleSidebarGesture(event))
+  event.precise = true
+  ws.prefs["interface.keyboard_trackpad.use_gestures"] = "false"
+  #expect(!ws.handleSidebarGesture(event))
+  #expect(!ws.sidebar)
+}
