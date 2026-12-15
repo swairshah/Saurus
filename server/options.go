@@ -132,7 +132,8 @@ func layoutSize(layout M, depth int) (int, error) {
 		return 0, fmt.Errorf("layout is too deep")
 	}
 	if _, ok := layout["split"]; !ok {
-		return 1, nil
+		_, err := normalizedLabel(obj(layout, "block"), "label")
+		return 1, err
 	}
 	split := obj(layout, "split")
 	n, err := layoutSize(obj(split, "before"), depth+1)

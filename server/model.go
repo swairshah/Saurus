@@ -283,12 +283,21 @@ func (d *Server) session(key string) *Session {
 }
 func (d *Server) tidy() {
 	for _, s := range d.Sessions {
+		if s.Label == "" {
+			s.Label = defaultSessionName(s.ID)
+		}
 		for _, w := range s.Windows {
+			if w.Label == "" {
+				w.Label = defaultLabel("Window", w.ID)
+			}
 			for _, l := range w.Layers {
 				l.Blocks = nil
 				l.Root.arrange(Rect{0, 0, 1, 1})
 				for _, k := range l.Root.leaves() {
 					b := d.blocks[k]
+					if b.Creator == terminal && b.Label == "" {
+						b.Label = "shell"
+					}
 					if b.plugin != nil && b.Session != s.ID {
 						b.notifyPlugin("session_attached", M{"session_id": s.ID, "block_id": b.ID})
 					}
@@ -364,6 +373,11 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 		return a, nil
 	}
 	spec := obj(layout, "block")
+	if label, err := normalizedLabel(spec, "label"); err != nil {
+		return nil, err
+	} else if spec != nil {
+		spec["label"] = label
+	}
 	if str(spec, "flavor") == onboarding+".onboarding" {
 		step, ok := obj(spec, "options")["step"].(string)
 		if !ok && obj(spec, "options")["step"] != nil {
@@ -377,7 +391,7 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 		return d.newPluginBlock(spec, sid, owner)
 	}
 	options := obj(spec, "options")
-	b := &Block{ID: id("block"), Session: sid, Label: str(spec, "label"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
+	b := &Block{ID: id("block"), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}
@@ -399,11 +413,16 @@ func (d *Server) newWindow(s *Session, p M, cwd, owner string) (*Window, error) 
 	if err := d.allowLayout(0, obj(p, "layout")); err != nil {
 		return nil, err
 	}
+	label, e := normalizedLabel(p, "window_label")
+	if e != nil {
+		return nil, e
+	}
 	root, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, owner)
 	if e != nil {
 		return nil, e
 	}
-	w := &Window{ID: id("window"), Label: str(p, "window_label"), Focus: root.leaves()[0], Layers: []*Layer{layer(root, false)}}
+	wid := id("window")
+	w := &Window{ID: wid, Label: first(label, defaultLabel("Window", wid)), Focus: root.leaves()[0], Layers: []*Layer{layer(root, false)}}
 	s.Windows = append(s.Windows, w)
 	if s.Active == "" || flag(p, "focus", true) {
 		s.Active = w.ID

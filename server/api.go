@@ -353,7 +353,12 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err := capacity("sessions", d.opts.maxSessions, len(d.Sessions), 1); err != nil {
 			return nil, err
 		}
-		s := &Session{ID: id("session"), Label: first(str(p, "label"), fmt.Sprintf("Session %d", len(d.Sessions)+1)), Windows: []*Window{}}
+		label, err := normalizedLabel(p, "label")
+		if err != nil {
+			return nil, err
+		}
+		sessionID := d.freshSessionID()
+		s := &Session{ID: sessionID, Label: first(label, defaultSessionName(sessionID)), Windows: []*Window{}}
 		specs := list(p, "initial_windows")
 		if specs == nil && p["layout"] != nil {
 			specs = []any{p}
@@ -364,6 +369,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		pending := len(d.blocks)
 		for _, item := range specs {
 			opts, _ := item.(M)
+			if _, e := normalizedLabel(opts, "window_label"); e != nil {
+				return nil, e
+			}
 			size, e := layoutSize(obj(opts, "layout"), 0)
 			if e != nil {
 				return nil, e
@@ -579,7 +587,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		d.Sessions = move(d.Sessions, s, idx)
 		return done("session_moved")
 	case "session.set_label":
-		s.Label = str(p, "label")
+		label, err := normalizedLabel(p, "label")
+		if err != nil {
+			return nil, err
+		}
+		s.Label = first(label, defaultSessionName(s.ID))
 		ev["label"] = s.Label
 		return done("session_label_changed")
 	case "session.destroy":
@@ -693,7 +705,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "session.describe_block":
 		return M{"block": publicBlock(b, true), "api": blockAPI}, nil
 	case "session.set_block_label":
-		b.Label = str(p, "label")
+		label, err := normalizedLabel(p, "label")
+		if err != nil {
+			return nil, err
+		}
+		b.Label = first(label, defaultLabel("Block", b.ID))
 		ev["label"] = b.Label
 		return done("block_label_changed")
 	}
@@ -756,7 +772,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		s.detach(w, b)
 		return done("session_view_changed")
 	case "session.set_window_label":
-		w.Label = str(p, "label")
+		label, err := normalizedLabel(p, "label")
+		if err != nil {
+			return nil, err
+		}
+		w.Label = first(label, defaultLabel("Window", w.ID))
 		ev["label"] = w.Label
 		return done("window_label_changed")
 

@@ -155,7 +155,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 		}
 		for _, w := range asMaps(v, "windows") {
 			wid := str(w, "window_id")
-			if len(wid) > 8 && str(w, "label") == "Window "+wid[len(wid)-8:] {
+			if str(w, "label") == defaultLabel("Window", wid) {
 				w["label"] = ""
 			}
 			for _, l := range asMaps(w, "layers") {
@@ -174,7 +174,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 					b["session_id"] = sid
 					b["window_id"] = wid
 					b["layer_id"] = l["layer_id"]
-					if str(b, "label") == "shell" && str(b, "creator_name") == terminal {
+					if str(b, "label") == defaultLabel("Block", bid) || (str(b, "label") == "shell" && str(b, "creator_name") == terminal) {
 						b["label"] = ""
 					}
 				}

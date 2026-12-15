@@ -48,7 +48,9 @@ struct Block: Identifiable {
     program = app.nonempty ?? fg.text("name").nonempty ?? o.text("program")
     iconName = ProgramArtwork.slug(program: o.text("program"), app: app, foreground: fg)
     title = o.text("status_title").nonempty ?? o.text("title")
-    label = o.text("label")
+    let rawLabel = o.text("label")
+    let isShell = creator == "com.superlogical.terminal" && rawLabel == "shell"
+    label = isShell || rawLabel == "Block \(id.suffix(8))" ? "" : rawLabel
     cwd = o.text("cwd")
     state = o.text("state")
     message = o.text("message")
@@ -96,7 +98,8 @@ struct Tab: Identifiable {
   }
   init(_ o: Object) {
     id = o.text("window_id")
-    label = o.text("label")
+    let rawLabel = o.text("label")
+    label = rawLabel == "Window \(id.suffix(8))" ? "" : rawLabel
     focus = o.text("focused_block_id")
     zoom = o.text("zoomed_block_id")
     layers = o.rows("layers").map(Layer.init)
