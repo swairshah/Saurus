@@ -45,7 +45,7 @@ extension Workspace {
     if key == "sound_name" {
       return ["error": "error", "working": "loading", "done": "success"][state] ?? "attention"
     }
-    if key == "dock_badge" { return String(["error", "blocked"].contains(state)) }
+    if key == "dock_badge" { return String(["error", "blocked", "done"].contains(state)) }
     if key == "sound" || key == "notifications" { return String(state != "working") }
     return "true"
   }

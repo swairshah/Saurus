@@ -199,7 +199,7 @@ struct TabRow: View {
           width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : nil, height: 22 * grid.scale
         )
         .overlay(alignment: .topTrailing) {
-          if ws.unread.contains(tab.id) && !selected {
+          if ws.tabUnread(h, tab) {
             Circle().fill(Color.accentColor).frame(width: 7, height: 7)
               .overlay(Circle().stroke(ws.chrome, lineWidth: 1)).offset(x: 1, y: -1)
           }
@@ -299,8 +299,8 @@ struct TabRow: View {
           Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
             ws.perform("client.tab.mute", ["window_id": tab.id])
           }
-          Button(ws.unread.contains(tab.id) ? "Mark as Read" : "Mark as Unread") {
-            ws.perform("client.tab.unread", ["window_id": tab.id])
+          Button(ws.tabUnread(h, tab) ? "Mark as Read" : "Mark as Unread") {
+            ws.markTab(h, tab)
           }
           Button("Close Tab") {
             ws.closeItem(h, tab: tab.id)
@@ -369,7 +369,7 @@ struct GroupLine: View {
 struct SidebarUnreadIndicator: View {
   @ObservedObject var ws: Workspace
   var body: some View {
-    if !ws.unread.isSubset(of: ws.muted) {
+    if ws.attentionCount() > 0 {
       Circle().fill(Color.accentColor).frame(width: 7, height: 7)
         .overlay(Circle().stroke(ws.chrome, lineWidth: 1))
         .offset(x: -1, y: 1).allowsHitTesting(false)

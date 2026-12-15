@@ -145,16 +145,11 @@ extension Workspace {
       }
       updateBadge()
     case "client.tab.unread":
-      let target =
-        h.sessions.flatMap(\.tabs).first(where: { tab in
-          !a.text("block_id").isEmpty && tab.blocks.contains { $0.id == key }
-        })?.id ?? wid
-      if a["unread"] as? Bool ?? !unread.contains(target) {
-        unread.insert(target)
-      } else {
-        unread.remove(target)
+      if let id = a.text("block_id").nonempty {
+        markPane(h, id, unread: a["unread"] as? Bool)
+      } else if let target = h.sessions.flatMap(\.tabs).first(where: { $0.id == wid }) {
+        markTab(h, target, unread: a["unread"] as? Bool)
       }
-      updateBadge()
     case "client.tab.move":
       perform(
         a.text("direction") == "forward" ? "client.tab.move.forward" : "client.tab.move.backward", a

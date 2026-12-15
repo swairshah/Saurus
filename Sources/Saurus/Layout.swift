@@ -391,6 +391,9 @@ struct Pane: View {
       Button("Move Pane to New Tab") { ws.perform("pane.move_to_new_tab", ["block_id": block.id]) }
       Button("Move Pane to Tab…") { ws.perform("pane.move_to_tab", ["block_id": block.id]) }
       Button("New Floating Pane") { ws.perform("pane.new_floating", ["block_id": block.id]) }
+      Button(ws.paneUnread(ws.host, block) ? "Mark as Read" : "Mark as Unread") {
+        ws.markPane(ws.host, block.id)
+      }
       Button("Close Pane") { ws.perform("pane.close", ["block_id": block.id]) }
     }
   }

@@ -68,6 +68,7 @@ final class Workspace: ObservableObject {
   @Published var tabSelection: TabSelection?
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
+  @Published var unreadPanes = [PaneAddress: UnreadReason]()
   @Published var activityPriority = true
   @Published var paletteStep = 0
   @Published var paletteConfirm = 0
@@ -127,7 +128,7 @@ final class Workspace: ObservableObject {
       && option("interface.toolbar.auto_hide_toolbar") == "always_show"
   }
   var recentCloses = [ClosedTab]()
-  private var selectedBefore = ""
+  private var selectedBefore: PaneAddress?
   init(
     target: WindowTarget? = nil, hostPreferences: HostPreferences = HostPreferences(),
     helperURL: URL? = nil
@@ -519,9 +520,11 @@ final class Workspace: ObservableObject {
     }
     objectWillChange.send()
     let key = block?.id ?? ""
-    paneNavigation.visit(PaneAddress(host: host.id, block: key))
-    if selectedBefore != key {
-      selectedBefore = key
+    let address = PaneAddress(host: host.id, block: key)
+    paneNavigation.visit(address)
+    if selectedBefore != address {
+      selectedBefore = address
+      unreadPanes.removeValue(forKey: address)
       if let id = active?.id {
         unread.remove(id)
         updateBadge()
@@ -573,7 +576,11 @@ final class Workspace: ObservableObject {
     h.active = tab.focused?.session ?? h.active
     if let i = h.sessions.firstIndex(where: { $0.id == h.active }) {
       h.sessions[i].active = tab.id
+      if let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }) {
+        h.sessions[i].tabs[j].focus = target
+      }
     }
+    unreadPanes.removeValue(forKey: PaneAddress(host: h.id, block: target))
     unread.remove(tab.id)
     updateBadge()
     if let bridge = h.bridge {
