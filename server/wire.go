@@ -350,6 +350,7 @@ func serve(opts serverOptions) error {
 	}
 	defer ln.Close()
 	d := newServer()
+	defer d.removeRexdTempLink()
 	d.opts = opts
 	if err := d.web.load(opts.origins); err != nil {
 		return fmt.Errorf("web client origins: %w", err)

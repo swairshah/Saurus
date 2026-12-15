@@ -228,6 +228,7 @@ type State struct {
 	HostID   string     `json:"host_id"`
 }
 type Server struct {
+	rexdTempLink  string
 	deviceBackend audioBackend
 	audioDevices  map[bool]*audioPipe
 	pluginMu      sync.Mutex

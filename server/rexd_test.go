@@ -3,9 +3,40 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestRexdTempLink(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS socket path limit")
+	}
+	original := t.TempDir()
+	t.Setenv("TMPDIR", original)
+	d := &Server{}
+	defer d.removeRexdTempLink()
+	short, err := d.rexdTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(short) > 20 || short == "" {
+		t.Fatalf("expected a short alias, got %q", short)
+	}
+	if again, err := d.rexdTemp(); err != nil || again != short {
+		t.Fatal("agent and TUI need the same socket directory")
+	}
+	if err := os.WriteFile(filepath.Join(short, "keep"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.removeRexdTempLink()
+	if _, err := os.Lstat(short); !os.IsNotExist(err) {
+		t.Fatal("alias still exists after shutdown")
+	}
+	if _, err := os.Stat(filepath.Join(original, "keep")); err != nil {
+		t.Fatal("temporary files must outlive the alias", err)
+	}
+}
 
 func TestRexdProfile(t *testing.T) {
 	root := t.TempDir()

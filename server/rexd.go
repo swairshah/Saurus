@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -106,4 +107,35 @@ func rexdContext(command string) map[string]string {
 		return env
 	}
 	return map[string]string{"REX_BIN_DIR": bin}
+}
+
+// tui/agent derives its socket name from tmpdir(), the full block ID and a
+// PID. The standard macOS per-user temp path exceeds sockaddr_un.sun_path
+// once those are appended. Keep both sides of the connection in the original
+// directory via a short, private link. Called under the server lock.
+func (d *Server) rexdTemp() (string, error) {
+	if runtime.GOOS != "darwin" || len(os.TempDir()) <= 20 {
+		return "", nil
+	}
+	if d.rexdTempLink == "" {
+		dir, err := os.MkdirTemp("/tmp", "sr")
+		if err != nil {
+			return "", err
+		}
+		link := filepath.Join(dir, "t")
+		if err := os.Symlink(os.TempDir(), link); err != nil {
+			os.Remove(dir)
+			return "", err
+		}
+		d.rexdTempLink = link
+	}
+	return d.rexdTempLink, nil
+}
+
+func (d *Server) removeRexdTempLink() {
+	if d.rexdTempLink != "" {
+		os.Remove(d.rexdTempLink)
+		os.Remove(filepath.Dir(d.rexdTempLink))
+		d.rexdTempLink = ""
+	}
 }

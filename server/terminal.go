@@ -386,6 +386,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		return fmt.Errorf("empty executable")
 	}
 	b.Program = filepath.Base(args[0])
+	originalCommand := args[0]
 	if !interactive {
 		var e error
 		args, e = shellCommand(sh, args, o, "")
@@ -418,8 +419,13 @@ func (d *Server) spawn(b *Block, o M) error {
 		env = append(env, v)
 	}
 	env = append(env, "TERM="+terminalType(), "COLORTERM=truecolor", "TERM_PROGRAM=Saurus", "SAURUS_BLOCK="+b.ID, "PATH="+bin+":"+os.Getenv("PATH"))
-	if ctx := rexdContext(args[0]); ctx != nil {
+	if ctx := rexdContext(originalCommand); ctx != nil {
 		ctx["REX_BLOCK"], ctx["REX_SESSION"] = b.ID, b.Session
+		if dir, err := d.rexdTemp(); err != nil {
+			return err
+		} else if dir != "" {
+			ctx["TMPDIR"] = dir
+		}
 		for k, v := range ctx {
 			if obj(o, "env")[k] != false {
 				env = append(env, k+"="+v)
