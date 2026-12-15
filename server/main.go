@@ -228,6 +228,10 @@ func run(argv []string) error {
 		return fmt.Errorf("--interactive requires a command run through a shell")
 	}
 	if verb == "version" {
+		if options["--json"] == "true" {
+			fmt.Println(string(encoded(versionInfo())))
+			return nil
+		}
 		fmt.Println("Saurus", version)
 		return nil
 	}
@@ -267,7 +271,7 @@ func run(argv []string) error {
 		return localAudioCommand(sub, options)
 	}
 	if verb == "config" && sub == "check" {
-		if len(args) > 3 || len(cmd) > 0 || options["-S"] != "" || options["--server"] != "" {
+		if len(args) > 3 || len(cmd) > 0 {
 			return fmt.Errorf("use saurus config check [PATH] [--json] on this machine")
 		}
 		return checkConfig(arg(2), options["--json"] == "true")
@@ -387,6 +391,10 @@ func run(argv []string) error {
 		c, e = dial(options["--autostart"] != "false" && !(verb == "server" && (sub == "status" || sub == "stop")), &hello)
 	}
 	if e != nil {
+		if options["--autostart"] == "false" {
+			fmt.Fprintln(os.Stderr, e)
+			return exitStatus(4)
+		}
 		return e
 	}
 	defer c.Close()
@@ -1006,6 +1014,10 @@ func run(argv []string) error {
 	if items := list(result, outKey); items != nil {
 		for _, v := range items {
 			o, _ := v.(M)
+			if outKey == "sessions" && (options["-q"] == "true" || options["--quiet"] == "true") {
+				fmt.Println(str(o, "session_id"))
+				continue
+			}
 			if outKey == "creators" {
 				fmt.Println(string(encoded(o)))
 				continue

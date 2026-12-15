@@ -19,6 +19,14 @@ for i in {1..100}; do [[ -S "$SAURUS_SOCKET" ]] && break; sleep .05; done
 test -S "$SAURUS_SOCKET"
 "$s" new work --shell=none --json -- /bin/cat >"$lab/new"
 first=$(jq -er .block_id "$lab/new")
+# rexd discovers the API and config even when it passes an explicit socket.
+"$s" --autostart=false version --json |jq -e '.rex_version != "" and .api_revision >= 24' >/dev/null
+test "$("$s" --autostart=false ls -q --short=false)" = "$(jq -er .session_id "$lab/new")"
+"$s" -S "unix://$SAURUS_SOCKET" keymap --json |jq -e --arg path "$SAURUS_CONFIG" '.config.path==$path' >/dev/null
+"$s" -S "unix://$lab/missing.sock" --autostart=false config check "$SAURUS_CONFIG" >/dev/null
+code=0
+"$s" -S "unix://$lab/missing.sock" --autostart=false ls -q >"$lab/result" 2>&1 || code=$?
+test "$code" = 4
 second=$("$s" split -b "$first" --shell=none --label target --json -- /bin/cat |jq -er '.block_id')
 if "$s" new other --shell=none -- /bin/cat >"$lab/result" 2>&1; then exit 1; fi
 grep -q "maximum number of sessions" "$lab/result"

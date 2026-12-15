@@ -4,12 +4,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
 )
+
+func versionInfo() M {
+	return M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}
+}
 
 type target struct {
 	Kind    string `json:"kind"`
@@ -197,7 +202,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "server.apple.grant_file_access":
 		return readableFiles(peer, p)
 	case "server.version":
-		return M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}, nil
+		return versionInfo(), nil
 	case "server.whoami":
 		return M{"principal": peer.identity(), "account": accountName()}, nil
 	case "server.status", "saurus.status":
@@ -293,7 +298,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return d.hostRequest(method, p)
 	case "client.keymap":
 		return d.keymap(peer, p)
-	case "saurus.keymap", "client.actions":
+	case "saurus.keymap":
+		result := maps.Clone(d.config.meta)
+		result["config"] = d.config.configVersion
+		return result, nil
+	case "client.actions":
 		return d.config.meta, nil
 	case "client.list", "session.list_clients":
 		clients := d.clients(str(p, "session_id"))
