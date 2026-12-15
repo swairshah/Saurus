@@ -146,7 +146,7 @@ struct PaletteView: View {
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered,
         defer: false)
-    win.title = "Settings - " + section
+    win.title = "Settings - " + PageHistory(section).page
     win.titlebarAppearsTransparent = true
     win.titleVisibility = .hidden
     win.minSize = NSSize(width: 740, height: 520)

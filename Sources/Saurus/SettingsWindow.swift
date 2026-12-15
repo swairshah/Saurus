@@ -12,7 +12,13 @@ struct PageHistory: Equatable {
   private(set) var page: String
   private(set) var previous: [String] = []
   private(set) var next: [String] = []
-  init(_ start: String) { page = start }
+  static let pages = settingsCategories.map(\.id) + [
+    "Tabs", "Panes", "Advanced Fonts", "Quick Terminal Window", "Advanced Customization",
+  ]
+  init(_ start: String) {
+    let normalized = start.replacingOccurrences(of: "_", with: " ")
+    page = Self.pages.first { $0.caseInsensitiveCompare(normalized) == .orderedSame } ?? "General"
+  }
   var category: String {
     switch page {
     case "Tabs", "Panes", "Quick Terminal Window", "Advanced Customization": return "Interface"
@@ -81,11 +87,7 @@ struct Preferences: View {
   @State var editingHost: HostDraft?
   init(ws: Workspace, section: String) {
     self.ws = ws
-    let page =
-      settingsCategories.first {
-        $0.id.lowercased() == section.lowercased().replacingOccurrences(of: "_", with: " ")
-      }?.id ?? "General"
-    _history = State(initialValue: PageHistory(page))
+    _history = State(initialValue: PageHistory(section))
   }
   var dark: Bool { ws.dark }
   var accent: Color { ws.themeAccent }
@@ -242,11 +244,7 @@ struct Preferences: View {
     )
     let showAPI = matches("Local API URL copy server address endpoint unix socket path")
     let hits = settingsPreferences.filter { matches($0.title + " " + $0.id + " " + $0.group) }
-    var pages =
-      (settingsCategories.map(\.id) + [
-        "Tabs", "Panes", "Advanced Fonts", "Quick Terminal Window", "Advanced Customization",
-      ])
-      .filter(matches)
+    var pages = PageHistory.pages.filter(matches)
     if !pages.contains("Remote Hosts")
       && (matches(
         "home server host list synchronize refresh remote hosts reorder move up move down sort hosts disconnect pause reconnect retry connection status port forward SSH"

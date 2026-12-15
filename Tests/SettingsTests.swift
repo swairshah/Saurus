@@ -4,6 +4,12 @@ import Testing
 @testable import Saurus
 
 @Test func settingsNavigation() {
+  for page in PageHistory.pages {
+    let address = page.lowercased().replacingOccurrences(of: " ", with: "_")
+    #expect(PageHistory(address).page == page)
+  }
+  #expect(PageHistory("advanced_fonts").category == "Terminal")
+  #expect(PageHistory("unknown").page == "General")
   var h = PageHistory("General")
   h.back()
   #expect(h.page == "General")

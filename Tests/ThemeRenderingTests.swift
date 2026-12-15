@@ -98,11 +98,13 @@ import Testing
   ws.local.connected = true
   for mode in [false, true] {
     ws.dark = mode
-    for page in ["Themes", "Terminal", "Advanced Fonts"] {
+    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full"] {
+      let full = page == "Terminal-full"
+      let height: CGFloat = full ? 2550 : 520
       let view = NSHostingView(
-        rootView: Preferences(ws: ws, section: page).frame(width: 740, height: 520))
+        rootView: Preferences(ws: ws, section: full ? "Terminal" : page).frame(width: 740, height: height))
       view.appearance = NSAppearance(named: mode ? .darkAqua : .aqua)
-      view.frame = CGRect(x: 0, y: 0, width: 740, height: 520)
+      view.frame = CGRect(x: 0, y: 0, width: 740, height: height)
       let window = NSWindow(
         contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
       window.appearance = view.appearance
