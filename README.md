@@ -180,6 +180,12 @@ A named action can pause for `rex.ui.input` or `rex.ui.pick`. Return submits inp
 
 ### Shortcuts and key sequences
 
+Use **Settings → Shortcuts** to record a key or look up its current action. Search for `cmd+d`, `Command+D` or `⌘D`. The filter includes alternative bindings and sequences that start with the key. Toolbar hints follow the active assignment. To change ⇧⌘G, edit **Find Previous** for the search field or **Go to Directory** for the terminal. Changing one leaves the other available.
+
+To give a key back to the focused terminal, use `rex.unbind("cmd+t", "client.tab.new")`. If you also recorded a shortcut for that action, use **Restore Default** in the recorder to remove the override.
+
+To bind an action on another server, select a tab on that server before opening Shortcuts. The binding applies only when that server is selected and the action is available. **Copy Shortcuts as Lua** includes a comment for each host-specific assignment. Record these again on the destination Mac. For **Toggle Visibility** and **Toggle Quick Terminal**, use the recorder to make the shortcut work while another app is active.
+
 Shortcuts set in the app take priority over your Lua configuration, which takes priority over the defaults. Keys follow the active keyboard layout. Brackets select a physical position. For example, `ctrl+[KeyK]` uses the K position on a US keyboard. A later binding decides whether the first key starts a sequence or immediately performs an action.
 
 ```lua
