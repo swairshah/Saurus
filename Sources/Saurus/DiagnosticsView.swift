@@ -254,7 +254,7 @@ struct DiagnosticsView: View {
             value("Watched panes", String(host.watching.count))
             ForEach(host.sessions) { session in
               DisclosureGroup(session.label) {
-                ForEach(session.tabs) { tab in value(tab.name, "\(tab.blocks.count) panes") }
+                ForEach(session.tabs) { tab in value(ws.displayTitle(tab).name, "\(tab.blocks.count) panes") }
               }
             }
           }

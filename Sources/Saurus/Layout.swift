@@ -219,7 +219,7 @@ struct Pane: View {
               && !ws.muted.contains(block.window)
             {
               ws.notify(
-                surface.state.lastDesktopNotificationTitle ?? block.name,
+                surface.state.lastDesktopNotificationTitle ?? ws.displayTitle(block).name,
                 surface.state.lastDesktopNotificationBody ?? "", block.id)
             }
           }
@@ -329,12 +329,10 @@ struct Pane: View {
       }
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
         .frame(width: ws.sidebar ? 15 : 20)
-      Text(
-        ws.enabled("terminal.titles.prefer_generated")
-          ? block.label.nonempty ?? block.program : block.name
-      ).font(.system(size: 13, weight: .medium)).lineLimit(1).draggable(block.id)
-      if !block.path.isEmpty {
-        Text(block.path).font(.system(size: 13, weight: .medium)).opacity(0.6).lineLimit(1)
+      let title = ws.displayTitle(block)
+      Text(title.name).font(.system(size: 13, weight: .medium)).lineLimit(1).draggable(block.id)
+      if !title.path.isEmpty {
+        Text(title.path).font(.system(size: 13, weight: .medium)).opacity(0.6).lineLimit(1)
           .truncationMode(.middle)
       }
       Status(block: block)

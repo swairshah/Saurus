@@ -32,7 +32,7 @@ struct SidebarHosts {
         sessions = sessions.compactMap { session in
           var section = session
           section.tabs = session.tabs.filter { tab in
-            (session.label + " " + tab.name + " " + tab.path)
+            (session.label + " " + ws.displayTitle(tab).text)
               .localizedCaseInsensitiveContains(ws.filter)
           }
           return section.tabs.isEmpty ? nil : section

@@ -94,3 +94,30 @@ import Testing
   try await waitFor("sync") { reply != nil }
   #expect(original()?.label == "" && h.tab?.id == second.id)
 }
+
+@Test @MainActor func preferGeneratedTitlesAcrossViews() throws {
+  let ws = activityFixture()
+  let pane: Object = [
+    "block_id": "editor", "program": "nvim", "title": "Notes in /tmp", "cwd": "/tmp",
+    "state": "working",
+  ]
+  let window: Object = ["window_id": "workspace", "layers": [["blocks": [pane]]]]
+  ws.local.sessions = [Session(["session_id": "work", "label": "Work", "windows": [window]])]
+  let tab = try #require(ws.tab)
+  #expect(ws.displayTitle(tab).text == "Notes in /tmp")
+  #expect(ProgramActivity(ws, query: "").items.first?.title == "Notes in /tmp")
+  ws.prefs["terminal.titles.prefer_generated"] = "true"
+  #expect(ws.displayTitle(tab).text == "nvim /tmp")
+  let paneTitle = try #require(ws.block)
+  #expect(ws.displayTitle(paneTitle) == ws.displayTitle(tab))
+  ws.filter = "nvim /tmp"
+  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.first?.id == tab.id)
+  let row = try #require(ProgramActivity(ws, query: "nvim").items.first)
+  #expect(row.title == "nvim" && row.detail == "/tmp")
+  ws.navigation("pane")
+  #expect(ws.palette?.choices.first(where: { $0.id == "editor" })?.title == "nvim /tmp")
+  let custom = Block(pane.merging(["label": "Manual"]) { _, new in new })
+  #expect(ws.displayTitle(custom).text == "Manual")
+  let customTab = Tab(window.merging(["label": "Custom"]) { _, new in new })
+  #expect(ws.displayTitle(customTab).text == "Custom")
+}

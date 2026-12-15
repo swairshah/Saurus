@@ -85,3 +85,29 @@ extension Workspace {
     }
   }
 }
+
+struct TerminalTitle: Equatable {
+  let name, path: String
+  var text: String { path.isEmpty ? name : name + " " + path }
+
+  init(name: String, path: String = "") {
+    self.name = name
+    self.path = path
+  }
+}
+
+extension Workspace {
+  func displayTitle(_ block: Block) -> TerminalTitle {
+    if let label = block.label.nonempty { return TerminalTitle(name: label) }
+    let preferProgram = enabled("terminal.titles.prefer_generated")
+    let name = preferProgram ? (block.program.nonempty ?? block.name) : block.name
+    let path = block.cwd.shortPath
+    return TerminalTitle(name: name, path: name.contains(path) ? "" : path)
+  }
+
+  func displayTitle(_ tab: Tab) -> TerminalTitle {
+    if let label = tab.label.nonempty { return TerminalTitle(name: label) }
+    guard let block = tab.focused else { return TerminalTitle(name: "Terminal") }
+    return displayTitle(block)
+  }
+}

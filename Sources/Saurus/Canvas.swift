@@ -263,7 +263,7 @@ struct TerminalCanvas: View {
     let b = entry.block
     let isSelected = selected.contains(b.id)
     let bright = hovered == b.id || (hovered == nil && b.id == ws.host.block?.id)
-    let label = b.label.nonempty ?? entry.tab.label.nonempty ?? b.name
+    let label = b.label.nonempty ?? entry.tab.label.nonempty ?? ws.displayTitle(b).name
     return VStack(spacing: 0) {
       HStack(spacing: 9) {
         Text(b.cwd.shortPath.nonempty ?? b.program).truncationMode(.tail)

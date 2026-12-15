@@ -381,8 +381,8 @@ extension Workspace {
             for b in t.blocks {
               items.append(
                 Choice(
-                  id: b.id, title: b.name + " " + b.path, detail: s.label,
-                  keywords: h.label + " " + t.name + " " + b.program,
+                  id: b.id, title: displayTitle(b).text, detail: s.label,
+                  keywords: h.label + " " + displayTitle(t).name + " " + b.program,
                   run: { self.select(h, t, block: b.id) }))
             }
           }

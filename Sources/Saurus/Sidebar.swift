@@ -187,6 +187,7 @@ struct TabRow: View {
   var selected: Bool {
     ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
   }
+  var title: TerminalTitle { ws.displayTitle(tab) }
   var appearance: some View {
     HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
@@ -205,12 +206,8 @@ struct TabRow: View {
           }
         }
       Color.clear.frame(height: 22 * grid.scale).overlay(alignment: .leading) {
-        (Text(
-          ws.enabled("terminal.titles.prefer_generated")
-            ? tab.label.nonempty ?? tab.focused?.label.nonempty ?? tab.focused?.program ?? tab.name
-            : tab.name
-        ).foregroundColor(ws.ink.opacity(selected ? 1 : 0.72))
-          + Text(tab.path.isEmpty ? "" : " " + tab.path).foregroundColor(
+        (Text(title.name).foregroundColor(ws.ink.opacity(selected ? 1 : 0.72))
+          + Text(title.path.isEmpty ? "" : " " + title.path).foregroundColor(
             ws.ink.opacity(selected ? 0.60 : 0.42)))
           .fixedSize(horizontal: true, vertical: false)
       }.clipped()
@@ -270,8 +267,8 @@ struct TabRow: View {
             }
           }
       )
-      .help(tab.name + " " + tab.path)
-      .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
+      .help(title.text)
+      .accessibilityElement(children: .combine).accessibilityLabel(title.text)
       .accessibilityValue(tab.alert.map { $0.message.nonempty ?? $0.state } ?? "")
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
       .contextMenu {

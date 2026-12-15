@@ -11,10 +11,11 @@ struct ProgramActivity {
     let pane: Block
     let state: String
     let unread: Bool
-    var title: String { pane.name.nonempty ?? tab.name }
+    let display: TerminalTitle
+    var title: String { display.name.nonempty ?? tab.name }
     @MainActor var context: String { host.label + " · " + sessionName }
     var detail: String {
-      pane.message.nonempty ?? pane.path.nonempty ?? tab.label.nonempty ?? state.capitalized
+      pane.message.nonempty ?? display.path.nonempty ?? tab.label.nonempty ?? state.capitalized
     }
   }
   struct Section: Identifiable {
@@ -49,10 +50,11 @@ struct ProgramActivity {
             } else {
               continue
             }
+            let display = ws.displayTitle(pane)
             if !terms.isEmpty {
               let searchable = [
-                host.label, session.label, tab.label, pane.name, pane.program,
-                pane.title, pane.message, pane.path, pane.cwd, state,
+                host.label, session.label, tab.label, display.name, pane.program,
+                pane.title, pane.message, display.path, pane.cwd, state,
               ].joined(separator: " ")
               guard terms.allSatisfy({ searchable.localizedCaseInsensitiveContains($0) }) else {
                 continue
@@ -61,7 +63,8 @@ struct ProgramActivity {
             rows.append(
               Item(
                 id: PaneAddress(host: host.id, block: pane.id), host: host, sessionID: session.id,
-                sessionName: session.label, tab: tab, pane: pane, state: state, unread: unread))
+                sessionName: session.label, tab: tab, pane: pane, state: state, unread: unread,
+                display: display))
           }
         }
         if !rows.isEmpty {

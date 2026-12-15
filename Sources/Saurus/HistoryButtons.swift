@@ -67,7 +67,7 @@ class HistoryButton: NSButton {
     let visits = ws.paneNavigation.choices(forward: forward, live: Set(destinations.keys))
     for visit in visits {
       guard let target = destinations[visit.pane] else { continue }
-      let name = target.pane.name.nonempty ?? target.tab.name
+      let name = ws.displayTitle(target.pane).name.nonempty ?? ws.displayTitle(target.tab).name
       var parts = [name, target.host.label + " / " + target.sessionName]
       if visit.zoomed { parts.append("Zoomed") }
       if let priority = visit.priority {
