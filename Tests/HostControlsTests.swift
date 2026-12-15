@@ -3,6 +3,13 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func hostWaitsForTransportBeforeWatchingPanes() {
+  let ws = Workspace()
+  ws.local.watch(["pending"], controller: ws.controller, workspace: ws)
+  #expect(ws.local.surfaces.isEmpty)
+  #expect(ws.local.watching.isEmpty)
+}
+
 @Test @MainActor func hostListOrderAndPauseAreLocalChoices() throws {
   let name = "saurus.tests." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: name))

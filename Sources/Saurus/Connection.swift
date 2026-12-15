@@ -294,12 +294,12 @@ final class Host: Identifiable {
     for l in tab?.layers ?? [] {
       for b in l.blocks where ids.contains(b.id) { next[b.id] = l.id }
     }
-    guard watching != ids || placement != next else { return }
+    guard let bridge, watching != ids || placement != next else { return }
     watching = ids
     surfaces = surfaces.filter { ids.contains($0.key) && next[$0.key] == placement[$0.key] }
     placement = next
     for id in ids where surfaces[id] == nil {
-      surfaces[id] = Surface(id, bridge: bridge!, controller: controller)
+      surfaces[id] = Surface(id, bridge: bridge, controller: controller)
       surfaces[id]?.output.enabled = !closingBlocks.contains(id)
       surfaces[id]?.linkSource = { [weak self, weak workspace] in
         guard let self, let workspace, let b = self.tab?.blocks.first(where: { $0.id == id }) else {
