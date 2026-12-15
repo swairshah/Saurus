@@ -65,6 +65,7 @@ final class Workspace: ObservableObject {
     UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
   @Published var shortcutOverrides =
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
+  @Published var tabSelection: TabSelection?
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
   @Published var activityPriority = true
@@ -81,9 +82,9 @@ final class Workspace: ObservableObject {
   @Published var hostFilter: SidebarHostFilter
   @Published var systemSidebarSize = SidebarGrid.systemSize()
   @Published var sidebar = true
-  @Published var activity = false
+  @Published var activity = false { didSet { if oldValue != activity { tabSelection = nil } } }
   @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal")
-  @Published var filter = ""
+  @Published var filter = "" { didSet { if oldValue != filter { tabSelection = nil } } }
   @Published var filtering = false
   @Published var copyBuffer: CopyBuffer?
   @Published var palette: Palette?
@@ -502,6 +503,7 @@ final class Workspace: ObservableObject {
     hosts = hostPreferences.sorted(next)
   }
   func refresh() {
+    if let range = tabSelection, !range.matches(host) { tabSelection = nil }
     let active = tab
     var ids = Set(
       active?.layers.filter { !$0.minimized }.flatMap(\.blocks).filter {
@@ -565,6 +567,7 @@ final class Workspace: ObservableObject {
   func select(_ h: Host, _ tab: Tab, block: String? = nil) {
     let target = block ?? tab.focused?.id ?? tab.focus
     guard h.hasPane(target) else { return }
+    tabSelection = nil
     host = h
     canvas = false
     h.active = tab.focused?.session ?? h.active

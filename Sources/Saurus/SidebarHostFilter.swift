@@ -21,6 +21,7 @@ extension Workspace {
   }
 
   func chooseHosts(_ choice: SidebarHostFilter) {
+    if !choice.includes(host) { tabSelection = nil }
     hostFilter = choice
     hostPreferences.setSidebarFilter(choice)
   }

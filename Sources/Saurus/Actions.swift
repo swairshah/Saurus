@@ -209,6 +209,10 @@ extension Workspace {
         focus()
         return true
       }
+      if tabSelection != nil {
+        tabSelection = nil
+        return true
+      }
     }
     if (filtering || search) && !event.modifierFlags.contains(.command) { return false }
     let resolved = shortcuts.resolve(key, physical: physical, modes: modes, sequence: sequence)
@@ -457,6 +461,7 @@ extension Workspace {
       setActivity(String(name.split(separator: "_").last ?? ""), a)
       return
     }
+    if !fromAPI, a.isEmpty, name.hasPrefix("client.tab."), performTabSelection(name) { return }
     if extraCommand(name, a) { return }
     if name.hasPrefix("pane.copy_mode.") {
       copyCommand(String(name.dropFirst("pane.copy_mode.".count)), a)

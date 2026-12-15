@@ -91,10 +91,10 @@ import Testing
   defer { window.orderOut(nil) }
   try await Task.sleep(for: .milliseconds(180))
   view.layoutSubtreeIfNeeded()
-  func event(_ type: NSEvent.EventType, y: CGFloat) async throws {
+  func event(_ type: NSEvent.EventType, y: CGFloat, flags: NSEvent.ModifierFlags = []) async throws {
     let event = try #require(
       NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: 52, y: 556 - y), modifierFlags: [],
+        with: type, location: NSPoint(x: 52, y: 556 - y), modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
     window.sendEvent(event)
@@ -115,6 +115,26 @@ import Testing
     try await event(.leftMouseUp, y: to)
     try await Task.sleep(for: .milliseconds(200))
   }
+  func shiftClick(_ y: CGFloat) async throws {
+    try await event(.leftMouseDown, y: y, flags: .shift)
+    try await event(.leftMouseUp, y: y, flags: .shift)
+  }
+  try await shiftClick(154)
+  let selected = try #require(ws.tabSelection)
+  #expect(selected.ids == [initial[1].id, initial[2].id])
+  ws.perform("client.tab.mute")
+  #expect(ws.muted == Set(selected.ids))
+  ws.perform("client.tab.mute")
+  #expect(ws.muted.isEmpty)
+  ws.perform("client.tab.move.backward")
+  try await waitFor("move selected tabs backward") {
+    h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
+  }
+  try await shiftClick(122)
+  ws.perform("client.tab.move.forward")
+  try await waitFor("move selected tabs forward") { h.sessions[0].tabs.map(\.id) == initial.map(\.id) }
+  #expect(h.tab?.id == initial[2].id)
+  ws.select(h, initial[2])
   try await drag("session-drag", from: 218, to: 282)
   try await waitFor("group") { h.sessions.map(\.label) == ["one", "three", "two"] }
   try await drag("tab-drag", from: 186, to: 154)

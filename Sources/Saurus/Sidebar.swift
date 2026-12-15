@@ -184,7 +184,9 @@ struct TabRow: View {
   var suppressHover = false
   @State private var hovering = false
   var hover: Bool { hovering && !lifted && !suppressHover }
-  var selected: Bool { ws.host === h && ws.tab?.id == tab.id }
+  var selected: Bool {
+    ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
+  }
   var appearance: some View {
     HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
@@ -227,11 +229,12 @@ struct TabRow: View {
     .overlay(alignment: .trailing) {
       if hover {
         Button {
-          ws.closeItem(h, tab: tab.id)
+          ws.closeTabs(h, including: tab.id)
         } label: {
           Image(systemName: "xmark").font(.system(size: 10 * grid.scale, weight: .bold)).frame(
             width: 16 * grid.scale, height: 20 * grid.scale)
-        }.buttonStyle(.plain).help("Close Tab")
+        }.buttonStyle(.plain).help(
+          ws.rangeIncluding(h, tab.id) == nil ? "Close Tab" : "Close Selected Tabs")
       } else if ws.muted.contains(tab.id) {
         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
       } else if let alert = tab.alert, ws.enabled("notifications.activity.tab_activity"),
@@ -257,38 +260,51 @@ struct TabRow: View {
   }
   var body: some View {
     appearance.contentShape(Rectangle()).onHover { hovering = $0 }
-      .onTapGesture { if !lifted { ws.select(h, tab) } }
+      .gesture(
+        TapGesture().modifiers(.shift).exclusively(before: TapGesture())
+          .onEnded { gesture in
+            guard !lifted else { return }
+            switch gesture {
+            case .first: ws.extendSelection(h, through: tab)
+            case .second: ws.select(h, tab)
+            }
+          }
+      )
       .help(tab.name + " " + tab.path)
       .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
       .contextMenu {
-        Button("Rename Tab…") {
-          ws.input("Rename Tab", value: tab.label, confirm: "Rename") {
-            h.call("session.set_window_label", ["window_id": tab.id, "label": $0])
-          }
-        }
-        Button("New Tab") {
-          if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
-            ws.newTab(h, s)
-          }
-        }
-        Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
-        Menu("Move to Session") {
-          ForEach(ws.sidebarSessions(on: h)) { s in
-            Button(s.label) {
-              h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
+        if let range = ws.rangeIncluding(h, tab.id) {
+          SelectedTabsMenu(ws: ws, range: range)
+        } else {
+          Button("Rename Tab…") {
+            ws.input("Rename Tab", value: tab.label, confirm: "Rename") {
+              h.call("session.set_window_label", ["window_id": tab.id, "label": $0])
             }
           }
-        }
-        Divider()
-        Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
-          ws.perform("client.tab.mute", ["window_id": tab.id])
-        }
-        Button(ws.unread.contains(tab.id) ? "Mark as Read" : "Mark as Unread") {
-          ws.perform("client.tab.unread", ["window_id": tab.id])
-        }
-        Button("Close Tab") {
-          ws.closeItem(h, tab: tab.id)
+          Button("New Tab") {
+            if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
+              ws.newTab(h, s)
+            }
+          }
+          Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
+          Menu("Move to Session") {
+            ForEach(ws.sidebarSessions(on: h)) { s in
+              Button(s.label) {
+                h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
+              }
+            }
+          }
+          Divider()
+          Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
+            ws.perform("client.tab.mute", ["window_id": tab.id])
+          }
+          Button(ws.unread.contains(tab.id) ? "Mark as Read" : "Mark as Unread") {
+            ws.perform("client.tab.unread", ["window_id": tab.id])
+          }
+          Button("Close Tab") {
+            ws.closeItem(h, tab: tab.id)
+          }
         }
       }
       .modifier(SystemTabDrag(enabled: !reordering, id: tab.id))
