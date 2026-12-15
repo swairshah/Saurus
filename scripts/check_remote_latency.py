@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 
-from compare import REX, SAURUS, endpoint
+from compare import ROOT, REX, SAURUS, endpoint
 from reverse import bridge
 
 
@@ -120,5 +120,31 @@ def check():
             burst(12)
 
 
+def desktop(server):
+    with endpoint(server) as lab, delayed(lab, .04) as address:
+        lab("new", "reflow", "--shell=none", "--", "/bin/sh", "-c",
+            r"""read -r line; stty raw -echo; printf '\033c'; for i in 1 2 3 4 5 6 7; do printf '%100s\r\n' x; done; printf 'user@server:~/play$ '; exec /bin/cat""")
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env) as (send, until):
+            send("saurus.subscribe", label="Owner")
+            send("block.method", block_id=bid, method="resize", args={"cols": 80, "rows": 24})
+            send("saurus.watch", blocks=[bid])
+            until(lambda m: m["type"] == "replay")
+            send("block.method", block_id=bid, method="write", args={"data": "go\r"})
+            output = b""
+            while b"play$ " not in output:
+                output += b64decode(until(lambda m: m["type"] == "output")["data"])
+            env = dict(lab.env, SAURUS_REFLOW_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+            proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remotePromptAfterReflow"],
+                                  cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, timeout=45)
+            assert proc.returncode == 0 and "remotePromptAfterReflow() passed" in proc.stdout, proc.stdout[-1500:]
+            assert send("block.method", block_id=bid, method="size", args={})["columns"] == 80
+            print(f"Native Mac Ghostty displayed the first two keys beside the prompt on {Path(server).name}.")
+
+
 if __name__ == "__main__":
     check()
+    for server in (REX, SAURUS):
+        desktop(server)
