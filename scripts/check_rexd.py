@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
+from unittest.mock import patch
 
 from compare import endpoint, SAURUS
 
@@ -27,105 +29,168 @@ def until(probe, seconds=10):
 
 
 def verify(stack, rexd):
-    with endpoint(SAURUS) as lab:
-        home = lab.home
-        env = dict(lab.env, SAURUS_HOME=str(home / "state"),
-                   npm_config_ignore_scripts="true", npm_config_audit="false",
-                   npm_config_fund="false", npm_config_cache=str(Path.home() / ".npm"))
-        for name in ("GOPATH", "GOCACHE", "GOMODCACHE"):
-            env[name] = subprocess.check_output(["go", "env", name], text=True).strip()
-        if rexd:
-            tools = home / "tools"
-            tools.mkdir()
-            (tools / "rexd").symlink_to(rexd)
-            env["PATH"] = str(tools) + os.pathsep + env["PATH"]
+    # Never contact a logged-in agent or GitHub account in this test.
+    with tempfile.TemporaryDirectory(prefix="saurus-tools.", dir="/tmp") as tmp:
+        tools = Path(tmp)
+        claude = tools / "claude"
+        claude.write_text('#!/bin/sh\nprintf "%s\\n" "$REX_BLOCK" "$ENABLE_IDE_INTEGRATION" '
+                          '"$CLAUDE_CODE_SSE_PORT" > "$HOME/ide-probe"\nread -r end\n')
+        claude.chmod(0o700)
+        gh = tools / "gh"
+        gh.write_text('#!/bin/sh\necho "offline" >&2\nexit 1\n')
+        gh.chmod(0o700)
+        with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                        REXSTACK_CLAUDE=str(claude), CLAUDE_CONFIG_DIR=str(tools / "claude-config"),
+                        GH_CONFIG_DIR=str(tools / "gh-config")), endpoint(SAURUS) as lab:
+            exercise(lab, stack, rexd)
 
-        def call(*args):
-            r = subprocess.run(args, env=env, cwd=home, text=True,
-                               capture_output=True, timeout=180)
-            assert r.returncode == 0, (args, r.stdout[-1000:], r.stderr[-1000:])
-            return r.stdout
 
-        def cli(*args):
-            return call(SAURUS, "--autostart=false", *args)
+def exercise(lab, stack, rexd):
+    home = lab.home
+    env = dict(lab.env, SAURUS_HOME=str(home / "state"),
+               npm_config_ignore_scripts="true", npm_config_audit="false",
+               npm_config_fund="false", npm_config_cache=str(Path.home() / ".npm"))
+    for name in ("GOPATH", "GOCACHE", "GOMODCACHE"):
+        env[name] = subprocess.check_output(["go", "env", name], text=True).strip()
+    if rexd:
+        tools = home / "tools"
+        tools.mkdir()
+        (tools / "rexd").symlink_to(rexd)
+        env["PATH"] = str(tools) + os.pathsep + env["PATH"]
 
-        def manager(*args):
-            return call(SAURUS, "rexd", *args)
+    def call(*args):
+        r = subprocess.run(args, env=env, cwd=home, text=True,
+                           capture_output=True, timeout=180)
+        assert r.returncode == 0, (args, r.stdout[-1000:], r.stderr[-1000:])
+        return r.stdout
 
-        source = json.loads(cli("new", "base", "--json", "--shell=none", "--", "/bin/cat"))
-        block, sid = source["block_id"], source["session_id"]
-        manager("setup")
-        assert 'require("rexd")' in (home / "init.lua").read_text()
-        manager("install", stack)
-        assert ACTIONS <= json.loads(cli("keymap", "--json"))["actions"].keys()
-        manager("set", PLUGIN, "snapshot_copy=false", f"snapshot_dir={home}")
-        assert not (home / "rexd" / "state.json").exists()
-        print("Loaded seven rex-stack actions in a separate rexd profile.", flush=True)
+    def cli(*args):
+        return call(SAURUS, "--autostart=false", *args)
 
-        daemon = subprocess.Popen([SAURUS, "rexd", "daemon"], env=env, cwd=home)
+    def manager(*args):
+        return call(SAURUS, "rexd", *args)
+
+    source = json.loads(cli("new", "base", "--json", "--shell=none", "--", "/bin/cat"))
+    block, sid = source["block_id"], source["session_id"]
+    manager("setup")
+    assert 'require("rexd")' in (home / "init.lua").read_text()
+    manager("install", stack)
+    assert ACTIONS <= json.loads(cli("keymap", "--json"))["actions"].keys()
+    manager("set", PLUGIN, "snapshot_copy=false", f"snapshot_dir={home}")
+    assert not (home / "rexd" / "state.json").exists()
+    print("Loaded seven rex-stack actions in a separate rexd profile.", flush=True)
+
+    # Seed one record from a previous server. A shell function records what
+    # was typed without starting Claude Code or installing user hooks.
+    rc = home / "bashrc"
+    rc.write_text('PATH=/usr/bin:/bin\nclaude() { printf "%s\\n" "$@" > "$HOME/resumed"; }\n')
+    restored = json.loads(cli("new", "restore", "--json", "--shell=none", "--",
+                              "/bin/bash", "--noprofile", "--rcfile", rc, "-i"))
+    record = home / "state/rexd/state/rex-stack/resume.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"panes": {restored["block_id"]: {
+        "session": "test-session", "cwd": str(home), "server": "previous-server"
+    }}}))
+    daemon = subprocess.Popen([SAURUS, "rexd", "daemon"], env=env, cwd=home)
+    try:
+        def ready():
+            assert daemon.poll() is None
+            status = manager("status")
+            return all(re.search(script + r"\s+running, pid \d+\s+0", status)
+                       for script in ("checkpoints", "resume"))
+        until(ready)
+        until(lambda: "listening:" in manager("logs", PLUGIN))
+        until(lambda: (home / "resumed").is_file())
+        assert (home / "resumed").read_text().splitlines() == ["--resume", "test-session"]
+        print("Resume sent the recorded ID to a test shell.", flush=True)
+        repo = home / "project"
+        repo.mkdir()
+
+        def git(*args):
+            return call("git", "-C", repo, *args).strip()
+
+        git("init", "-q")
+        (repo / "lab").write_text("original")
+        git("add", "lab")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
+        before = git("rev-parse", "HEAD")
+        (repo / "lab").write_text("checkpoint content")
+        script = (r'printf "%s\n" "$REX_BLOCK" "$REX_SESSION" "$REX_BIN_DIR" > context; '
+                  r"printf '\033]7501;state=working:app=codex:msg=VGVzdA\007"
+                  r"\033]7501;state=done\007'; read -r x")
+        created = json.loads(cli("new", "project", "-c", repo, "--json",
+                                 "--shell=none", "--", "/bin/sh", "-c", script))
+        until(lambda: (repo / "context").exists())
+        pane, session, bindir = (repo / "context").read_text().splitlines()
+        assert pane == created["block_id"] and session == created["session_id"]
+        assert (Path(bindir) / "rex").samefile(SAURUS)
+        ref = until(lambda: git("for-each-ref", "--format=%(refname)", "refs/rexstack/checkpoints/"))
+        assert git("show", f"{ref}:lab") == "checkpoint content"
+        assert git("log", "-1", "--format=%s", ref) == "Test"
+        assert git("rev-parse", "HEAD") == before and not git("diff", "--cached")
+        print("Daemon received a later session's agent turn and saved a Git checkpoint.", flush=True)
+
+        cli("send", "-b", block, "sample output")
+        cli("do", "-b", block, "rexstack_snapshot")
+        png = until(lambda: next(home.glob("*.png"), None))
+        assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        print("Snapshot saved a PNG without copying it.", flush=True)
+
+        def panes():
+            return {p["block_id"] for p in json.loads(
+                cli("block", "ls", "-s", sid, "--json"))["blocks"]}
+
+        for action in ("rexstack_files", "rexstack_monitor", "rexstack_github"):
+            result = json.loads(cli("do", "-b", block, action))
+            split = result["block_id"]
+            time.sleep(.6)
+            assert split in panes()
+            row = json.loads(cli("block", "inspect", split, "--json"))
+            assert not row.get("block", row).get("exited")
+            cli("do", "-b", split, action)
+            until(lambda: split not in panes())
+            print(f"{action} opened and closed its own pane.", flush=True)
+        ide = json.loads(cli("do", "-b", block, "rexstack_claude"))["block_id"]
+        until(lambda: (home / "ide-probe").exists())
+        name, active, port = (home / "ide-probe").read_text().splitlines()
+        assert name == ide and active == "true" and int(port) > 0
+        cli("block", "close", ide)
+        print("The review bridge passed pane and IDE context to a stand-in for Claude.", flush=True)
+
+        helper = home / "state/rexd/data/rexd/plugins" / PLUGIN / "bin/rexstack"
+        spec = home / "button.json"
+        spec.write_text(json.dumps({"root": "ok", "state": {}, "elements": {"ok": {
+            "type": "Button", "children": [], "props": {"label": "Saurus test"},
+            "on": {"press": {"action": "exit", "params": {"result": "confirmed"}}}
+        }}}))
+        command = '"$1" tui open "$2" > "$HOME/outcome" 2> "$HOME/tui.log"; read -r end'
+        agent = json.loads(cli("new", "tui-test", "--json", "--shell=none", "--",
+                               "/bin/sh", "-c", command, "lab", helper, spec))
+
+        def tui_pane():
+            rows = json.loads(cli("block", "ls", "-s", agent["session_id"], "--json"))
+            return next((p["block_id"] for p in rows["blocks"] if p["label"] == "tui"), None)
+
         try:
-            def ready():
-                assert daemon.poll() is None
-                status = manager("status")
-                return all(re.search(script + r"\s+running, pid \d+\s+0", status)
-                           for script in ("checkpoints", "resume"))
-            until(ready)
-            until(lambda: "listening:" in manager("logs", PLUGIN))
-            repo = home / "project"
-            repo.mkdir()
-
-            def git(*args):
-                return call("git", "-C", repo, *args).strip()
-
-            git("init", "-q")
-            (repo / "lab").write_text("original")
-            git("add", "lab")
-            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
-            before = git("rev-parse", "HEAD")
-            (repo / "lab").write_text("checkpoint content")
-            script = (r'printf "%s\n" "$REX_BLOCK" "$REX_SESSION" "$REX_BIN_DIR" > context; '
-                      r"printf '\033]7501;state=working:app=codex:msg=VGVzdA\007"
-                      r"\033]7501;state=done\007'; read -r x")
-            created = json.loads(cli("new", "project", "-c", repo, "--json",
-                                     "--shell=none", "--", "/bin/sh", "-c", script))
-            until(lambda: (repo / "context").exists())
-            pane, session, bindir = (repo / "context").read_text().splitlines()
-            assert pane == created["block_id"] and session == created["session_id"], (pane,session,bindir,created)
-            assert (Path(bindir) / "rex").samefile(SAURUS)
-            ref = until(lambda: git("for-each-ref", "--format=%(refname)", "refs/rexstack/checkpoints/"))
-            assert git("show", f"{ref}:lab") == "checkpoint content"
-            assert git("log", "-1", "--format=%s", ref) == "Test"
-            assert git("rev-parse", "HEAD") == before and not git("diff", "--cached")
-            print("Daemon received a later session's agent turn and saved a Git checkpoint.", flush=True)
-
-            cli("send", "-b", block, "sample output")
-            cli("do", "-b", block, "rexstack_snapshot")
-            png = until(lambda: next(home.glob("*.png"), None))
-            assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-            print("Snapshot saved a PNG without copying it.", flush=True)
-
-            def panes():
-                return {p["block_id"] for p in json.loads(
-                    cli("block", "ls", "-s", sid, "--json"))["blocks"]}
-
-            for action in ("rexstack_files", "rexstack_monitor"):
-                result = json.loads(cli("do", "-b", block, action))
-                split = result["block_id"]
-                time.sleep(.6)
-                assert split in panes()
-                cli("do", "-b", split, action)
-                until(lambda: split not in panes())
-                print(f"{action} opened and closed its own pane.", flush=True)
-            assert ready()
+            tui = until(tui_pane)
+            until(lambda: "Saurus test" in cli("capture", "-b", tui, "--active", "--trim"))
+            cli("send-key", "-b", tui, "enter")
+            until(lambda: (home / "outcome").stat().st_size > 0)
+            assert json.loads((home / "outcome").read_text())["result"] == "confirmed"
         except Exception:
-            print(manager("logs", PLUGIN)[-1500:])
+            print((home / "tui.log").read_text()[-650:])
             raise
-        finally:
-            daemon.terminate()
-            daemon.wait(timeout=10)
-        manager("remove", PLUGIN)
-        assert ACTIONS.isdisjoint(json.loads(cli("keymap", "--json"))["actions"])
-        print("Both scripts stayed up without restarts. Removal cleared all plugin actions.")
+        print("A real Node TUI opened alongside its caller and returned the selection.", flush=True)
+        assert ready()
+    except Exception:
+        print(manager("logs", PLUGIN)[-1500:])
+        raise
+    finally:
+        daemon.terminate()
+        daemon.wait(timeout=10)
+    manager("remove", PLUGIN)
+    assert ACTIONS.isdisjoint(json.loads(cli("keymap", "--json"))["actions"])
+    print("Both scripts stayed up without restarts. Removal cleared all plugin actions.")
 
 
 if __name__ == "__main__":
