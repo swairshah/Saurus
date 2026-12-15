@@ -542,12 +542,13 @@ extension Workspace {
         perform("pane.split.auto", a.filter { $0.key != "direction" })
         return
       }
+      guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
       h.call(
         "session.new_split",
         [
           "anchor_id": key, "direction": horizontalSplit ? "horizontal" : "vertical",
           "side": sign < 0 ? "before" : "after", "focus": true, "ratio": a["ratio"] ?? 0.5,
-          "layout": ["block": ["options": ["shell": option("terminal.shell.command")]]],
+          "layout": layout,
         ]
       ) { [weak self] _ in
         if self?.enabled("interface.splits_focus.autobalance") == true {
@@ -574,8 +575,12 @@ extension Workspace {
       for layer in w?.layers ?? [] { balance(h, layer.layout, layer.blocks.first?.id ?? key) }
     case "pane.float", "pane.new_floating":
       let create = name == "pane.new_floating" || w?.blocks.count == 1
-      h.call(
-        create ? "session.new_layer" : "session.float_block", ["block_id": key, "focus": true])
+      var request: Object = ["block_id": key, "focus": true]
+      if create {
+        guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
+        request["layout"] = layout
+      }
+      h.call(create ? "session.new_layer" : "session.float_block", request)
     case "pane.minimize_floating", "pane.minimize_all_floating":
       for layer in w?.layers ?? []
       where layer.floating

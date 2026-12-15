@@ -194,10 +194,10 @@ extension Workspace {
       show("The server no longer has that pane or session.")
       return
     }
-    let options = ["cwd": cwd, "shell": option("terminal.shell.command")]
-    let layout: Object = [
-      "block": ["flavor": "com.superlogical.terminal.shell", "options": options]
-    ]
+    guard let layout = terminalLayout(on: h, directory: cwd) else {
+      item.requested = false
+      return
+    }
     let window: Object = ["layout": layout, "window_label": item.label, "focus": true]
     let exists = h.sessions.contains { $0.id == item.sessionID }
     let args: Object =

@@ -191,7 +191,7 @@ let preferences = [
     "terminal.titles.prefer_generated", "Prefer program name over reported title", "false"),
   Preference("terminal.new_sessions.default_folder", "Default folder", "~"),
   Preference("terminal.path_browser.recent_paths", "Show recently used paths", "true"),
-  Preference("terminal.shell.command", "Shell", ""),
+  Preference("terminal.shell.command", "Startup command", ""),
   Preference("remote_hosts.ssh.agent", "SSH agent", "system", SSHAgent.choices),
   Preference("remote_hosts.ssh.custom_path", "SSH agent socket", ""),
 ]

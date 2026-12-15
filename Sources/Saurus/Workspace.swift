@@ -656,19 +656,17 @@ final class Workspace: ObservableObject {
       show("Connect to \(h.label) before creating a session.")
       return
     }
+    guard let layout = terminalLayout(on: h, directory: option("terminal.new_sessions.default_folder"))
+    else { return }
     host = h
     revealHost(h)
     collapsed.remove(h.id)
-    let opts = [
-      "cwd": option("terminal.new_sessions.default_folder"),
-      "shell": option("terminal.shell.command"),
-    ]
     h.call(
       "session.create",
       [
         "label": label,
         "initial_windows": [
-          ["layout": ["block": ["flavor": "com.superlogical.terminal.shell", "options": opts]]]
+          ["layout": layout]
         ],
       ]
     ) { [weak self] data in
@@ -677,13 +675,13 @@ final class Workspace: ObservableObject {
     }
   }
   func newTab(_ h: Host, _ s: Session, cwd: String? = nil, completion: (() -> Void)? = nil) {
+    guard let layout = terminalLayout(on: h, directory: cwd?.nonempty ?? s.tab?.focused?.cwd)
+    else { return }
     host = h
     collapsed.remove(s.id)
-    var p: Object = ["session_id": s.id, "focus": true]
-    p["layout"] = [
-      "block": ["options": ["cwd": cwd ?? "", "shell": option("terminal.shell.command")]]
-    ]
-    h.call("session.new_window", p) { _ in completion?() }
+    h.call("session.new_window", ["session_id": s.id, "focus": true, "layout": layout]) { _ in
+      completion?()
+    }
   }
   func input(
     _ title: String, value: String = "", confirm: String = "Continue",

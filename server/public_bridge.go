@@ -19,13 +19,14 @@ import (
 // streams. Keep the original session views around for request addressing.
 type publicDesktop struct {
 	*publicClient
-	config   M
-	sessions []string
-	details  map[string]M
-	sizes    map[string]terminalSizeRequest
-	streams  map[string]*terminalStream
-	packets  chan streamPacket
-	stopped  chan struct{}
+	config       M
+	sessions     []string
+	details      map[string]M
+	startingDirs map[string]string
+	sizes        map[string]terminalSizeRequest
+	streams      map[string]*terminalStream
+	packets      chan streamPacket
+	stopped      chan struct{}
 }
 type streamPacket struct {
 	source *terminalStream
@@ -221,8 +222,15 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 		return nil, err
 	}
 	for bid, info := range inspections {
-		d.details[bid] = info.details()
+		details := info.details()
+		// macOS login can be the foreground process before the user's
+		// shell appears. Its process report has no working directory.
+		if info.process != nil && str(details, "cwd") == "" {
+			details["cwd"] = first(d.startingDirs[bid], str(d.details[bid], "cwd"))
+		}
+		d.details[bid] = details
 	}
+	clear(d.startingDirs)
 	for bid, b := range blocks {
 		maps.Copy(b, d.details[bid])
 	}
@@ -234,6 +242,26 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 	}
 	return M{"type": "state", "live_programs": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
 }
+func (d *publicDesktop) rememberDirectory(method string, params, result M) {
+	if method == "session.create" {
+		windows := asMaps(params, "initial_windows")
+		if len(windows) == 0 {
+			return
+		}
+		params = windows[0]
+	} else if method != "session.new_window" && method != "session.new_split" && method != "session.new_layer" {
+		return
+	}
+	block := obj(obj(params, "layout"), "block")
+	cwd := str(obj(block, "options"), "cwd")
+	if id := str(result, "block_id"); id != "" && cwd != "" && cwd != "~" {
+		if d.startingDirs == nil {
+			d.startingDirs = map[string]string{}
+		}
+		d.startingDirs[id] = cwd
+	}
+}
+
 func (d *publicDesktop) readActions(offered []any) {
 	params := M{"server_actions": "configured"}
 	if offered != nil {
@@ -554,6 +582,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			default:
 				answer, err = d.request(method, p)
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
+					d.rememberDirectory(method, p, answer)
 					d.signal()
 				}
 			}
