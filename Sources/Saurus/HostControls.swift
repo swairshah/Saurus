@@ -52,6 +52,7 @@ extension Host {
     connected = false
     status = reason
     watching.removeAll()
+    closingBlocks.removeAll()
     pendingTabFocus = nil
     placement.removeAll()
     surfaces.removeAll()

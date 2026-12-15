@@ -367,6 +367,10 @@ final class Workspace: ObservableObject {
       let s = msg.object("state")
       let previous = h.sessions
       h.sessions = s.rows("sessions").map(Session.init)
+      if !h.closingBlocks.isEmpty {
+        let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
+        h.closingBlocks.formIntersection(live)
+      }
       let selected = s.text("active_session_id")
       // Ordered focus replies can trail several key presses. Avoid briefly
       // reviving an old selection and sending theme/resize calls to a closed tab.
@@ -547,6 +551,7 @@ final class Workspace: ObservableObject {
   }
   func select(_ h: Host, _ tab: Tab, block: String? = nil) {
     let target = block ?? tab.focused?.id ?? tab.focus
+    guard h.hasPane(target) else { return }
     host = h
     canvas = false
     h.active = tab.focused?.session ?? h.active

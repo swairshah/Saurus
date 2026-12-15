@@ -6,6 +6,7 @@ final class ClosedTab {
   let generation: UInt64
   let sessionID, sessionLabel, label: String
   var directory: String?
+  var paneIDs = Set<String>()
   var pending = true
   var requested = false
 
@@ -87,10 +88,17 @@ extension Workspace {
       sid.isEmpty
       ? session.tabs.first { t in t.id == id || t.blocks.contains { $0.id == pane } }
       : session.tab
+    let affected = Set(
+      !sid.isEmpty
+        ? session.tabs.flatMap(\.blocks).map(\.id)
+        : !pane.isEmpty ? [pane] : (tab?.blocks.map(\.id) ?? []))
+    guard affected.isDisjoint(with: h.closingBlocks) else { return }
+    h.markClosing(affected, pending: true)
     let token = UUID().uuidString
     if undoSeconds == 0 {
       h.routes[token] = { [weak self, weak h] message in
         if let text = message.object("error").text("message").nonempty {
+          h?.markClosing(affected, pending: false)
           self?.show(text)
         }
       }
@@ -98,12 +106,14 @@ extension Workspace {
       return
     }
     let item = ClosedTab(host: h, session: session, tab: tab, allowShell: sid.isEmpty)
+    item.paneIDs = affected
     recentCloses.append(item)
     if recentCloses.count > 64 { recentCloses.removeFirst() }
     h.routes[token] = { [weak self, weak h] message in
       guard let self else { return }
       item.pending = false
       if let text = message.object("error").text("message").nonempty {
+        h?.markClosing(affected, pending: false)
         recentCloses.removeAll { $0 === item }
         show(text)
         return
@@ -160,6 +170,8 @@ extension Workspace {
   }
 
   private func restored(_ item: ClosedTab, _ h: Host, _ payload: Object) {
+    // A server may coalesce close and immediate undo into one snapshot.
+    h.markClosing(item.paneIDs, pending: false)
     recentCloses.removeAll { $0 === item }
     host = h
     hiddenHosts.remove(h.id)

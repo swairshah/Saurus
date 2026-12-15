@@ -229,18 +229,24 @@ final class Host: Identifiable {
   var watching = Set<String>()
   var pendingTabFocus: String?
   var placement = [String: String]()
+  var closingBlocks = Set<String>()
   var surfaces = [String: Surface]() {
     didSet {
       for (id, prior) in oldValue where surfaces[id] !== prior {
         prior.awaiting?.cancel()
+        prior.output.enabled = false
       }
     }
   }
   func hasPane(_ id: String) -> Bool {
-    !id.isEmpty
+    !id.isEmpty && !closingBlocks.contains(id)
       && sessions.contains { session in
         session.tabs.contains { $0.blocks.contains { $0.id == id } }
       }
+  }
+  func markClosing(_ ids: Set<String>, pending: Bool) {
+    if pending { closingBlocks.formUnion(ids) } else { closingBlocks.subtract(ids) }
+    for id in ids { surfaces[id]?.output.enabled = !pending }
   }
   var session: Session? { sessions.first { $0.id == active } ?? sessions.first }
   var tab: Tab? { session?.tab }
@@ -252,6 +258,7 @@ final class Host: Identifiable {
   }
   func call(_ method: String, _ args: Object = [:], reply: ((Object) -> Void)? = nil) {
     guard let bridge else { return }
+    if method == "session.focus_block" && !hasPane(args.text("block_id")) { return }
     let id = UUID().uuidString
     if let reply { replies[id] = reply }
     bridge.send(method, args, id: id)
@@ -259,7 +266,7 @@ final class Host: Identifiable {
   func terminal(
     _ name: String, _ args: Object = [:], block: String? = nil, reply: ((Object) -> Void)? = nil
   ) {
-    guard let key = block ?? self.block?.id else { return }
+    guard let key = block ?? self.block?.id, !closingBlocks.contains(key) else { return }
     call("block.method", ["block_id": key, "method": name, "args": args], reply: reply)
   }
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
@@ -275,6 +282,7 @@ final class Host: Identifiable {
     placement = next
     for id in ids where surfaces[id] == nil {
       surfaces[id] = Surface(id, bridge: bridge!, controller: controller)
+      surfaces[id]?.output.enabled = !closingBlocks.contains(id)
       surfaces[id]?.linkSource = { [weak self, weak workspace] in
         guard let self, let workspace, let b = self.tab?.blocks.first(where: { $0.id == id }) else {
           return nil
@@ -300,7 +308,7 @@ final class Host: Identifiable {
   func subscribeReadyPanes() {
     call(
       "saurus.watch",
-      ["blocks": surfaces.compactMap { id, s in s.ready ? id : nil }]
+      ["blocks": surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }]
     )
   }
   func attached(_ id: String, _ surface: Surface) {

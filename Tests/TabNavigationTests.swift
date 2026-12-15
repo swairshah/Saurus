@@ -140,10 +140,17 @@ import Testing
   try await waitFor("preserved shell directory") { directory == folder }
   ws.prefs["interface.undo_close.time_limit"] = "1"
   ws.closeItem(h, tab: first.id)
+  // A close button is nested inside a clickable row. A focus callback can
+  // run before the server publishes the removal, then again during teardown.
+  ws.select(h, first)
+  h.call("session.focus_block", ["block_id": originalID])
   try await waitFor("sidebar close") {
     ws.tab?.id == second.id && ws.recentCloses.last?.pending == false
   }
+  ws.select(h, first)
   try await Task.sleep(for: .milliseconds(1300))
+  #expect(ws.notice.isEmpty)
+  #expect(ws.tab?.id == second.id)
   try press("T", 17, [.command, .shift])
   try await waitFor("directory fallback") {
     h.sessions.count == 2 && ws.block?.id != originalID && ws.block?.cwd == folder
