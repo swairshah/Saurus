@@ -121,7 +121,7 @@ func (g *ghostScreen) theme(t *terminalTheme) {
 		C.terminal_theme(g.ptr, (*C.int32_t)(unsafe.Pointer(&t.colors[0])), (*C.int32_t)(unsafe.Pointer(&t.palette[0])))
 	}
 }
-func replaySnapshot(frame []byte) []byte {
+func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 	if len(frame) == 0 {
 		return nil
 	}
@@ -130,6 +130,16 @@ func replaySnapshot(frame []byte) []byte {
 		return nil
 	}
 	defer screen.free()
+	// A second viewer may have a different grid from the PTY owner. Reflow
+	// text and cursor together before the formatter emits an absolute CUP.
+	if size.cols > 0 && size.rows > 0 && size.cols <= 1024 && size.rows <= 512 {
+		var cols, rows C.uint16_t
+		C.ghostty_terminal_get(screen.ptr, C.GHOSTTY_TERMINAL_DATA_COLS, unsafe.Pointer(&cols))
+		C.ghostty_terminal_get(screen.ptr, C.GHOSTTY_TERMINAL_DATA_ROWS, unsafe.Pointer(&rows))
+		if int(cols) != size.cols || int(rows) != size.rows {
+			screen.resize(size.cols, size.rows)
+		}
+	}
 	result := screen.render(1)
 	if result == nil {
 		return nil

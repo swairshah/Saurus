@@ -22,6 +22,7 @@ type publicDesktop struct {
 	config   M
 	sessions []string
 	details  map[string]M
+	sizes    map[string]terminalSizeRequest
 	streams  map[string]*terminalStream
 	packets  chan streamPacket
 	stopped  chan struct{}
@@ -185,6 +186,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 	for bid := range d.details {
 		if !blocks[bid] {
 			delete(d.details, bid)
+			delete(d.sizes, bid)
 		}
 	}
 	return M{"type": "state", "live_programs": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
@@ -248,6 +250,7 @@ func (d *publicDesktop) watch(p M) error {
 			d.release(sid, bid)
 			return e
 		}
+		stream.size = d.sizes[bid]
 		d.streams[bid] = stream
 		go func() {
 			err := stream.read(func(replay bool, b []byte) error {
@@ -268,7 +271,7 @@ func (d *publicDesktop) watch(p M) error {
 }
 
 func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Writer) error {
-	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
+	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, sizes: map[string]terminalSizeRequest{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
 	defer func() {
 		close(d.stopped)
 		for _, s := range d.streams {
@@ -401,6 +404,10 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				answer, err = d.snapshot(true)
 			default:
 				answer, err = d.request(method, p)
+				if err == nil && method == "block.method" && str(p, "method") == "resize" {
+					a := obj(p, "args")
+					d.sizes[str(p, "block_id")] = terminalSizeRequest{cols: int(num(a, "cols", num(a, "columns", 0))), rows: int(num(a, "rows", 0))}
+				}
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
 					d.signal()
 				}

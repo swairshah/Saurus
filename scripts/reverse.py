@@ -252,6 +252,32 @@ def check(rex):
                    env=rex.env, check=True, timeout=24)
 
 
+def check_reflow(lab):
+    cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+    lab("new", "reflow", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                         r"""read -r line; printf '\033c'; for i in 1 2 3 4 5 6 7; do printf '%100s\n' x; done; printf 'prompt$ '; exec /bin/cat""")
+    bid = json.loads(lab("block", "ls", "-s", "reflow", "--json"))["blocks"][0]["block_id"]
+    with bridge(cmd, lab.env) as (owner, read), bridge(cmd, lab.env) as (guest, receive):
+        owner("saurus.subscribe", label="Owner")
+        owner("block.method", block_id=bid, method="resize", args={"cols": 80, "rows": 24})
+        owner("saurus.watch", blocks=[bid])
+        read(lambda m: m["type"] == "replay")
+        owner("block.method", block_id=bid, method="write", args={"data": "go\r"})
+        echo = b""
+        while b"prompt$ " not in echo:
+            echo += b64decode(read(lambda m: m["type"] == "output")["data"])
+        guest("saurus.subscribe", label="Viewer")
+        guest("block.method", block_id=bid, method="resize", args={"cols": 110, "rows": 38})
+        guest("saurus.watch", blocks=[bid])
+        data = b64decode(receive(lambda m: m["type"] == "replay")["data"])
+        assert b"prompt$ " in data and b"\x1b[8;9H" in data, data[-95:]
+        assert owner("block.method", block_id=bid, method="size", args={})["columns"] == 80
+    print("The viewer reflowed seven wrapped lines and placed the cursor immediately after the prompt.")
+
+
 if __name__ == "__main__":
     with endpoint(REX) as rex:
         check(rex)
+        check_reflow(rex)
+    with endpoint(SAURUS) as local:
+        check_reflow(local)

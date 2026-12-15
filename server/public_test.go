@@ -52,13 +52,13 @@ func TestNativeSnapshotReplay(t *testing.T) {
 			t.Fatal(e)
 		}
 		if msg != nil {
-			replay = replaySnapshot(msg)
+			replay = replaySnapshot(msg, terminalSizeRequest{})
 		}
 	}
 	if !bytes.Contains(replay, []byte("scrollback-界")) || !bytes.Contains(replay, []byte("red")) {
 		t.Fatal("empty or damaged replay")
 	}
-	if replaySnapshot(snap[:len(snap)-4]) != nil {
+	if replaySnapshot(snap[:len(snap)-4], terminalSizeRequest{}) != nil {
 		t.Fatal("truncated snapshot decoded")
 	}
 }

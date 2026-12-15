@@ -5,7 +5,7 @@ package main
 // The standalone, pure Go build runs without a platform-specific VT archive.
 type ghostScreen struct{ bracketed, cursor bool }
 
-func replaySnapshot([]byte) []byte { return nil }
+func replaySnapshot([]byte, terminalSizeRequest) []byte { return nil }
 
 func (g *ghostScreen) fallbackMode(n int, set bool) {
 	if g != nil {

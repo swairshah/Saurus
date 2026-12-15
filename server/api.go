@@ -180,7 +180,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				if peer.watch[k] == nil {
 					d.setOwnership(peer, b, true, true)
 					b.viewers.Add(1)
-					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot()}))
+					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot(b.desired[peer.ID])}))
 				}
 			}
 		}

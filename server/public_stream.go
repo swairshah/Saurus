@@ -92,6 +92,7 @@ type terminalStream struct {
 	sid    string
 	c      *websocket.Conn
 	filter metadataFilter
+	size   terminalSizeRequest
 }
 
 func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
@@ -108,7 +109,7 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 		return nil, fmt.Errorf("invalid terminal greeting")
 	}
 	nonce := binary.LittleEndian.Uint64(welcome[24:])
-	return &terminalStream{sid, c, metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
+	return &terminalStream{sid: sid, c: c, filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
 }
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	defer s.c.Close()
@@ -129,7 +130,7 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 			if frame == nil {
 				continue
 			}
-			replay := replaySnapshot(frame)
+			replay := replaySnapshot(frame, s.size)
 			if replay == nil {
 				return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
 			}
