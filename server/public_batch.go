@@ -1,0 +1,81 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
+
+// Session views and per-pane metadata are independent reads. Keep one bounded
+// group on the control socket and match replies by ID, regardless of order.
+const maxControlBatch = 32
+
+type controlQuery struct {
+	method string
+	params M
+	result M
+	err    error
+}
+type controlBatch []*controlQuery
+
+func (batch *controlBatch) add(method string, params M) *controlQuery {
+	q := &controlQuery{method: method, params: params}
+	*batch = append(*batch, q)
+	return q
+}
+
+func (q *controlQuery) receive(reply M) {
+	if err := obj(reply, "error"); len(err) > 0 {
+		q.err = &requestError{first(str(err, "code"), "request_failed"), q.method + ": " + first(str(err, "message"), str(err, "code"), "request failed"), int(num(err, "status", 500))}
+		return
+	}
+	q.result = obj(reply, "payload")
+}
+
+func (r *publicClient) exchange(batch controlBatch, timeout time.Duration) error {
+	for len(batch) > 0 {
+		count := min(len(batch), maxControlBatch)
+		pending := make(map[string]*controlQuery, count)
+		for _, q := range batch[:count] {
+			r.seq++
+			id := strconv.Itoa(r.seq)
+			r.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := r.conn.WriteJSON(M{"type": "request", "id": id, "method": q.method, "payload": q.params}); err != nil {
+				return err
+			}
+			pending[id] = q
+		}
+		deadline := time.After(timeout)
+		for len(pending) > 0 {
+			select {
+			case reply := <-r.responses:
+				id := str(reply, "id")
+				q := pending[id]
+				if q == nil {
+					return fmt.Errorf("unexpected control response %q", id)
+				}
+				delete(pending, id)
+				q.receive(reply)
+			case <-r.closed:
+				return r.readError
+			case <-deadline:
+				r.conn.Close()
+				return fmt.Errorf("%s timed out", batch[0].method)
+			}
+		}
+		batch = batch[count:]
+	}
+	return nil
+}
+
+func (r *publicClient) call(method string, p M) (M, error) {
+	timeout := 12 * time.Second
+	if method == "client.action" || method == "client.perform" {
+		timeout = time.Hour + 32*time.Second
+	}
+	q := &controlQuery{method: method, params: p}
+	if err := r.exchange(controlBatch{q}, timeout); err != nil {
+		return nil, err
+	}
+	return q.result, q.err
+}

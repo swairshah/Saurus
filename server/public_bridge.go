@@ -35,22 +35,41 @@ type streamPacket struct {
 	err    error
 }
 
-func (d *publicDesktop) inspect(sid string, b M) M {
+type paneInspection struct {
+	program                              string
+	process, title, status, step, plugin *controlQuery
+}
+
+func (batch *controlBatch) inspect(sid string, b M) paneInspection {
 	bid := str(b, "block_id")
-	result := M{"program": str(b, "label")}
-	if str(b, "creator_name") == onboarding {
-		state, _ := d.terminal(sid, bid, "state", M{})
-		result["step"] = state["step"]
+	method := func(name string) *controlQuery {
+		return batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": name, "args": M{}})
+	}
+	info := paneInspection{program: str(b, "label")}
+	switch str(b, "creator_name") {
+	case onboarding:
+		info.step = method("state")
+	case terminal:
+		info.process, info.title, info.status = method("process"), method("title"), method("program_status")
+	default:
+		info.plugin = batch.add("session.describe_block", M{"session_id": sid, "block_id": bid})
+	}
+	return info
+}
+
+func (info paneInspection) details() M {
+	result := M{"program": info.program}
+	if info.step != nil {
+		result["step"] = info.step.result["step"]
 		return result
 	}
-	if str(b, "creator_name") != terminal {
-		if info, err := d.call("session.describe_block", M{"session_id": sid, "block_id": bid}); err == nil {
-			result["plugin_methods"] = sortedMethods(obj(info, "api"))
+	if info.plugin != nil {
+		if info.plugin.err == nil {
+			result["plugin_methods"] = sortedMethods(obj(info.plugin.result, "api"))
 		}
 		return result
 	}
-	process, e := d.terminal(sid, bid, "process", M{})
-	if e == nil {
+	if process := info.process.result; info.process.err == nil {
 		child, fg := obj(process, "child"), obj(process, "foreground")
 		result["program"] = first(str(fg, "name"), str(child, "name"), "shell")
 		result["foreground"] = programIdentity(process)
@@ -61,10 +80,8 @@ func (d *publicDesktop) inspect(sid string, b M) M {
 			result["exit_code"] = exit["exit_code"]
 		}
 	}
-	title, _ := d.terminal(sid, bid, "title", M{})
-	result["title"] = title["title"]
-	status, _ := d.terminal(sid, bid, "program_status", M{})
-	records := asMaps(status, "records")
+	result["title"] = info.title.result["title"]
+	records := asMaps(info.status.result, "records")
 	if len(records) > 0 {
 		result["status_count"] = len(records)
 		var rank int
@@ -128,15 +145,33 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 			}
 		}
 	}
+	var views, metadata controlBatch
+	queries := map[string]*controlQuery{}
+	for _, sid := range d.sessions {
+		if !d.attached[sid] {
+			queries[sid] = views.add("session.attach", M{"session_id": sid})
+		} else if force || dirty[sid] || update {
+			queries[sid] = views.add("session.view", M{"session_id": sid})
+		}
+	}
+	if err := d.exchange(views, 12*time.Second); err != nil {
+		return nil, err
+	}
 	sessions := []M{}
-	blocks := map[string]bool{}
+	blocks := map[string]M{}
+	inspections := map[string]paneInspection{}
 	for _, sid := range d.sessions {
 		view := d.views[sid]
 		var err error
-		if !d.attached[sid] {
-			view, err = d.attach(sid)
-		} else if force || dirty[sid] || update {
-			view, err = d.call("session.view", M{"session_id": sid})
+		if q := queries[sid]; q != nil {
+			view, err = q.result, q.err
+			if err == nil && q.method == "session.attach" {
+				view = obj(view, "view")
+				if str(view, "session_id") != sid {
+					return nil, fmt.Errorf("inconsistent session attachment")
+				}
+				d.attached[sid] = true
+			}
 		}
 		if err != nil {
 			// A session may have disappeared after session.list.
@@ -167,11 +202,10 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 					if bid == "" {
 						continue
 					}
-					blocks[bid] = true
+					blocks[bid] = b
 					if changed[bid] || force || d.details[bid] == nil {
-						d.details[bid] = d.inspect(sid, b)
+						inspections[bid] = metadata.inspect(sid, b)
 					}
-					maps.Copy(b, d.details[bid])
 					b["session_id"] = sid
 					b["window_id"] = wid
 					b["layer_id"] = l["layer_id"]
@@ -183,8 +217,17 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 		}
 		sessions = append(sessions, v)
 	}
+	if err := d.exchange(metadata, 12*time.Second); err != nil {
+		return nil, err
+	}
+	for bid, info := range inspections {
+		d.details[bid] = info.details()
+	}
+	for bid, b := range blocks {
+		maps.Copy(b, d.details[bid])
+	}
 	for bid := range d.details {
-		if !blocks[bid] {
+		if blocks[bid] == nil {
 			delete(d.details, bid)
 			delete(d.sizes, bid)
 		}

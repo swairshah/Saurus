@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +35,7 @@ type publicClient struct {
 }
 
 func publicConnection(c *websocket.Conn, host string) *publicClient {
-	r := &publicClient{conn: c, endpoint: host, closed: make(chan struct{}), responses: make(chan M, 1), desktop: make(chan M, 128), changed: make(chan struct{}, 1), attached: map[string]bool{}, views: map[string]M{}, revisions: map[string]bool{}, metadata: map[string]bool{}, exits: map[string]M{}}
+	r := &publicClient{conn: c, endpoint: host, closed: make(chan struct{}), responses: make(chan M, maxControlBatch), desktop: make(chan M, 128), changed: make(chan struct{}, 1), attached: map[string]bool{}, views: map[string]M{}, revisions: map[string]bool{}, metadata: map[string]bool{}, exits: map[string]M{}}
 	c.SetReadLimit(16 << 20)
 	go r.read()
 	return r
@@ -123,33 +122,6 @@ func (r *publicClient) event(e M) {
 		return
 	}
 	r.signal()
-}
-func (r *publicClient) call(method string, p M) (M, error) {
-	r.seq++
-	id := strconv.Itoa(r.seq)
-	r.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := r.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": p}); err != nil {
-		return nil, err
-	}
-	timeout := 12 * time.Second
-	if method == "client.action" || method == "client.perform" {
-		timeout = time.Hour + 32*time.Second
-	}
-	select {
-	case reply := <-r.responses:
-		if str(reply, "id") != id {
-			return nil, fmt.Errorf("out of order reply to %s", method)
-		}
-		if err := obj(reply, "error"); len(err) > 0 {
-			return nil, &requestError{first(str(err, "code"), "request_failed"), method + ": " + first(str(err, "message"), str(err, "code"), "request failed"), int(num(err, "status", 500))}
-		}
-		return obj(reply, "payload"), nil
-	case <-r.closed:
-		return nil, r.readError
-	case <-time.After(timeout):
-		r.conn.Close()
-		return nil, fmt.Errorf("%s timed out", method)
-	}
 }
 func (r *publicClient) attach(sid string) (M, error) {
 	if sid == "" {
