@@ -270,6 +270,29 @@ func (d *publicDesktop) watch(p M) error {
 	return nil
 }
 
+// Send interactive methods on the same ordered control socket, without
+// making each keystroke wait for the preceding one's acknowledgement.
+func interactiveMethod(p M) bool {
+	switch str(p, "method") {
+	case "write", "input", "resize", "set_theme":
+		return true
+	}
+	return false
+}
+
+func (d *publicDesktop) inputParameters(p M) (M, error) {
+	sid, _, bid, err := d.scope(p)
+	if err != nil {
+		return nil, err
+	}
+	args, err := blockParameters(sid, bid, p)
+	if err == nil && str(p, "method") == "resize" {
+		a := obj(args, "args")
+		d.sizes[bid] = terminalSizeRequest{cols: int(num(a, "columns", 0)), rows: int(num(a, "rows", 0))}
+	}
+	return args, err
+}
+
 func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Writer) error {
 	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, sizes: map[string]terminalSizeRequest{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
 	defer func() {
@@ -279,7 +302,8 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 	}()
 	enc := json.NewEncoder(output)
-	incoming := make(chan M)
+	incoming := make(chan M, 256)
+	deferred := make(chan M, 1)
 	go func() {
 		defer close(incoming)
 		dec := json.NewDecoder(input)
@@ -297,8 +321,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	}()
 	var due <-chan time.Time
 	pending := map[string]any{}
+	var inputID string
+	var receipts []writeReceipt
+	var stalled <-chan time.Time
 	for {
+		requests := incoming
+		if len(deferred) != 0 {
+			requests = deferred
+		}
+		if inputID != "" {
+			requests = nil
+		}
 		select {
+		case <-stalled:
+			return fmt.Errorf("terminal input timed out")
 		case m := <-d.desktop:
 			if str(m, "type") == "response" {
 				id := str(m, "id")
@@ -308,6 +344,16 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				delete(pending, id)
 				m["id"] = original
+				if id == inputID {
+					inputID, stalled = "", nil
+					if len(receipts) > 0 {
+						if err := acknowledgeWrites(enc, m, receipts); err != nil {
+							return err
+						}
+						receipts = nil
+						continue
+					}
+				}
 			}
 			if err := enc.Encode(m); err != nil {
 				return err
@@ -347,7 +393,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if err := enc.Encode(M{"type": kind, "block_id": chunk.id, "data": chunk.data}); err != nil {
 				return err
 			}
-		case msg, ok := <-incoming:
+		case msg, ok := <-requests:
 			if !ok {
 				return nil
 			}
@@ -355,13 +401,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			var answer M
 			var err error
 			switch method {
-			case "client.action", "client.perform":
-				if len(pending) >= 64 {
+			case "client.action", "client.perform", "block.method":
+				input := method == "block.method"
+				if input && !interactiveMethod(p) {
+					answer, err = d.request(method, p)
+					break
+				}
+				if !input && len(pending) >= 64 {
 					err = fmt.Errorf("too many pending desktop calls")
 					break
 				}
 				args := p
-				if method == "client.action" {
+				if input {
+					args, err = d.inputParameters(p)
+				} else if method == "client.action" {
 					args, err = d.actionParameters(p)
 				}
 				if err != nil {
@@ -370,6 +423,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				d.seq++
 				id := fmt.Sprintf("desktop:%d", d.seq)
 				pending[id] = msg["id"]
+				if input {
+					inputID = id
+					receipts = collectWrites(msg, args, incoming, deferred)
+					stalled = time.After(12 * time.Second)
+				}
 				d.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				if err := d.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": args}); err != nil {
 					return err
@@ -404,10 +462,6 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				answer, err = d.snapshot(true)
 			default:
 				answer, err = d.request(method, p)
-				if err == nil && method == "block.method" && str(p, "method") == "resize" {
-					a := obj(p, "args")
-					d.sizes[str(p, "block_id")] = terminalSizeRequest{cols: int(num(a, "cols", num(a, "columns", 0))), rows: int(num(a, "rows", 0))}
-				}
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
 					d.signal()
 				}

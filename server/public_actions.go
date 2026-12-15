@@ -233,6 +233,36 @@ func (r *publicClient) movePane(sid, bid string, source, destination M) (result 
 	return M{"session_id": sid, "window_id": wid, "block_id": bid}, nil
 }
 
+func blockParameters(sid, bid string, p M) (M, error) {
+	a := obj(p, "args")
+	delete(a, "block_id")
+	delete(a, "session_id")
+	switch str(p, "method") {
+	case "write":
+		if raw, ok := a["base64"].(string); ok {
+			bytes, err := base64.StdEncoding.DecodeString(raw)
+			if err != nil || !utf8.Valid(bytes) {
+				return nil, fmt.Errorf("the server requires UTF-8 terminal input")
+			}
+			p["args"] = M{"data": string(bytes)}
+		}
+	case "resize":
+		// Older desktop builds may send provisional zero cell metrics.
+		// A grid-only resize preserves the server's previous pixel size.
+		if num(a, "cell_width_px", 0) == 0 || num(a, "cell_height_px", 0) == 0 {
+			delete(a, "cell_width_px")
+			delete(a, "cell_height_px")
+		}
+		if a["cols"] != nil {
+			a["columns"] = a["cols"]
+			delete(a, "cols")
+		}
+	case "format":
+		delete(a, "active")
+	}
+	return M{"session_id": sid, "block_id": bid, "method": p["method"], "args": obj(p, "args")}, nil
+}
+
 func (r *publicClient) request(method string, params M) (M, error) {
 	// Convert CLI slices and numeric types to their actual JSON representation.
 	var p M
@@ -395,33 +425,11 @@ func (r *publicClient) request(method string, params M) (M, error) {
 	case "block.close":
 		keys = "block_id undoable_for_secs keep_last"
 	case "block.method":
-		keys = "block_id method args"
-		a := obj(p, "args")
-		delete(a, "block_id")
-		delete(a, "session_id")
-		switch str(p, "method") {
-		case "write":
-			if raw, ok := a["base64"].(string); ok {
-				bytes, err := base64.StdEncoding.DecodeString(raw)
-				if err != nil || !utf8.Valid(bytes) {
-					return nil, fmt.Errorf("the server requires UTF-8 terminal input")
-				}
-				p["args"] = M{"data": string(bytes)}
-			}
-		case "resize":
-			// Older desktop builds may send provisional zero cell metrics.
-			// A grid-only resize preserves the server's previous pixel size.
-			if num(a, "cell_width_px", 0) == 0 || num(a, "cell_height_px", 0) == 0 {
-				delete(a, "cell_width_px")
-				delete(a, "cell_height_px")
-			}
-			if a["cols"] != nil {
-				a["columns"] = a["cols"]
-				delete(a, "cols")
-			}
-		case "format":
-			delete(a, "active")
+		args, err := blockParameters(sid, bid, p)
+		if err != nil {
+			return nil, err
 		}
+		return r.call(method, args)
 	case "saurus.move_to_tab":
 		var dest M
 		if target := str(p, "destination"); target != "" {
