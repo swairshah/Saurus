@@ -75,6 +75,29 @@ import Testing
     let toggle = NSPoint(x: WorkspaceChrome.toggleX, y: center)
     let hit = try #require(root.hitTest(toggle))
     #expect(hit === host || hit.isDescendant(of: host))
+    if stage == "open" {
+      func click(_ x: CGFloat, _ y: CGFloat) throws -> Bool {
+        let mouse = try #require(
+          NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: x, y: window.frame.height - y),
+            modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1,
+            clickCount: 2, pressure: 1))
+        return ws.handleTitlebarClick(mouse)
+      }
+      let original = window.frame
+      #expect(try !click(WorkspaceChrome.toggleX, 26))
+      #expect(try !click(147, 26))
+      #expect(try !click(26, 26))
+      #expect(try !click(42, 75))
+      #expect(try click(45, 5))
+      try await Task.sleep(for: .milliseconds(350))
+      #expect(window.frame.width > original.width && window.frame.height > original.height)
+      #expect(try click(85, 26))
+      try await Task.sleep(for: .milliseconds(350))
+      #expect(abs(window.frame.width - original.width) < 2)
+      #expect(abs(window.frame.height - original.height) < 2)
+    }
     if let path = ProcessInfo.processInfo.environment["SAURUS_WINDOW_RENDER"] {
       let bounds = NSRect(
         x: 0, y: root.bounds.height - 90, width: min(654, root.bounds.width), height: 90)

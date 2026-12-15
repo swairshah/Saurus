@@ -367,10 +367,40 @@ struct TopBar: View {
 struct WindowDragArea: NSViewRepresentable {
   final class Drag: NSView {
     override func mouseDown(with event: NSEvent) {
-      window?.performDrag(with: event)
+      if event.clickCount == 2 {
+        window?.performZoom(nil)
+      } else {
+        window?.performDrag(with: event)
+      }
     }
   }
   func makeNSView(context: Context) -> NSView { Drag() }
   func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+// The unified toolbar and SwiftUI's titlebar-safe-area inset can receive the
+// first click instead of WindowDragArea. Handle only the unused title strip.
+extension Workspace {
+  func handleTitlebarClick(_ event: NSEvent) -> Bool {
+    guard event.type == .leftMouseDown, event.clickCount == 2, !isQuick, let window,
+      event.window === window, window.styleMask.contains(.resizable),
+      !window.styleMask.contains(.fullScreen), window.attachedSheet == nil
+    else { return false }
+    let p = event.locationInWindow
+    let y = window.frame.height - p.y
+    guard y >= 0 && y < SidebarGrid.top else { return false }
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      if let button = window.standardWindowButton(kind),
+        button.convert(button.bounds, to: nil).insetBy(dx: -3, dy: -3).contains(p)
+      {
+        return false
+      }
+    }
+    let leftHeader = sidebar && !sidebarOnRight && !horizontal
+    let emptyWidth = leftHeader ? max(80, sidebarExtent - 76) : WorkspaceChrome.toggleX - 16
+    let blankTop = y < 10 && p.x < (leftHeader ? sidebarExtent - 3 : WorkspaceChrome.toggleX + 16)
+    guard blankTop || p.x < emptyWidth else { return false }
+    window.performZoom(nil)
+    return true
+  }
+}

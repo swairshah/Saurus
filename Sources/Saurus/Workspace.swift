@@ -234,10 +234,11 @@ final class Workspace: ObservableObject {
     guard monitor == nil else { return }
     signal(SIGPIPE, SIG_IGN)
     monitor = NSEvent.addLocalMonitorForEvents(matching: [
-      .keyDown, .keyUp, .swipe, .scrollWheel,
+      .keyDown, .keyUp, .swipe, .scrollWheel, .leftMouseDown,
     ]) {
       [weak self] event in
       guard let self, event.window == self.window else { return event }
+      if event.type == .leftMouseDown { return self.handleTitlebarClick(event) ? nil : event }
       if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
       if event.type != .keyDown { return self.handleSidebarGesture(event) ? nil : event }
       guard self.handle(event) else { return event }
