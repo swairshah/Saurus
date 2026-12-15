@@ -7,8 +7,17 @@ extension Workspace {
     }
   }
 
+  // All tab shortcuts use the same order as the sidebar, even when it is hidden.
+  var tabOrder: [(Host, Tab)] {
+    hosts.filter { h in
+      h.connected && (!hiddenHosts.contains(h.id) || h === host) && (!isQuick || h === host)
+    }.flatMap { h in
+      sidebarSessions(on: h).flatMap { session in session.tabs.map { (h, $0) } }
+    }
+  }
+
   func switchTab(step: Int? = nil, index: Int? = nil) {
-    let tabs = (host.session?.tabs ?? []).map { (host, $0) }
+    let tabs = tabOrder
     guard !tabs.isEmpty else { return }
     let target: Int
     if let step {
@@ -21,6 +30,11 @@ extension Workspace {
       return
     }
     let (destination, next) = tabs[target]
+    if !isQuick, destination !== host || next.id != tab?.id,
+      AppPresence.shared.revealTabOnOtherSpace(from: self, host: destination, tab: next)
+    {
+      return
+    }
     collapsed.remove(destination.id)
     if let id = next.focused?.session { collapsed.remove(id) }
     select(destination, next)

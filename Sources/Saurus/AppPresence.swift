@@ -37,6 +37,21 @@ final class AppPresence: NSObject {
     }
     return result
   }
+  // A tab moved to another window remains part of the same server session.
+  // Bring the original window forward instead of taking its pane ownership.
+  func revealTabOnOtherSpace(from source: Workspace, host: Host, tab: Tab) -> Bool {
+    guard source.window?.isKeyWindow == true else { return false }
+    for other in windows.allObjects where other !== source && other.isRunning {
+      guard other.host.connected, other.host.id == host.id, other.tab?.id == tab.id,
+        let window = other.window, !window.isOnActiveSpace, !window.isMiniaturized,
+        window.canBecomeKey, window.attachedSheet == nil
+      else { continue }
+      window.makeKeyAndOrderFront(nil)
+      other.focus()
+      return true
+    }
+    return false
+  }
   private var current: Workspace? {
     windows.allObjects.first(where: { $0.window?.isKeyWindow == true })
       ?? windows.allObjects.first(where: { $0.window?.isVisible == true })
