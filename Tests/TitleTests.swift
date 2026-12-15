@@ -101,12 +101,20 @@ import Testing
     "block_id": "editor", "program": "nvim", "title": "Notes in /tmp", "cwd": "/tmp",
     "state": "working",
   ]
-  let window: Object = ["window_id": "workspace", "layers": [["blocks": [pane]]]]
-  ws.local.sessions = [Session(["session_id": "work", "label": "Work", "windows": [window]])]
+  let tabData: Object = ["window_id": "workspace", "layers": [["blocks": [pane]]]]
+  ws.local.sessions = [Session(["session_id": "work", "label": "Work", "windows": [tabData]])]
   let tab = try #require(ws.tab)
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 640, height: 480), styleMask: .titled,
+    backing: .buffered, defer: true)
+  ws.window = window
+  ws.updateTitle()
+  #expect(window.title == "Notes in /tmp - Work")
   #expect(ws.displayTitle(tab).text == "Notes in /tmp")
   #expect(ProgramActivity(ws, query: "").items.first?.title == "Notes in /tmp")
   ws.prefs["terminal.titles.prefer_generated"] = "true"
+  ws.updateAppearance()
+  #expect(window.title == "nvim - Work")
   #expect(ws.displayTitle(tab).text == "nvim /tmp")
   let paneTitle = try #require(ws.block)
   #expect(ws.displayTitle(paneTitle) == ws.displayTitle(tab))
@@ -118,6 +126,6 @@ import Testing
   #expect(ws.palette?.choices.first(where: { $0.id == "editor" })?.title == "nvim /tmp")
   let custom = Block(pane.merging(["label": "Manual"]) { _, new in new })
   #expect(ws.displayTitle(custom).text == "Manual")
-  let customTab = Tab(window.merging(["label": "Custom"]) { _, new in new })
+  let customTab = Tab(tabData.merging(["label": "Custom"]) { _, new in new })
   #expect(ws.displayTitle(customTab).text == "Custom")
 }

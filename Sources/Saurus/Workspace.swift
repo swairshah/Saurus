@@ -241,6 +241,7 @@ final class Workspace: ObservableObject {
       }
     }
     _ = controller.setTerminalConfiguration(config)
+    updateTitle()
     for h in hosts where h.connected {
       for surface in h.surfaces.values { surface.preferences(self) }
       sendTheme(h, to: h.watching)
@@ -562,7 +563,7 @@ final class Workspace: ObservableObject {
     updateTitle()
   }
   func updateTitle() {
-    let title = [tab?.name, host.session?.label].compactMap { $0 }.joined(separator: " - ")
+    let title = [tab.map { displayTitle($0).name }, host.session?.label].compactMap { $0 }.joined(separator: " - ")
     window?.title = title.nonempty ?? "Saurus"
   }
   func focus() {
