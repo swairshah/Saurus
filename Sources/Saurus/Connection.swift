@@ -15,6 +15,7 @@ extension String {
 struct Block: Identifiable {
   let id, session, window, program, title, label, cwd, state, message: String
   let app, iconName: String
+  let programTitle: Bool
   let progress: Int?
   let statusCount: Int
   let onboarding, plugin: Bool
@@ -25,6 +26,7 @@ struct Block: Identifiable {
   let exitCode: Int
   var name: String {
     if let label = label.nonempty { return label }
+    if programTitle { return title }
     if !title.isEmpty && !title.hasPrefix("~") && !title.hasPrefix("/") && !title.contains("@") {
       return title
     }
@@ -48,6 +50,7 @@ struct Block: Identifiable {
     program = identity.program
     iconName = identity.icon
     title = identity.title
+    programTitle = TerminalTitle.isProgramTitle(o, displayed: identity.title)
     let rawLabel = o.text("label")
     let isShell = creator == "com.superlogical.terminal" && rawLabel == "shell"
     label = isShell || rawLabel == "Block \(id.suffix(8))" ? "" : rawLabel

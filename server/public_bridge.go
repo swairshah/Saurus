@@ -82,6 +82,7 @@ func (info paneInspection) details() M {
 		}
 	}
 	result["title"] = info.title.result["title"]
+	result["title_owner"] = info.title.result["owner"]
 	records := asMaps(info.status.result, "records")
 	if len(records) > 0 {
 		result["status_count"] = len(records)

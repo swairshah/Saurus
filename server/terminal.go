@@ -72,7 +72,8 @@ type Block struct {
 	Rows                            int    `json:"rows"`
 	PID                             int    `json:"pid"`
 	argv0, reportedPWD              string
-	titleProgram, pwdProgram        M
+	TitleProgram                    M `json:"title_owner,omitempty"`
+	pwdProgram                      M
 	Owner                           string `json:"owner,omitempty"`
 	pty                             *os.File
 	vt                              *vt.Emulator
@@ -481,7 +482,7 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.Foreground = nil
 	b.argv0 = args[0]
 	b.reportedPWD = ""
-	b.titleProgram, b.pwdProgram = nil, nil
+	b.TitleProgram, b.pwdProgram = nil, nil
 	b.themes = map[string]*terminalTheme{}
 	b.desired = map[string]terminalSizeRequest{}
 	b.cellWidth, b.cellHeight = 8, 16
@@ -513,11 +514,15 @@ func (d *Server) spawn(b *Block, o M) error {
 			}
 		},
 		Title: func(title string) {
-			if title != b.Title && len(title) < 4096 {
-				b.Title = title
-				b.titleProgram = b.reportingProgram()
-				event("title_changed", M{"title": title, "owner": b.titleProgram})
+			if len(title) >= 4096 {
+				return
 			}
+			owner := b.reportingProgram()
+			if b.Title == title && b.TitleProgram["pid"] == owner["pid"] && b.TitleProgram["name"] == owner["name"] {
+				return
+			}
+			b.Title, b.TitleProgram = title, owner
+			event("title_changed", M{"title": title, "owner": owner})
 		},
 		WorkingDirectory: func(path string) {
 			raw := path

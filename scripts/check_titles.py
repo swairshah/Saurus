@@ -2,6 +2,10 @@
 
 import json
 import subprocess
+import sys
+import time
+
+from reverse import bridge
 from pathlib import Path
 import re
 
@@ -55,6 +59,26 @@ def check(server):
         print(f"{Path(server).name} passed session, window and pane label resets and validation.")
 
 
+def check_title_owner(server):
+    with endpoint(server) as lab:
+        script = r"import sys; sys.stdout.write('\033]2;Review @ main\007'); sys.stdout.flush(); input()"
+        lab("new", "--shell=none", "--", sys.executable, "-c", script)
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        for _ in range(60):
+            title = json.loads(lab("block", "call", "title", "-b", bid))
+            if title.get("title") == "Review @ main" and title.get("owner"):
+                break
+            time.sleep(.05)
+        assert title.get("owner"), title
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Title lab")
+            state = until(lambda m: m["type"] == "state")["state"]
+            pane = state["sessions"][0]["windows"][0]["layers"][0]["blocks"][0]
+            assert pane["title"] == "Review @ main"
+            assert pane["title_owner"] == title["owner"], (pane["title_owner"], title["owner"])
+        print(f"{Path(server).name} delivered the program title and reporting process to the desktop.")
+
+
 def check_desktop(server):
     with endpoint(server) as call:
         call("new", "--shell=none", "--", "/bin/cat")
@@ -83,4 +107,5 @@ def check_desktop(server):
 if __name__ == "__main__":
     for server in (REX, SAURUS):
         check(server)
+        check_title_owner(server)
         check_desktop(server)

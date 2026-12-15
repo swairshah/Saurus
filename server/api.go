@@ -1097,8 +1097,8 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		return out, nil
 	case "title":
 		out := M{"title": b.Title}
-		if b.titleProgram != nil {
-			out["owner"] = b.titleProgram
+		if b.TitleProgram != nil {
+			out["owner"] = b.TitleProgram
 		}
 		return out, nil
 	case "size":

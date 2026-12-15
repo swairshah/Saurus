@@ -90,6 +90,27 @@ struct TerminalTitle: Equatable {
   let name, path: String
   var text: String { path.isEmpty ? name : name + " " + path }
 
+  // Match the process owning an OSC title against the foreground pane.
+  // A shell prompt can survive into the next program's first few frames.
+  static func isProgramTitle(_ data: Object, displayed: String) -> Bool {
+    guard !displayed.isEmpty else { return false }
+    if displayed == data.text("status_title") { return true }
+    let owner = data.object("title_owner")
+    let foreground = data.object("foreground")
+    if let reporter = owner["pid"] as? Int,
+      let active = foreground["pid"] as? Int ?? data["pid"] as? Int, reporter != active
+    {
+      return false
+    }
+    let name = owner.text("name").nonempty ?? foreground.text("name").nonempty
+      ?? data.text("program")
+    let executable = (name as NSString).lastPathComponent.lowercased().drop(while: { $0 == "-" })
+    return !executable.isEmpty && ![
+      "sh", "bash", "zsh", "dash", "ksh", "tcsh", "csh", "fish", "ash", "nu", "nushell",
+      "xonsh", "elvish", "pwsh", "powershell", "login", "shell",
+    ].contains(String(executable))
+  }
+
   init(name: String, path: String = "") {
     self.name = name
     self.path = path
@@ -99,7 +120,7 @@ struct TerminalTitle: Equatable {
 extension Workspace {
   func displayTitle(_ block: Block) -> TerminalTitle {
     if let label = block.label.nonempty { return TerminalTitle(name: label) }
-    let preferProgram = enabled("terminal.titles.prefer_generated")
+    let preferProgram = enabled("terminal.titles.prefer_generated") && !block.programTitle
     let name = preferProgram ? (block.program.nonempty ?? block.name) : block.name
     let path = block.cwd.shortPath
     return TerminalTitle(name: name, path: name.contains(path) ? "" : path)

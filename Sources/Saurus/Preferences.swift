@@ -188,7 +188,7 @@ let preferences = [
   Preference("terminal.selection.corners", "Rounded corners", "true"),
   Preference("terminal.selection.copy_on_select", "Copy on select", "false"),
   Preference(
-    "terminal.titles.prefer_generated", "Prefer program name over reported title", "false"),
+    "terminal.titles.prefer_generated", "Prefer generated titles", "false"),
   Preference("terminal.new_sessions.default_folder", "Default folder", "~"),
   Preference("terminal.path_browser.recent_paths", "Show recently used paths", "true"),
   Preference("terminal.shell.command", "Startup command", ""),

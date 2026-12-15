@@ -99,6 +99,7 @@ import Testing
   let ws = activityFixture()
   let pane: Object = [
     "block_id": "editor", "program": "nvim", "title": "Notes in /tmp", "cwd": "/tmp",
+    "title_owner": ["name": "zsh", "pid": 20], "foreground": ["name": "nvim", "pid": 21],
     "state": "working",
   ]
   let tabData: Object = ["window_id": "workspace", "layers": [["blocks": [pane]]]]
@@ -124,6 +125,17 @@ import Testing
   #expect(row.title == "nvim" && row.detail == "/tmp")
   ws.navigation("pane")
   #expect(ws.palette?.choices.first(where: { $0.id == "editor" })?.title == "nvim /tmp")
+  var active = pane
+  active["title_owner"] = ["name": "nvim", "pid": 21]
+  active["title"] = "Review @ main"
+  #expect(ws.displayTitle(Block(active)).name == "Review @ main")
+  active["title_owner"] = ["name": "nvim", "pid": 19]
+  #expect(ws.displayTitle(Block(active)).name == "nvim")
+  active["title_owner"] = ["name": "-zsh", "pid": 21]
+  #expect(ws.displayTitle(Block(active)).name == "nvim")
+  active["foreground"] = ["name": "zsh", "pid": 21]
+  active["status_title"] = "Review needed"
+  #expect(ws.displayTitle(Block(active)).name == "Review needed")
   let custom = Block(pane.merging(["label": "Manual"]) { _, new in new })
   #expect(ws.displayTitle(custom).text == "Manual")
   let customTab = Tab(tabData.merging(["label": "Custom"]) { _, new in new })
