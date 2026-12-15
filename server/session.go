@@ -61,7 +61,14 @@ func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 		}
 		seen[key] = true
 		b := d.blocks[key]
-		if b == nil || b.held || (b.plugin == nil && b.Creator != terminal && b.Creator != audio && !(b.Creator == tunnel && b.Owner == p.ID && own)) || b.Session != s.ID {
+		if b == nil || b.held || b.Session != s.ID {
+			return nil, fmt.Errorf("unknown block %q", key)
+		}
+		if b.forward != nil {
+			if b.forward.principal != p.principal() || (b.Owner != "" && b.Owner != p.ID) {
+				return nil, fmt.Errorf("forward belongs to a different client")
+			}
+		} else if b.plugin == nil && b.Creator != terminal && b.Creator != audio {
 			return nil, fmt.Errorf("unknown block %q", key)
 		}
 		blocks = append(blocks, b)
@@ -97,6 +104,9 @@ func (d *Server) reassign(b *Block, old, reason string) {
 		b.waiters = b.waiters[1:]
 	}
 	if b.Owner != old {
+		if b.forward != nil {
+			d.changeForwardOwner(b)
+		}
 		if b.Creator == audio {
 			// A ticket issued before a handoff must not reconnect the old owner.
 			for id, t := range d.tickets {
@@ -139,6 +149,11 @@ func (d *Server) releasePeer(p *Peer) {
 		delete(b.themes, p.ID)
 		b.waiters = remove(b.waiters, p.ID)
 		if b.Owner == p.ID {
+			if f := b.forward; f != nil {
+				f.away = p.summary()
+				f.away["connection_state"] = "lost"
+				f.away["connection_lost_at"] = time.Now().UTC()
+			}
 			b.Owner = ""
 			d.reassign(b, p.ID, "disconnect")
 		}

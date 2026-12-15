@@ -1,0 +1,81 @@
+package main
+
+import (
+	"net"
+	"testing"
+	"time"
+)
+
+func TestTunnelConnectionLifetime(t *testing.T) {
+	f := setup(t)
+	f.create()
+	sid := str(asMaps(f.call("session.list", M{}), "sessions")[0], "session_id")
+	f.call("session.attach", M{"session_id": sid})
+	// The reference CLI omits zero ports. The server picks a free one.
+	open := func(flavor string, options M) string {
+		return str(f.call("session.new_block", M{"session_id": sid, "flavor": tunnel + "." + flavor, "options": options}), "block_id")
+	}
+	a := open("listen", M{"address": "127.0.0.1", "client_target": "127.0.0.1:3000"})
+	b := open("dial", M{"host": "127.0.0.1", "port": 3001})
+	info := func(key string) M { return f.call(tunnel+".info", M{"session_id": sid, "block_id": key}) }
+	addr := str(info(a), "address")
+	if _, port, err := net.SplitHostPort(addr); err != nil || port == "0" {
+		t.Fatal("expected a bound port", addr)
+	}
+	args := M{"session_id": sid, "block_ids": []any{a, b}, "mode": "request"}
+	client := &Peer{ID: "client:replacement"}
+	if _, err := f.d.call(client, "session.own_block", args); err == nil {
+		t.Fatal("stole a live forward")
+	}
+	f.call("data.connect", M{"session_id": sid, "block_id": b, "data_ref_id": "conn:old", "subprotocol": byteProtocol})
+	f.d.Lock()
+	old := f.d.blocks[b].forward.ctx
+	delete(f.d.peers, f.p.ID)
+	f.d.releasePeer(f.p)
+	tickets := len(f.d.tickets)
+	now := time.Now()
+	lost := f.d.awayForwards(sid, now)
+	expired := f.d.awayForwards(sid, now.Add(time.Minute))
+	f.d.Unlock()
+	if len(lost) != 1 || str(lost[f.p.ID], "connection_state") != "lost" || len(expired) != 0 {
+		t.Fatal("expected one away client for both tunnels, expiring after one minute")
+	}
+	if old.Err() == nil || tickets != 0 {
+		t.Fatal("disconnected client retained live streams or tickets")
+	}
+	if str(info(a), "last_owner") != f.p.ID || str(info(a), "address") != addr {
+		t.Fatal("forward identity changed")
+	}
+	idle, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	idle.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := idle.Read(make([]byte, 1)); err == nil || isNetTimeout(err) {
+		t.Fatalf("away forward left a new socket open: %v", err)
+	}
+	foreign := &Peer{ID: "client:different", remote: &transportPeer{principal: "ts:other"}}
+	if _, err := f.d.call(foreign, "session.own_block", args); err == nil {
+		t.Fatal("claimed a different principal's tunnel")
+	}
+	if _, err := f.d.call(client, "session.own_block", args); err != nil {
+		t.Fatal(err)
+	}
+	if str(info(a), "last_owner") != client.ID || str(info(b), "last_owner") != client.ID {
+		t.Fatal("stale owner")
+	}
+	if _, err := f.d.call(f.p, "data.connect", M{"session_id": sid, "block_id": b, "data_ref_id": "conn:old", "subprotocol": byteProtocol}); err == nil {
+		t.Fatal("old peer regained access")
+	}
+	f.call("block.close", M{"session_id": sid, "block_id": a})
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		c.Close()
+		t.Fatal("listener remained after close")
+	}
+}
+
+func isNetTimeout(err error) bool {
+	e, ok := err.(net.Error)
+	return ok && e.Timeout()
+}

@@ -248,7 +248,7 @@ func (d *Server) releaseTransientBlocks(peer *Peer) {
 	for _, s := range d.Sessions {
 		changed := false
 		s.Detached = slices.DeleteFunc(s.Detached, func(b *Block) bool {
-			if (b.Creator != files && b.Creator != tunnel) || b.Owner != peer.ID {
+			if b.Creator != files || b.Owner != peer.ID {
 				return false
 			}
 			d.discard([]string{b.ID})

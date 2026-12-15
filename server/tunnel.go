@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/gorilla/websocket"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -14,17 +14,44 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 const tunnel = "com.superlogical.tunnel"
 
 type forwarding struct {
-	pending                                                  sync.Map
-	ctx                                                      context.Context
-	cancel                                                   context.CancelFunc
-	l                                                        net.Listener
-	network, addr, path, clientAddr, clientTarget, lastOwner string
-	connections                                              atomic.Int32
+	away                     M
+	pending                  sync.Map
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	l                        net.Listener
+	network, addr, path      string
+	clientAddr, clientTarget string
+	lastOwner, principal     string
+	connections              atomic.Int32
+}
+
+// A dropped forwarding CLI stays visible to "forward ls" during the
+// reconnect window. Keep only its public record, never a live *Peer.
+func (d *Server) awayForwards(sid string, now time.Time) map[string]M {
+	var lost map[string]M
+	for _, b := range d.blocks {
+		f := b.forward
+		if f == nil || f.away == nil || (sid != "" && b.Session != sid) {
+			continue
+		}
+		at, _ := f.away["connection_lost_at"].(time.Time)
+		if now.Sub(at) >= time.Minute {
+			f.away = nil
+			continue
+		}
+		if lost == nil {
+			lost = map[string]M{}
+		}
+		lost[f.lastOwner] = maps.Clone(f.away)
+	}
+	return lost
 }
 
 // Embedded forwards are for development services on this machine. Never bind
@@ -43,6 +70,10 @@ func forwardEndpoint(a M, listen bool) (network, address string, e error) {
 	}
 	ip, e := netip.ParseAddr(host)
 	port := num(a, "port", -1)
+	// Rex omits the zero-valued port when it requests a dynamic listener.
+	if _, provided := a["port"]; listen && !provided {
+		port = 0
+	}
 	if e != nil || !ip.IsLoopback() || port < 0 || port > 65535 || !listen && port == 0 || float64(int(port)) != port {
 		return "", "", fmt.Errorf("expected a loopback address and valid port")
 	}
@@ -58,7 +89,11 @@ func newTunnel(p *Peer, host, sid string, spec M) (*Block, error) {
 	if e != nil {
 		return nil, e
 	}
-	f := &forwarding{network: network, addr: addr, clientAddr: str(a, "client_address"), clientTarget: str(a, "client_target"), path: str(a, "path"), lastOwner: p.ID}
+	f := &forwarding{
+		network: network, addr: addr, path: str(a, "path"),
+		clientAddr: str(a, "client_address"), clientTarget: str(a, "client_target"),
+		lastOwner: p.ID, principal: p.principal(),
+	}
 	if listen {
 		l, e := net.Listen(network, addr)
 		if e != nil {
@@ -77,7 +112,10 @@ func newTunnel(p *Peer, host, sid string, spec M) (*Block, error) {
 	b := &Block{ID: id("block"), Placement: "detached", Host: host, Session: sid, Owner: p.ID, Creator: tunnel, Flavor: str(spec, "flavor"), Label: str(spec, "label"), forward: f}
 	return b, nil
 }
-func (f *forwarding) close() {
+
+// The listener belongs to the block. Streams, pending connections and
+// tickets belong to a single control connection, even after a fast reattach.
+func (f *forwarding) release() {
 	f.cancel()
 	f.pending.Range(func(k, v any) bool {
 		if c, ok := f.pending.LoadAndDelete(k); ok {
@@ -85,8 +123,28 @@ func (f *forwarding) close() {
 		}
 		return true
 	})
+}
+
+func (f *forwarding) close() {
+	f.release()
 	if f.l != nil {
 		f.l.Close()
+	}
+}
+
+// Called under the server lock, just like ticket creation and consumption.
+func (d *Server) changeForwardOwner(b *Block) {
+	f := b.forward
+	f.release()
+	for key, t := range d.tickets {
+		if t.block == b {
+			delete(d.tickets, key)
+		}
+	}
+	if b.Owner != "" {
+		f.away = nil
+		f.lastOwner = b.Owner
+		f.ctx, f.cancel = context.WithCancel(context.Background())
 	}
 }
 func (f *forwarding) info() M {
@@ -117,7 +175,7 @@ func (d *Server) acceptForward(b *Block) {
 		}
 		ref := id("conn")
 		d.Lock()
-		if b.closed || f.connections.Load() >= 128 {
+		if b.closed || b.Owner == "" || f.connections.Load() >= 128 {
 			c.Close()
 			d.Unlock()
 			continue
@@ -140,11 +198,11 @@ func (d *Server) acceptForward(b *Block) {
 	}
 }
 
-func (f *forwarding) serve(socket *websocket.Conn, ref string) {
+func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref string) {
 	var c net.Conn
 	if f.l == nil {
 		dialer := net.Dialer{Timeout: 8 * time.Second}
-		c, _ = dialer.DialContext(f.ctx, f.network, f.addr)
+		c, _ = dialer.DialContext(ctx, f.network, f.addr)
 	} else if v, ok := f.pending.LoadAndDelete(ref); ok {
 		c = v.(net.Conn)
 	}
@@ -153,6 +211,7 @@ func (f *forwarding) serve(socket *websocket.Conn, ref string) {
 		return
 	}
 	defer c.Close()
+	defer context.AfterFunc(ctx, func() { c.Close(); socket.Close() })()
 	if f.connections.Add(1) > 128 {
 		f.connections.Add(-1)
 		return
@@ -164,7 +223,6 @@ func (f *forwarding) serve(socket *websocket.Conn, ref string) {
 	if e := socket.WriteMessage(websocket.BinaryMessage, hello); e != nil {
 		return
 	}
-	defer context.AfterFunc(f.ctx, func() { c.Close(); socket.Close() })()
 	relay(c, &byteSocket{conn: socket, duplex: true})
 }
 

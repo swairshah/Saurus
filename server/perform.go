@@ -159,6 +159,9 @@ func (d *Server) inspectClient(id string) (M, error) {
 	}
 	p := d.peers[id]
 	if p == nil {
+		if v := d.awayForwards("", time.Now())[id]; v != nil {
+			return M{"client": v}, nil
+		}
 		return nil, &requestError{"not_found", "no connected client", 404}
 	}
 	v := M{"client": p.summary()}

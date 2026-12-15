@@ -153,8 +153,9 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.ref != "" {
+		ctx := t.block.forward.ctx
 		d.Unlock()
-		t.block.forward.serve(conn, t.ref)
+		t.block.forward.serve(ctx, conn, t.ref)
 		return
 	}
 	if t.transfer != nil {
