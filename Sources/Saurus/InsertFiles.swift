@@ -22,6 +22,44 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     block = bid
   }
 
+  func paste(_ board: NSPasteboard, drop: Bool = false) -> Bool {
+    if board.types?.contains(.fileURL) == true {
+      guard !address.isEmpty else { return false }
+      guard
+        let urls = board.readObjects(
+          forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+        !urls.isEmpty
+      else { return false }
+      // A clipboard producer can offer arbitrary file URLs. Always ask
+      // before reading files from disk on its behalf.
+      submit(urls, confirm: true)
+      return true
+    }
+    do {
+      guard let image = try ClipboardImage.read(board) else { return false }
+      let fm = FileManager.default
+      let root =
+        address.isEmpty
+        ? try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+          .appendingPathComponent("Saurus/Clipboard", isDirectory: true)
+        : fm.temporaryDirectory
+      if address.isEmpty {
+        try fm.createDirectory(
+          at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+      }
+      Task { [self] in
+        do {
+          let file = try await Task.detached(priority: .userInitiated) {
+            try image.export(to: root)
+          }.value
+          directory = file.deletingLastPathComponent()
+          submit([file], confirm: drop)
+        } catch { workspace?.show(error.localizedDescription) }
+      }
+    } catch { workspace?.show(error.localizedDescription) }
+    return true
+  }
+
   func choose(photos: Bool) {
     guard let window = workspace?.window, let host else { return }
     if photos {

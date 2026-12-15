@@ -1,0 +1,107 @@
+import AppKit
+import Testing
+
+@testable import Saurus
+
+@MainActor private func testImage(_ type: NSBitmapImageRep.FileType) throws -> Data {
+  let bitmap = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  for x in 0..<3 {
+    for y in 0..<2 {
+      bitmap.setColor(
+        NSColor(calibratedRed: y == 0 ? 1 : 0, green: 0, blue: y == 0 ? 0 : 1, alpha: 1), atX: x,
+        y: y)
+    }
+  }
+  return try #require(bitmap.representation(using: type, properties: [:]))
+}
+
+@Test @MainActor func clipboardImageFormats() throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  board.setString("plain text", forType: .string)
+  #expect(try ClipboardImage.read(board) == nil)
+  let fm = FileManager.default
+  for format: NSBitmapImageRep.FileType in [.png, .jpeg, .tiff] {
+    let data = try testImage(format)
+    board.clearContents()
+    board.setData(data, forType: format == .tiff ? .tiff : .png)
+    let snapshot = try #require(try ClipboardImage.read(board))
+    board.clearContents()
+    let file = try snapshot.export(to: fm.temporaryDirectory)
+    defer { try? fm.removeItem(at: file.deletingLastPathComponent()) }
+    #expect(try fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+    #expect(
+      try fm.attributesOfItem(atPath: file.deletingLastPathComponent().path)[.posixPermissions]
+        as? Int == 0o700)
+    let bytes = try Data(contentsOf: file)
+    if format != .tiff { #expect(bytes == data) }
+    #expect(
+      format == .jpeg ? ["jpg", "jpeg"].contains(file.pathExtension) : file.pathExtension == "png")
+    #expect(NSBitmapImageRep(data: bytes)?.pixelsWide == 3)
+  }
+  #expect(throws: ClipboardImage.Failure.self) {
+    try ClipboardImage(data: Data("bad".utf8)).export(to: fm.temporaryDirectory)
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PASTE_LAB"] == "1"))
+@MainActor func desktopImagePaste() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Host("paste", "Lab", try #require(env["SAURUS_PASTE_ADDRESS"]))
+  if let agent = env["SAURUS_SSH_AGENT_SOCKET"] {
+    ws.prefs["remote_hosts.ssh.agent"] = "custom"
+    ws.prefs["remote_hosts.ssh.custom_path"] = agent
+  }
+  ws.hosts.append(h)
+  ws.host = h
+  ws.connect(h)
+  defer { ws.stop() }
+  func waitFor(_ predicate: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if predicate() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(ws.notice) \(h.status) \(h.configError)", code: 1)
+  }
+  try await waitFor { h.connected && h.sessions.contains { $0.label == "image-paste" } }
+  let tab = try #require(h.sessions.first(where: { $0.label == "image-paste" })?.tab)
+  ws.select(h, tab)
+  let view = try #require(ws.surface?.makePlatformView?() as? AccessibleTerminal)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 500, height: 260), styleMask: [.titled],
+    backing: .buffered, defer: false)
+  window.contentView = view
+  #expect(window.makeFirstResponder(view))
+  let board = NSPasteboard.withUniqueName()
+  view.clipboard = { board }
+  defer { board.releaseGlobally() }
+  let png = try testImage(.png)
+  try png.write(to: URL(fileURLWithPath: try #require(env["SAURUS_PASTE_FIXTURE"])))
+  board.setData(png, forType: .png)
+  let event = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+      windowNumber: window.windowNumber, context: nil, characters: "v",
+      charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+  #expect(view.performKeyEquivalent(with: event))
+  board.clearContents()
+  try await waitFor { ws.notice == "Inserted 1 file on Lab" }
+  ws.notice = ""
+  board.setData(try testImage(.tiff), forType: .tiff)
+  view.paste(nil)
+  board.clearContents()
+  try await waitFor { ws.notice == "Inserted 1 file on Lab" }
+  board.setString("keep text handling", forType: .string)
+  #expect(view.pasteAttachment?(board, false) == false)
+  let pending = Insertion(ws, host: h, session: try #require(h.session?.id), block: tab.focus)
+  h.connectionGeneration += 1
+  pending.submit([helper])
+  #expect(ws.notice == "The original pane is no longer connected.")
+}

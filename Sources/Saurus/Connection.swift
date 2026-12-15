@@ -282,6 +282,15 @@ final class Host: Identifiable {
         return PreviewSource(workspace, self, b)
       }
       surfaces[id]?.preferences(workspace)
+      if let sid = session?.id {
+        let generation = connectionGeneration
+        surfaces[id]?.pasteAttachment = { [weak self, weak workspace] board, drop in
+          guard let self, let workspace, generation == self.connectionGeneration else {
+            return true
+          }
+          return Insertion(workspace, host: self, session: sid, block: id).paste(board, drop: drop)
+        }
+      }
     }
     subscribeReadyPanes()
   }
@@ -365,7 +374,26 @@ final class AccessibleTerminal: AppTerminalView {
     linkSurface?.display.sampleAfterOutput()
     selectionCorners.update(self)
   }
+  var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
   var clipboard: () -> NSPasteboard = { .general }
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    if pasteAttachment?(sender.draggingPasteboard, true) == true { return true }
+    return super.performDragOperation(sender)
+  }
+  // Ghostty can consume command-V as a key binding before AppKit dispatches paste(_:).
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.type == .keyDown, window?.firstResponder === self,
+      event.modifierFlags.intersection([.command, .control, .shift, .option]) == .command,
+      event.charactersIgnoringModifiers?.lowercased() == "v",
+      pasteAttachment?(clipboard(), false) == true
+    {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+  override func paste(_ sender: Any?) {
+    if pasteAttachment?(clipboard(), false) != true { super.paste(sender) }
+  }
   @IBAction func pasteAsPlainText(_ sender: Any?) {
     super.paste(sender)
   }
@@ -400,6 +428,7 @@ final class Surface {
   let state: TerminalViewState
   let display = TerminalDisplay()
   var selectionBackground: CGColor?
+  var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
   var linkSource: (() -> PreviewSource?)?
   var hoveredLink: String?
   var ready = false
@@ -432,6 +461,7 @@ final class Surface {
       view.session = session
       view.terminalState = state
       view.selectionCorners.background = self?.selectionBackground
+      view.pasteAttachment = self?.pasteAttachment
       return view
     }
     state.configuration = TerminalSurfaceOptions(
