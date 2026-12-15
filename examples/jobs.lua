@@ -5,7 +5,7 @@ local job = assert(rex.exec.start({"/bin/cat"}, {
   stdout = function(data) table.insert(chunks, data) end,
 }))
 assert(job:write("Saurus\n"))
-assert(job:close_stdin())
+job:close_stdin()
 local finished = assert(job:wait(3))
 assert(finished.ok)
 local folder = assert(rex.exec.session({"/bin/pwd"}, {

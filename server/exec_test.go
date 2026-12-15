@@ -17,7 +17,7 @@ func TestLuaExec(t *testing.T) {
  assert(not wrong and err)
  local res=assert(rex.exec({"sh","-c","test -z \"$SAURUS_REMOVE_TEST\" && printf %s \"$MSG\"; echo warning >&2; exit 3"},
   {env={SAURUS_REMOVE_TEST=false,MSG="hello"},stderr=false}))
- assert(not res.ok and res.code==3 and res.stdout=="hello" and res.stderr=="")
+ assert(not res.ok and res.code==3 and res.stdout=="hello" and res.stderr==nil and res.output==nil and res.exit_code==nil)
  local input,other="",""
  local h=assert(rex.exec.start({"/bin/sh","-c","cat; printf end >&2"},{
  stdin=true,stdout=function(t) input=input..t end,stderr=function(t) other=other..t end}))
@@ -26,8 +26,12 @@ func TestLuaExec(t *testing.T) {
  assert(not r and e=="timeout")
  assert(h:write("hello "))
  assert(h:write("世界"))
- assert(h:close_stdin())
- assert(h:wait(3).ok)
+ assert(select("#",h:close_stdin())==0)
+ assert(select("#",h:close_stdin())==0)
+ local wrote,reason=h:write("closed")
+ assert(wrote==nil and reason=="h:write: stdin is closed")
+ local done=assert(h:wait(3))
+ assert(done.ok and done.stdout==nil and done.stderr==nil and done.timed_out==nil and done.truncated==nil)
  assert(input=="hello 世界" and other=="end" and not h:running())
  local sig=assert(rex.exec.start({"/bin/sleep","8"}))
  assert(sig:kill("SIGTERM"))
@@ -35,7 +39,7 @@ func TestLuaExec(t *testing.T) {
  assert(rex.exec({"/bin/sleep","2"},{timeout=0.03}).timed_out)
  local term=assert(rex.exec.session({"/bin/sh","-c","test -t 0 && test -t 1 && printf '\\033[32m%s\\033[0m\\n' \"$PAGER\""},
   {block=rex.block_id}))
- assert(term.ok and term.output=="cat\n",term.output)
+ assert(term.ok and term.stdout==nil and term.stderr==nil and term.output=="cat\n",term.output)
  local truncated=assert(rex.exec.session({"/bin/echo","abcdef"},{max_bytes=3}))
  assert(truncated.ok and truncated.output=="abc" and truncated.truncated)
  local child=assert(rex.exec.start({"/bin/sleep","4"}))

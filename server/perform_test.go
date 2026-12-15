@@ -1,0 +1,124 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestPerformQueue(t *testing.T) {
+	f := setup(t)
+	p := f.p
+	caller := &Peer{ID: "client:source", Info: M{"kind": "app"}}
+	enqueue := func(ms float64) *performance {
+		return f.d.beginPerform(caller, M{"client_id": p.ID, "action": "pane.split", "timeout_ms": ms, "requester": M{"client_id": "spoof"}})
+	}
+	one := enqueue(2000)
+	two := enqueue(75)
+	if len(p.out) != 1 {
+		t.Fatal("forwarded overlapping commands")
+	}
+	var msg M
+	if e := json.Unmarshal(<-p.out, &msg); e != nil {
+		t.Fatal(e)
+	}
+	payload := obj(obj(msg, "payload"), "payload")
+	if str(obj(payload, "requester"), "client_id") != caller.ID {
+		t.Fatal("wrong requester")
+	}
+	select {
+	case <-two.done:
+		t.Fatal("queued call must not time out")
+	case <-time.After(100 * time.Millisecond):
+	}
+	f.call("client.reply", M{"call_id": str(payload, "call_id"), "result": nil})
+	if v, e := one.wait(); e != nil || str(v.(M), "performed_by") != p.ID {
+		t.Fatal(v, e)
+	}
+	if _, e := two.wait(); e == nil || e.(*requestError).code != "timeout" {
+		t.Fatal(e)
+	}
+	if _, e := f.d.call(f.p, "client.reply", M{"call_id": two.id, "result": nil}); e == nil {
+		t.Fatal("late reply succeeded")
+	}
+	pending := make([]*performance, 17)
+	for i := range pending {
+		pending[i] = enqueue(30000)
+	}
+	if _, e := enqueue(30000).wait(); e == nil || e.(*requestError).code != "client_unavailable" {
+		t.Fatal(e)
+	}
+	f.d.Lock()
+	f.d.releasePeer(p)
+	f.d.Unlock()
+	for _, q := range pending {
+		if _, e := q.wait(); e == nil || e.(*requestError).code != "client_unavailable" {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestOrderedClientKeys(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	f.d.Lock()
+	sid := f.d.blocks[bid].Session
+	f.d.Unlock()
+	if err := os.WriteFile(configPath(), []byte(`
+ local letters=""
+ rex.bind("a",function(_,ev) letters=letters..ev.text return true end)
+ rex.action{name="letters",title="Read",run=function()return letters end}
+ `), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	srv := httptest.NewServer(f.d.mux())
+	defer srv.Close()
+	conn, e := handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}}, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/control", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(6 * time.Second))
+	if _, e = rpc(conn, "session.attach_all", M{"event_scope": "session"}); e != nil {
+		t.Fatal(e)
+	}
+	line := ""
+	for i := 0; i < 180; i++ {
+		text := fmt.Sprintf("%d:é:", i)
+		line += text
+		if e = conn.WriteJSON(M{"type": "request", "id": fmt.Sprint(i), "method": "client.key", "payload": M{"session_id": sid, "key": M{"action": "press", "key": "key_a", "text": text}}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = conn.WriteJSON(M{"type": "request", "id": "last", "method": "client.action", "payload": M{"action": "letters"}}); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i <= 180; {
+		msg := M{}
+		if e = conn.ReadJSON(&msg); e != nil {
+			t.Fatal(e)
+		}
+		if str(msg, "type") != "response" {
+			continue
+		}
+		if msg["error"] != nil {
+			t.Fatal(msg)
+		}
+		payload := obj(msg, "payload")
+		if i == 180 {
+			if str(payload, "ordered_after") != "179" || str(payload, "result") != line {
+				t.Fatal("keys out of order", payload)
+			}
+		} else if str(msg, "id") != fmt.Sprint(i) || !flag(payload, "handled", false) {
+			t.Fatal(i, msg)
+		}
+		i++
+	}
+}

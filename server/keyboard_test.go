@@ -1,0 +1,74 @@
+package main
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestLogicalKeyIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		physical string
+		plain    float64
+		want     string
+	}{
+		{"key_y", 120, "x"},
+		{"digit_3", 0, "3"},
+		{"slash", 0, "/"},
+		{"space", 32, "space"},
+		{"escape", 0, "esc"},
+		{"key_e", 233, "é"},
+		{"key_c", 3, "c"},
+		{"arrow_down", 0, "down"},
+		{"page_down", 0, "pagedown"},
+	} {
+		if got := logicalKey(M{"key": tc.physical, "unshifted_codepoint": tc.plain}); got != tc.want {
+			t.Errorf("%q (%v): got %q, want %q", tc.physical, tc.plain, got, tc.want)
+		}
+	}
+	if canonicalKey("super+shift+escape") != "shift+cmd+esc" {
+		t.Error("escape alias")
+	}
+}
+
+func TestShortcutSyntax(t *testing.T) {
+	for source, want := range map[string][]string{
+		"control+Shift+cmd+[keyY]": {"ctrl+shift+cmd+[KeyY]"},
+		"WIN + opt + p":            {"alt+cmd+p"},
+		"Control+X > Shift+5":      {"ctrl+x", "shift+5"},
+		"opt+shift+page_down":      {"alt+shift+pagedown"},
+		"Ctrl++":                   {"ctrl++"},
+		"Ctrl+>>g":                 {"ctrl+>", "g"},
+		">>+>plus":                 {">", "+", "+"},
+		"a>>":                      {"a", ">"},
+		"[NumpadPageUp]":           {"[NumpadPageUp]"},
+		"Escape":                   {"esc"},
+		"arrow_left":               {"left"},
+		"f01":                      {"f1"},
+		"A+Ctrl+Control":           {"ctrl+a"},
+		"ctrl+/":                   {"ctrl+/"},
+	} {
+		got, err := parseSequence(source)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, %v, want %q", source, got, err, want)
+		}
+	}
+	for _, src := range []string{"ctrl+", "ctrl+alt", "ctrl+foo", "a>>b", "[KeyFoo]", "f26", "[Esc]", "x>", "cmd+x+y", "ctrl++a"} {
+		if keys, err := parseSequence(src); err == nil {
+			t.Errorf("%q invalid shortcut accepted as %q", src, keys)
+		}
+	}
+}
+
+func TestCallbackPayloadAndUnboundKey(t *testing.T) {
+	ev, err := keyEvent(M{"key": "key_y", "action": "repeat", "mods": "shift+ctrl+caps_lock", "unshifted_codepoint": 120.0}, M{"session_id": "s", "block_id": "b"}, nil)
+	if err != nil || ev["prefix"] != nil || str(ev, "physical_keybinding") != "ctrl+shift+[KeyY]" || str(ev, "keybinding") != "ctrl+shift+x" || str(obj(ev, "payload"), "action") != "repeat" {
+		t.Fatal(ev, err)
+	}
+	ev, err = keyEvent(M{"key": "key_z"}, M{}, []any{"Ctrl+[KeyA]", "super+escape"})
+	if err != nil || len(list(ev, "prefix")) != 2 || list(ev, "prefix")[1] != "cmd+esc" {
+		t.Fatal(ev, err)
+	}
+	if _, err = keyEvent(M{"key": "key_z"}, M{}, []any{"ctrl+f>z"}); err == nil {
+		t.Fatal("accepted multiple strokes in a prefix element")
+	}
+}
