@@ -147,6 +147,7 @@ let preferences = [
   Preference("interface.appearance.scheme", "Appearance", "auto", ["auto", "light", "dark"]),
   Preference(
     "interface.toolbar.layout", "Toolbar layout", "left", ["above", "left", "right", "below"]),
+  Preference("interface.toolbar.navigation_buttons", "Show Back and Forward buttons", "false"),
   Preference("interface.panes.density", "Pane style", "comfortable", ["comfortable", "compact"]),
   Preference(
     "interface.panes.headers", "Pane header behavior", "always_show",

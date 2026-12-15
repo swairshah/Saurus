@@ -499,16 +499,18 @@ struct Sidebar: View {
           else if let tab = ws.tab { proxy.scrollTo(tab.id, anchor: .center) }
         }
       }
-      HStack(spacing: 5) {
+      let history = ws.showsHistoryButtons && !ws.horizontal
+      HStack(spacing: history ? 2 : 5) {
         SidebarFilterButton(ws: ws)
-        Spacer()
+        if history { HistoryButtons(ws: ws) }
+        Spacer(minLength: 0)
         IconButton("rectangle.stack.badge.plus", "New Session (⇧⌘N)") { ws.newSession(ws.host) }
         IconButton("globe", "Add Remote Host") { ws.perform("client.host.add") }
           .overlay(alignment: .bottomLeading) {
             Image(systemName: "plus.circle.fill").font(.system(size: 8))
               .background(ws.chrome, in: Circle()).offset(x: 4, y: -4).allowsHitTesting(false)
           }
-      }.padding(.horizontal, 13).frame(height: SidebarGrid.footer)
+      }.padding(.horizontal, history ? 10 : 13).frame(height: SidebarGrid.footer)
     }.foregroundStyle(ws.ink)
       .background {
         if ws.customBackdrop == nil && ws.option("interface.appearance.style") != "glass" {

@@ -294,6 +294,8 @@ extension Preferences {
         Divider()
         row("interface.toolbar.auto_hide_toolbar")
         Divider()
+        row("interface.toolbar.navigation_buttons")
+        Divider()
         link("Customize tabs", "Tabs").frame(height: 38)
       }
       card("Panes") {

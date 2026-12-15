@@ -325,6 +325,7 @@ struct Pane: View {
           )
           .clipped().contentShape(Rectangle())
           .allowsHitTesting(!ws.sidebar).accessibilityHidden(ws.sidebar)
+        if ws.showsHistoryButtons && !ws.sidebar { HistoryButtons(ws: ws) }
       }
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
         .frame(width: ws.sidebar ? 15 : 20)

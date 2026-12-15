@@ -342,6 +342,7 @@ struct TopBar: View {
         IconButton("sidebar.left", "Toggle Sidebar") { ws.showSidebar(!ws.sidebar) }
           .overlay(alignment: .topTrailing) { if !ws.sidebar { SidebarUnreadIndicator(ws: ws) } }
       }
+      if ws.showsHistoryButtons && (ws.horizontal || !ws.sidebar) { HistoryButtons(ws: ws) }
       if ws.horizontal {
         GeometryReader { geo in
           let count = CGFloat(max(1, ws.host.session?.tabs.count ?? 1))
