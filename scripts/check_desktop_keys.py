@@ -1,5 +1,6 @@
 """Run native NSEvent handlers, a local Lua VM and a PTY together."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ import time
 
 from check_input import COLLECT
 
-from compare import ROOT, SAURUS, endpoint
+from compare import ROOT, REX, SAURUS, endpoint
 
 CONFIG = """local function mark(ctx,label)
   assert(rex.session.set_block_label{block_id=ctx.block_id,label=label})
@@ -94,5 +95,32 @@ def check():
         print("One forwarded press, repeat and release reached the terminal.")
 
 
+def host_shortcuts(server):
+    with endpoint(SAURUS) as local, endpoint(server) as remote:
+        for lab, name in [(local, "Local"), (remote, "Remote")]:
+            script = """local count = 0
+rex.action{name="mark_host", title="Mark Host", run=function(ctx)
+  count = count + 1
+  assert(rex.session.set_block_label{block_id=ctx.block_id,
+    label="%s "..ctx.origin.." "..count})
+end}
+rex.bind("ctrl+j","mark_host")
+""" % name
+            (lab.home / "init.lua").write_text(script)
+            lab("config", "reload")
+            lab("new", "keys", "--shell=none", "--", "/bin/cat")
+        local("api", "call", "hosts.put",
+              json.dumps({"host": {"label": "Studio", "endpoints": [remote.address]}}))
+        env = dict(local.env, SAURUS_HOST_KEYS="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopHostShortcuts"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+        assert run.returncode == 0 and "desktopHostShortcuts() passed" in run.stdout, run.stdout[-1400:]
+        print(f"Recorded shortcuts and palette actions stayed on the selected host with {Path(server).name}.")
+
+
 if __name__ == "__main__":
     check()
+    host_shortcuts(SAURUS)
+    if os.access(REX, os.X_OK):
+        host_shortcuts(REX)

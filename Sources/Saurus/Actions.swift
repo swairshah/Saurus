@@ -238,8 +238,9 @@ extension Workspace {
         return true
       }
       endSequence()
-      if event.isARepeat && local.config.object("actions")[action] != nil
-        && local.config.object("actions").object(action)["repeats"] as? Bool != true
+      let remoteName = action.hasPrefix("host:") ? remoteAction(action) : nil
+      let metadata = (remoteName == nil ? local : host).config.object("actions")[remoteName ?? action]
+      if event.isARepeat, let spec = metadata as? Object, spec["repeats"] as? Bool != true
       {
         return true
       }
@@ -267,6 +268,8 @@ extension Workspace {
           }
           view.keyDown(with: event)
         }
+      } else if remoteName != nil {
+        performRemoteAction(action, origin: "key", args: binding.args)
       } else if action == "client.key.forward" {
         forwardKey(event, prefix: prefix)
       } else {
@@ -315,7 +318,7 @@ extension Workspace {
     items.append(
       Choice(
         id: "plugin.open", title: "Open Block…", detail: "Pane", icon: "puzzlepiece.extension",
-        keywords: "plugin creator flavor"
+        keywords: "plugin creator flavor", shortcut: pretty(bindings["plugin.open"] ?? "")
       ) { [weak self] in self?.openPlugin() })
     items += preferences.map { p in
       Choice(
@@ -333,21 +336,22 @@ extension Workspace {
           shortcut: pretty(bindings[key] ?? ""),
           run: { [weak self] in self?.perform(key) }), at: 0)
     }
-    if host !== local {
+    if host !== local, host.connected {
       let remote = host
       for (key, v) in remote.config.object("actions") {
         guard let a = v as? Object else { continue }
+        let id = "host:\(remote.id):\(key)"
+        let generation = remote.connectionGeneration
         items.insert(
           Choice(
-            id: "host:\(remote.id):\(key)", title: a.text("title").nonempty ?? key,
+            id: id, title: a.text("title").nonempty ?? key,
             detail: remote.label, icon: "server.rack",
             keywords: key + " " + a.text("keywords") + " " + a.text("description"),
-            run: { [weak remote] in
-              guard let remote else { return }
-              var params: Object = ["origin": "palette", "action": key]
-              params["session_id"] = remote.session?.id
-              params["block_id"] = remote.tab?.focused?.id
-              remote.call("client.action", params)
+            shortcut: pretty(bindings[id] ?? ""),
+            run: { [weak self, weak remote] in
+              guard let self, let remote, self.host === remote,
+                remote.connectionGeneration == generation else { return }
+              self.performRemoteAction(id, origin: "palette")
             }), at: 0)
       }
     }
@@ -478,6 +482,7 @@ extension Workspace {
     func binding(_ action: String) { _ = surface?.performBindingAction(action) }
     let renameLabel = a["label"] as? String ?? a["name"] as? String
     switch name {
+    case "plugin.open": openPlugin()
     case "client.palette.toggle":
       if palette != nil {
         dismiss()

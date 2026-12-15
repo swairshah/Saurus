@@ -163,7 +163,7 @@ struct DesktopCommands: Commands {
       Divider()
       action("Float Pane", "pane.float")
       action("New Floating Pane", "pane.new_floating")
-      Button("Open Block…") { ws?.openPlugin() }.disabled(ws == nil)
+      action("Open Block…", "plugin.open")
       action("Minimize Floating Window", "pane.minimize_floating")
       action("Minimize All Floating Windows", "pane.minimize_all_floating")
       action("Zoom Pane", "pane.zoom")

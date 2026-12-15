@@ -201,7 +201,30 @@ struct ShortcutBindings {
 }
 
 extension Workspace {
+  // Remote actions are choices on the current host only. Their saved keys
+  // must release the local binding when the host changes or the action goes away.
   var shortcuts: ShortcutBindings {
-    local.keyboard(overrides: shortcutOverrides)
+    let visible = shortcutOverrides.filter { id, _ in
+      !id.hasPrefix("host:") || remoteAction(id) != nil
+    }
+    return local.keyboard(overrides: visible)
+  }
+
+  func remoteAction(_ id: String) -> String? {
+    guard host !== local, host.connected else { return nil }
+    let prefix = "host:\(host.id):"
+    guard id.hasPrefix(prefix) else { return nil }
+    let action = String(id.dropFirst(prefix.count))
+    return host.config.object("actions")[action] is Object ? action : nil
+  }
+
+  func performRemoteAction(_ id: String, origin: String, args: Object = [:]) {
+    guard let action = remoteAction(id) else { return }
+    var params: Object = ["origin": origin, "action": action, "args": args]
+    if let sid = host.session?.id {
+      params["session_id"] = sid
+      params["block_id"] = block?.id
+    }
+    host.call("client.action", params)
   }
 }

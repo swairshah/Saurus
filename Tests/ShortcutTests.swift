@@ -266,3 +266,53 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     ws.block?.id == original && host.tab?.blocks.count == 1
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_HOST_KEYS"] == "1"))
+@MainActor func desktopHostShortcuts() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  ws.shortcutOverrides = [:]
+  ws.start()
+  defer { ws.stop() }
+  func waitFor(_ step: String, _ check: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if check() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "\(step) \(ws.notice) \(ws.host.status) \(ws.block?.label ?? "-")", code: 1)
+  }
+  try await waitFor("two servers") {
+    ws.hosts.count == 2 && ws.hosts.allSatisfy {
+      $0.connected && $0.tab != nil && $0.config.object("actions")["mark_host"] != nil
+    }
+  }
+  let remote = ws.hosts[1]
+  let id = "host:\(remote.id):mark_host"
+  ws.shortcutOverrides = [id: "ctrl+j"]
+  func press(_ repeated: Bool = false) throws {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 2, windowNumber: 0,
+      context: nil, characters: "j", charactersIgnoringModifiers: "j", isARepeat: repeated,
+      keyCode: 38))
+    #expect(ws.handle(event))
+  }
+  ws.select(remote, try #require(remote.tab))
+  let choice = try #require(ws.choices().first { $0.id == id })
+  #expect(choice.shortcut == "⌃J")
+  choice.run()
+  try await waitFor("palette") { ws.block?.label == "Remote palette 1" }
+  try press(true)
+  try press()
+  try await waitFor("remote key") { ws.block?.label == "Remote key 2" }
+  ws.select(ws.local, try #require(ws.local.tab))
+  #expect(ws.choices().first { $0.id == id } == nil)
+  #expect(ws.shortcuts.shortcuts["mark_host"] == "ctrl+j")
+  choice.run()
+  try press()
+  try await waitFor("local key") { ws.block?.label == "Local key 1" }
+  ws.select(remote, try #require(remote.tab))
+  try press()
+  try await waitFor("return to remote") { ws.block?.label == "Remote key 3" }
+}
