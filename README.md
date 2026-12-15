@@ -71,6 +71,12 @@ Use **Settings → Interface** to place the toolbar above, below, left or right.
 
 Swipe left with two fingers to hide the left sidebar and right to show it. A right-hand sidebar mirrors those directions. Settings supports Option-swipe and disabling gestures. Vertical scrolling still goes to the terminal. The canvas handles its own panning.
 
+The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
+
+Click the filter button at the foot of the sidebar. Choose **Online Hosts** to follow connection changes, click a host name to show just that host, or tick several checkboxes. New windows inherit your last choice. **All Hosts** restores the full list. Open **Disconnected** at the bottom to connect a paused host. A failed connection stays under its host with a **Retry** button. Press ⌥⌘F to filter by session, title or path and Escape to return to the terminal.
+
+Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
+
 Drag a session heading to move its tabs as a group. Drag an individual tab up or down to change its position or move it into another session on the same host. Neighboring rows make room before you drop. A short drag back to the original position leaves the order unchanged. Click the heading to collapse or expand it. Clear the tab filter and leave Activity to use the full list for reordering.
 
 A [preview of both sidebar appearances](dist/Saurus-sidebar.png) uses sample sessions. Tab shortcuts follow the sidebar across sessions and visible connected hosts. Quick Terminal stays separate. When the target tab is already open in a window on a different macOS Space, Saurus asks macOS to bring that window forward.
