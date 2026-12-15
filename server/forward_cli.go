@@ -194,20 +194,27 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if _, e := rpc(c, "session.attach", M{"session_id": sid}); e != nil {
+	attach, e := rpc(c, "session.attach", M{"session_id": sid})
+	if e != nil {
 		return e
 	}
-	incoming := make(chan forwardRequest)
-	blocks := map[string]forwardRequest{}
-	listeners := map[string]net.Listener{}
-	var msgs chan M
-	readerDone := make(chan struct{})
+	sid = str(obj(attach, "view"), "session_id")
+	owner := str(attach, "client_id")
+	if sid == "" || owner == "" {
+		return fmt.Errorf("missing session or client ID for forward")
+	}
+	g := &forwardGroup{
+		host: host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
+		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
+	}
+	ready := false
 	defer func() {
-		for _, l := range listeners {
+		for _, l := range g.listeners {
 			l.Close()
 		}
-		closeForwardBlocks(c, sid, blocks, msgs)
-		close(readerDone)
+		if !ready {
+			closeForwardBlocks(c, sid, g.blocks, nil)
+		}
 	}()
 	for _, spec := range specs {
 		left, right, e := parseForward(spec.spec)
@@ -242,26 +249,26 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			return e
 		}
 		k := str(res, "block_id")
-		blocks[k] = forwardRequest{block: k, network: dstNet, address: dst}
+		g.blocks[k] = forwardRequest{block: k, network: dstNet, address: dst}
 		if l != nil {
-			listeners[k] = l
-			go func() {
-				for {
-					conn, e := l.Accept()
-					if e != nil {
-						return
-					}
-					select {
-					case incoming <- forwardRequest{block: k, ref: id("conn"), conn: conn}:
-					case <-ctx.Done():
-						conn.Close()
-						return
-					}
-				}
-			}()
+			g.listeners[k] = l
 		}
 	}
-	msgs = make(chan M)
+	ready = true
+	g.online.Store(true)
+	for key, l := range g.listeners {
+		go g.accept(ctx, key, l)
+	}
+	return g.run(ctx, c)
+}
+
+func (g *forwardGroup) pump(parent context.Context, c *websocket.Conn) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	blocks, sid := g.blocks, g.sid
+	msgs := make(chan M)
+	readerDone := make(chan struct{})
+	defer close(readerDone)
 	go func() {
 		defer close(msgs)
 		for {
@@ -286,7 +293,10 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	}()
 	request := func(r forwardRequest) error {
 		if len(pending) >= 128 {
-			return fmt.Errorf("too many pending connections")
+			if r.conn != nil {
+				r.conn.Close()
+			}
+			return nil
 		}
 		key := id("stream")
 		pending[key] = r
@@ -295,19 +305,20 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	for len(blocks) > 0 {
 		select {
 		case <-ctx.Done():
+			closeForwardBlocks(c, sid, blocks, msgs)
 			return nil
-		case r := <-incoming:
+		case r := <-g.incoming:
 			if _, ok := blocks[r.block]; !ok {
 				r.conn.Close()
 				continue
 			}
 			if e := request(r); e != nil {
 				r.conn.Close()
-				return e
+				return errForwardTransport
 			}
 		case m, ok := <-msgs:
 			if !ok {
-				return fmt.Errorf("connection closed")
+				return errForwardTransport
 			}
 			if str(m, "type") == "response" {
 				key := str(m, "id")
@@ -324,15 +335,15 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 					continue
 				}
 				go func() {
-					if e := r.connect(ctx, host, str(obj(m, "payload"), "ticket")); e != nil && ctx.Err() == nil {
+					if e := r.connect(ctx, g.host, str(obj(m, "payload"), "ticket")); e != nil && ctx.Err() == nil {
 						fmt.Fprintln(os.Stderr, e)
 					}
 				}()
 				continue
 			}
 			outer := obj(m, "payload")
-			if str(outer, "type") == "session_destroyed" {
-				return nil
+			if str(outer, "type") == "session_destroyed" && str(obj(outer, "payload"), "session_id") == sid {
+				return exitStatus(3)
 			}
 			ev := obj(obj(outer, "payload"), "event")
 			p := obj(ev, "payload")
@@ -341,15 +352,12 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			if !ok {
 				continue
 			}
-			if str(ev, "type") == "block_closed" {
-				if l := listeners[k]; l != nil {
-					l.Close()
-				}
-				delete(blocks, k)
-			} else if str(p, "name") == "connection_requested" && listeners[k] == nil {
+			if str(ev, "type") == "block_closed" || (str(ev, "type") == "block_owner_changed" && !g.owners[str(p, "owner")]) {
+				g.remove(k)
+			} else if str(p, "name") == "connection_requested" && g.listeners[k] == nil {
 				r.ref = str(obj(p, "payload"), "ref")
 				if e := request(r); e != nil {
-					return e
+					return errForwardTransport
 				}
 			}
 		}

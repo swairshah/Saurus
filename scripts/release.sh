@@ -47,6 +47,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_hosts.py
   python3 scripts/check_home.py
   python3 scripts/check_desktop_hosts.py
+  python3 scripts/check_forward_recovery.py
   python3 scripts/check_responses.py
   python3 scripts/check_agents.py
   python3 scripts/check_terminfo.py

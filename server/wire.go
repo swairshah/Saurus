@@ -543,13 +543,19 @@ func dialTLS(endpoint string, metadata ...*M) (*websocket.Conn, error) {
 	return handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 12 * time.Second, NetDialContext: dialHost}, "wss://"+strings.TrimPrefix(u, "https://")+"/api/control", nil, metadata...)
 }
 func handshake(dialer websocket.Dialer, address string, conn net.Conn, metadata ...*M) (*websocket.Conn, error) {
-	c, _, e := dialer.Dial(address, nil)
+	return handshakeContext(context.Background(), dialer, address, conn, metadata...)
+}
+
+func handshakeContext(ctx context.Context, dialer websocket.Dialer, address string, conn net.Conn, metadata ...*M) (*websocket.Conn, error) {
+	c, _, e := dialer.DialContext(ctx, address, nil)
 	if e != nil {
 		if conn != nil {
 			conn.Close()
 		}
 		return nil, e
 	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	kind := "cli"
 	if len(metadata) > 0 && metadata[0] != nil && str(*metadata[0], "kind") == "app" {
 		kind = "app"
