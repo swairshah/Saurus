@@ -163,37 +163,74 @@ func resizeArguments(window M, bid string, p M) (M, error) {
 	return M{"session_id": p["session_id"], "direction": pair.Direction, "before_block_id": left[len(left)-1], "after_block_id": right[0], "ratio": clamp(num(p, "ratio", pair.Ratio+num(p, "delta", 0)), .01, .99)}, nil
 }
 
-// A public server requires a block when creating a window. Use a built-in
-// onboarding block as an anchor: this never launches a helper shell or
-// restarts the process being moved. Only the new anchor is closed on error.
-func (r *publicClient) moveNewTab(sid, bid string) (M, error) {
-	if sid == "" || bid == "" {
+// A public server needs a block to create a window or floating layer. Use
+// temporary onboarding blocks as anchors so no helper terminal is spawned.
+// Close only those anchors, including if the move or layer creation fails.
+func (r *publicClient) movePane(sid, bid string, source, destination M) (result M, err error) {
+	if sid == "" || bid == "" || source == nil {
 		return nil, fmt.Errorf("missing pane to move")
 	}
-	target, err := r.call("session.new_window", M{
-		"session_id": sid, "focus": false,
-		"layout": M{"block": M{"flavor": onboarding + ".onboarding"}},
-	})
+	if destination != nil && str(destination, "window_id") == str(source, "window_id") {
+		return nil, fmt.Errorf("invalid destination tab")
+	}
+	var floating M
+	for _, l := range asMaps(source, "layers") {
+		if str(l, "kind") == "floating" && findRow(l, "blocks", "block_id", bid) != nil {
+			floating = l
+			break
+		}
+	}
+	var anchors []string
+	defer func() {
+		for i := len(anchors) - 1; i >= 0; i-- {
+			_, e := r.call("block.close", M{"session_id": sid, "block_id": anchors[i]})
+			if e != nil && err == nil {
+				err = fmt.Errorf("could not remove the temporary onboarding block: %w", e)
+			}
+		}
+	}()
+	create := func(method string, options M) (M, error) {
+		options["session_id"], options["focus"] = sid, false
+		options["layout"] = M{"block": M{"flavor": onboarding + ".onboarding"}}
+		v, e := r.call(method, options)
+		if e != nil {
+			return nil, e
+		}
+		id := firstBlock(v)
+		if id == "" || id == bid {
+			return nil, fmt.Errorf("server returned no anchor for %s", method)
+		}
+		anchors = append(anchors, id)
+		return v, nil
+	}
+	anchor := str(destination, "focused_block_id")
+	if destination == nil {
+		destination, err = create("session.new_window", M{})
+		if err != nil {
+			return nil, err
+		}
+		anchor = firstBlock(destination)
+	}
+	wid := str(destination, "window_id")
+	if floating != nil {
+		layer, e := create("session.new_layer", M{"window_id": wid, "bounds": floating["bounds"]})
+		if e != nil {
+			return nil, e
+		}
+		anchor = firstBlock(layer)
+	}
+	if anchor == "" || anchor == bid {
+		return nil, fmt.Errorf("invalid destination pane")
+	}
+	_, err = r.call("session.move_block", M{"session_id": sid, "block_id": bid, "anchor_block_id": anchor, "direction": "horizontal", "side": "after", "ratio": .5})
 	if err != nil {
 		return nil, err
 	}
-	anchor := firstBlock(target)
-	if anchor == "" || anchor == bid {
-		return nil, fmt.Errorf("server returned no new anchor for tab")
-	}
-	_, moveErr := r.call("session.move_block", M{"session_id": sid, "block_id": bid, "anchor_block_id": anchor, "direction": "horizontal", "side": "after", "ratio": .5})
-	_, closeErr := r.call("block.close", M{"session_id": sid, "block_id": anchor})
-	if moveErr != nil {
-		return nil, moveErr
-	}
-	if closeErr != nil {
-		return nil, fmt.Errorf("moved pane, could not remove the temporary onboarding block: %w", closeErr)
-	}
-	if _, err := r.call("session.focus_block", M{"session_id": sid, "block_id": bid}); err != nil {
+	if _, err = r.call("session.focus_block", M{"session_id": sid, "block_id": bid}); err != nil {
 		return nil, err
 	}
 	r.active = sid
-	return M{"session_id": sid, "window_id": target["window_id"], "block_id": bid}, nil
+	return M{"session_id": sid, "window_id": wid, "block_id": bid}, nil
 }
 
 func (r *publicClient) request(method string, params M) (M, error) {
@@ -380,19 +417,14 @@ func (r *publicClient) request(method string, params M) (M, error) {
 			delete(a, "active")
 		}
 	case "saurus.move_to_tab":
-		if str(p, "destination") == "" {
-			return r.moveNewTab(sid, bid)
+		var dest M
+		if target := str(p, "destination"); target != "" {
+			dest = findRow(view, "windows", "window_id", target)
+			if dest == nil {
+				return nil, fmt.Errorf("this host requires an existing destination tab")
+			}
 		}
-		dest := windowFor(view, str(p, "destination"))
-		if dest == nil {
-			return nil, fmt.Errorf("this host requires an existing destination tab")
-		}
-		method = "session.move_block"
-		p["anchor_block_id"] = dest["focused_block_id"]
-		p["direction"] = "horizontal"
-		p["side"] = "after"
-		p["ratio"] = .5
-		keys = "block_id anchor_block_id direction side ratio"
+		return r.movePane(sid, bid, w, dest)
 	default:
 		return r.call(method, params)
 	}

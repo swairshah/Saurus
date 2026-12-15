@@ -758,12 +758,19 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		s.detach(w, b)
 		s.Detached = remove(s.Detached, b)
 		if dest == nil {
-			dest = &Window{ID: id("window"), Focus: key, Layers: []*Layer{layer(&Node{Block: key}, false)}}
+			dest = &Window{ID: id("window"), Focus: key}
 			s.Windows = append(s.Windows, dest)
+		}
+		if l.Kind == "floating" {
+			floating := layer(&Node{Block: key}, true)
+			floating.Bounds = l.Bounds
+			dest.Layers = append(dest.Layers, floating)
+		} else if len(dest.Layers) == 0 {
+			dest.Layers = []*Layer{layer(&Node{Block: key}, false)}
 		} else {
 			dest.layer(dest.Focus).Root.find(dest.Focus).split(p, &Node{Block: key})
-			dest.Zoom = ""
 		}
+		dest.Zoom = ""
 		d.focus(peer, s, dest, key)
 		ev["window_id"] = dest.ID
 		ok["window_id"] = dest.ID

@@ -562,7 +562,7 @@ extension Workspace {
         name.contains("next") ? "session.focus_next_pane" : "session.focus_previous_pane",
         ["wrap": true])
     case "pane.move", "pane.move.left", "pane.move.right", "pane.move.up", "pane.move.down":
-      h.call("session.swap_blocks", ["block_id": key, "toward": dir])
+      movePane(key, on: h, toward: dir)
     case "pane.resize":
       h.call(
         "session.resize_pane",

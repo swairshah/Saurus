@@ -65,6 +65,8 @@ struct LayerView: View {
   }
   func finishMove() {
     let frame = area
+    guard total.width > 0 && total.height > 0 else { return }
+    ws.host.pendingLayerBounds[layer.id] = nil
     ws.host.call(
       "session.resize_layer",
       [
@@ -330,7 +332,12 @@ struct Pane: View {
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
         .frame(width: ws.sidebar ? 15 : 20)
       let title = ws.displayTitle(block)
-      Text(title.name).font(.system(size: 13, weight: .medium)).lineLimit(1).draggable(block.id)
+      let name = Text(title.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+      if layer.floating {
+        name
+      } else {
+        name.draggable(block.id)
+      }
       if !title.path.isEmpty {
         Text(title.path).font(.system(size: 13, weight: .medium)).opacity(0.6).lineLimit(1)
           .truncationMode(.middle)
@@ -423,5 +430,47 @@ struct FindBar: View {
         _ = state.performBindingAction("end_search")
       }
       .onChange(of: text) { _, s in _ = state.performBindingAction("search:" + s) }
+  }
+}
+
+extension Layer {
+  func shifted(toward direction: String, from prior: [CGFloat]? = nil) -> [CGFloat]? {
+    var next = prior ?? bounds
+    guard floating, !minimized, next.count == 4 else { return nil }
+    switch direction {
+    case "left": next[0] -= 0.05
+    case "right": next[0] += 0.05
+    case "up": next[1] -= 0.05
+    case "down": next[1] += 0.05
+    default: return nil
+    }
+    for i in 0...1 { next[i] = max(0, min(1 - next[i + 2], next[i])) }
+    return next == (prior ?? bounds) ? nil : next
+  }
+}
+
+extension Workspace {
+  func movePane(_ id: String, on h: Host, toward direction: String) {
+    guard h.connected, let bridge = h.bridge, !h.closingBlocks.contains(id),
+      let layer = h.sessions.lazy.flatMap(\.tabs).flatMap(\.layers).first(where: {
+        $0.blocks.contains { $0.id == id }
+      })
+    else { return }
+    guard layer.floating else {
+      h.call("session.swap_blocks", ["block_id": id, "toward": direction])
+      return
+    }
+    // Repeated key presses may arrive before the previous layout round trip.
+    let key = layer.id
+    guard let next = layer.shifted(toward: direction, from: h.pendingLayerBounds[key]?.bounds)
+    else { return }
+    let token = UUID().uuidString
+    h.pendingLayerBounds[key] = (token, next)
+    h.routes[token] = { [weak self, weak h] reply in
+      guard let h, h.pendingLayerBounds[key]?.token == token else { return }
+      h.pendingLayerBounds[key] = nil
+      if let message = reply.object("error").text("message").nonempty { self?.show(message) }
+    }
+    bridge.send("session.resize_layer", ["layer_id": key, "bounds": next], id: token)
   }
 }

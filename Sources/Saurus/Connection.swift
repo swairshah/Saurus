@@ -249,6 +249,7 @@ final class Host: Identifiable {
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
   var pendingTabFocus: String?
+  var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   var placement = [String: String]()
   var closingBlocks = Set<String>()
   var surfaces = [String: Surface]() {
