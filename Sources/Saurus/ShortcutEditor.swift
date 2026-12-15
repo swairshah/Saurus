@@ -151,13 +151,14 @@ extension Preferences {
       Button("Reset All Shortcuts…") { confirmShortcutReset = true }.disabled(
         ws.shortcutOverrides.isEmpty)
     } label: {
-      Image(systemName: "ellipsis").frame(width: 36, height: 36).background(
-        .primary.opacity(0.09), in: Circle())
+      Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
+        .frame(width: 36, height: 36).contentShape(Circle())
     }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.primary).frame(
       width: 36, height: 36
-    ).background(.primary.opacity(0.085), in: Circle()).accessibilityLabel(
-      "Configuration"
-    )
+    ).background(ws.chrome, in: Circle())
+      .overlay(Circle().strokeBorder(.primary.opacity(0.10), lineWidth: 0.7).allowsHitTesting(false))
+      .accessibilityLabel("Configuration")
+      .help("Open your configuration, copy shortcuts as Lua or reset recorded shortcuts.")
     .confirmationDialog("Reset all recorded shortcuts?", isPresented: $confirmShortcutReset) {
       Button("Reset Shortcuts", role: .destructive) {
         GlobalShortcuts.shared.load([:])
@@ -181,8 +182,9 @@ extension Preferences {
     return name.hasPrefix("client.") || name.hasPrefix("config.") ? "App" : "Actions"
   }
   private func shortcutRow(_ item: Choice, key: String) -> some View {
-    HStack {
-      Text(item.title).lineLimit(1).help(item.id)
+    let title = item.id == "pane.close" ? "Close" : item.title
+    return HStack {
+      Text(title).lineLimit(1).help(item.id)
       Spacer()
       Button {
         editing = item
@@ -190,31 +192,41 @@ extension Preferences {
         Text(key.isEmpty ? "Record Shortcut" : pretty(key))
           .font(.system(size: 12.5, weight: key.isEmpty ? .regular : .semibold))
           .foregroundStyle(key.isEmpty ? .secondary : .primary)
+          .lineLimit(1).minimumScaleFactor(0.8)
           .frame(width: 160, height: 24)
           .background(
             .primary.opacity(key.isEmpty ? 0.06 : 0.14), in: RoundedRectangle(cornerRadius: 5))
-      }.buttonStyle(.plain).accessibilityLabel("Edit shortcut for " + item.title)
-        .accessibilityValue(pretty(key))
+      }.buttonStyle(.plain)
+        .accessibilityLabel((key.isEmpty ? "Record a shortcut for " : "Change the shortcut for ") + title)
+        .accessibilityValue(ShortcutStroke.spoken(key))
+        .help(key.isEmpty ? "Click to record a shortcut." : "Click to record a different shortcut.")
     }.frame(minHeight: 38)
   }
   private func entries(_ items: [(Choice, String)], in title: String) -> [(Choice, String)] {
     let shown = items.filter { group($0.0) == title }
-    guard title == "Window" else { return shown }
-    let order = [
-      "client.window.new", "client.window.close", "client.window.fullscreen.toggle", "pane.close",
-    ]
+    let order: [String]
+    switch title {
+    case "Window":
+      order = [
+        "client.window.new", "client.window.close", "client.window.fullscreen.toggle", "pane.close",
+      ]
+    case "App":
+      order = [
+        "client.palette.toggle", "client.settings", "client.diagnostics", "client.onboarding",
+        "client.permissions", "client.version.copy", "client.debug.copy", "client.pair_device",
+        "client.update.accept", "client.update.accept_when_idle",
+      ]
+    default: return shown
+    }
     return shown.sorted {
-      (order.firstIndex(of: $0.0.id) ?? 10) < (order.firstIndex(of: $1.0.id) ?? 10)
+      (order.firstIndex(of: $0.0.id) ?? order.count) < (order.firstIndex(of: $1.0.id) ?? order.count)
     }
   }
   var shortcutEditor: some View {
-    let bindings = ws.shortcuts.shortcuts
-    let keys = ws.choices().map { item in
-      return (item, bindings[item.id] ?? "")
-    }.filter { item, key in
-      shortcutQuery.isEmpty
-        || [item.title, item.id, key, pretty(key)].joined(separator: " ")
-          .localizedCaseInsensitiveContains(shortcutQuery)
+    let bindings = ws.shortcuts
+    let query = ShortcutFilter(shortcutQuery)
+    let keys = ws.choices().compactMap { item in
+      bindings.matchingKey(query, for: item).map { (item, $0) }
     }
     let groups = [
       "Global", "Window", "App", "Sessions", "Tabs", "Panes", "Remote Hosts", "Actions", "Settings",
@@ -230,14 +242,15 @@ extension Preferences {
             Image(systemName: "xmark.circle.fill")
           }.buttonStyle(.plain)
         }
-      }.padding(.horizontal, 10).frame(height: 28).background(.primary.opacity(0.07), in: Capsule())
+      }.padding(.horizontal, 10).frame(height: 28).background(ws.chrome, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.13), lineWidth: 0.7).allowsHitTesting(false))
         .padding(.top, 12).padding(.horizontal, 20)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 32) {
           Text(
-            "Recorded shortcuts take precedence over init.lua. Search for a key such as cmd+k to see its action."
+            "Shortcuts recorded here override your Lua configuration. Search for a key such as cmd+k to see what it does."
           )
-          .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 10)
+          .font(.system(size: 11)).lineSpacing(1.5).foregroundStyle(.secondary).padding(.horizontal, 10)
           ForEach(groups, id: \.self) { title in
             let rows = entries(keys, in: title)
             if !rows.isEmpty {
@@ -249,7 +262,7 @@ extension Preferences {
                   }
                 }
                 if title == "Global" {
-                  Text("Use these shortcuts from any app while Saurus is running.")
+                  Text("These shortcuts work from any app, even when Saurus is in the background.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
                 }
               }

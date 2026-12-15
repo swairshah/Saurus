@@ -96,9 +96,10 @@ import Testing
   ws.size = 22
   ws.font = Workspace.preferredTerminalFont
   ws.local.connected = true
+  ws.shortcutOverrides = [:]
   for mode in [false, true] {
     ws.dark = mode
-    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full"] {
+    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full", "Shortcuts"] {
       let full = page == "Terminal-full"
       let height: CGFloat = full ? 2550 : 520
       let view = NSHostingView(

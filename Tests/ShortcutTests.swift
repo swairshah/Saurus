@@ -425,3 +425,23 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(map.problem("control+esc", for: "session.new") == nil)
   #expect(map.problem("ctrl+tab", for: "client.tab.next") == nil)
 }
+
+@Test func shortcutFilterAlternatives() {
+  let item = Choice(id: "pane.split.right", title: "Split Pane Right", run: {})
+  let steps = [bind(["ctrl+b", "g"], item.id), bind(["alt+f1"], item.id)]
+  let map = ShortcutBindings(config: ["key_steps": steps], overrides: [item.id: "ctrl+alt+k"])
+  func hit(_ query: String) -> String? {
+    map.matchingKey(ShortcutFilter(query), for: item)
+  }
+  #expect(hit("") == "ctrl+alt+k")
+  #expect(hit("Split pane") == "ctrl+alt+k")
+  #expect(hit("Option + Control + K") == "ctrl+alt+k")
+  #expect(hit("⌃⌥K") == "ctrl+alt+k")
+  #expect(hit("cmd+d") == "cmd+d")
+  #expect(hit("Control+B") == "ctrl+b>g")
+  #expect(hit("Option F1") == "alt+f1")
+  #expect(hit("alt+k") == nil)
+  #expect(hit("shift+cmd+right") == nil)
+  let hidden = ShortcutBindings(config: ["key_steps": [bind(["cmd+d"], "other")]], overrides: [:])
+  #expect(hidden.matchingKey(ShortcutFilter("cmd+d"), for: item) == nil)
+}

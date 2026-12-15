@@ -254,7 +254,11 @@ struct Preferences: View {
       pages.append("Remote Hosts")
     }
     let themes = ws.themeNames.filter(matches)
-    let shortcuts = ws.choices().filter { matches($0.title) && !$0.id.hasPrefix("client.setting.") }
+    let bindings = ws.shortcuts
+    let query = ShortcutFilter(filter)
+    let shortcuts = ws.choices().filter {
+      !$0.id.hasPrefix("client.setting.") && bindings.matchingKey(query, for: $0) != nil
+    }
     return Form {
       if !pages.isEmpty {
         Section("Settings") { ForEach(pages, id: \.self) { page in link(page, page) } }
@@ -291,7 +295,12 @@ struct Preferences: View {
       }
       if !shortcuts.isEmpty {
         Section("Shortcuts") {
-          ForEach(shortcuts.prefix(10)) { choice in link(choice.title, "Shortcuts") }
+          ForEach(shortcuts.prefix(10)) { choice in
+            Button(choice.title) {
+              shortcutQuery = filter
+              openPage("Shortcuts")
+            }
+          }
         }
       }
       if !showUpdates && !showNetwork && !showOutbound && !showAPI && !showOrigins && pages.isEmpty

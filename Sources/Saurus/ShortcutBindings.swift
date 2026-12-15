@@ -30,6 +30,7 @@ struct ShortcutBindings {
   private var graph = [ShortcutSequence: [String: Edge]]()
   private var exclusive = Set<String>()
   private(set) var shortcuts = [String: String]()
+  private var alternatives = [String: [String]]()
   private(set) var luaKeys = Set<String>()
   static let directoryKey = "shift+cmd+g"
   // Find Previous and Go to Directory share a key in different contexts.
@@ -156,6 +157,9 @@ struct ShortcutBindings {
         && (command.key != Self.directoryKey || !hiddenDefaults.contains(command.id))
       shortcuts[command.id] = visible ? command.key : ""
     }
+    for (key, action) in Self.aliases where graph[ShortcutSequence()]?[key] == nil {
+      alternatives[action, default: []].append(key)
+    }
     for (path, binding) in winners where path.mode.isEmpty && !binding.action.isEmpty {
       var parent = ShortcutSequence()
       for stroke in path.keys {
@@ -165,11 +169,23 @@ struct ShortcutBindings {
           continue
         }
         if case .run(let current, _) = edge.match, current.order == binding.order {
+          if let previous = shortcuts[binding.action]?.nonempty {
+            alternatives[binding.action, default: []].append(previous)
+          }
           shortcuts[binding.action] = path.keys.joined(separator: ">")
         }
         break
       }
     }
+  }
+
+  func matchingKey(_ filter: ShortcutFilter, for item: Choice) -> String? {
+    let key = shortcuts[item.id] ?? ""
+    if filter.query.isEmpty { return key }
+    if filter.matches(key) { return key }
+    if let hit = alternatives[item.id]?.first(where: filter.matches) { return hit }
+    return item.title.localizedCaseInsensitiveContains(filter.query)
+      || item.id.localizedCaseInsensitiveContains(filter.query) ? key : nil
   }
 
   private func find(_ key: String, _ physical: String, in scope: ShortcutSequence) -> Match? {

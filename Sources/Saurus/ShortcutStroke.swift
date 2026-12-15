@@ -66,3 +66,27 @@ struct ShortcutStroke {
       separator: ", then ")
   }
 }
+
+struct ShortcutFilter {
+  let query: String
+  private let stroke: String?
+
+  init(_ text: String) {
+    query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let key = ShortcutStroke(query), !key.modifiers.isEmpty {
+      stroke = key.name
+    } else {
+      stroke = nil
+    }
+  }
+
+  func matches(_ key: String) -> Bool {
+    guard !key.isEmpty else { return false }
+    if let stroke {
+      return key == stroke || key.hasPrefix(stroke + ">")
+    }
+    return key.localizedCaseInsensitiveContains(query)
+      || pretty(key).localizedCaseInsensitiveContains(query)
+      || ShortcutStroke.spoken(key).localizedCaseInsensitiveContains(query)
+  }
+}
