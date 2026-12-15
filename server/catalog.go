@@ -7,164 +7,191 @@ import (
 	"time"
 )
 
-// The catalog is shared by the CLI and both discovery endpoints. These are
-// parameter hints, not complete JSON Schema validation rules.
+// Each line declares one method. + marks a required field, ? permits
+// explicit JSON null. Unannotated parameters are strings. These are
+// top-level input hints, not validation rules for nested objects.
 const interfaceSpec = `
-block.close session_id window_id block_id undoable
-block.event session_id block_id event
-block.method session_id block_id method args
+block.close +session_id block_id window_id keep_last:boolean undoable_for_secs:integer
+block.event +session_id +block_id +event:object
+block.method +session_id +block_id +method args:any
 block_creator.list
-client.action action args session_id block_id client_id origin
-client.inspect client_id
-client.key block_id key session_id
-client.keymap
-client.list session_id
-client.perform client_id action args
-client.reply request_id value
-client.set_label label client_id
-client.set_script scripts
+client.action +action args:any origin session_id block_id servers:?array server
+client.inspect +client_id
+client.key +session_id +key:object block_id prefix:?array
+client.keymap actions:?array server_actions defaults:?array overrides:?array
+client.list session_id kinds:?array
+client.perform +client_id +action args:any origin session_id block_id timeout_ms:integer
+client.reply +call_id result:any error:?object
+client.set_label +label
+client.set_script +scripts:?array
 client.undo_close
-data.connect session_id block_id data_ref_id subprotocol
-focus_history.reverse
+data.connect +session_id +block_id +data_ref_id subprotocol
+focus_history.reverse session_id not_session_id window_id not_window_id cursor:integer
 help.all
 hosts.list
-hosts.put host
-hosts.remove id label
-server.config_reload
+hosts.put +host:object
+hosts.remove +id
+server.apple.grant_file_access +files:?array
 server.apple.privacy_status
-server.apple.grant_file_access files
-server.pairing.open name
+server.config_reload
 server.pairing.close
-server.pairing.confirm device_id
-server.pairing.reject device_id
-server.pairing.remove device_id
-server.tailscale.enable hostname control_url advertise_tags auth_key allow_tailnet_members
+server.pairing.confirm +device_id
+server.pairing.open name
+server.pairing.reject +device_id
+server.pairing.remove +device_id
+server.status
+server.stop if_idle:boolean
 server.tailscale.disable
+server.tailscale.enable hostname +allow_tailnet_members:boolean auth_key advertise_tags:?array control_url outbound:boolean
 server.tailscale.login
 server.tailscale.logout
-server.tailscale.rename hostname
-server.status
-server.stop if_idle
+server.tailscale.rename +hostname
 server.version
 server.whoami
-session.attach session_id
-session.attach_all
-session.bootstrap preferred_session_id attach_session_ids data_tickets
-session.close_layer layer_id session_id
-session.close_window session_id window_id undoable
-session.create label initial_windows idempotency_key
-session.describe_block session_id block_id
-session.destroy session_id undoable
-session.detach session_id
-session.detach_block session_id block_id
-session.disown_block session_id block_ids
-session.float_block session_id block_id bounds
-session.focus_block session_id block_id
-session.focus_direction session_id direction wrap
-session.focus_next_pane session_id wrap
-session.focus_next_window session_id wrap
-session.focus_previous_pane session_id wrap
-session.focus_previous_window session_id wrap
-session.focus_window session_id window_id
-session.help session_id
+session.attach +session_id
+session.attach_all +event_scope
+session.bootstrap +event_scope preferred_session_id attach_session_ids:?array data_tickets:?array
+session.close_layer +session_id +layer_id:?string
+session.close_window +session_id window_id:?string undoable_for_secs:integer
+session.create label initial_windows:?array idempotency_key
+session.describe_block +session_id +block_id:?string
+session.destroy +session_id undoable_for_secs:integer
+session.detach +session_id
+session.detach_block +session_id +block_id:?string
+session.disown_block +session_id block_ids:?array
+session.float_block +session_id +block_id:?string +bounds:any
+session.focus_block +session_id +block_id:?string
+session.focus_direction +session_id +direction wrap:boolean
+session.focus_next_pane +session_id wrap:boolean
+session.focus_next_window +session_id wrap:boolean
+session.focus_previous_pane +session_id wrap:boolean
+session.focus_previous_window +session_id wrap:boolean
+session.focus_window +session_id +window_id:?string
+session.help +session_id
 session.list
-session.list_blocks session_id
-session.list_clients session_id
-session.lower_layer session_id layer_id relative_layer_id
-session.move session_id before_session_id
-session.move_block session_id block_id anchor_block_id direction ratio side
-session.move_window session_id window_id before_window_id
-session.new_block session_id flavor label options idempotency_key
-session.new_layer session_id window_id layout bounds focus idempotency_key
-session.new_split session_id window_id anchor_id direction side ratio layout focus idempotency_key
-session.new_window session_id window_label layout focus idempotency_key
-session.own_block session_id block_ids mode
-session.raise_layer session_id layer_id relative_layer_id
-session.resize_layer session_id layer_id bounds
-session.resize_pane session_id before_block_id after_block_id direction ratio split_id
-session.set_block_label session_id block_id label
-session.set_label session_id label
-session.set_layer_state session_id layer_id state focus
-session.set_window_label session_id window_id label
-session.swap_blocks session_id block_id other_block_id
-session.transfer_window session_id window_id to_session_id before_window_id focus
-session.view session_id
-session.zoom_block session_id window_id block_id zoom
-target.complete kinds prefix scope
-target.resolve kinds queries scope
+session.list_blocks +session_id
+session.list_clients +session_id
+session.lower_layer +session_id +layer_id:?string relative_layer_id:?string
+session.move +session_id before_session_id:?string
+session.move_block +session_id +block_id:?string +anchor_block_id:?string direction:?string side:?string ratio:number
+session.move_window +session_id +window_id:?string before_window_id:?string
+session.new_block +session_id +flavor options:any label idempotency_key
+session.new_layer +session_id window_id:?string +bounds:any +layout:?object focus:boolean idempotency_key
+session.new_split +session_id anchor_id:?string window_id:?string +direction +side ratio:number +layout:?object focus:boolean idempotency_key
+session.new_window +session_id window_label layout:?object focus:?boolean idempotency_key
+session.own_block +session_id block_ids:?array mode
+session.raise_layer +session_id +layer_id:?string relative_layer_id:?string
+session.resize_layer +session_id +layer_id:?string +bounds:any
+session.resize_pane +session_id +direction +before_block_id:?string +after_block_id:?string +ratio:number
+session.set_block_label +session_id block_id:?string label
+session.set_label +session_id label
+session.set_layer_state +session_id +layer_id:?string +state focus:boolean
+session.set_window_label +session_id +window_id:?string label
+session.swap_blocks +session_id +block_id:?string +other_block_id:?string
+session.transfer_window +session_id +window_id +to_session_id before_window_id:?string focus:?boolean
+session.view +session_id
+session.zoom_block +session_id block_id:?string window_id:?string zoom:?boolean
+target.complete +kinds:?array +prefix context:?object scope:?object
+target.resolve +kinds:?array +queries:?array context:?object scope:?object
 `
 const terminalSpec = `
-download_begin ref path if_none_match
-upload_begin ref name size batch index count
-clipboard_read id max_bytes offset
-ports
-set_theme foreground background cursor palette scheme
-blob_read id max_bytes offset
+blob_read id:integer offset:integer max_bytes:integer
 clear
-format format max_bytes trim active
+clipboard_read id:integer offset:integer max_bytes:integer
+download_begin +ref +path if_none_match
+format format area:?object trim:boolean unwrap:boolean extra_charsets:boolean extra_cursor:boolean extra_hyperlink:boolean extra_keyboard:boolean extra_kitty_keyboard:boolean extra_modes:boolean extra_palette:boolean extra_protection:boolean extra_pwd:boolean extra_scrolling_region:boolean extra_style:boolean extra_tabstops:boolean max_bytes:integer
+input +parts:?array
 input_mode
-list_dir files limit path prefix
+list_dir path prefix limit:integer files:boolean
 modes
+ports
 process
 program_resume_records
 program_status
 pwd
 reset
-resize columns rows cell_height_px cell_width_px
+resize +columns:integer +rows:integer cell_width_px:?integer cell_height_px:?integer
+set_theme foreground background cursor palette:?array scheme
 size
 title
-write data
+upload_begin +ref +name +size:integer batch index:integer count:integer
+write +data
+`
+const fsSpec = `
+download_begin +ref +paths:?array recursive:boolean
+upload_begin +ref path +roots:integer +entries:integer +size:integer
 `
 
-func signatures(spec string, block bool) []M {
+// The same rule drives discovery and dispatch. An authorized remote
+// terminal client is still not the local server administrator.
+func localMethod(method string) bool {
+	switch method {
+	case "server.plugin_restart", "saurus.plugins", "server.stop", "server.config_reload", "server.apple.privacy_status", "server.apple.grant_file_access", "saurus.origins", "saurus.tailnet.policy":
+		return true
+	}
+	return strings.HasPrefix(method, "server.tailscale.") || strings.HasPrefix(method, "server.pairing.")
+}
+
+func signatures(spec, creator string) []M {
 	out := []M{}
 	for line := range strings.Lines(spec) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		name := fields[0]
 		props := M{}
-		for _, k := range fields[1:] {
-			kind := "string"
-			switch k {
-			case "args", "event", "key", "options", "layout", "scope", "host":
-				kind = "object"
-			case "ratio":
-				kind = "number"
-			case "columns", "rows", "limit", "offset", "max_bytes", "cell_height_px", "cell_width_px":
-				kind = "integer"
-			case "allow_tailnet_members", "focus", "trim", "active", "zoom", "undoable", "wrap", "if_idle":
-				kind = "boolean"
-			case "files", "advertise_tags", "queries", "initial_windows", "block_ids", "scripts", "bounds", "kinds", "attach_session_ids", "data_tickets":
-				kind = "array"
+		var required []string
+		for _, field := range fields[1:] {
+			label, kind, typed := strings.Cut(field, ":")
+			key, needed := strings.CutPrefix(label, "+")
+			if needed {
+				required = append(required, key)
 			}
-			props[k] = M{"type": kind}
+			if !typed {
+				kind = "string"
+			}
+			prop := M{}
+			if t, nullable := strings.CutPrefix(kind, "?"); nullable {
+				prop["type"] = []string{"null", t}
+			} else if kind != "any" {
+				prop["type"] = kind
+			}
+			props[key] = prop
 		}
-		key := "input_schema"
-		method := name
-		if block {
-			key = "args_schema"
-			method = "block.method"
+		input := M{"type": "object", "properties": props}
+		if len(required) > 0 {
+			input["required"] = required
 		}
-		out = append(out, M{"name": name, key: M{"type": "object", "properties": props}, "invoke": M{"method": method}, "output_schema": M{"type": "object"}})
+		key, method := "input_schema", fields[0]
+		if creator != "" {
+			key, method = "args_schema", creator+"."+method
+		}
+		item := M{"name": fields[0], key: input, "invoke": M{"method": method}, "output_schema": M{"type": "object"}}
+		if localMethod(method) {
+			item["local"] = true
+		}
+		out = append(out, item)
 	}
 	return out
 }
 
-var blockHelp = M{"creator": terminal, "flavors": []string{terminal + ".shell"}, "methods": signatures(terminalSpec, true)}
-var blockAPI = func() M {
+func creatorAPI(spec, creator string) M {
 	methods := M{}
-	for _, m := range signatures(terminalSpec, true) {
+	for _, m := range signatures(spec, creator) {
 		methods[str(m, "name")] = M{"input_schema": m["args_schema"], "output_schema": m["output_schema"]}
 	}
 	return M{"methods": methods, "events": M{}}
-}()
+}
 
-const fsSpec = "download_begin ref paths recursive\nupload_begin ref path roots entries size"
-
-var fsAPI = M{"methods": M{"upload_begin": M{}, "download_begin": M{}}}
-var apiHelp = M{"methods": signatures(interfaceSpec, false), "block_types": []M{blockHelp, {"creator": tunnel, "flavors": []string{tunnel + ".dial", tunnel + ".listen"}, "methods": signatures("info", true)}, {"creator": onboarding, "flavors": []string{onboarding + ".onboarding"}, "methods": signatures("state\nset_step step", true)}, {"creator": files, "flavors": []string{files + ".fs"}, "methods": signatures(fsSpec, true)}}}
+var blockAPI = creatorAPI(terminalSpec, terminal)
+var fsAPI = creatorAPI(fsSpec, files)
+var apiHelp = M{"methods": signatures(interfaceSpec, ""), "block_types": []M{
+	{"creator": audio, "flavors": []string{audio + ".microphone", audio + ".speaker"}, "methods": signatures("status", audio)},
+	{"creator": files, "flavors": []string{files + ".fs"}, "methods": signatures(fsSpec, files)},
+	{"creator": onboarding, "flavors": []string{onboarding + ".onboarding"}, "methods": signatures("set_step +step\nstate", onboarding)},
+	{"creator": terminal, "flavors": []string{terminal + ".shell"}, "methods": signatures(terminalSpec, terminal)},
+	{"creator": tunnel, "flavors": []string{tunnel + ".dial", tunnel + ".listen"}, "methods": signatures("info", tunnel)},
+}}
 
 func printCatalog(c M, name string, quiet, jsonOut bool) error {
 	entries := map[string]M{}

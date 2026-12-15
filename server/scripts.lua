@@ -73,4 +73,13 @@ function rex.invoke(name,args)
   if not v then return nil,e end
   return v.result
 end
-rex.log=function(level,message) print(message or level) end
+rex.log=function(...)
+  local n=select("#",...)
+  local level=n>1 and (...) or "info"
+  if level~="debug" and level~="info" and level~="warn" and level~="error" then
+    error(("rex.log: level must be debug, info, warn or error, got %q"):format(tostring(level)),2)
+  end
+  local fields={}
+  for i=n>1 and 2 or 1,n do fields[#fields+1]=tostring(select(i,...)) end
+  _script_log(level,table.concat(fields,"\t"))
+end

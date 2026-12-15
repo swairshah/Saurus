@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 func (s *Session) detached(key string) *Block {
@@ -44,48 +45,94 @@ func (s *Session) detach(w *Window, b *Block) {
 
 func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 	blocks := []*Block{}
-	for _, v := range list(args, "block_ids") {
+	ids := list(args, "block_ids")
+	if len(ids) == 0 {
+		for _, b := range s.allBlocks() {
+			if b.Creator == terminal || b.plugin != nil {
+				blocks = append(blocks, b)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, v := range ids {
 		key, _ := v.(string)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		b := d.blocks[key]
-		if b == nil || (b.Creator != terminal && !(b.Creator == tunnel && b.Owner == p.ID && own)) || b.Session != s.ID {
+		if b == nil || b.held || (b.plugin == nil && b.Creator != terminal && b.Creator != audio && !(b.Creator == tunnel && b.Owner == p.ID && own)) || b.Session != s.ID {
 			return nil, fmt.Errorf("unknown block %q", key)
 		}
 		blocks = append(blocks, b)
 	}
 	result := []M{}
 	for _, b := range blocks {
-		old := b.Owner
-		b.waiters = remove(b.waiters, p.ID)
-		if own {
-			if old == "" || str(args, "mode") != "request" {
-				b.Owner = p.ID
-			} else if old != p.ID {
-				b.waiters = append(b.waiters, p.ID)
-			}
-		} else if b.Owner == p.ID {
-			b.Owner = ""
+		d.setOwnership(p, b, own, str(args, "mode") == "request")
+		row := M{"block_id": b.ID}
+		if b.Owner != "" {
+			row["owner"] = b.Owner
 		}
-		d.reassign(b, old)
-		result = append(result, M{"owner": b.Owner, "block_id": b.ID})
+		result = append(result, row)
 	}
 	return M{"blocks": result}, nil
 }
-func (d *Server) reassign(b *Block, old string) {
+func (d *Server) setOwnership(p *Peer, b *Block, own, request bool) {
+	old := b.Owner
+	b.waiters = remove(b.waiters, p.ID)
+	if own {
+		if old == "" || !request {
+			b.Owner = p.ID
+		} else if old != p.ID {
+			b.waiters = append(b.waiters, p.ID)
+		}
+	} else if b.Owner == p.ID {
+		b.Owner = ""
+	}
+	d.reassign(b, old, "request")
+}
+func (d *Server) reassign(b *Block, old, reason string) {
 	if b.Owner == "" && len(b.waiters) > 0 {
 		b.Owner = b.waiters[0]
 		b.waiters = b.waiters[1:]
 	}
 	if b.Owner != old {
+		if b.Creator == audio {
+			// A ticket issued before a handoff must not reconnect the old owner.
+			for id, t := range d.tickets {
+				if t.block == b && t.ref == "audio" {
+					delete(d.tickets, id)
+				}
+			}
+			if b.audio != nil && b.audio.client != nil {
+				b.endAudio()
+			}
+			d.audioChanged(b)
+		}
 		if t := b.themes[b.Owner]; t != nil {
 			b.applyTheme(t)
 		}
 		if dims, ok := b.desired[b.Owner]; ok {
-			d.resizeTerminal(b, dims[0], dims[1], d.peers[b.Owner])
+			d.resizeTerminal(b, dims, d.peers[b.Owner])
 		}
-		d.event("block_owner_changed", M{"session_id": b.Session, "block_id": b.ID, "owner": b.Owner, "previous": old})
+		data := M{"session_id": b.Session, "block_id": b.ID, "owner": b.Owner, "previous": old}
+		if len(d.plugins) > 0 {
+			data["reason"] = reason
+		}
+		d.event("block_owner_changed", data)
 	}
 }
 func (d *Server) releasePeer(p *Peer) {
+	d.clearUndo(func(u undoItem) bool { return u.owner == p.ID })
+	d.dropPrompt(p, promptResult{reason: "no_client"})
+	for _, q := range p.performing {
+		d.endPerform(p, q, nil, &requestError{"client_unavailable", "client disconnected", 503})
+	}
+	p.performing = nil
+	for _, group := range p.uploads {
+		group.discard()
+	}
+	p.uploads = nil
 	d.releaseTransientBlocks(p)
 	for _, b := range d.blocks {
 		delete(b.desired, p.ID)
@@ -93,17 +140,31 @@ func (d *Server) releasePeer(p *Peer) {
 		b.waiters = remove(b.waiters, p.ID)
 		if b.Owner == p.ID {
 			b.Owner = ""
-			d.reassign(b, p.ID)
+			d.reassign(b, p.ID, "disconnect")
 		}
 	}
 }
-func (d *Server) resizeTerminal(b *Block, cols, rows int, p *Peer) error {
-	if b.Cols == cols && b.Rows == rows {
+
+type terminalSizeRequest struct {
+	cols, rows, width, height int
+	updated                   time.Time
+}
+
+func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) error {
+	cols, rows := size.cols, size.rows
+	if size.width <= 0 {
+		size.width = b.cellWidth
+	}
+	if size.height <= 0 {
+		size.height = b.cellHeight
+	}
+	if b.Cols == cols && b.Rows == rows && b.cellWidth == size.width && b.cellHeight == size.height {
 		return nil
 	}
 	if err := b.resize(cols, rows); err != nil {
 		return err
 	}
+	b.cellWidth, b.cellHeight = size.width, size.height
 	payload := M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "columns": cols, "rows": rows, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight, "owner": b.Owner}
 	if p != nil {
 		payload["principal"] = p.summary()["principal"]

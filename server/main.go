@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,26 +21,53 @@ import (
 const usage = `Saurus • persistent terminals
 
   saurus new [name] [-c directory] [-- command ...]
-  saurus ls | session inspect [name] | session rename name
-  saurus window new [name] | window ls | window rename name
+  saurus ls | session new [name] | session inspect [name] | session rename [target] name
+  saurus session move [name] (--before TARGET | --after TARGET | --index N)
+  saurus window new [name] | window ls | window inspect [target] | window rename [target] name
+  saurus window focus [name|next|prev] [--wrap] | window close TARGET ...
+  saurus window move [name] [--to SESSION] [--before TARGET | --after TARGET | --index N]
   saurus wait TARGET [--for 30s] | swap BLOCK OTHER | move [BLOCK] DIRECTION ANCHOR
   saurus run [--wait] [--keep-open] [-s session] [--split right] [-- command ...]
   saurus split [-b block] [--split left|right|above|below] [--ratio 30]
-  saurus send [-b block] [--enter] text | send-key [-b block] key ...
-  saurus capture [--trim] [--active] [--vt] | attach [-b block]
-  saurus focus [target] | zoom [block] [--on|--off] | kill [session]
-  saurus block ls | block inspect [block] | block close [block]
+  saurus send [-b block] [--submit] [text] | send-key [-b block] key ...
+  saurus open [-C CLIENT] URL|FILE ...
+  saurus insert -s SESSION -b BLOCK -- FILE ...
+  saurus capture [--trim] [--unwrap] [--active] [--format text|vt|html] | attach [-b block]
+  saurus focus [target] | zoom [block] [--on|--off] | kill SESSION ...
+  saurus block ls | block inspect [block] | block focus [block] | block close BLOCK ...
+  saurus block types | block call METHOD [JSON|@file|-] [-b block]
   saurus do action [key=value ...] | do -e 'return rex.session.list()'
-  saurus actions | keymap | config path | config reload | events
-  saurus client ls | hosts [add label ssh://host|remove label]
+  saurus microphone install [--from DRIVER] [--dry-run] | microphone access
+  saurus microphone status | microphone send [--wait] FILE | microphone listen FILE
+  saurus speaker status | speaker record [--duration 10s] FILE | speaker play FILE
+    Add -s SESSION. Use a PCM WAV file, or - for raw samples on stdin/stdout.
+  saurus whoami [--json]
+  saurus completion bash|zsh|fish|powershell|nu
+  saurus terminfo status|show|setup|remove [--entry-only] [--system] [--dry-run] [--json]
+  saurus terminfo host install DESTINATION [-- SSH_OPTIONS...] | host forget HOST | host ls
+  saurus skill status|setup|remove|show [--project] [--agent AGENT] [--dry-run] [--session-naming]
+  saurus actions | keymap | config path | config check [PATH] | config reload | events
+  saurus client ls | client inspect [client]
+  saurus home [set ENDPOINT [--label NAME] | unset] [--json]
+  saurus hosts check [LABEL...] [--timeout 10s] [--json]
+  saurus hosts list | add LABEL ENDPOINT... [--icon NAME] | remove LABEL
+  saurus hosts edit LABEL [--label NAME] [--endpoint ENDPOINT ...] [--icon NAME]
   saurus api list [-q] | api describe method | api call method [json]
   saurus server [run|start|status|stop]
-  saurus server run [--listen unix:///path] [--state-dir DIR] [--config PATH]
-    [--restore=false] [--exit-empty] [--no-fs]
-    [--max-sessions N] [--max-windows N] [--max-blocks N] [--max-panes N]
+  saurus server install|uninstall [--user] [--dry-run] [ssh://HOST] [-- SERVER-FLAGS...]
+  saurus server logs [-n N | --all] [--follow] [--state-dir DIR]
+  saurus server run|start [--listen unix:///path] [--state-dir DIR] [--config PATH]
+    [--log-format text|json] [--log-level debug|info|warn|error] [--log-max-size 50MiB]
+    [--block-dir DIR]... [--block-plugin-reload] [--restore=false] [--exit-empty] [--no-fs]
+    [--websocket-origin-pattern ORIGIN] [--max-sessions N] [--max-windows N] [--max-blocks N] [--max-panes N]
   saurus server pairing open [name] | close | confirm ID | reject ID | remove ID
   saurus pair -  (read a Saurus pairing link from stdin)
-  saurus server tailscale enable [--hostname NAME] | login | rename NAME | disable | logout
+  saurus server tailscale on [--hostname NAME] [--outbound] [--allow-tailnet-members]
+    [--auth-key-file FILE|-] [--advertise-tag TAG] [--control-url URL]
+  saurus server tailscale status | login | rename NAME | off | logout | pair
+  saurus server run|start --tailscale [--tailscale-hostname NAME] [--tailscale-outbound]
+    [--tailscale-allow-tailnet-members] [--tailscale-auth-key-file FILE|-]
+    [--tailscale-advertise-tag TAG] [--tailscale-control-url URL]
   saurus forward new -L localPort:localhost:port | -R remotePort:localhost:port
   saurus forward ls | forward close BLOCK
   saurus -S https://host.tailnet.ts.net ls
@@ -47,7 +76,11 @@ const usage = `Saurus • persistent terminals
 Use --json for structured results. Targets accept IDs, unique labels and ID suffixes.`
 
 func main() {
-	if e := run(os.Args[1:]); e != nil {
+	args := os.Args[1:]
+	if filepath.Base(os.Args[0]) == "saurus-open" {
+		args = append([]string{"open", "--"}, args...)
+	}
+	if e := run(args); e != nil {
 		if s, ok := e.(exitStatus); ok {
 			os.Exit(int(s))
 		}
@@ -56,10 +89,27 @@ func main() {
 	}
 }
 func run(argv []string) error {
+	if len(argv) == 1 && argv[0] == "__resume" {
+		return execResumeProgram()
+	}
+	if len(argv) == 3 && argv[0] == "tail-ssh" {
+		return tailSSHCommand(argv[1], argv[2])
+	}
+	if len(argv) > 0 && argv[0] == "__complete" {
+		for _, s := range suggestions(argv[1:]) {
+			fmt.Println(s)
+		}
+		return nil
+	}
+	if len(argv) == 2 && argv[0] == "update-source" {
+		return updateSource(argv[1], os.Stdin, os.Stdout)
+	}
 	args := []string{}
 	cmd := []string{}
 	options := map[string]string{}
 	var forwards []forwardSpec
+	var remoteArgs, agents, hostEndpoints []string
+	start := 0
 	env := M{}
 	for i := 0; i < len(argv); i++ {
 		v := argv[i]
@@ -71,9 +121,10 @@ func run(argv []string) error {
 			args = append(args, v)
 			continue
 		}
+		pos := i
 		k, val, has := strings.Cut(v, "=")
 		switch k {
-		case "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--env", "--shell", "--label", "--direction", "--to":
+		case originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--env", "--shell", "--label", "--direction", "--to":
 			if !has {
 				i++
 				if i == len(argv) {
@@ -83,6 +134,12 @@ func run(argv []string) error {
 			}
 			if k == "-L" || k == "-R" || k == "--local" || k == "--remote" {
 				forwards = append(forwards, forwardSpec{k == "-R" || k == "--remote", val})
+			}
+			if k == "--endpoint" {
+				hostEndpoints = append(hostEndpoints, val)
+			}
+			if k == "--agent" && !slices.Contains(agents, val) {
+				agents = append(agents, val)
 			}
 			if k == "--env" {
 				key, value, set := strings.Cut(val, "=")
@@ -96,6 +153,21 @@ func run(argv []string) error {
 				val = "true"
 			}
 		}
+		if k == "-S" || k == "--server" {
+			remoteArgs = append(remoteArgs, argv[start:pos]...)
+			start = i + 1
+		}
+		if k == "--block-dir" && options[k] != "" {
+			val = options[k] + "\x00" + val
+		}
+		if k == originFlag {
+			if _, e := normalizeOrigin(val, true); e != nil {
+				return e
+			}
+		}
+		if (k == originFlag || k == "--advertise-tag" || k == "--tailscale-advertise-tag") && options[k] != "" {
+			val = options[k] + "," + val
+		}
 		options[k] = val
 	}
 	arg := func(i int) string {
@@ -104,10 +176,39 @@ func run(argv []string) error {
 		}
 		return args[i]
 	}
+	if arg(0) == "block" {
+		switch arg(1) {
+		case "send", "send-key", "capture", "zoom", "move", "swap":
+			args = args[1:]
+		}
+	} else if arg(0) == "session" && (arg(1) == "new" || arg(1) == "kill") {
+		args = args[1:]
+	}
 	verb, sub := arg(0), arg(1)
+	if verb == "server" && sub == "tailscale" {
+		if arg(2) == "" || options["--help"] != "" || options["-h"] != "" {
+			fmt.Println(tailHelp)
+			return nil
+		}
+		if len(cmd) > 0 || (arg(2) == "rename" && len(args) != 4) || (arg(2) != "rename" && len(args) != 3) {
+			return fmt.Errorf("unexpected arguments, see saurus server tailscale --help")
+		}
+	}
 	if verb == "" || verb == "help" || options["--help"] != "" || options["-h"] != "" {
 		fmt.Println(usage)
 		return nil
+	}
+	if verb == "completion" {
+		return shellCompletion(sub)
+	}
+	if verb == "terminfo" {
+		return terminfoCommand(args[1:], options, cmd)
+	}
+	if verb == "skill" {
+		if len(cmd) > 0 {
+			return fmt.Errorf("unexpected skill arguments")
+		}
+		return skillCommand(args, agents, options)
 	}
 	if verb == "run" && len(cmd) == 0 {
 		return fmt.Errorf("run requires -- COMMAND")
@@ -119,9 +220,23 @@ func run(argv []string) error {
 		fmt.Println("Saurus", version)
 		return nil
 	}
+	if verb == "server" && (sub == "install" || sub == "uninstall") {
+		return serviceCommand(args, options, cmd)
+	}
+	if verb == "server" && sub == "logs" {
+		if len(args) != 2 || len(cmd) > 0 {
+			return fmt.Errorf("use server logs [-n N | --all] [--follow]")
+		}
+		return readLogs(options, os.Stdout)
+	}
 	if verb == "server" && sub == "run" {
 		if len(args) != 2 || len(cmd) > 0 {
 			return fmt.Errorf("unexpected arguments for server run")
+		}
+		if options["-v"] != "" || options["--verbose"] != "" {
+			options["--log-level"] = first(options["--log-level"], "debug")
+			delete(options, "-v")
+			delete(options, "--verbose")
 		}
 		opts, e := parseServerOptions(options)
 		if e != nil {
@@ -129,9 +244,35 @@ func run(argv []string) error {
 		}
 		return serve(opts)
 	}
+	if verb == "microphone" && (sub == "access" || sub == "install") {
+		if len(args) != 2 || len(cmd) != 0 {
+			return fmt.Errorf("unexpected arguments for microphone %s", sub)
+		}
+		for key := range options {
+			if sub != "install" || (key != "--from" && key != "--dry-run") {
+				return fmt.Errorf("unexpected option %s for local microphone %s", key, sub)
+			}
+		}
+		return localAudioCommand(sub, options)
+	}
+	if verb == "config" && sub == "check" {
+		if len(args) > 3 || len(cmd) > 0 || options["-S"] != "" || options["--server"] != "" {
+			return fmt.Errorf("use saurus config check [PATH] [--json] on this machine")
+		}
+		return checkConfig(arg(2), options["--json"] == "true")
+	}
+	if verb == "config" && sub != "path" && sub != "reload" {
+		return fmt.Errorf("use saurus config path, check [PATH], or reload")
+	}
 	if verb == "config" && sub == "path" {
 		fmt.Println(configPath())
 		return nil
+	}
+	if verb == "home" {
+		return homeCLI(args[1:], options)
+	}
+	if verb == "hosts" {
+		return hostCLI(args, options, hostEndpoints)
 	}
 	if verb == "pair" {
 		if sub != "-" {
@@ -150,6 +291,9 @@ func run(argv []string) error {
 		return nil
 	}
 	host := first(options["-S"], options["--server"])
+	if verb == "insert" {
+		return insertFiles(host, first(options["-s"], options["--session"]), first(options["-b"], options["--block"]), cmd)
+	}
 	var paths []string
 	recursive := options["-r"] != "" || options["--recursive"] != ""
 	upload := false
@@ -160,96 +304,120 @@ func run(argv []string) error {
 			return err
 		}
 	}
-	if host != "" && !strings.Contains(host, "://") {
-		if local, e := dial(true); e == nil {
-			v, _ := rpc(local, "hosts.list", M{})
+	host = normalizeHostEndpoint(host)
+	if host != "" && !strings.Contains(host, ":") {
+		preference, err := readHome()
+		if err != nil {
+			return err
+		}
+		if !preference.Local {
+			d, err := openDirectory(options)
+			if err != nil {
+				return err
+			}
+			row := d.find(host)
+			d.close()
+			if row != nil {
+				host, err = chooseHost(row.Record)
+				if err != nil {
+					return err
+				}
+			}
+		} else if local, e := dial(options["--autostart"] != "false"); e == nil {
+			v, err := rpc(local, "hosts.list", M{})
 			local.Close()
-			for _, a := range list(v, "hosts") {
-				h, _ := a.(M)
-				if str(h, "label") == host {
-					host = str(h, "address")
+			if err != nil {
+				return err
+			}
+			if h := namedHost(v, host); h != nil {
+				host, err = chooseHost(h)
+				if err != nil {
+					return err
 				}
 			}
 		}
 	}
 	if host != "" && !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "unix://") {
-		dest, e := sshTarget(host)
-		if e != nil {
-			return e
-		}
-		if verb == "cp" {
-			opts := []string{"-p"}
-			if recursive {
-				opts = append(opts, "-r")
-			}
-			opts = append(opts, "--")
-			for i, path := range paths {
-				if upload == (i == len(paths)-1) {
-					path = dest + ":" + path
-				}
-				opts = append(opts, path)
-			}
-			return external("scp", opts...)
-		}
-		if verb == "forward" || verb == "fwd" {
-			opts := []string{"-o", "ExitOnForwardFailure=yes", "-N"}
-			if len(forwards) == 0 && strings.Contains(sub, ":") {
-				forwards = append(forwards, forwardSpec{false, sub})
-			}
-			if len(forwards) == 0 {
-				return fmt.Errorf("use -L or -R for SSH forwarding")
-			}
-			for _, item := range forwards {
-				k := "-L"
-				if item.reverse {
-					k = "-R"
-				}
-				opts = append(opts, k, item.spec)
-			}
-			return external("ssh", append(opts, "--", dest)...)
-		}
-		if verb == "bridge" {
-			return external("ssh", "-T", "-o", "BatchMode=yes", "--", dest, "saurus bridge")
-		}
-		var pass []string
-		for i := 0; i < len(argv); i++ {
-			if argv[i] == "-S" || argv[i] == "--server" {
-				i++
-				continue
-			}
-			if strings.HasPrefix(argv[i], "-S=") || strings.HasPrefix(argv[i], "--server=") {
-				continue
-			}
-			pass = append(pass, "'"+strings.ReplaceAll(argv[i], "'", "'\\''")+"'")
-		}
-		return external("ssh", "-T", "--", dest, "saurus "+strings.Join(pass, " "))
+		return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
 	}
 	var c *websocket.Conn
+	var hello M
+	if verb == "bridge" && options["--raw"] != "true" {
+		hello = M{"kind": "app"}
+	}
 	var e error
 	switch {
+	case verb == "server" && sub == "start" && !strings.HasPrefix(host, "https://"):
+		if len(args) != 2 || len(cmd) > 0 {
+			return fmt.Errorf("unexpected arguments for server start")
+		}
+		launch, err := serverStart(options, env)
+		if err != nil {
+			return err
+		}
+		c, e = dialWithStart(true, launch, &hello)
 	case strings.HasPrefix(host, "https://"):
-		c, e = dialTLS(host)
+		c, e = dialTLS(host, &hello)
 	case strings.HasPrefix(host, "unix://"):
 		if !strings.HasPrefix(host, "unix:///") {
 			return fmt.Errorf("expected unix:///absolute/path")
 		}
-		os.Setenv("SAURUS_SOCKET", strings.TrimPrefix(host, "unix://"))
-		c, e = dial(false)
+		os.Setenv("SAURUS_SOCKET", socketURLPath(host))
+		c, e = dial(false, &hello)
 	default:
-		c, e = dial(options["--autostart"] != "false" && !(verb == "server" && (sub == "status" || sub == "stop")))
+		c, e = dial(options["--autostart"] != "false" && !(verb == "server" && (sub == "status" || sub == "stop")), &hello)
 	}
 	if e != nil {
 		return e
 	}
 	defer c.Close()
-	if verb == "cp" {
-		return copyFiles(c, host, first(options["-s"], options["--session"]), paths, upload, recursive)
+	if verb == "open" {
+		return openItems(c, host, append(args[1:], cmd...), options)
 	}
+	public := str(obj(hello, "server"), "name") != "saurus"
 	if verb == "bridge" {
+		if public && options["--raw"] != "true" {
+			return publicBridge(c, host, os.Stdin, os.Stdout)
+		}
 		return bridge(c)
 	}
-	p := M{}
 	sid := first(options["-s"], options["--session"])
+	if verb == "preview-stream" {
+		return previewStream(c, host, sid, first(options["-b"], options["--block"]), cmd, os.Stdout)
+	}
+	if verb == "microphone" || verb == "speaker" {
+		if len(args) > 3 || len(cmd) > 0 {
+			return fmt.Errorf("unexpected audio argument")
+		}
+		return audioCLI(c, host, sid, verb, sub, arg(2), options, public)
+	}
+	if verb == "insert-stream" || (public && (verb == "cp" || verb == "forward" || verb == "fwd")) {
+		resolved, err := cliTarget(c, sid, "session", "", "")
+		if err != nil {
+			return err
+		}
+		sid = str(resolved, "session_id")
+		if verb == "cp" || verb == "insert-stream" || sub == "ls" || sub == "list" || sub == "close" {
+			if _, err = rpc(c, "session.attach", M{"session_id": sid}); err != nil {
+				return err
+			}
+		}
+	}
+	if verb == "insert-stream" {
+		bid := first(options["-b"], options["--block"])
+		if !strings.HasPrefix(bid, "block:") {
+			v, err := cliTarget(c, bid, "block", sid, "")
+			if err != nil {
+				return err
+			}
+			bid = str(v, "block_id")
+		}
+		return insertStream(c, host, sid, bid, os.Stdin)
+	}
+	if verb == "cp" {
+		return copyFiles(c, host, sid, paths, upload, recursive)
+	}
+	p := M{}
 	if verb == "forward" || verb == "fwd" {
 		if strings.Contains(sub, ":") {
 			forwards = append(forwards, forwardSpec{false, sub})
@@ -261,7 +429,7 @@ func run(argv []string) error {
 	}
 	wid := first(options["-w"], options["--window"])
 	bid := first(options["-b"], options["--block"])
-	if sid == "" && wid == "" && bid == "" {
+	if host == "" && sid == "" && wid == "" && bid == "" {
 		bid = os.Getenv("SAURUS_BLOCK")
 	}
 	if sid != "" {
@@ -273,8 +441,22 @@ func run(argv []string) error {
 	if bid != "" {
 		p["block_id"] = bid
 	}
-	if v := first(options["-C"], options["--client"]); v != "" {
-		p["client_id"] = v
+	if verb == "client" && sub == "inspect" {
+		if len(args) > 3 {
+			return fmt.Errorf("use client inspect [CLIENT]")
+		}
+		label := first(arg(2), options["-C"], options["--client"], os.Getenv("SAURUS_CLIENT"))
+		id, err := clientTarget(c, label)
+		if err != nil {
+			return err
+		}
+		p = M{"client_id": id}
+	} else if v := first(options["-C"], options["--client"]); v != "" {
+		id, err := clientTarget(c, v)
+		if err != nil {
+			return err
+		}
+		p["client_id"] = id
 	}
 	method := ""
 	outKey := ""
@@ -285,6 +467,9 @@ func run(argv []string) error {
 		}
 		if len(cmd) > 0 {
 			opts["command"] = cmd
+			if options["--shell"] == "none" {
+				opts["login"] = false
+			}
 			opts["exit"] = M{"on_completion": options["--keep-open"] != "true"}
 			opts["interactive"] = options["--interactive"] == "true"
 		}
@@ -293,26 +478,37 @@ func run(argv []string) error {
 	switch verb {
 	case "server":
 		method = "server." + sub
+		if sub == "stop" && options["--if-idle"] == "true" {
+			p["if_idle"] = true
+		}
 		if sub == "pairing" {
 			method = "server.pairing." + arg(2)
 			p = M{"name": arg(3), "device_id": arg(3)}
 		}
 		if sub == "tailscale" {
-			method = "server.tailscale." + arg(2)
-			p = M{"hostname": first(options["--hostname"], arg(3)), "control_url": options["--control-url"], "allow_tailnet_members": options["--allow-tailnet-members"] == "true"}
-			if tags := options["--advertise-tags"]; tags != "" {
-				p["advertise_tags"] = strings.Split(tags, ",")
+			if options["--auth-key-file"] != "" && strings.HasPrefix(host, "https://") {
+				return fmt.Errorf("enrollment requires a local server")
 			}
-			if arg(2) == "status" || arg(2) == "" {
-				method = "server.status"
-				outKey = "tailscale"
+			if options["--auth-key"] != "" {
+				return fmt.Errorf("use --auth-key-file instead of a command line key")
 			}
+			method, p, e = tailRequest(arg(2), arg(3), options)
+			if e != nil {
+				return e
+			}
+			outKey = "tailscale"
 		}
-		if sub == "start" || sub == "" {
+		if sub == "start" || sub == "" || sub == "status" {
 			method = "server.status"
+			if !public && flag(obj(hello, "server"), "extended_status", false) {
+				method = "saurus.status"
+			}
 		}
 	case "whoami":
-		method = "server.whoami"
+		if len(args) != 1 || len(cmd) > 0 {
+			return fmt.Errorf("use saurus whoami [--json]")
+		}
+		return whoami(c, host, options["--json"] == "true")
 	case "ls", "list":
 		method = "session.list"
 		outKey = "sessions"
@@ -321,11 +517,89 @@ func run(argv []string) error {
 		p["label"] = sub
 		p["initial_windows"] = []M{{"layout": layout(), "window_label": wid}}
 	case "kill":
-		method = "session.destroy"
-		if sub != "" {
-			p = M{"session_id": sub}
+		selectors := args[1:]
+		if len(selectors) == 0 && sid != "" {
+			selectors = []string{sid}
 		}
+		return closeResources(c, "session", selectors, "", "")
 	case "block", "session", "window":
+		if verb == "block" && sub == "types" {
+			method = "block_creator.list"
+			p = M{}
+			outKey = "creators"
+			break
+		}
+		if verb == "block" && sub == "call" {
+			if arg(2) == "" || len(args) > 4 {
+				return fmt.Errorf("use block call METHOD [JSON|@file|-]")
+			}
+			method = "block.method"
+			p["method"] = arg(2)
+			a, err := readObjectArg(arg(3))
+			if err != nil {
+				return err
+			}
+			if a != nil {
+				p["args"] = a
+			}
+			break
+		}
+		if sub == "move" && (verb == "window" || verb == "session") {
+			if len(args) > 3 {
+				return fmt.Errorf("expected one %s to move", verb)
+			}
+			q := arg(2)
+			if verb == "window" {
+				q = first(q, wid)
+			} else {
+				q = first(q, sid)
+			}
+			if q == "" && bid != "" {
+				t, err := cliTarget(c, bid, "block", sid, "")
+				if err != nil {
+					return err
+				}
+				q = str(t, verb+"_id")
+			}
+			return reorderCLI(c, verb, q, sid, options)
+		}
+		if sub == "close" || sub == "kill" {
+			selectors := args[2:]
+			if len(selectors) == 0 {
+				if key := str(p, verb+"_id"); key != "" {
+					selectors = []string{key}
+				}
+			}
+			if verb != "block" {
+				wid = ""
+			}
+			return closeResources(c, verb, selectors, sid, wid)
+		}
+		if sub == "focus" && (verb == "window" || verb == "block") {
+			if len(args) > 3 {
+				return fmt.Errorf("expected a single target")
+			}
+			if verb == "window" && (arg(2) == "next" || arg(2) == "prev") {
+				method = "session.focus_next_window"
+				if arg(2) == "prev" {
+					method = "session.focus_previous_window"
+				}
+				p["wrap"] = options["--wrap"] == "true"
+				break
+			}
+			q := first(arg(2), str(p, verb+"_id"))
+			if q == "" && bid != "" && verb == "window" {
+				method = "session.focus_block"
+				break
+			}
+			t, err := cliTarget(c, q, verb, sid, "")
+			if err != nil {
+				return err
+			}
+			method = "session.focus_" + verb
+			p = M{"session_id": t["session_id"], verb + "_id": t[verb+"_id"]}
+			break
+		}
 		if sub == "new" && verb == "window" {
 			method = "session.new_window"
 			p["focus"] = options["--focus"] != "false"
@@ -335,7 +609,16 @@ func run(argv []string) error {
 		}
 		if sub == "rename" {
 			method = map[string]string{"session": "session.set_label", "block": "session.set_block_label", "window": "session.set_window_label"}[verb]
-			p["label"] = arg(2)
+			if len(args) < 3 || len(args) > 4 {
+				return fmt.Errorf("use %s rename [TARGET] LABEL", verb)
+			}
+			if len(args) == 4 {
+				if verb != "block" {
+					delete(p, "block_id")
+				}
+				p[verb+"_id"] = arg(2)
+			}
+			p["label"] = args[len(args)-1]
 			break
 		}
 		if arg(2) != "" {
@@ -345,9 +628,20 @@ func run(argv []string) error {
 			}
 		}
 		switch sub {
-		case "close", "kill":
-			method = map[string]string{"session": "session.destroy", "block": "block.close", "window": "session.close_window"}[verb]
 		case "inspect":
+			if verb == "window" {
+				q := first(arg(2), wid)
+				kind := "window"
+				if q == "" && bid != "" {
+					kind = "block"
+					q = bid
+				}
+				t, err := cliTarget(c, q, kind, sid, "")
+				if err != nil {
+					return err
+				}
+				p = M{"session_id": t["session_id"], "window_id": t["window_id"]}
+			}
 			method = "session.view"
 			outKey = "view"
 			if verb == "block" {
@@ -359,6 +653,16 @@ func run(argv []string) error {
 			outKey = verb + "s"
 		}
 	case "wait":
+		if public {
+			result, err := publicConnection(c, host).waitResource(sub, options)
+			if err != nil {
+				return err
+			}
+			if options["--json"] != "" {
+				fmt.Println(string(encoded(result)))
+			}
+			return childStatus(result)
+		}
 		return waitCLI(c, sub, options, false)
 	case "swap", "move":
 		firstKey, dir, anchor := sub, arg(2), arg(3)
@@ -451,16 +755,25 @@ func run(argv []string) error {
 		}
 		text := strings.Join(parts, " ")
 		if verb == "send-key" {
-			text = ""
-			for _, v := range parts {
-				text += keyBytes(v)
+			if len(parts) == 0 {
+				return fmt.Errorf("send-key expects at least one key")
 			}
+			keys := make([]M, 0, len(parts))
+			for _, v := range parts {
+				keys = append(keys, M{"key": v})
+			}
+			p["method"] = "input"
+			p["args"] = M{"parts": keys}
+			break
 		} else if text == "-" || len(parts) == 0 {
 			data, _ := io.ReadAll(os.Stdin)
 			text = string(data)
 		}
-		if options["--submit"] != "" {
-			text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r") + "\r"
+		if options["--submit"] == "true" {
+			text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
+			p["method"] = "input"
+			p["args"] = M{"parts": []M{{"paste": text}, {"key": "enter"}}}
+			break
 		} else if options["--enter"] != "" {
 			text += "\r"
 		}
@@ -468,7 +781,10 @@ func run(argv []string) error {
 	case "capture":
 		method = "block.method"
 		p["method"] = "format"
-		a := M{"trim": options["--trim"] != "", "active": options["--active"] != ""}
+		a := M{"trim": options["--trim"] == "true", "unwrap": options["--unwrap"] == "true"}
+		if options["--active"] == "true" {
+			a["area"] = M{"from": M{"tag": "active", "x": 0, "y": 0}}
+		}
 		if format := options["--format"]; format != "" {
 			a["format"] = format
 		}
@@ -477,6 +793,9 @@ func run(argv []string) error {
 		}
 		p["args"] = a
 	case "attach":
+		if public {
+			return publicConnection(c, host).attachTTY(p)
+		}
 		return attach(c, p)
 	case "zoom":
 		method = "session.zoom_block"
@@ -498,22 +817,22 @@ func run(argv []string) error {
 			}
 		}
 	case "client":
-		method = "client.list"
-		outKey = "clients"
-	case "hosts":
-		method = "hosts.list"
-		outKey = "hosts"
-		if sub == "add" {
-			method = "hosts.put"
-			p = M{"label": arg(2), "address": arg(3)}
-		} else if sub == "remove" {
-			method = "hosts.remove"
-			p = M{"label": arg(2)}
+		switch sub {
+		case "inspect":
+			method = "client.inspect"
+		case "list", "ls", "":
+			method = "client.list"
+			outKey = "clients"
+		default:
+			return fmt.Errorf("use client ls or client inspect [CLIENT]")
 		}
 	case "config":
 		method = "server.config_reload"
 	case "actions", "keymap":
 		method = "client.keymap"
+		if !public {
+			method = "saurus.keymap"
+		}
 		outKey = "actions"
 		if verb == "keymap" {
 			outKey = "bindings"
@@ -538,6 +857,7 @@ func run(argv []string) error {
 			}
 			method = "lua.run"
 			p["script"] = string(buf)
+			p["script_name"] = sub
 		}
 		for i := 2; i < len(args); i++ {
 			k, v, _ := strings.Cut(args[i], "=")
@@ -546,6 +866,9 @@ func run(argv []string) error {
 				x = v
 			}
 			params[k] = x
+		}
+		if method == "lua.run" {
+			p["verbose"] = options["-v"] != "" || options["--verbose"] != ""
 		}
 		p["args"] = params
 	case "events":
@@ -586,11 +909,85 @@ func run(argv []string) error {
 	if method == "" {
 		return fmt.Errorf("unknown command. See saurus help")
 	}
-	result, e := rpc(c, method, p)
+	var result M
+	var ext *publicClient
+	if public && verb != "events" && verb != "api" {
+		ext = publicConnection(c, host)
+		if options["--wait"] == "true" && method == "session.create" {
+			if _, e = ext.call("session.attach_all", M{"event_scope": "all"}); e != nil {
+				return e
+			}
+		}
+		result, e = ext.request(method, p)
+	} else {
+		if public && verb == "events" && method == "session.attach" {
+			t, err := cliTarget(c, sid, "session", "", "")
+			if err != nil {
+				return err
+			}
+			p = M{"session_id": t["session_id"]}
+		}
+		if !public && verb == "do" && (method == "client.action" || method == "lua.run") {
+			if sub == terminal+".clear" || sub == terminal+".reset" {
+				if len(obj(p, "args")) == 0 {
+					delete(p, "args")
+				}
+			}
+			if sid != "" {
+				target, err := cliTarget(c, sid, "session", "", "")
+				if err != nil {
+					return err
+				}
+				sid = str(target, "session_id")
+				p["session_id"] = sid
+			}
+			if wid != "" {
+				target, err := cliTarget(c, wid, "window", sid, "")
+				if err != nil {
+					return err
+				}
+				sid, wid = str(target, "session_id"), str(target, "window_id")
+				p["session_id"] = sid
+				delete(p, "window_id")
+			}
+			if bid != "" || wid != "" {
+				target, err := cliTarget(c, bid, "block", sid, wid)
+				if err != nil {
+					return err
+				}
+				p["session_id"], p["block_id"] = target["session_id"], target["block_id"]
+			}
+		}
+		if (public && verb == "api" || !public && (method == "client.action" || method == "client.key")) && method != "session.attach" && str(p, "session_id") != "" {
+			if _, e = rpc(c, "session.attach", M{"session_id": p["session_id"]}); e != nil {
+				return e
+			}
+		}
+		result, e = rpc(c, method, p)
+	}
 	if outKey == "tailscale" && e == nil {
 		result = obj(result, "tailscale")
+		if arg(2) == "pair" {
+			return printTailAddress(result, options["--json"] == "true")
+		}
 	}
-	if e != nil && method == "client.action" && strings.Contains(e.Error(), "unknown action") {
+	if ext == nil && e != nil && method == "client.action" && strings.Contains(e.Error(), "unknown action") {
+		if str(p, "client_id") == "" {
+			clients, err := rpc(c, "client.list", M{"kinds": []string{"app"}})
+			if err != nil {
+				return err
+			}
+			for _, item := range asMaps(clients, "clients") {
+				if kind := str(obj(item, "info"), "kind"); kind == "app" || kind == "gui" {
+					p["client_id"] = item["client_id"]
+					break
+				}
+			}
+			if str(p, "client_id") == "" {
+				return e
+			}
+		}
+		p["origin"] = "cli"
 		result, e = rpc(c, "client.perform", p)
 	}
 	if e != nil {
@@ -598,6 +995,17 @@ func run(argv []string) error {
 	}
 	if (verb == "run" || verb == "split" || verb == "new") && options["--wait"] == "true" {
 		fmt.Println(string(encoded(result)))
+		if ext != nil {
+			key := str(result, "block_id")
+			if key == "" {
+				return fmt.Errorf("server returned no terminal ID")
+			}
+			v, e := ext.waitExit(key, 0)
+			if e != nil {
+				return e
+			}
+			return childStatus(v)
+		}
 		return waitCLI(c, str(result, "block_id"), options, true)
 	}
 	if verb == "events" {
@@ -612,11 +1020,42 @@ func run(argv []string) error {
 			}
 		}
 	}
+	if verb == "config" && sub == "reload" {
+		diagnostics := asMaps(result, "diagnostics")
+		if options["--json"] == "true" {
+			fmt.Println(string(encoded(result)))
+		} else {
+			fmt.Printf("generation: %v\n", result["generation"])
+			for _, item := range diagnostics {
+				fmt.Printf("%s %s: %s\n", item["severity"], item["source"], item["message"])
+			}
+		}
+		if hasErrors(diagnostics) {
+			return fmt.Errorf("the configuration has errors")
+		}
+		return nil
+	}
+	if verb == "window" && sub == "inspect" {
+		row := findRow(result, "windows", "window_id", str(p, "window_id"))
+		if row == nil {
+			return fmt.Errorf("window unavailable")
+		}
+		row["session_id"] = p["session_id"]
+		result = row
+	}
+	if verb == "block" && sub == "call" && !term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Println(string(encoded(result)))
+		return nil
+	}
 	if verb == "do" && num(result, "exit_code", 0) > 0 {
 		os.Exit(int(num(result, "exit_code", 1)))
 	}
 	if options["--json"] != "" {
 		fmt.Println(string(encoded(result)))
+		return nil
+	}
+	if outKey == "tailscale" {
+		printTailStatus(result)
 		return nil
 	}
 	if verb == "capture" {
@@ -632,6 +1071,10 @@ func run(argv []string) error {
 	if items := list(result, outKey); items != nil {
 		for _, v := range items {
 			o, _ := v.(M)
+			if outKey == "creators" {
+				fmt.Println(string(encoded(o)))
+				continue
+			}
 			fmt.Printf("%s\t%s\n", first(str(o, strings.TrimSuffix(outKey, "s")+"_id"), str(o, "window_id")), first(str(o, "label"), str(o, "title"), str(o, "program")))
 		}
 		return nil

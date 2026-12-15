@@ -155,7 +155,7 @@ func (r *Runtime) handle(L *lua.LState, p *luaProcess) int {
 	method("wait", func(L *lua.LState) int { return r.waitProcess(L, p, float64(L.OptNumber(2, -1))) })
 	method("write", func(L *lua.LState) int {
 		if p.stdin == nil {
-			return push(L, nil, fmt.Errorf("stdin is closed"))
+			return push(L, nil, fmt.Errorf("h:write: stdin is closed"))
 		}
 		data := L.CheckString(2)
 		result := make(chan error, 1)
@@ -172,12 +172,11 @@ func (r *Runtime) handle(L *lua.LState, p *luaProcess) int {
 		}
 	})
 	method("close_stdin", func(L *lua.LState) int {
-		if p.stdin == nil {
-			return push(L, true, nil)
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+			p.stdin = nil
 		}
-		e := p.stdin.Close()
-		p.stdin = nil
-		return push(L, true, e)
+		return 0
 	})
 	method("kill", func(L *lua.LState) int {
 		sig := syscall.SIGTERM
@@ -258,6 +257,18 @@ func commandFor(argv []string, options M) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// Lua scripts distinguish an absent key from a field set to false.
+func jobResult(code int, timedOut, truncated bool) M {
+	result := M{"code": code, "ok": code == 0 && !timedOut}
+	if timedOut {
+		result["timed_out"] = true
+	}
+	if truncated {
+		result["truncated"] = true
+	}
+	return result
+}
+
 func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 	args := L.CheckTable(1)
 	argv := []string{}
@@ -288,6 +299,10 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 		sid := str(opts, "session_id")
 		if sid == "" {
 			sid, _ = fromLua(L.GetField(L.GetGlobal("rex"), "session_id"), 0).(string)
+		}
+		if r.public != nil {
+			result, err := r.public.sessionCommand(sid, argv, opts)
+			return push(L, result, err)
 		}
 		r.d.Lock()
 		s := r.d.session(sid)
@@ -326,7 +341,12 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 	}
 	scope := r.scope()
 	p := &luaProcess{cmd: cmd, done: make(chan struct{}), detach: flag(opts, "detach", false)}
-	limit := int(clamp(num(opts, "max_bytes", 16<<20), 0, 64<<20))
+	limit := 16 << 20
+	if session {
+		limit = int(clamp(num(opts, "max_bytes", float64(limit)), 0, 64<<20))
+	}
+	captureOut := flag(opts, "stdout", true) && callbacks["stdout"] == nil
+	captureErr := flag(opts, "stderr", true) && callbacks["stderr"] == nil
 	out := &captureStream{scope: scope, limit: limit, callback: callbacks["stdout"]}
 	errOut := &captureStream{scope: scope, limit: limit, callback: callbacks["stderr"]}
 	var term *os.File
@@ -396,15 +416,24 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 			term.Close()
 		}
 		code := cmd.ProcessState.ExitCode()
-		stdout, stderr := out.buf.String(), errOut.buf.String()
-		output := stdout + stderr
+		p.result = jobResult(code, timedOut, out.truncated || errOut.truncated)
+		if err != nil {
+			p.result["ok"] = false
+		}
 		if session {
-			output = strings.ReplaceAll(ansi.Strip(output), "\r\n", "\n")
+			output := strings.ReplaceAll(ansi.Strip(out.buf.String()), "\r\n", "\n")
 			if out.truncated {
 				output = strings.ToValidUTF8(output, "")
 			}
+			p.result["output"] = output
+		} else {
+			if captureOut {
+				p.result["stdout"] = out.buf.String()
+			}
+			if captureErr {
+				p.result["stderr"] = errOut.buf.String()
+			}
 		}
-		p.result = M{"stdout": stdout, "stderr": stderr, "output": output, "ok": err == nil && !timedOut, "exit_code": code, "code": code, "timed_out": timedOut, "truncated": out.truncated || errOut.truncated}
 		if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 			p.result["signal"] = unix.SignalName(st.Signal())
 		}

@@ -123,6 +123,9 @@ func waitCLI(c *websocket.Conn, key string, opts map[string]string, created bool
 	if !created && opts["--json"] != "" {
 		fmt.Println(string(encoded(result)))
 	}
+	return childStatus(result)
+}
+func childStatus(result M) error {
 	if n := int(num(result, "exit_code", 0)); n != 0 {
 		if n < 0 {
 			n = 1
@@ -134,6 +137,9 @@ func waitCLI(c *websocket.Conn, key string, opts map[string]string, created bool
 
 func cliTarget(c *websocket.Conn, q, kind, sid, wid string) (M, error) {
 	p := M{"kinds": strings.Split(kind, ","), "queries": []string{q}, "scope": M{"session": sid, "window": wid}}
+	if kind == "session" || sid == "" && wid == "" {
+		delete(p, "scope")
+	}
 	v, e := rpc(c, "target.resolve", p)
 	if e != nil {
 		return nil, e

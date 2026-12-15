@@ -139,6 +139,8 @@ func (n *Node) split(o M, newNode *Node) {
 }
 
 type Layer struct {
+	lastFocus string
+	lastUsed  uint64
 	ID        string   `json:"layer_id"`
 	Kind      string   `json:"kind"`
 	Bounds    Rect     `json:"bounds"`
@@ -147,11 +149,12 @@ type Layer struct {
 	Minimized bool     `json:"minimized"`
 }
 type Window struct {
-	ID     string   `json:"window_id"`
-	Label  string   `json:"label"`
-	Focus  string   `json:"focused_block_id"`
-	Zoom   string   `json:"zoomed_block_id,omitempty"`
-	Layers []*Layer `json:"layers"`
+	focusCounter uint64
+	ID           string   `json:"window_id"`
+	Label        string   `json:"label"`
+	Focus        string   `json:"focused_block_id"`
+	Zoom         string   `json:"zoomed_block_id,omitempty"`
+	Layers       []*Layer `json:"layers"`
 }
 
 func (w *Window) keys() []string {
@@ -225,32 +228,39 @@ type State struct {
 	HostID   string     `json:"host_id"`
 }
 type Server struct {
-	opts     serverOptions
-	pair     pairingState
-	tail     tailService
-	instance string
-	started  time.Time
-	scripts  map[*Runtime]bool
-	receipts []receipt
-	tickets  map[string]ticket
+	deviceBackend audioBackend
+	audioDevices  map[bool]*audioPipe
+	pluginMu      sync.Mutex
+	plugins       map[string]*hostedPlugin
+	opts          serverOptions
+	book          hostBook
+	web           webOrigins
+	pair          pairingState
+	tail          tailService
+	instance      string
+	started       time.Time
+	scripts       map[*Runtime]bool
+	receipts      []receipt
+	tickets       map[string]ticket
 	sync.Mutex
 	State
-	blocks      map[string]*Block
-	peers       map[string]*Peer
-	seq         uint64
-	config      *Runtime
-	configError string
-	history     []string
-	forward     []string
-	undo        []undoItem
-	wake        chan struct{}
-	exits       []exitRecord
-	changed     chan struct{}
-	stop        chan struct{}
-	stopping    bool
-	prompts     map[string]chan M
+	blocks       map[string]*Block
+	peers        map[string]*Peer
+	seq          uint64
+	config       *Runtime
+	configError  string
+	history      map[string]*focusHistory
+	undo         []undoItem
+	wake         chan struct{}
+	exits        []exitRecord
+	changed      chan struct{}
+	idleDeadline time.Time
+	stop         chan struct{}
+	stopping     bool
 }
 type undoItem struct {
+	owner        string
+	timer        *time.Timer
 	token        string
 	layer        *Layer
 	sessionIndex int
@@ -278,16 +288,31 @@ func (d *Server) tidy() {
 				l.Root.arrange(Rect{0, 0, 1, 1})
 				for _, k := range l.Root.leaves() {
 					b := d.blocks[k]
+					if b.plugin != nil && b.Session != s.ID {
+						b.notifyPlugin("session_attached", M{"session_id": s.ID, "block_id": b.ID})
+					}
 					b.Session = s.ID
+					d.pluginFocus(s, w, b)
 					b.Window = w.ID
 					b.Layer = l.ID
 					b.Placement = "placed"
 					l.Blocks = append(l.Blocks, b)
 				}
 			}
-			if w.layer(w.Focus) == nil {
-				w.Focus = w.keys()[0]
+			if active := w.layer(w.Focus); active == nil || active.Minimized {
+				var next *Layer
+				for _, l := range w.Layers {
+					if !l.Minimized && (next == nil || l.lastUsed > next.lastUsed) {
+						next = l
+					}
+				}
+				if next == nil {
+					next = w.Layers[0]
+					next.Minimized = false
+				}
+				w.Focus = next.preferredBlock()
 			}
+			w.recordFocus()
 			if w.layer(w.Zoom) == nil {
 				w.Zoom = ""
 			}
@@ -306,19 +331,9 @@ func (d *Server) tidy() {
 		}
 	}
 }
-func (d *Server) focus(s *Session, w *Window, k string) {
+func (d *Server) focus(peer *Peer, s *Session, w *Window, k string) {
 	if l := w.layer(k); l != nil {
-		if d.Active != "" {
-			if prev := d.session(d.Active); prev != nil {
-				if win := prev.window(prev.Active); win != nil && win.Focus != k {
-					d.forward = nil
-					d.history = append(d.history, win.Focus)
-					if len(d.history) > 200 {
-						d.history = d.history[1:]
-					}
-				}
-			}
-		}
+		d.noteFocus(peer, k)
 		l.Minimized = false
 		d.Active = s.ID
 		s.Active = w.ID
@@ -328,17 +343,17 @@ func (d *Server) focus(s *Session, w *Window, k string) {
 		}
 	}
 }
-func (d *Server) layout(layout M, cwd string, depth int) (*Node, error) {
+func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*Node, error) {
 	if depth > 16 {
 		return nil, fmt.Errorf("layout is too deep")
 	}
 	if _, ok := layout["split"]; ok {
 		split := obj(layout, "split")
-		a, e := d.layout(obj(split, "before"), cwd, depth+1)
+		a, e := d.layout(obj(split, "before"), cwd, depth+1, sid, owner)
 		if e != nil {
 			return nil, e
 		}
-		b, e := d.layout(obj(split, "after"), cwd, depth+1)
+		b, e := d.layout(obj(split, "after"), cwd, depth+1, sid, owner)
 		if e != nil {
 			d.discard(a.leaves())
 			return nil, e
@@ -349,15 +364,19 @@ func (d *Server) layout(layout M, cwd string, depth int) (*Node, error) {
 	}
 	spec := obj(layout, "block")
 	if str(spec, "flavor") == onboarding+".onboarding" {
-		b := &Block{ID: id("block"), Host: d.HostID, Creator: onboarding, Flavor: onboarding + ".onboarding", Program: "Welcome", Label: first(str(spec, "label"), "Welcome"), Generation: 1}
+		step, ok := obj(spec, "options")["step"].(string)
+		if !ok && obj(spec, "options")["step"] != nil {
+			return nil, badRequest("step must be a string")
+		}
+		b := &Block{ID: id("block"), Host: d.HostID, Creator: onboarding, Flavor: onboarding + ".onboarding", Program: "Welcome", Label: first(str(spec, "label"), "onboarding"), Step: step}
 		d.blocks[b.ID] = b
 		return &Node{Block: b.ID}, nil
 	}
 	if flavor := str(spec, "flavor"); flavor != "" && flavor != terminal+".shell" {
-		return nil, fmt.Errorf("unknown block flavor %q", flavor)
+		return d.newPluginBlock(spec, sid, owner)
 	}
 	options := obj(spec, "options")
-	b := &Block{ID: id("block"), Label: str(spec, "label"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 100, Rows: 30}
+	b := &Block{ID: id("block"), Label: str(spec, "label"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}
@@ -372,14 +391,14 @@ func layer(root *Node, floating bool) *Layer {
 	}
 	return l
 }
-func (d *Server) newWindow(s *Session, p M, cwd string) (*Window, error) {
+func (d *Server) newWindow(s *Session, p M, cwd, owner string) (*Window, error) {
 	if err := capacity("windows", d.opts.maxWindows, len(s.Windows), 1); err != nil {
 		return nil, err
 	}
 	if err := d.allowLayout(0, obj(p, "layout")); err != nil {
 		return nil, err
 	}
-	root, e := d.layout(obj(p, "layout"), cwd, 0)
+	root, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, owner)
 	if e != nil {
 		return nil, e
 	}
@@ -393,30 +412,35 @@ func (d *Server) newWindow(s *Session, p M, cwd string) (*Window, error) {
 func (d *Server) discard(keys []string) {
 	for _, k := range keys {
 		if b := d.blocks[k]; b != nil {
+			b.closePlugin()
 			b.kill()
 			delete(d.blocks, k)
 		}
 	}
 }
-func (d *Server) closeWindow(s *Session, w *Window, undo bool, keep ...bool) {
-	if undo {
-		d.remember(undoItem{session: s, window: w, index: slices.Index(s.Windows, w)})
+func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep ...bool) {
+	if undo != nil {
+		d.remember(undoItem{session: s, window: w, index: slices.Index(s.Windows, w)}, undo)
 	} else {
 		d.discard(w.keys())
 	}
+	idx := slices.Index(s.Windows, w)
 	s.Windows = remove(s.Windows, w)
+	if s.Active == w.ID && len(s.Windows) > 0 {
+		s.Active = s.Windows[min(idx, len(s.Windows)-1)].ID
+	}
 	if len(s.Windows) == 0 && len(s.Detached) == 0 && !(len(keep) > 0 && keep[0]) {
 		d.Sessions = remove(d.Sessions, s)
 	}
 }
-func (d *Server) closeBlock(s *Session, w *Window, k string, undo bool, keep ...bool) {
+func (d *Server) closeBlock(s *Session, w *Window, k string, undo *undoHold, keep ...bool) {
 	if len(w.keys()) == 1 {
 		d.closeWindow(s, w, undo, keep...)
 		return
 	}
 	l := w.layer(k)
 	u := undoItem{session: s, window: w, block: k, layer: l, index: slices.Index(w.Layers, l)}
-	if undo {
+	if undo != nil {
 		// Preserve the immediate split and the sibling subtree. Later edits can
 		// change the hierarchy, so restoration falls back to a surviving leaf.
 		for n := l.Root; n.Block == ""; {
@@ -433,43 +457,20 @@ func (d *Server) closeBlock(s *Session, w *Window, k string, undo bool, keep ...
 	if l.Root == nil {
 		w.Layers = remove(w.Layers, l)
 	}
-	if undo {
-		d.remember(u)
+	if undo != nil {
+		d.remember(u, undo)
 	} else {
 		d.discard([]string{k})
 	}
 }
-func (d *Server) remember(item undoItem) {
-	item.token = id("undo")
-	item.sessionIndex = slices.Index(d.Sessions, item.session)
-	d.undo = append(d.undo, item)
-	time.AfterFunc(30*time.Second, func() {
-		d.Lock()
-		defer d.Unlock()
-		for i, u := range d.undo {
-			if u.token == item.token {
-				d.undo = slices.Delete(d.undo, i, i+1)
-				if u.block != "" {
-					d.discard([]string{u.block})
-				} else if u.window != nil {
-					d.discard(u.window.keys())
-				} else {
-					d.dropSession(u.session)
-				}
-				break
-			}
-		}
-	})
-}
-func (d *Server) restoreClose() error {
-	if len(d.undo) == 0 {
-		return fmt.Errorf("nothing to reopen")
+func (d *Server) restoreClose(peer *Peer) error {
+	u, e := d.takeUndo(peer)
+	if e != nil {
+		return e
 	}
-	i := len(d.undo) - 1
-	u := d.undo[i]
-	d.undo = d.undo[:i]
 	s, w := u.session, u.window
-	if d.session(s.ID) == nil {
+	wasHidden := d.session(s.ID) == nil
+	if wasHidden {
 		d.Sessions = slices.Insert(d.Sessions, max(0, min(u.sessionIndex, len(d.Sessions))), s)
 	}
 	if w != nil {
@@ -510,6 +511,15 @@ func (d *Server) restoreClose() error {
 		s.Active = w.ID
 	}
 	d.Active = s.ID
+	d.tidy()
+	if wasHidden {
+		d.event("session_created", M{"session_id": s.ID, "label": s.Label})
+		if i := slices.Index(d.Sessions, s); i >= 0 && i < len(d.Sessions)-1 {
+			d.event("session_moved", M{"session_id": s.ID, "before_session_id": d.Sessions[i+1].ID})
+		}
+	} else {
+		d.event("session_view_changed", M{"session_id": s.ID})
+	}
 	return nil
 }
 func home() string { h, _ := os.UserHomeDir(); return h }
@@ -527,20 +537,27 @@ func expand(s string) string {
 }
 
 type diskState struct {
+	Plugins map[string]pluginState `json:"plugin_state,omitempty"`
 	State
-	Resume map[string]*Resume `json:"resume,omitempty"`
+	Resume map[string]*savedProgram `json:"resume,omitempty"`
 }
 
 func (d *Server) save() error {
 	if d.opts.noRestore {
 		return nil
 	}
+	d.pluginMu.Lock()
+	defer d.pluginMu.Unlock()
+	d.snapshotPlugins(nil)
 	d.Lock()
-	disk := diskState{d.State, map[string]*Resume{}}
+	disk := diskState{State: d.State, Resume: map[string]*savedProgram{}, Plugins: map[string]pluginState{}}
 	for _, s := range d.Sessions {
 		for _, b := range s.allBlocks() {
-			if b.resume != nil {
-				disk.Resume[b.ID] = b.resume
+			if b.plugin != nil {
+				disk.Plugins[b.ID] = b.plugin.saved
+			}
+			if b.restart != nil && (d.stopping || !b.Exited) {
+				disk.Resume[b.ID] = b.restart
 			}
 		}
 	}
@@ -552,7 +569,7 @@ func (d *Server) save() error {
 		return err
 	}
 	for _, s := range clean.Sessions {
-		s.Detached = slices.DeleteFunc(s.Detached, func(b *Block) bool { return b.Creator == files || b.Creator == tunnel })
+		s.Detached = slices.DeleteFunc(s.Detached, func(b *Block) bool { return b.Creator == files || b.Creator == tunnel || b.Creator == audio })
 		for _, b := range s.allBlocks() {
 			b.Title = ""
 			b.State = ""
@@ -565,12 +582,7 @@ func (d *Server) save() error {
 			b.Owner = ""
 		}
 	}
-	data = encoded(clean)
-	dest := filepath.Join(stateDir(), "state.json")
-	if err := os.WriteFile(dest+".tmp", data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(dest+".tmp", dest)
+	return writeSnapshot(encoded(clean))
 }
 func (d *Server) load() error {
 	if d.opts.noRestore {
@@ -587,11 +599,22 @@ func (d *Server) load() error {
 	if err = json.Unmarshal(buf, &disk); err != nil {
 		return err
 	}
+	pending := disk.Resume
+	if len(pending) > 0 {
+		disk.Resume = nil
+		if err := writeSnapshot(encoded(disk)); err != nil {
+			return err
+		}
+	}
 	d.State = disk.State
 	// Validate saved reports again against the current configuration, with plain shells as fallback.
 	for _, s := range d.Sessions {
 		for _, b := range s.allBlocks() {
-			if b.Creator == onboarding {
+			if b.Creator != terminal && b.Creator != "" {
+				if b.Creator != onboarding {
+					b.plugin = &pluginBlock{saved: disk.Plugins[b.ID]}
+					b.State, b.Message = "error", "Plugin unavailable"
+				}
 				d.blocks[b.ID] = b
 				continue
 			}
@@ -603,10 +626,7 @@ func (d *Server) load() error {
 			if _, e := os.Stat(b.Cwd); e != nil {
 				b.Cwd = home()
 			}
-			opt := M{}
-			if d.configError == "" {
-				opt = restoreOptions(disk.Resume[b.ID], obj(d.config.meta, "settings"))
-			}
+			opt := d.resumeOptions(pending[b.ID])
 			cwd := b.Cwd
 			if dir := str(opt, "cwd"); dir != "" {
 				b.Cwd = dir

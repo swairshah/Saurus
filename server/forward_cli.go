@@ -93,7 +93,7 @@ func showForward(c *websocket.Conn, sid, sub, key string, jsonOut bool) error {
 		if str(v, "creator_name") != tunnel {
 			return fmt.Errorf("expected a tunnel block")
 		}
-		_, e = rpc(c, "block.close", M{"block_id": v["block_id"]})
+		_, e = rpc(c, "block.close", M{"session_id": sid, "block_id": v["block_id"]})
 		return e
 	}
 	if sub != "ls" && sub != "list" {
@@ -109,7 +109,7 @@ func showForward(c *websocket.Conn, sid, sub, key string, jsonOut bool) error {
 		if str(b, "creator_name") != tunnel {
 			continue
 		}
-		m, e := rpc(c, tunnel+".info", M{"block_id": b["block_id"]})
+		m, e := rpc(c, tunnel+".info", M{"session_id": sid, "block_id": b["block_id"]})
 		if e != nil {
 			continue
 		}
@@ -145,6 +145,49 @@ func (r forwardRequest) connect(ctx context.Context, host, ticket string) error 
 	relay(c, s)
 	return nil
 }
+
+// A Rex server retains an unowned tunnel after the control socket disappears.
+// Explicitly close just the blocks created by this command, including on
+// partial setup failure. Once streaming starts only the event loop may read.
+func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forwardRequest, msgs <-chan M) {
+	if len(blocks) == 0 {
+		return
+	}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	c.SetWriteDeadline(deadline)
+	if msgs == nil {
+		c.SetReadDeadline(deadline)
+	}
+	pending := make(map[string]bool)
+	for key := range blocks {
+		args := M{"session_id": sid, "block_id": key}
+		if msgs == nil {
+			_, _ = rpc(c, "block.close", args)
+			continue
+		}
+		token := id("close")
+		if c.WriteJSON(M{"type": "request", "method": "block.close", "id": token, "payload": args}) != nil {
+			return
+		}
+		pending[token] = true
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	for len(pending) > 0 {
+		select {
+		case m, ok := <-msgs:
+			if !ok {
+				return
+			}
+			if str(m, "type") == "response" {
+				delete(pending, str(m, "id"))
+			}
+		case <-timer.C:
+			return
+		}
+	}
+}
+
 func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error {
 	if len(specs) == 0 {
 		return fmt.Errorf("specify -L or -R and a port mapping")
@@ -157,10 +200,14 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	incoming := make(chan forwardRequest)
 	blocks := map[string]forwardRequest{}
 	listeners := map[string]net.Listener{}
+	var msgs chan M
+	readerDone := make(chan struct{})
 	defer func() {
 		for _, l := range listeners {
 			l.Close()
 		}
+		closeForwardBlocks(c, sid, blocks, msgs)
+		close(readerDone)
 	}()
 	for _, spec := range specs {
 		left, right, e := parseForward(spec.spec)
@@ -214,7 +261,7 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			}()
 		}
 	}
-	msgs := make(chan M)
+	msgs = make(chan M)
 	go func() {
 		defer close(msgs)
 		for {
@@ -224,7 +271,7 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			}
 			select {
 			case msgs <- m:
-			case <-ctx.Done():
+			case <-readerDone:
 				return
 			}
 		}
@@ -243,7 +290,7 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 		}
 		key := id("stream")
 		pending[key] = r
-		return c.WriteJSON(M{"id": key, "type": "request", "method": "data.connect", "payload": M{"block_id": r.block, "data_ref_id": r.ref, "subprotocol": byteProtocol}})
+		return c.WriteJSON(M{"id": key, "type": "request", "method": "data.connect", "payload": M{"session_id": sid, "block_id": r.block, "data_ref_id": r.ref, "subprotocol": byteProtocol}})
 	}
 	for len(blocks) > 0 {
 		select {

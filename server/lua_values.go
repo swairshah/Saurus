@@ -1,0 +1,85 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+// rex.json.encode returns nil and an error on conversion failures. Other
+// API calls turn the same conversion failures into Lua errors.
+func encodeLua(L *lua.LState) (n int) {
+	defer func() {
+		if reason := recover(); reason != nil {
+			n = push(L, nil, fmt.Errorf("rex.json.encode: %v", reason))
+		}
+	}()
+	v := fromLua(L.Get(1), 0)
+	var buf []byte
+	var err error
+	if flag(table(L, 2), "indent", false) {
+		buf, err = json.MarshalIndent(v, "", "  ")
+	} else {
+		buf, err = json.Marshal(v)
+	}
+	return push(L, string(buf), err)
+}
+
+func logLua(L *lua.LState) int {
+	level := slog.LevelInfo
+	start := 1
+	if L.GetTop() > 1 {
+		name := L.CheckString(1)
+		value, ok := map[string]slog.Level{"info": slog.LevelInfo, "warn": slog.LevelWarn, "debug": slog.LevelDebug, "error": slog.LevelError}[name]
+		if !ok {
+			L.RaiseError("rex.log: expected debug, info, warn or error, got %q", name)
+			return 0
+		}
+		level = value
+		start = 2
+	}
+	var fields []string
+	for i := start; i <= L.GetTop(); i++ {
+		fields = append(fields, L.ToStringMeta(L.Get(i)).String())
+	}
+	slog.Log(context.Background(), level, strings.Join(fields, "\t"))
+	return 0
+}
+
+func (r *Runtime) diagnostic(L *lua.LState) int {
+	severity, source, message := L.CheckString(1), L.CheckString(2), L.CheckString(3)
+	if r.scriptMode {
+		r.scriptLog(fmt.Sprintf("%s %s: %s", severity, source, message))
+	} else if r.peer == nil {
+		item := M{"source": source, "severity": severity, "message": message}
+		if mode := L.OptString(4, ""); mode != "" {
+			item["mode"] = mode
+		}
+		r.diagnostics = append(r.diagnostics, item)
+	} else {
+		slog.Warn(message, "source", source)
+	}
+	return 0
+}
+
+func (r *Runtime) scriptLog(msg string) {
+	if r.public != nil {
+		fmt.Fprintln(os.Stderr, msg)
+	} else if r.scriptCaller != nil {
+		r.scriptCaller.send(encoded(M{"type": "log", "stderr": true, "message": msg}))
+	}
+}
+
+func hasErrors(diagnostics []M) bool {
+	for _, d := range diagnostics {
+		if str(d, "severity") == "error" {
+			return true
+		}
+	}
+	return false
+}

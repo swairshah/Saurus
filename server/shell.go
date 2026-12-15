@@ -20,10 +20,14 @@ func shellCommand(sh string, argv []string, opts M, marker string) ([]string, er
 		return argv, nil
 	}
 	sh = first(sh, os.Getenv("SHELL"), "/bin/sh")
-	flags := "-lc"
-	if interactive {
-		flags = "-lic"
+	flags := "-"
+	if flag(opts, "login", true) {
+		flags += "l"
 	}
+	if interactive {
+		flags += "i"
+	}
+	flags += "c"
 	preamble := ""
 	if marker != "" {
 		preamble = "printf '" + marker + "'; "

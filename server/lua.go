@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,18 +19,33 @@ import (
 var bootstrap string
 
 type Runtime struct {
+	resume       resumeBook
+	loading      bool
+	plugins      map[string]pluginSpec
+	root         *lua.LState
+	frame        *actionFrame
+	scriptMode   bool
+	scriptCaller *Peer
+	diagnostics  []M
+	public       *publicClient
 	eventSession string
 	work         *processScope
 	sync.Mutex
-	L      *lua.LState
-	d      *Server
-	meta   M
-	peer   *Peer
-	events chan []byte
-	stop   chan struct{}
+	L             *lua.LState
+	d             *Server
+	meta          M
+	keys          M
+	keyPaths      map[string]bool
+	configVersion M
+	peer          *Peer
+	events        chan []byte
+	stop          chan struct{}
 }
 
 func fromLua(v lua.LValue, depth int) any {
+	return luaValue(v, depth, make(map[*lua.LTable]bool))
+}
+func luaValue(v lua.LValue, depth int, ancestors map[*lua.LTable]bool) any {
 	if depth > 32 {
 		panic("Lua table too deep or cyclic")
 	}
@@ -45,6 +61,11 @@ func fromLua(v lua.LValue, depth int) any {
 	case lua.LBool:
 		return bool(x)
 	case *lua.LTable:
+		if ancestors[x] {
+			panic("cannot encode a table that contains itself")
+		}
+		ancestors[x] = true
+		defer delete(ancestors, x)
 		if x.RawGetString("_handle") == lua.LTrue {
 			return x.RawGetString("id").String()
 		}
@@ -56,7 +77,7 @@ func fromLua(v lua.LValue, depth int) any {
 			if k != lua.LNumber(count) {
 				array = false
 			}
-			obj[k.String()] = fromLua(v, depth+1)
+			obj[k.String()] = luaValue(v, depth+1, ancestors)
 		})
 		if array && count > 0 {
 			a := make([]any, count)
@@ -69,7 +90,7 @@ func fromLua(v lua.LValue, depth int) any {
 	case *lua.LNilType:
 		return nil
 	default:
-		panic("cannot encode " + v.Type().String())
+		panic("cannot encode Lua " + v.Type().String() + " as JSON")
 	}
 }
 func toLua(L *lua.LState, v any) lua.LValue {
@@ -136,31 +157,42 @@ func (r *Runtime) invoke(name string, args ...any) (result any, err error) {
 	}
 	return fromLua(L.Get(-1), 0), nil
 }
-func newRuntime(d *Server) *Runtime {
+func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, configPath()) }
+func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
-	r := &Runtime{L: L, d: d, meta: M{}, events: make(chan []byte, 128), stop: make(chan struct{})}
+	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, events: make(chan []byte, 128), stop: make(chan struct{})}
 	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
-	register("_encode", func(L *lua.LState) int {
-		v := fromLua(L.Get(1), 0)
-		if flag(table(L, 2), "indent", false) {
-			buf, e := json.MarshalIndent(v, "", "  ")
-			return push(L, string(buf), e)
-		}
-		return push(L, string(encoded(v)), nil)
-	})
+	register("_encode", encodeLua)
+	register("_setting", r.setResume)
+	register("_log", logLua)
+	register("_diagnostic", r.diagnostic)
+	register("_normalize_keys", normalizeKeys)
 	register("_decode", func(L *lua.LState) int {
 		var v any
 		e := json.Unmarshal([]byte(L.CheckString(1)), &v)
 		return push(L, v, e)
 	})
 	register("_sleep", func(L *lua.LState) int { time.Sleep(time.Duration(float64(L.CheckNumber(1)) * 1e9)); return 0 })
+	register("_servers", func(L *lua.LState) int {
+		if r.frame == nil {
+			return push(L, []string{}, nil)
+		}
+		return push(L, r.frame.routes.labels, nil)
+	})
 	register("_rpc", func(L *lua.LState) int {
 		method := L.CheckString(1)
+		if target := L.OptString(3, ""); target != "" {
+			return r.routedRPC(L, target, method, table(L, 2))
+		}
 		if method == "client.action" || method == "client.key" || method == "client.set_script" || method == "lua.run" || method == "server.config_reload" {
 			return push(L, nil, fmt.Errorf("recursive %s", method))
 		}
 		if r.peer == nil {
 			return push(L, nil, fmt.Errorf("no active client"))
+		}
+		if r.public != nil {
+			v, e := r.public.request(method, table(L, 2))
+			return push(L, v, e)
 		}
 		result, e := d.call(r.peer, method, table(L, 2))
 		return push(L, result, e)
@@ -168,37 +200,11 @@ func newRuntime(d *Server) *Runtime {
 	register("_exec", func(L *lua.LState) int { return r.runProcess(L, false, false) })
 	register("_start", func(L *lua.LState) int { return r.runProcess(L, true, false) })
 	register("_session_exec", func(L *lua.LState) int { return r.runProcess(L, false, true) })
-	register("_prompt", func(L *lua.LState) int {
-		if r.peer == nil || !r.peer.gui {
-			return push(L, nil, fmt.Errorf("no_client"))
-		}
-		key := id("prompt")
-		ch := make(chan M, 1)
-		opts := table(L, 2)
-		d.Lock()
-		d.prompts[key] = ch
-		r.peer.send(encoded(M{"type": "prompt", "kind": L.CheckString(1), "options": opts, "request_id": key}))
-		d.Unlock()
-		defer func() { d.Lock(); delete(d.prompts, key); d.Unlock() }()
-		select {
-		case answer := <-ch:
-			if reason := str(answer, "error"); reason != "" {
-				return push(L, nil, fmt.Errorf("%s", reason))
-			}
-			if answer["value"] == nil {
-				return push(L, nil, fmt.Errorf("cancelled"))
-			}
-			return push(L, answer["value"], nil)
-		case <-time.After(time.Duration(clamp(num(opts, "timeout", 300), 1, 3600) * 1e9)):
-			return push(L, nil, fmt.Errorf("timeout"))
-		case <-r.peer.done:
-			return push(L, nil, fmt.Errorf("no_client"))
-		}
-	})
+	register("_prompt", r.promptLua)
 	if e := L.DoString(bootstrap); e != nil {
 		panic(e)
 	}
-	path := filepath.Dir(configPath())
+	path := filepath.Dir(file)
 	pkg := L.GetGlobal("package").(*lua.LTable)
 	pkg.RawSetString("path", lua.LString(path+"/?.lua;"+path+"/?/init.lua;"+pkg.RawGetString("path").String()))
 	return r
@@ -208,28 +214,56 @@ func (d *Server) reload() error {
 	file := configPath()
 	var err error
 	if _, e := os.Stat(file); !os.IsNotExist(e) {
-		err = r.L.DoFile(file)
+		err = r.loadFile(file)
 		r.finishWork()
 	}
 	if err == nil {
 		var v any
 		v, err = r.invoke("_metadata")
 		r.meta, _ = v.(M)
+		if err == nil {
+			r.finishSettings()
+			err = r.readKeys()
+			if err == nil {
+				err = r.readPlugins(file)
+			}
+		}
 	}
 	d.Lock()
-	defer d.Unlock()
+	defer func() {
+		syncNow := err == nil && d.plugins != nil
+		d.Unlock()
+		if syncNow {
+			_ = d.syncPlugins("", false)
+		}
+	}()
 	if err != nil {
 		r.L.Close()
 		d.configError = err.Error()
+		d.scanPrograms()
 		d.event("config_error", M{"error": err.Error()})
 		return err
 	}
 	old := d.config
+	r.versionKeys(d, old)
+	previousHosts := d.book.hash
 	d.config = r
+	d.rebuildHosts()
+	if previousHosts != "" && d.book.hash != previousHosts {
+		d.event("hosts_changed", M{"hash": d.book.hash})
+	}
 	d.configError = ""
+	for _, diagnostic := range r.diagnostics {
+		if str(diagnostic, "severity") == "error" {
+			d.configError = str(diagnostic, "source") + ": " + str(diagnostic, "message")
+			break
+		}
+	}
+	d.scanPrograms()
 	close(old.stop)
 	go r.loop()
-	d.event("config_reloaded", M{"path": file})
+	d.event("config_reloaded", M{"path": file, "generation": r.configVersion["generation"]})
+	d.event("keymap_changed", r.configVersion)
 	return nil
 }
 func (r *Runtime) publish(name string, data M) {
@@ -265,17 +299,48 @@ func (r *Runtime) loop() {
 	}
 }
 func (d *Server) action(peer *Peer, method string, p M) (any, error) {
+	return d.actionWithYield(peer, method, p, nil)
+}
+func (d *Server) actionWithYield(peer *Peer, method string, p M, release func()) (any, error) {
+	routes, routeError := routesFor(p)
+	if routeError != nil {
+		return nil, routeError
+	}
+	if str(p, "origin") == "script" {
+		return nil, badRequest("origin script is reserved for rex.invoke")
+	}
 	d.Lock()
 	r := d.config
 	if peer.script != nil && obj(peer.script.meta, "actions")[str(p, "action")] != nil {
 		r = peer.script
 	}
+	if method == "client.action" {
+		if v, done, e := d.validateAction(peer, r, p); done {
+			d.Unlock()
+			return v, e
+		}
+	}
 	client := d.client(peer, str(p, "client_id"))
-	ctx := M{"origin": first(str(p, "origin"), "action"), "server": d.HostID}
-	if client != nil {
+	if client != nil && client != peer && client.disableControl {
+		client = nil
+	}
+	origin := str(p, "origin")
+
+	if origin != "key" && origin != "palette" {
+		origin = "api"
+	}
+	if method == "lua.run" {
+		origin = "script"
+	}
+	ctx := M{"origin": origin, "client_id": peer.ID}
+	if client != nil && (method == "lua.run" || str(p, "client_id") != "") {
 		ctx["client_id"] = client.ID
 	}
-	if s := d.session(first(str(p, "session_id"), str(p, "block_id"), d.Active)); s != nil {
+	if str(p, "server") != "" {
+		ctx["server"] = p["server"]
+		ctx["session_id"] = p["session_id"]
+		ctx["block_id"] = p["block_id"]
+	} else if s := d.session(first(str(p, "session_id"), str(p, "block_id"), d.Active)); s != nil && (method == "lua.run" || str(p, "session_id") != "" || str(p, "block_id") != "" || peer.gui) {
 		ctx["session_id"] = s.ID
 		if w := s.window(first(str(p, "block_id"), s.Active)); w != nil {
 			ctx["block_id"] = first(str(p, "block_id"), w.Focus)
@@ -289,12 +354,24 @@ func (d *Server) action(peer *Peer, method string, p M) (any, error) {
 	r.Lock()
 	defer r.Unlock()
 	defer r.finishWork()
-	r.peer = client
-	if r.peer == nil {
-		r.peer = peer
+	r.peer = peer
+	if method == "lua.run" && client != nil {
+		r.peer = client
 	}
 	defer func() { r.peer = nil }()
 	args := obj(p, "args")
+	if strings.HasPrefix(str(p, "action"), "__key_") && args["payload"] != nil {
+		event, e := keyEvent(obj(args, "payload"), ctx, list(args, "prefix"))
+		if e != nil {
+			return nil, e
+		}
+		args = event
+	}
+	if method != "lua.run" {
+		defer r.beginAction(str(p, "action"), peer)()
+		r.frame.release = release
+		r.frame.routes = routes
+	}
 	r.invoke("_context", ctx, args)
 	var result any
 	var err error
@@ -302,6 +379,14 @@ func (d *Server) action(peer *Peer, method string, p M) (any, error) {
 		return r.script(peer, p, ctx)
 	}
 	result, err = r.invoke("_perform", str(p, "action"), args)
+	select {
+	case <-r.stop:
+		return nil, &requestError{"conflict", "configuration reloaded during action", 409}
+	default:
+	}
+	if r.L.Context().Err() != nil {
+		return nil, &requestError{"timeout", "action exceeded 30 seconds", 408}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -309,9 +394,15 @@ func (d *Server) action(peer *Peer, method string, p M) (any, error) {
 	if client != nil {
 		for _, v := range list(m, "queue") {
 			a, _ := v.(M)
-			a["type"] = "perform"
-			client.send(encoded(a))
+			client.send(encoded(M{"type": "perform", "external": client != peer, "action": a["action"], "args": a["args"]}))
 		}
 	}
-	return M{"result": m["result"], "client_actions": m["queue"]}, nil
+	out := M{"client_actions": list(m, "queue")}
+	if len(list(m, "queue")) == 0 {
+		out["client_actions"] = []M{}
+	}
+	if v := m["result"]; v != nil && (v != true || strings.HasPrefix(str(p, "action"), "__key_")) {
+		out["result"] = v
+	}
+	return out, nil
 }

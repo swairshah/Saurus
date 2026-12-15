@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,15 @@ var scriptLibrary string
 
 func (r *Runtime) script(peer *Peer, p M, ctx M) (any, error) {
 	d, L := r.d, r.L
+	r.scriptMode = true
+	r.scriptCaller = peer
+	setLog := func(L *lua.LState) int {
+		if L.CheckString(1) != "debug" || flag(p, "verbose", false) {
+			r.scriptLog(L.CheckString(1) + ": " + L.CheckString(2))
+		}
+		return 0
+	}
+	L.SetGlobal("_script_log", L.NewFunction(setLog))
 	started := time.Now()
 	stopped := false
 	code := 0
@@ -46,6 +57,17 @@ func (r *Runtime) script(peer *Peer, p M, ctx M) (any, error) {
 		return 0
 	})
 	set("_invoke_config", func(L *lua.LState) int {
+		if r.public != nil {
+			result, e := r.public.namedAction(M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
+			return push(L, result, e)
+		}
+		if sid := str(ctx, "session_id"); sid != "" {
+			d.Lock()
+			if peer.revision > 0 && !peer.gui && peer.scope == "" && d.session(sid) != nil {
+				d.attachClient(peer, sid)
+			}
+			d.Unlock()
+		}
 		result, e := d.action(peer, "client.action", M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"], "client_id": ctx["client_id"]})
 		return push(L, result, e)
 	})
@@ -54,17 +76,29 @@ func (r *Runtime) script(peer *Peer, p M, ctx M) (any, error) {
 		for i := 1; i <= L.GetTop(); i++ {
 			fields = append(fields, L.ToStringMeta(L.Get(i)).String())
 		}
-		peer.send(encoded(M{"type": "log", "message": strings.Join(fields, "\t")}))
+		if r.public != nil {
+			fmt.Println(strings.Join(fields, "\t"))
+		} else {
+			peer.send(encoded(M{"type": "log", "message": strings.Join(fields, "\t")}))
+		}
 		return 0
 	})
 	if e := L.DoString(scriptLibrary); e != nil {
 		return nil, e
 	}
-	if e := L.DoString("function __script()\n" + str(p, "script") + "\nend"); e != nil {
-		return nil, e
+	chunk, loadError := L.Load(strings.NewReader(str(p, "script")), first(str(p, "script_name"), "-e"))
+	if loadError != nil {
+		return nil, loadError
 	}
+	L.SetGlobal("__script", chunk)
 	if !flag(p, "all", false) {
 		r.eventSession = str(ctx, "session_id")
+	}
+	if r.public != nil {
+		r.public.mu.Lock()
+		r.public.script = r
+		r.public.mu.Unlock()
+		defer func() { r.public.mu.Lock(); r.public.script = nil; r.public.mu.Unlock() }()
 	}
 	d.Lock()
 	if d.scripts == nil {
@@ -107,80 +141,152 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 		return nil, e
 	}
 	r.meta, _ = meta.(M)
+	if err := r.readKeys(); err != nil {
+		return nil, err
+	}
 	keys := []string{}
-	for k, v := range obj(r.meta, "bindings") {
-		binding, _ := v.(M)
-		if strings.HasPrefix(str(binding, "action"), "__key_") && !strings.Contains(k, ">") {
+	for k := range r.keyPaths {
+		if seq, err := parseSequence(k); err == nil && len(seq) == 1 {
 			keys = append(keys, k)
 		}
 	}
+	slices.Sort(keys)
 	d.Lock()
+	if peer.script != nil {
+		close(peer.script.stop)
+	}
 	peer.script = r
 	d.Unlock()
-	return M{"all_keys": false, "bindings": keys, "diagnostics": []M{}}, nil
+	result := M{}
+	if len(keys) > 0 {
+		result["bindings"] = keys
+	}
+	if len(r.diagnostics) > 0 {
+		result["diagnostics"] = r.diagnostics
+	}
+	return result, nil
 }
+
 func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
-	ev := obj(p, "key")
-	if str(ev, "action") == "release" {
-		return nil, false, nil
+	input := obj(p, "key")
+	name := str(input, "key")
+	if name == "" {
+		return nil, true, badRequest("key is required")
 	}
-	key := strings.TrimPrefix(strings.TrimPrefix(str(ev, "key"), "key_"), "arrow_")
-	mods := strings.Split(str(ev, "mods"), "+")
-	chord := ""
-	for _, mod := range []string{"ctrl", "alt", "shift", "super"} {
-		for _, m := range mods {
-			if m == mod {
-				if m == "super" {
-					m = "cmd"
-				}
-				chord += m + "+"
-			}
-		}
-	}
-	chord += key
-	path := ""
-	for _, prefix := range list(p, "prefix") {
-		path += fmt.Sprint(prefix) + ">"
-	}
-	path += chord
 	d.Lock()
-	r := peer.script
-	if r == nil || obj(r.meta, "bindings")[path] == nil {
-		r = d.config
-	}
-	binding := obj(obj(r.meta, "bindings"), path)
+	block, e := d.actionScope(peer, p, true)
+	script, config := peer.script, d.config
 	d.Unlock()
-	act := str(binding, "action")
-	if act == "" {
-		return nil, false, nil
+	if e != nil {
+		return nil, true, e
+	}
+	unhandled := M{"handled": false}
+	if str(input, "action") == "release" {
+		if block != nil {
+			return nil, false, nil
+		}
+		return unhandled, true, nil
+	}
+	event, e := keyEvent(input, p, list(p, "prefix"))
+	if e != nil {
+		return nil, true, e
+	}
+	path := ""
+	for _, k := range list(event, "prefix") {
+		path += k.(string) + ">"
 	}
 	ctx := M{"session_id": p["session_id"], "block_id": p["block_id"], "client_id": peer.ID, "origin": "key"}
-	if !strings.HasPrefix(act, "__key_") && obj(r.meta, "actions")[act] == nil {
-		peer.send(encoded(M{"type": "perform", "action": act, "args": binding["args"]}))
-		return M{"handled": true}, true, nil
+	for _, r := range []*Runtime{script, config} {
+		if r == nil {
+			continue
+		}
+		match := path + str(event, "keybinding")
+		if !r.keyPaths[match] {
+			match = path + str(event, "physical_keybinding")
+		}
+		if !r.keyPaths[match] {
+			continue
+		}
+		handled, e := r.keyFunction(peer, ctx, match, event)
+		if e != nil {
+			return nil, true, e
+		}
+		if handled {
+			return M{"handled": true}, true, nil
+		}
 	}
-	args := obj(binding, "args")
-	if strings.HasPrefix(act, "__key_") {
-		args = M{"keybinding": chord, "prefix": p["prefix"], "key": ev}
+	if block == nil {
+		return unhandled, true, nil
 	}
+	return nil, false, nil
+}
+
+// Both public client.key and the desktop's routed callbacks present the same
+// event to Lua. Only the public endpoint writes unhandled input to the PTY.
+func keyEvent(input, scope M, rawPrefix []any) (M, error) {
+	name := str(input, "key")
+	if name == "" {
+		return nil, badRequest("key is required")
+	}
+	prefix := make([]any, 0, len(rawPrefix))
+	for i, raw := range rawPrefix {
+		part, _ := raw.(string)
+		k, err := parseChord(part)
+		if err != nil {
+			return nil, badRequest(fmt.Sprintf("prefix[%d] %q: %s", i, part, err))
+		}
+		prefix = append(prefix, k)
+	}
+	var mods, physical string
+	for _, mod := range strings.Split(str(input, "mods"), "+") {
+		switch mod {
+		case "shift", "ctrl", "alt", "super", "cmd":
+			mods += mod + "+"
+		}
+	}
+	for _, part := range strings.Split(name, "_") {
+		if len(part) > 0 {
+			physical += strings.ToUpper(part[:1]) + part[1:]
+		}
+	}
+	payload := M{"action": "press", "key": name, "mods": "", "consumed_mods": "", "text": "", "unshifted_codepoint": 0, "composing": false}
+	for k := range payload {
+		if v, ok := input[k]; ok {
+			payload[k] = v
+		}
+	}
+	event := maps.Clone(payload)
+	event["payload"] = payload
+	event["type"] = "key"
+	event["source"] = "input"
+	event["keybinding"] = canonicalKey(mods + logicalKey(input))
+	event["physical_keybinding"] = canonicalKey(mods + "[" + physical + "]")
+	event["session_id"] = scope["session_id"]
+	event["block_id"] = scope["block_id"]
+	if len(prefix) != 0 {
+		event["prefix"] = prefix
+	}
+	return event, nil
+}
+
+func (r *Runtime) keyFunction(peer *Peer, ctx M, path string, event M) (bool, error) {
 	r.Lock()
 	defer r.Unlock()
 	defer r.finishWork()
 	r.peer = peer
 	defer func() { r.peer = nil }()
-	r.invoke("_context", ctx, args)
-	result, err := r.invoke("_perform", act, args)
+	defer r.beginAction("__key_"+path, peer)()
+	r.invoke("_context", ctx)
+	result, err := r.invoke("_dispatch_key", path, event)
+	if r.L.Context().Err() != nil {
+		return false, &requestError{"timeout", "key handler exceeded 5 seconds", 504}
+	}
 	if err != nil {
-		return nil, true, err
+		return false, &requestError{"internal", err.Error(), 500}
 	}
-	x, _ := result.(M)
-	for _, item := range list(x, "queue") {
-		a, _ := item.(M)
-		a["type"] = "perform"
-		peer.send(encoded(a))
+	v, _ := result.(M)
+	if len(list(v, "queue")) != 0 {
+		return false, &requestError{"internal", "a key handler cannot queue client actions", 500}
 	}
-	if strings.HasPrefix(act, "__key_") && !flag(x, "result", false) {
-		return nil, false, nil
-	}
-	return M{"handled": true}, true, nil
+	return flag(v, "handled", false), nil
 }

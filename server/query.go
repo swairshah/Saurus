@@ -63,7 +63,13 @@ func (b *Block) capture(text string, a M) (M, error) {
 	if len(chunk) > 16<<20 || len(encoded(chunk)) > 16<<20-1024 {
 		return nil, fmt.Errorf("too_large: set max_bytes")
 	}
-	result := M{"content": chunk, "total": len(text), "eof": len(chunk) == len(text)}
+	if num(a, "max_bytes", 0) == 0 {
+		return M{"content": chunk}, nil
+	}
+	result := M{"content": chunk, "total": len(text)}
+	if len(chunk) == len(text) {
+		result["eof"] = true
+	}
 	if len(chunk) != len(text) {
 		b.nextBlob++
 		b.blobs = append(b.blobs, blob{b.nextBlob, text})
@@ -117,7 +123,6 @@ func (b *Block) listDir(a M) (M, error) {
 	}
 	prefix := strings.ToLower(str(a, "prefix"))
 	entries := []M{}
-	dirs := []string{}
 	truncated := false
 	for _, f := range files {
 		if !strings.HasPrefix(strings.ToLower(f.Name()), prefix) {
@@ -139,11 +144,8 @@ func (b *Block) listDir(a M) (M, error) {
 			break
 		}
 		entries = append(entries, M{"name": f.Name(), "file": !isdir, "symlink": link})
-		if isdir {
-			dirs = append(dirs, path)
-		}
 	}
-	return M{"path": dir, "home": home(), "status": status, "entries": entries, "directories": dirs, "truncated": truncated}, nil
+	return M{"path": dir, "home": home(), "status": status, "entries": entries, "truncated": truncated}, nil
 }
 func (b *Block) inputMode() (M, error) {
 	t, e := unix.IoctlGetTermios(int(b.pty.Fd()), termiosRead)
@@ -176,26 +178,62 @@ func (b *Block) modes() M {
 	return M{"screen": screen, "modes": modes}
 }
 
+// OSC metadata belongs to the foreground program at the time of the
+// report. Block ownership, used for resizing, is a separate client ID.
+func (b *Block) reportingProgram() M {
+	pid := b.foreground()
+	if pid <= 0 {
+		return nil
+	}
+	_, info := processDetails(pid)
+	if info == nil {
+		return nil
+	}
+	return M{"pid": pid, "name": info["name"]}
+}
+
+func (b *Block) describeProcess(pid int) (int, M) {
+	parent, m := processDetails(pid)
+	if m == nil {
+		return 0, nil
+	}
+	if m["user_id"] == os.Geteuid() {
+		m["user"] = accountName()
+	}
+	if pid == b.PID {
+		if b.argv0 != "" {
+			m["argv0"] = b.argv0
+		}
+		if str(m, "cwd") == "" && b.Cwd != "" {
+			m["cwd"] = b.Cwd
+		}
+	}
+	return parent, m
+}
+
 func (b *Block) process() M {
-	out := M{"pid": b.PID, "name": b.Program, "home": home(), "exited": b.Exited, "exit_code": b.ExitCode}
+	out := M{"last_exit": nil, "home": home()}
 	if b.Exited {
 		out["last_exit"] = M{"exit_code": b.ExitCode}
 		return out
 	}
-	child := M{"pid": b.PID, "name": b.Program, "cwd": b.Cwd}
-	out["child"] = child
+	_, child := b.describeProcess(b.PID)
+	if child != nil {
+		out["child"] = child
+	}
 	pid := b.foreground()
 	if pid == b.PID {
-		out["foreground"] = child
+		if child != nil {
+			out["foreground"] = child
+		}
 		return out
 	}
 	chain := []M{}
 	for i := 0; i < 12 && pid > 1 && pid != b.PID; i++ {
-		parent, name := processName(pid)
-		if name == "" {
+		parent, proc := b.describeProcess(pid)
+		if proc == nil {
 			break
 		}
-		proc := M{"pid": pid, "name": name, "cwd": b.Cwd}
 		if i == 0 {
 			out["foreground"] = proc
 		} else {
@@ -203,9 +241,11 @@ func (b *Block) process() M {
 		}
 		pid = parent
 	}
-	if pid == b.PID {
+	if pid == b.PID && child != nil {
 		chain = append(chain, child)
 	}
-	out["ancestors"] = chain
+	if len(chain) > 0 {
+		out["ancestors"] = chain
+	}
 	return out
 }

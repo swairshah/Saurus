@@ -1,30 +1,82 @@
 -- Shared Lua API. The host supplies _rpc, _exec, _prompt and the JSON codec.
 local actions, bindings, handlers, modeOrder = {}, {}, {}, {}
-local meta = { actions={}, bindings={}, modes={}, hosts={}, settings={} }
+local steps, registered, handles = {}, {}, {}
+local meta = { actions={}, bindings={}, modes={}, hosts={}, declared_hosts={}, settings={} }
+local function record(op)
+  table.insert(steps,op)
+  return op
+end
+function _keys() return {steps=steps,actions=registered} end
 local ctx, queue = {}, {}
 rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
 saurus = rex
+function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
+function os.execute() error("os.execute is unavailable, use rex.exec instead",2) end
 function _context(c, args)
   ctx, queue = c, {}
   rex.session_id, rex.block_id, rex.client_id, rex.args = c.session_id, c.block_id, c.client_id, args or {}
 end
-function rex.set(k,v) meta.settings[k] = v end
+local function source(full)
+  local info=debug.getinfo(3,"Sl")
+  if not info then return "init.lua" end
+  local file=(info.source or "init.lua"):gsub("^@","")
+  return (full and file or file:match("[^/]+$"))..":"..tostring(info.currentline)
+end
+local plugins = {}
+function _plugins() return plugins end
+function rex.plugin(p)
+  assert(type(p)=="table","rex.plugin requires a table")
+  if _script_log then return end
+  table.insert(plugins,{name=p.name,program=p.program,args=p.args,env=p.env,settings=p.settings,disabled=p.disabled,source=source()})
+end
+function rex.set(k,v)
+  assert(type(k)=='string' and k~='', 'expected a setting name')
+  local at = source()
+  if _script_log then return end
+  _setting(k,v,at)
+end
+local actionOrigins = {}
 function rex.action(a)
-  assert(type(a.name)=="string" and type(a.title)=="string" and type(a.run)=="function","action needs name, title, run")
+  local at = source()
+  local function problem(msg) _diagnostic("error",at,"rex.action: "..msg) end
+  if type(a)~="table" then return problem("expected a table, got "..type(a)) end
+  for _,field in ipairs({"name","title","run"}) do
+    local want = field=="run" and "function" or "string"
+    if a[field]==nil or a[field]=="" then
+      return problem(('field %q is required'):format(field))
+    end
+    if type(a[field])~=want then
+      return problem(('field %q must be a %s, got %s'):format(field,want,type(a[field])))
+    end
+  end
+  if a.name:find(".",1,true) then
+    return problem(('action name %q: a dotted name belongs to a client or a block type'):format(a.name))
+  end
+  if not a.name:match("^[a-z0-9_]+$") then
+    return problem(('action name %q must match [a-z0-9_]+'):format(a.name))
+  end
+  local old = actionOrigins[a.name]
+  if old then
+    _diagnostic("warning",at,('action %q is already defined at %s, so this definition replaces it'):format(a.name,old.file))
+    old.row.source=at
+  else
+    local row={name=a.name,source=at}
+    table.insert(registered,row)
+    actionOrigins[a.name]={row=row}
+  end
+  actionOrigins[a.name].file=source(true)
   actions[a.name]=a.run
   meta.actions[a.name]={title=a.title, category=a.category or "Actions", description=a.description, keywords=a.keywords, args=a.args,repeats=a.repeats}
 end
-local function source()
-  local info=debug.getinfo(3,"Sl")
-  if not info then return "init.lua" end
-  return (info.source or "init.lua"):gsub("^@",""):match("[^/]+$")..":"..tostring(info.currentline)
-end
 local function declareMode(name,opts,at)
-  assert(name:match("^[a-z0-9_-]+$"),"invalid mode name")
+  assert(name~="root" and name:match("^[a-z0-9_-]+$"),"invalid mode name")
   if not meta.modes[name] then table.insert(modeOrder,name) end
   meta.modes[name]={name=name,exclusive=opts and opts.exclusive or false,source=at}
 end
-function rex.mode(name,opts) declareMode(name,opts,source()) end
+function rex.mode(name,opts)
+  declareMode(name,opts,source())
+  record{op="mode",mode=name,exclusive=opts and opts.exclusive or false,source=source()}
+end
 local function path(b) return b.mode and b.mode.."/"..b.key or b.key end
 local function refreshBinding(key)
   local action="__key_"..key
@@ -34,7 +86,8 @@ local function refreshBinding(key)
     if path(b)==key then
       if b.fn then
         actions[action]=function(c,ev)
-          return b.fn(c,{keybinding=ev.keybinding or key:match("[^>]+$"),prefix=ev.prefix or {},key=ev.key})
+          ev.keybinding=ev.keybinding or key:match("[^>]+$")
+          return _dispatch_key(key,ev).handled
         end
       end
       meta.bindings[key]={key=key,action=b.action or action,args=b.args,source=b.source}
@@ -47,9 +100,15 @@ function rex.bind(key, action, args)
   assert(type(key)=="string" and key~="","expected a key")
   local mode,suffix=key:match("^([%w_-]+)/(.+)$")
   local at=source()
-  local b={key=suffix or key,mode=mode,args=args,source=at}
+  local normalized,keys=_normalize_keys(suffix or key)
+  if not normalized then _diagnostic("error",at,keys);return end
+  local b={key=normalized,mode=mode,args=args,source=at}
+  key=path(b)
   if type(action)=="function" then
-    assert(not mode,"a mode needs a named action")
+    if mode then
+      _diagnostic("error",at,('rex.bind: %q binds a function, but a binding in a mode can only bind an action by name, so define one with rex.action and bind that'):format(key),mode)
+      return
+    end
     b.fn=action
   else
     assert(type(action)=="string" and action~="","expected action name or function")
@@ -57,17 +116,29 @@ function rex.bind(key, action, args)
   end
   if mode and not meta.modes[mode] then declareMode(mode,nil,at) end
   table.insert(bindings,b)
+  handles[b]=record{op="bind",key=b.key,keys=keys,handler=b.fn and true or nil,mode=mode,action=b.action or "client.key.forward",source=at,args=b.args}
   refreshBinding(key)
-  return b
 end
 function rex.unbind(key,target)
   local one=type(key)=="table" and key.key and key
   local mode=type(key)=="table" and not one and key.mode
+  if mode then record{op="remove",mode=mode,source=source()}
+  elseif not one then
+    local group,suffix=key:match("^([%w_-]+)/(.+)$")
+    local normalized,keys=_normalize_keys(suffix or key)
+    if not normalized then _diagnostic("error",source(),keys);return 0 end
+    key=group and group.."/"..normalized or normalized
+    if type(target)~="function" then
+      record{op="remove",key=normalized,keys=keys,mode=group,action=target,source=source()}
+    end
+  end
   local n=0
   for i=#bindings,1,-1 do
     local b=bindings[i]
     if (mode and b.mode==mode) or one==b or (not one and not mode and path(b)==key and
        (target==nil or target==b.fn or target==b.action)) then
+      if (one or type(target)=="function") and handles[b] then handles[b].op="skip" end
+      handles[b]=nil
       table.remove(bindings,i)
       n=n+1
     end
@@ -83,11 +154,29 @@ function rex.unbind(key,target)
   end
   return n
 end
+function _dispatch_key(name,ev)
+  local prefix=ev.prefix and table.concat(ev.prefix,">")..">" or ""
+  local logical=ev.keybinding and prefix..ev.keybinding
+  local physical=ev.physical_keybinding and prefix..ev.physical_keybinding
+  for i=#bindings,1,-1 do
+    local item=bindings[i]
+    if item.fn and (item.key==logical or item.key==physical or item.key==name) and item.fn(ctx,ev) then
+      return {handled=true,queue=queue}
+    end
+  end
+  return {handled=false,queue=queue}
+end
 function rex.bindings(filter)
   local result={}
+  local key
+  if filter and filter.key then
+    local problem
+    key,problem=_normalize_keys(filter.key)
+    if not key then _diagnostic("error",source(),"rex.bindings: "..problem);return result end
+  end
   for _,b in ipairs(bindings) do
-    local valid=true
-    for name,v in pairs(filter or {}) do if b[name]~=v then valid=false end end
+    local valid=not key or b.key==key
+    for name,v in pairs(filter or {}) do if name~="key" and b[name]~=v then valid=false end end
     if valid then table.insert(result,b) end
   end
   return result
@@ -98,8 +187,17 @@ function rex.modes()
   return t
 end
 local depth=0
+function _save_context()
+  local c,q,n,a=ctx,queue,depth,rex.args
+  depth=0
+  _context({})
+  return function()
+    _context(c,a)
+    queue,depth=q,n
+  end
+end
 function _has_action(name) return actions[name]~=nil end
-function rex.invoke(name,args)
+local function invoke(name,args,outer)
   if not actions[name] then return nil,"unknown action "..name end
   if depth>=16 then return nil,"action nesting limit" end
   local spec=meta.actions[name]
@@ -118,24 +216,28 @@ function rex.invoke(name,args)
     end
   end
   depth=depth+1
-  local ok,value,err=pcall(actions[name],ctx,args)
+  local ok,value,err=true,nil,nil
+  if outer then value,err=actions[name](ctx,args)
+  else ok,value,err=pcall(actions[name],ctx,args) end
   depth=depth-1
   if not ok then return nil,value end
   return value,err
 end
+function rex.invoke(name,args) return invoke(name,args,false) end
 function _perform(name,args)
-  local result,err=rex.invoke(name,args)
+  depth=0
+  local result,err=invoke(name,args,true)
   if result==nil and err then error(err,0) end
   return {result=result,queue=queue}
 end
 function _metadata() return meta end
-function rex.call(method,args) return _rpc(method,args or {}) end
-local function methods(prefix,default)
+function rex.call(method,args) return _rpc(method,args or {},ctx.server) end
+local function methods(prefix,default,server)
   return setmetatable({}, {__index=function(_,key)
     return function(a)
       a=a or {}
-      if default and not a[default] then a[default]=ctx[default] end
-      return _rpc(prefix.."."..key,a)
+      if not server and default and not a[default] then a[default]=ctx[default] end
+      return _rpc(prefix.."."..key,a,server or (prefix=="session" and ctx.server or nil))
     end
   end})
 end
@@ -145,36 +247,55 @@ function rex.client.queue(name,args)
   assert(ctx.client_id,"no client")
   table.insert(queue,{action=name,args=args or {}})
 end
-rex.block={}
-function rex.block.call(creator,method,a)
-  a=a or {}
-  return _rpc("block.method",{session_id=a.session_id or ctx.session_id,block_id=a.block_id or ctx.block_id,method=method,creator_name=creator,args=a})
-end
-setmetatable(rex.block,{__call=function(_,target,creator)
-  local b,err=_rpc("session.describe_block",{block_id=target or ctx.block_id,session_id=not target and ctx.session_id or nil})
-  if not b then return nil,err end
-  local handle={id=b.block.block_id,session_id=b.session_id,_handle=true}
-  function handle:close() return _rpc("block.close",{block_id=self.id}) end
-  function handle:event(ev) return _rpc("block.event",{block_id=self.id,event=ev}) end
-  function handle:call(method,a)
-    a=a or {};a.block_id=self.id;a.session_id=self.session_id
-    return rex.block.call(creator,method,a)
+local function blocks(server)
+  local block={}
+  function block.call(creator,method,a)
+    a=a or {}
+    local sid=a.session_id or (not server and ctx.session_id or nil)
+    local bid=a.block_id or (not server and ctx.block_id or nil)
+    local args={}
+    for k,v in pairs(a) do if k~="session_id" and k~="block_id" then args[k]=v end end
+    return _rpc("block.method",{session_id=sid,block_id=bid,method=method,creator_name=creator,args=args},server or ctx.server)
   end
-  return setmetatable(handle,{__index=function(_,k)return function(self,a)return self:call(k,a) end end})
-end})
+  return setmetatable(block,{__call=function(_,target,creator)
+    local label=server or ctx.server
+    local sid=not server and ctx.session_id or nil
+    local bid=target or (not server and ctx.block_id or nil)
+    local b,err=_rpc("session.describe_block",{block_id=bid,session_id=not target and sid or nil},label)
+    if not b then return nil,err end
+    local handle={id=b.block.block_id,session_id=b.session_id or sid,_handle=true}
+    function handle:close() return _rpc("block.close",{block_id=self.id,session_id=rawget(self,"session_id")},label) end
+    function handle:event(ev) return _rpc("block.event",{block_id=self.id,session_id=rawget(self,"session_id"),event=ev},label) end
+    function handle:call(method,a)
+      local args={}
+      for k,v in pairs(a or {}) do args[k]=v end
+      args.block_id=self.id;args.session_id=rawget(self,"session_id")
+      return block.call(creator or b.block.creator_name,method,args)
+    end
+    return setmetatable(handle,{__index=function(_,k)return function(self,a)return self:call(k,a) end end})
+  end})
+end
+rex.block=blocks()
 function rex.layout.block(spec) return {block=spec} end
 for _,direction in ipairs({"horizontal","vertical"}) do
   rex.layout[direction]=function(r,a,b)return {split={direction=direction,ratio=r,before=a,after=b}} end
 end
 function rex.host(h)
-  local addr=h.endpoint or h.endpoints[1]
-  meta.hosts[h.label]={label=h.label,address=addr:gsub("^ssh://",""),host_id=h.id or h.label}
+  if type(h) ~= "table" then h={} end
+  local addresses=h.endpoints
+  if h.endpoint and not addresses then addresses={h.endpoint} end
+  table.insert(meta.declared_hosts, {label=h.label, endpoints=addresses, id=h.id,
+    icon=h.icon, source=source()})
 end
-function rex.servers()
-  local result={}
-  for label in pairs(meta.hosts) do table.insert(result,label) end
-  for _,h in ipairs(_rpc("hosts.list",{}).hosts or {}) do table.insert(result,h.label) end
-  return result
+function rex.servers() return _servers() end
+function rex.server(label)
+  for _,name in ipairs(_servers()) do
+    if label==name then
+      return {session=methods("session",nil,name),block=blocks(name),
+        call=function(method,args) return _rpc(method,args or {},name) end}
+    end
+  end
+  error("unknown server "..tostring(label),2)
 end
 function rex.ui.input(opts) return _prompt("input",opts) end
 function rex.ui.pick(opts) return _prompt("pick",opts) end
@@ -189,6 +310,14 @@ function _event(name,fields)
   if name=="session_created" then
     ev.session={session_id=fields.session_id,label=fields.label}
     payload={session=ev.session}
+  end
+  if name=="block_event" then
+    if type(ev.payload)=="table" then
+      for k,v in pairs(ev.payload) do if ev[k]==nil then ev[k]=v end end
+    end
+    ev.source="session"
+    ev.type="block_event"
+    return ev
   end
   local creator,kind=name:match("^([^.]+)%.(.+)$")
   if creator then
@@ -214,7 +343,7 @@ function _emit(name,ev,context)
     dispatch(name)
     if ev.type=="block_event" then
       dispatch(ev.creator_name.."."..ev.name)
-      dispatch("block_event")
+      if name~="block_event" then dispatch("block_event") end
     end
   end)
   ctx,rex.session_id,rex.block_id,rex.client_id=prev,oldSession,oldBlock,oldClient
@@ -222,5 +351,12 @@ function _emit(name,ev,context)
 end
 function _dispatch(name,fields) _emit(name,_event(name,fields)) end
 rex.exec=setmetatable({session=_session_exec,start=_start},{__call=function(_,argv,opts)return _exec(argv,opts) end})
-rex.log=function(...) print(...) end
-rex.match=setmetatable({}, {__index=function(_,k)return setmetatable({match=k},{__call=function(_,v)return {match=k,options=v} end}) end})
+rex.log=_log
+rex.match=setmetatable({}, {__index=function(_,k)
+  if k == "under" then return function(dir) return {match=k,dir=dir} end end
+  return setmetatable({match=k},{__call=function(_,options)
+    local item = {match=k}
+    for field,v in pairs(options) do item[field]=v end
+    return item
+  end})
+end})

@@ -1,0 +1,169 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A connection owns one FIFO. The timeout belongs to an active call only.
+// All fields except the completed result are protected by Server.Mutex.
+type performance struct {
+	id      string
+	payload M
+	timeout time.Duration
+	timer   *time.Timer
+	done    chan struct{}
+	result  M
+	err     *requestError
+}
+
+func (q *performance) wait() (any, error) {
+	<-q.done
+	if q.err != nil {
+		return nil, q.err
+	}
+	return q.result, nil
+}
+func (d *Server) beginPerform(caller *Peer, a M) *performance {
+	d.Lock()
+	defer d.Unlock()
+	q := &performance{done: make(chan struct{})}
+	fail := func(code, message string, status int) *performance {
+		q.err = &requestError{code, message, status}
+		close(q.done)
+		return q
+	}
+	name, id := str(a, "action"), str(a, "client_id")
+	if name == "" || len(name) > 256 || id == "" {
+		return fail("bad_request", "client_id and action are required", 400)
+	}
+	if _, ok := a["args"].(M); a["args"] != nil && !ok {
+		return fail("bad_request", "args must be an object", 400)
+	}
+	ms := num(a, "timeout_ms", 0)
+	if ms < 0 || float64(int64(ms)) != ms {
+		return fail("bad_request", "invalid timeout_ms", 400)
+	}
+	if _, ok := a["timeout_ms"].(float64); a["timeout_ms"] != nil && !ok {
+		return fail("bad_request", "timeout_ms must be an integer", 400)
+	}
+	if ms == 0 {
+		ms = 10000
+	}
+	q.timeout = time.Duration(min(ms, 30000)) * time.Millisecond
+	target := d.client(caller, id)
+	if target == nil {
+		return fail("not_found", "no connected client", 404)
+	}
+	q.payload = fields(a, "action args session_id block_id origin")
+	if q.payload["args"] == nil {
+		delete(q.payload, "args")
+	}
+	q.payload["requester"] = fields(caller.summary(), "client_id info principal")
+	if target.disableControl && target != caller {
+		d.endPerform(target, q, nil, &requestError{"refused", "remote control disabled by client", 403})
+		return q
+	}
+	// Legacy private clients have no reply frame for a performed command.
+	if target.gui && target.revision < 17 {
+		target.send(encoded(M{"type": "perform", "external": target != caller, "action": name, "args": a["args"]}))
+		q.result = M{"performed_by": target.ID}
+		close(q.done)
+		return q
+	}
+	if len(target.offered) > 0 && !slices.ContainsFunc(target.offered, func(item M) bool { return str(item, "name") == name }) {
+		d.endPerform(target, q, nil, &requestError{"not_supported", "client does not offer " + name, 400})
+		return q
+	}
+	if len(target.performing) >= 17 {
+		d.endPerform(target, q, nil, &requestError{"client_unavailable", "client queue is full", 503})
+		return q
+	}
+	target.performing = append(target.performing, q)
+	if len(target.performing) == 1 {
+		d.startNext(target)
+	}
+	return q
+}
+func (d *Server) startNext(p *Peer) {
+	if len(p.performing) == 0 {
+		return
+	}
+	q := p.performing[0]
+	q.id = p.nextCall()
+	q.payload["call_id"] = q.id
+	d.direct(p, "client_perform_requested", q.payload)
+	q.timer = time.AfterFunc(q.timeout, func() {
+		d.Lock()
+		defer d.Unlock()
+		if len(p.performing) > 0 && p.performing[0] == q {
+			d.completePerform(p, nil, &requestError{"timeout", fmt.Sprintf("%s did not answer within %v", first(p.Label, str(p.Info, "name"), p.ID), q.timeout), 504})
+		}
+	})
+}
+func (d *Server) completePerform(p *Peer, result any, failure *requestError) {
+	q := p.performing[0]
+	p.performing = p.performing[1:]
+	d.endPerform(p, q, result, failure)
+	d.startNext(p)
+}
+func (d *Server) endPerform(p *Peer, q *performance, result any, failure *requestError) {
+	if q.timer != nil {
+		q.timer.Stop()
+	}
+	event := M{"client_id": p.ID, "action": q.payload["action"], "requester": q.payload["requester"], "outcome": "performed"}
+	q.err = failure
+	if failure != nil {
+		event["outcome"] = failure.code
+		event["error"] = M{"code": failure.code, "message": failure.message}
+	} else {
+		q.result = M{"performed_by": p.ID}
+		if result != nil {
+			q.result["result"] = result
+		}
+	}
+	d.event("client_performed", event)
+	close(q.done)
+}
+func (d *Server) answerPerform(p *Peer, a M, fail M) (M, error) {
+	var e *requestError
+	if fail != nil {
+		code, message := str(fail, "code"), str(fail, "message")
+		if code == "" || message == "" {
+			return nil, badRequest("client errors need code and message")
+		}
+		status := 500
+		switch code {
+		case "refused":
+			status = 403
+		case "bad_request", "not_supported":
+			status = 400
+		case "not_found":
+			status = 404
+		case "timeout":
+			status = 504
+		default:
+			code = "internal"
+		}
+		e = &requestError{code, message, status}
+	}
+	d.completePerform(p, a["result"], e)
+	return M{}, nil
+}
+
+func (d *Server) inspectClient(id string) (M, error) {
+	if !strings.HasPrefix(id, "client:") {
+		return nil, badRequest("client_id is required")
+	}
+	p := d.peers[id]
+	if p == nil {
+		return nil, &requestError{"not_found", "no connected client", 404}
+	}
+	v := M{"client": p.summary()}
+	if len(p.offered) > 0 {
+		v["actions"] = p.offered
+	}
+	return v, nil
+}

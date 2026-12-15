@@ -14,16 +14,24 @@ import (
 )
 
 func openStream(host, ticket string) (*byteSocket, error) {
+	c, _, e := openDataStream(host, ticket, byteProtocol)
+	if e != nil {
+		return nil, e
+	}
+	return &byteSocket{conn: c}, nil
+}
+func openDataStream(host, ticket, protocol string) (*websocket.Conn, []byte, error) {
 	data, e := base64.RawURLEncoding.DecodeString(ticket)
 	if e != nil || len(data) != 16 {
-		return nil, fmt.Errorf("invalid transfer ticket")
+		return nil, nil, fmt.Errorf("invalid data ticket")
 	}
-	dialer := websocket.Dialer{Subprotocols: []string{byteProtocol}, HandshakeTimeout: 10 * time.Second}
+	dialer := websocket.Dialer{Subprotocols: []string{protocol}, HandshakeTimeout: 10 * time.Second}
 	address := "ws://localhost/api/data"
 	if strings.HasPrefix(host, "https://") {
+		dialer.NetDialContext = dialHost
 		endpoint, e := validateEndpoint(host)
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		address = "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/data"
 	} else {
@@ -33,20 +41,20 @@ func openStream(host, ticket string) (*byteSocket, error) {
 	}
 	c, _, e := dialer.Dial(address, nil)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	c.SetReadLimit(4 << 20)
 	if e = c.WriteMessage(websocket.BinaryMessage, append([]byte{1}, data...)); e != nil {
 		c.Close()
-		return nil, e
+		return nil, nil, e
 	}
 	c.SetReadDeadline(time.Now().Add(10 * time.Second))
 	typ, welcome, e := c.ReadMessage()
-	if e != nil || typ != websocket.BinaryMessage || len(welcome) < 1 || welcome[0] != 0x81 || c.Subprotocol() != byteProtocol {
+	if e != nil || typ != websocket.BinaryMessage || len(welcome) < 1 || welcome[0] != 0x81 || c.Subprotocol() != protocol {
 		c.Close()
-		return nil, fmt.Errorf("file transfer handshake failed")
+		return nil, nil, fmt.Errorf("%s handshake failed", protocol)
 	}
-	return &byteSocket{conn: c}, nil
+	return c, welcome, nil
 }
 func (s *byteSocket) ack() error {
 	s.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -103,7 +111,7 @@ func copyFiles(c *websocket.Conn, host, sid string, paths []string, upload, recu
 		return e
 	}
 	id := str(block, "block_id")
-	defer rpc(c, "block.close", M{"block_id": id})
+	defer rpc(c, "block.close", M{"session_id": sid, "block_id": id})
 	sources, dest := paths[:len(paths)-1], paths[len(paths)-1]
 	args := M{"recursive": recursive, "paths": sources, "ref": "download:" + uuid.NewString()}
 	method := "download_begin"
@@ -120,7 +128,7 @@ func copyFiles(c *websocket.Conn, host, sid string, paths []string, upload, recu
 		method = "upload_begin"
 		args = M{"roots": tr.plan.roots, "entries": len(tr.plan.entries), "size": tr.plan.size, "path": dest, "ref": "upload:" + uuid.NewString()}
 	}
-	response, e := rpc(c, "block.method", M{"block_id": id, "method": method, "args": args})
+	response, e := rpc(c, "block.method", M{"session_id": sid, "block_id": id, "method": method, "args": args})
 	if e != nil {
 		return e
 	}

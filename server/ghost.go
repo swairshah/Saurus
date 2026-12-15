@@ -5,7 +5,12 @@ package main
 /*
 #cgo darwin CFLAGS: -I${SRCDIR}/../.build/ghostty-vt.xcframework/macos-arm64_x86_64/Headers
 #cgo darwin LDFLAGS: ${SRCDIR}/../.build/ghostty-vt.xcframework/macos-arm64_x86_64/libghostty-vt.a
-#cgo !darwin pkg-config: libghostty-vt
+#cgo !darwin,!saurus_static pkg-config: libghostty-vt
+#cgo linux,saurus_static CFLAGS: -DGHOSTTY_STATIC
+#cgo linux,arm64,saurus_static CFLAGS: -I${SRCDIR}/../.build/vt-linux/arm64/include
+#cgo linux,arm64,saurus_static LDFLAGS: ${SRCDIR}/../.build/vt-linux/arm64/lib/libghostty-vt.a
+#cgo linux,amd64,saurus_static CFLAGS: -I${SRCDIR}/../.build/vt-linux/amd64/include
+#cgo linux,amd64,saurus_static LDFLAGS: ${SRCDIR}/../.build/vt-linux/amd64/lib/libghostty-vt.a
 #include <ghostty/vt.h>
 
 static GhosttyTerminal create_vt(int cols, int rows) {
@@ -13,8 +18,8 @@ static GhosttyTerminal create_vt(int cols, int rows) {
     if (ghostty_terminal_new(NULL,&terminal,cols,rows) != GHOSTTY_SUCCESS) return NULL;
     size_t n = 1024 * 1024;
     ghostty_terminal_set(terminal,GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,&n);
-    size_t lines = 10000;
-    ghostty_terminal_set(terminal,GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,&lines);
+    size_t budget = 64 * 1024 * 1024;
+    ghostty_terminal_set(terminal,GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,&budget);
     return terminal;
 }
 static GhosttyColorRgb rgb(int32_t value) {
@@ -35,6 +40,50 @@ static int read_mode(GhosttyTerminal t, int n) {
   GhosttyTerminalModeConfig c = { .mode = ghostty_mode_new(n,false) };
   if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_MODE,&c)!=GHOSTTY_SUCCESS) return -1;
   return c.value;
+}
+static GhosttyTerminal restore_vt(const uint8_t *bytes, size_t count) {
+    GhosttySnapshotDecoder decoder;
+    if (ghostty_snapshot_decoder_new_buf(NULL, &decoder, bytes, count) != GHOSTTY_SUCCESS) return NULL;
+    bool retain = true;
+    size_t limit = 1024 * 1024;
+    GhosttyTerminal terminal = NULL;
+    if (ghostty_snapshot_decoder_set(decoder,GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES,&limit) == GHOSTTY_SUCCESS &&
+        ghostty_snapshot_decoder_set(decoder,GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,&retain) == GHOSTTY_SUCCESS) {
+        ghostty_snapshot_decoder_decode(decoder, &terminal);
+    }
+    ghostty_snapshot_decoder_free(decoder);
+    return terminal;
+}
+// Convert an API selection to untracked grid references immediately before
+// formatting. No reference escapes this call or survives a terminal write.
+static int capture_vt(GhosttyTerminal terminal, int mode, bool trim, bool unwrap, GhosttyFormatterExtras extras,
+    bool selected, bool rectangle, uint16_t x0,uint32_t y0,uint16_t x1,uint32_t y1,
+    uint8_t **data, size_t *len) {
+    GhosttyFormatter formatter;
+    if(ghostty_formatter_terminal_new(NULL,&formatter,terminal)!=GHOSTTY_SUCCESS)return -1;
+    GhosttyFormatterFormat format=mode;
+    int rc=-1;
+    if(ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EMIT,&format)!=GHOSTTY_SUCCESS ||
+       ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_TRIM,&trim)!=GHOSTTY_SUCCESS ||
+       ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_UNWRAP,&unwrap)!=GHOSTTY_SUCCESS ||
+       ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EXTRAS,&extras)!=GHOSTTY_SUCCESS) goto done;
+    if(selected){
+        GhosttyPoint a={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=x0,.y=y0}}};
+        GhosttyPoint z={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=x1,.y=y1}}};
+        GhosttySelection sel={.rectangle=rectangle};
+        if(ghostty_terminal_grid_ref(terminal,a,&sel.start)!=GHOSTTY_SUCCESS ||
+           ghostty_terminal_grid_ref(terminal,z,&sel.end)!=GHOSTTY_SUCCESS ||
+           ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_SELECTION,&sel)!=GHOSTTY_SUCCESS) goto done;
+    }
+    rc=ghostty_formatter_format_alloc(formatter,NULL,data,len);
+done:
+    ghostty_formatter_free(formatter);
+    return rc;
+}
+static void capture_position(GhosttyTerminal t,size_t *history,uint16_t *x,uint16_t *y){
+    ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS,history);
+    ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_CURSOR_X,x);
+    ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_CURSOR_Y,y);
 }
 static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t *len) {
     if (mode == 3) return ghostty_snapshot_encode_alloc(terminal,NULL,data,len);
@@ -58,6 +107,8 @@ import "unsafe"
 
 type ghostScreen struct{ ptr C.GhosttyTerminal }
 
+// Native mode state is already tracked by libghostty.
+func (g *ghostScreen) fallbackMode(int, bool) {}
 func (g *ghostScreen) mode(n int) (bool, bool) {
 	if g.ptr == nil {
 		return false, false
@@ -69,6 +120,28 @@ func (g *ghostScreen) theme(t *terminalTheme) {
 	if g.ptr != nil {
 		C.terminal_theme(g.ptr, (*C.int32_t)(unsafe.Pointer(&t.colors[0])), (*C.int32_t)(unsafe.Pointer(&t.palette[0])))
 	}
+}
+func replaySnapshot(frame []byte) []byte {
+	if len(frame) == 0 {
+		return nil
+	}
+	screen := ghostScreen{C.restore_vt((*C.uint8_t)(unsafe.Pointer(&frame[0])), C.size_t(len(frame)))}
+	if screen.ptr == nil {
+		return nil
+	}
+	defer screen.free()
+	result := screen.render(1)
+	if result == nil {
+		return nil
+	}
+	result = append([]byte("\x1bc"), result...)
+	var data *C.uint8_t
+	var n C.size_t
+	if C.ghostty_terminal_continuation_alloc(screen.ptr, nil, &data, &n) == 0 && data != nil {
+		defer C.ghostty_free(nil, data, n)
+		result = append(result, C.GoBytes(unsafe.Pointer(data), C.int(n))...)
+	}
+	return result
 }
 func newScreen(cols, rows int) *ghostScreen {
 	return &ghostScreen{C.create_vt(C.int(cols), C.int(rows))}
@@ -97,4 +170,29 @@ func (g *ghostScreen) render(mode int) []byte {
 	}
 	defer C.ghostty_free(nil, data, n)
 	return C.GoBytes(unsafe.Pointer(data), C.int(n))
+}
+func (g *ghostScreen) capturePosition() (history, x, y int, valid bool) {
+	if g == nil || g.ptr == nil {
+		return
+	}
+	var lines C.size_t
+	var col, row C.uint16_t
+	C.capture_position(g.ptr, &lines, &col, &row)
+	return int(lines), int(col), int(row), true
+}
+func (g *ghostScreen) captureArea(opts captureOptions) (string, bool) {
+	if g == nil || g.ptr == nil {
+		return "", false
+	}
+	var data *C.uint8_t
+	var n C.size_t
+	if C.capture_vt(g.ptr, C.int(opts.mode), C.bool(opts.trim), C.bool(opts.unwrap), C.GhosttyFormatterExtras(opts.extras), C.bool(opts.selected), C.bool(opts.rect),
+		C.uint16_t(opts.start.x), C.uint32_t(opts.start.y), C.uint16_t(opts.end.x), C.uint32_t(opts.end.y), &data, &n) != 0 {
+		return "", false
+	}
+	if data == nil {
+		return "", n == 0
+	}
+	defer C.ghostty_free(nil, data, n)
+	return C.GoStringN((*C.char)(unsafe.Pointer(data)), C.int(n)), true
 }

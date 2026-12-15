@@ -6,8 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"golang.org/x/sys/unix"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 // A report is just a request. Only a rule-matched command from the foreground
@@ -48,38 +48,61 @@ func decodedText(v string) (string, bool) {
 	data, e := enc.DecodeString(v)
 	return string(data), e == nil && utf8.Valid(data) && strings.IndexFunc(string(data), unicode.IsControl) < 0
 }
-func parseReport(body, token string, now int64) *Resume {
+
+// A failed authenticity or freshness check must leave an older record alone.
+// A verified but malformed replacement invalidates the owner's last command.
+func reportEnvelope(body, token string, now int64) (*Resume, map[string]string) {
 	if len(body) > 8192 || len(token) < 22 {
-		return nil
+		return nil, nil
 	}
 	raw, mac, ok := strings.Cut(body, ":mac=")
 	if !ok || len(mac) != 64 {
-		return nil
+		return nil, nil
 	}
 	digest := sha256.Sum256([]byte(raw + ":" + token))
 	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(digest[:])), []byte(mac)) != 1 {
-		return nil
+		return nil, nil
 	}
 	fields := map[string]string{}
+	malformed := false
 	for _, pair := range strings.Split(raw, ":") {
 		k, v, ok := strings.Cut(pair, "=")
 		if !ok || !resumeKey.MatchString(k) || !statusValue.MatchString(v) || k == "mac" {
-			return nil
+			malformed = true
+			continue
 		}
 		if _, dup := fields[k]; dup {
-			return nil
+			if k == "pid" || k == "time" {
+				return nil, nil
+			}
+			malformed = true
 		}
 		fields[k] = v
 	}
 	if !number.MatchString(fields["time"]) || !number.MatchString(fields["pid"]) {
-		return nil
+		return nil, nil
 	}
 	stamp, e := strconv.ParseInt(fields["time"], 10, 64)
 	if e != nil || stamp < now-60 || stamp > now+60 {
-		return nil
+		return nil, nil
 	}
 	pid, e := strconv.ParseInt(fields["pid"], 10, 32)
 	if e != nil {
+		return nil, nil
+	}
+	owner := &Resume{PID: int(pid), Time: stamp}
+	if malformed {
+		return owner, nil
+	}
+	return owner, fields
+}
+
+func parseReport(body, token string, now int64) *Resume {
+	rec, fields := reportEnvelope(body, token, now)
+	return resumePayload(rec, fields)
+}
+func resumePayload(rec *Resume, fields map[string]string) *Resume {
+	if rec == nil || fields == nil {
 		return nil
 	}
 	if need, ok := fields["need"]; ok {
@@ -91,7 +114,6 @@ func parseReport(body, token string, now int64) *Resume {
 			}
 		}
 	}
-	rec := &Resume{PID: int(pid), Time: stamp}
 	if v, ok := fields["cwd"]; ok {
 		dir, valid := decodedText(v)
 		if !valid || !filepath.IsAbs(dir) {
@@ -119,97 +141,6 @@ func parseReport(body, token string, now int64) *Resume {
 	}
 	return rec
 }
-func under(root, cwd string) bool {
-	root = expand(root)
-	if !filepath.IsAbs(root) || !filepath.IsAbs(cwd) {
-		return false
-	}
-	a, e := filepath.EvalSymlinks(root)
-	if e != nil {
-		return false
-	}
-	b, e := filepath.EvalSymlinks(cwd)
-	if e != nil {
-		return false
-	}
-	rel, e := filepath.Rel(a, b)
-	return e == nil && rel != ".." && !strings.HasPrefix(rel, "../")
-}
-func allowed(r *Resume, settings M) bool {
-	if len(r.Argv) == 0 || r.Clear {
-		return false
-	}
-	program := filepath.Base(r.Argv[0])
-	key := "resume.trust." + program
-	if disabled, ok := settings[key].(bool); ok && !disabled {
-		return false
-	}
-	rule := obj(settings, key)
-	command := list(rule, "command")
-	if len(command) == 0 && flag(settings, "resume.defaults", true) {
-		flagName := map[string]string{"pi": "--session", "codex": "resume", "opencode": "--session", "claude": "--resume", "copilot": "--resume", "gemini": "--resume", "crush": "--session"}[program]
-		if flagName == "" {
-			return false
-		}
-		matcher := "uuid"
-		if program == "opencode" {
-			matcher = "id"
-		}
-		command = []any{program, flagName, M{"match": matcher}}
-	}
-	if len(command) == 0 || len(command) != len(r.Argv) {
-		return false
-	}
-	dirs := rule["dir"]
-	if v, ok := settings[key+".dir"]; ok {
-		dirs = v
-	}
-	if dirs != nil {
-		roots, ok := dirs.([]any)
-		if !ok {
-			roots = []any{dirs}
-		}
-		found := false
-		for _, v := range roots {
-			root, _ := v.(string)
-			if under(root, r.Cwd) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	for i, spec := range command {
-		arg := r.Argv[i]
-		switch spec := spec.(type) {
-		case string:
-			if spec != arg {
-				return false
-			}
-		case M:
-			if i == 0 {
-				return false
-			}
-			name := str(spec, "match")
-			prefix := str(obj(spec, "options"), "prefix")
-			if name == "under" {
-				if !under(str(spec, "options"), arg) {
-					return false
-				}
-				continue
-			}
-			re := identifiers[name]
-			if re == nil || !strings.HasPrefix(arg, prefix) || !re.MatchString(strings.TrimPrefix(arg, prefix)) || strings.Contains(arg, "/.") {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
 func (b *Block) foreground() int {
 	if b.pty == nil || b.Exited {
 		return 0
@@ -220,63 +151,32 @@ func (b *Block) foreground() int {
 	}
 	return group
 }
-func processName(pid int) (int, string) {
-	if pid < 1 {
-		return 0, ""
-	}
-	out, e := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "ppid=,comm=").Output()
-	if e != nil {
-		return 0, ""
-	}
-	fields := strings.Fields(string(out))
-	if len(fields) < 2 {
-		return 0, ""
-	}
-	parent, _ := strconv.Atoi(fields[0])
-	return parent, filepath.Base(strings.Join(fields[1:], " "))
-}
-func (b *Block) report(body string, settings M) bool {
-	rec := parseReport(body, b.token, time.Now().Unix())
-	if rec == nil {
+func (b *Block) report(body string) bool {
+	rec, fields := reportEnvelope(body, b.token, time.Now().Unix())
+	if rec == nil || b.resume != nil && rec.PID == b.resume.PID && rec.Time < b.resume.Time {
 		return false
 	}
-	if b.resume != nil && rec.PID == b.resume.PID && rec.Time < b.resume.Time {
-		return false
-	}
-	if rec.Clear {
-		if b.resume != nil && rec.PID == b.resume.PID {
-			b.resume = nil
-			return true
+	if resumePayload(rec, fields) == nil || rec.Clear {
+		if b.resume == nil || b.resume.PID != rec.PID {
+			return false
 		}
+		b.resume = nil
+		return true
+	}
+	if b.foreground() != rec.PID {
 		return false
 	}
 	if rec.Cwd == "" {
 		rec.Cwd = b.Cwd
 	}
-	if !allowed(rec, settings) || rec.PID != b.foreground() {
-		return false
-	}
-	parent, exe := processName(rec.PID)
-	if rec.PID != b.PID && parent != b.PID || exe != filepath.Base(rec.Argv[0]) {
-		return false
-	}
 	b.resume = rec
 	return true
 }
-func restoreOptions(r *Resume, settings M) M {
-	if r == nil || !allowed(r, settings) {
-		return M{}
-	}
-	args := []any{}
-	for _, arg := range r.Argv {
-		args = append(args, arg)
-	}
-	return M{"command": args, "cwd": r.Cwd, "shell": "none"}
-}
+
 func (b *Block) resumeRecords() M {
 	records := []M{}
-	if r := b.resume; r != nil {
-		records = append(records, M{"pid": r.PID, "argv": r.Argv, "cwd": r.Cwd, "chosen": true, "trusted": true})
+	if b.resumeView != nil {
+		records = append(records, b.resumeView)
 	}
 	return M{"records": records}
 }

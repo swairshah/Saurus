@@ -1,21 +1,25 @@
 package main
 
 import (
-	"crypto/sha256"
+	"errors"
 	"fmt"
-	"github.com/gorilla/websocket"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 )
 
 const files = "com.superlogical.fs"
 const byteProtocol = "rex.data.bytes.v1"
 
 type transfer struct {
+	batch           string
+	index           int
 	archive, upload bool
 	path            string
 	roots, entries  int
@@ -26,6 +30,17 @@ type transfer struct {
 func (d *Server) prepare(peer *Peer, b *Block, method string, a M) (M, error) {
 	tr := &transfer{archive: b.Creator == files, upload: method == "upload_begin", size: int64(num(a, "size", 0)), roots: int(num(a, "roots", 0)), entries: int(num(a, "entries", 0))}
 	result := M{}
+	if !tr.archive {
+		prefix := strings.TrimSuffix(method, "_begin") + ":"
+		ref := str(a, "ref")
+		suffix, ok := strings.CutPrefix(ref, prefix)
+		if !ok {
+			return nil, badRequest(fmt.Sprintf("ref %q does not start with %q", ref, prefix))
+		}
+		if len(suffix) != 36 || uuid.Validate(suffix) != nil {
+			return nil, badRequest(fmt.Sprintf("ref %q does not end with a UUID in canonical form", ref))
+		}
+	}
 	if tr.upload && tr.size < 0 {
 		return nil, fmt.Errorf("negative length")
 	}
@@ -51,30 +66,33 @@ func (d *Server) prepare(peer *Peer, b *Block, method string, a M) (M, error) {
 		result = M{"entries": len(plan.entries), "roots": plan.roots, "size": plan.size}
 		tr.plan = plan
 	case tr.upload:
-		name := cleanLabel(filepath.Base(str(a, "name")))
-		if name == "." || name == ".." || name == "/" || name == "" {
-			return nil, fmt.Errorf("expected a file name")
+		name, err := insertName(str(a, "name"))
+		if err != nil {
+			return nil, err
 		}
-		if num(a, "count", 1) > 1 {
-			return nil, fmt.Errorf("send one file per upload")
+		if _, ok := a["size"]; !ok || tr.size > 1<<52 || num(a, "size", -1) != float64(tr.size) {
+			return nil, fmt.Errorf("invalid size")
 		}
 		tr.path = filepath.Join(stateDir(), "uploads", id("transfer"), name)
-		result["path"] = tr.path
+		if e := peer.reserveUpload(b, tr, a); e != nil {
+			return nil, e
+		}
 	default:
 		tr.path = pathAt(b.Cwd, str(a, "path"))
 		info, e := os.Stat(tr.path)
+		if errors.Is(e, os.ErrNotExist) {
+			return nil, fmt.Errorf("not found: %s does not exist", tr.path)
+		}
 		if e != nil {
 			return nil, e
 		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("not a regular file: %s is a directory", tr.path)
+		}
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("not a regular file")
+			return nil, fmt.Errorf("not a regular file: %s", tr.path)
 		}
-		ver := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d", tr.path, info.Size(), info.ModTime().UnixNano()))))
-		result = M{"path": tr.path, "name": info.Name(), "size": info.Size(), "version": ver, "modified_at": info.ModTime().UTC()}
-		if str(a, "if_none_match") == ver {
-			result["not_modified"] = true
-			return result, nil
-		}
+		result = M{"path": tr.path, "name": info.Name(), "size": info.Size(), "modified_at": info.ModTime()}
 	}
 	ticket, e := d.issue(peer, b, tr)
 	if e != nil {
@@ -150,6 +168,7 @@ func (tr *transfer) receive(r io.Reader) error {
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			return e
 		}
+		defer os.Remove(dir) // only succeeds if the generated transfer directory is empty
 		f, e := os.CreateTemp(dir, ".incoming-")
 		if e != nil {
 			return e
@@ -207,8 +226,11 @@ func (d *Server) bytes(conn *websocket.Conn, t ticket) {
 		e = tr.receive(stream)
 		if e == nil && !tr.archive {
 			d.Lock()
-			e = t.block.write([]byte("'" + strings.ReplaceAll(tr.path, "'", "'\\''") + "'"))
+			e = t.owner.completeUpload(t.block, tr)
 			d.Unlock()
+			if e != nil {
+				tr.discardUpload()
+			}
 		}
 	} else {
 		e = tr.send(stream)

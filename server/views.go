@@ -2,8 +2,9 @@ package main
 
 import (
 	"maps"
-	"os"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Public layout nodes carry their rectangle next to either a leaf ID or a
@@ -24,7 +25,7 @@ func (p *Peer) attach(sid string) {
 	p.attached[sid] = true
 }
 func (p *Peer) wants(name string, data M) bool {
-	if p.scope == "all" || p.attached[str(data, "session_id")] {
+	if name == "hosts_changed" || p.scope == "all" || p.attached[str(data, "session_id")] {
 		return true
 	}
 	return p.scope == "session" && (name == "session_created" || name == "session_destroyed" || name == "session_label_changed" || name == "session_state_changed")
@@ -35,16 +36,22 @@ func (p *Peer) summary() M {
 		info = M{}
 	}
 	if p.gui {
-		info["kind"] = "gui"
+		info["kind"] = "app"
 		info["name"] = "Saurus"
 	}
-	principal := M{"kind": "peer", "transport": "unix", "uid": os.Getuid(), "gid": os.Getgid()}
-	if p.remote != nil {
-		principal = M{"kind": "node", "transport": "https", "display": p.principal()}
-	}
-	v := M{"client_id": p.ID, "info": info, "principal": principal, "connection_state": "connected", "connected_at": p.joined}
+	v := M{"client_id": p.ID, "info": info, "principal": p.identity(), "connection_state": "connected", "connected_at": p.joined}
 	if p.Label != "" {
-		v["label"] = p.Label
+		info["label"] = p.Label
+	}
+	if len(p.attached) > 0 {
+		ids := []string{}
+		for k, attached := range p.attached {
+			if attached {
+				ids = append(ids, k)
+			}
+		}
+		slices.Sort(ids)
+		v["session_ids"] = ids
 	}
 	return v
 }
@@ -55,16 +62,46 @@ func (d *Server) clients(sid string) []M {
 			result = append(result, p.summary())
 		}
 	}
+	slices.SortStableFunc(result, func(a, b M) int { return a["connected_at"].(time.Time).Compare(b["connected_at"].(time.Time)) })
 	return result
 }
+
+// The public API exposes placement on block records. In a view the
+// containing session, window and layer already identify the placement.
+// Live PTY details are available through terminal methods and desktop state.
+func publicBlock(b *Block, placement bool) M {
+	row := M{"block_id": b.ID, "label": b.Label, "creator_name": b.Creator, "flavor": b.Flavor, "host_id": b.Host}
+	if b.Owner != "" {
+		row["owner"] = b.Owner
+	}
+	if placement {
+		row["placement"] = b.Placement
+		if b.Window != "" {
+			row["window_id"] = b.Window
+		}
+		if b.Layer != "" {
+			row["layer_id"] = b.Layer
+		}
+	}
+	return row
+}
+
+func publicBlocks(blocks []*Block, placement bool) []M {
+	rows := make([]M, 0, len(blocks))
+	for _, b := range blocks {
+		rows = append(rows, publicBlock(b, placement))
+	}
+	return rows
+}
+
 func (d *Server) view(s *Session) M {
 	windows := []M{}
 	for _, w := range s.Windows {
 		layers := []M{}
 		for _, l := range w.Layers {
-			layer := M{"layer_id": l.ID, "kind": l.Kind, "bounds": l.Bounds, "layout": publicLayout(l.Root), "blocks": l.Blocks}
+			layer := M{"layer_id": l.ID, "kind": l.Kind, "bounds": l.Bounds, "layout": publicLayout(l.Root), "blocks": publicBlocks(l.Blocks, false)}
 			if l.Minimized {
-				layer["minimized"] = true
+				layer["state"] = "minimized"
 			}
 			layers = append(layers, layer)
 		}
@@ -74,7 +111,7 @@ func (d *Server) view(s *Session) M {
 		}
 		windows = append(windows, window)
 	}
-	return M{"session_id": s.ID, "label": s.Label, "clients": d.clients(s.ID), "revision": s.Revision, "active_window_id": s.Active, "windows": windows}
+	return M{"session_id": s.ID, "label": s.Label, "revision": s.Revision, "active_window_id": s.Active, "windows": windows}
 }
 func (d *Server) creators() []M {
 	result := []M{}
@@ -85,11 +122,13 @@ func (d *Server) creators() []M {
 		}
 		result = append(result, M{"host_id": d.HostID, "name": name, "title": title, "description": description, "flavors": flavors, "api": api})
 	}
+	add(audio, "Audio", "Exchange raw PCM audio with a program in this session.", audioAPI, "microphone", "speaker")
 	if !d.opts.noFS {
 		add(files, "Files", "Copy files and directories.", fsAPI, "fs")
 	}
-	add(onboarding, "Onboarding", "Learn the workspace controls.", M{"methods": M{"state": M{}, "set_step": M{}}, "events": M{"step_changed": M{}}}, "onboarding")
+	add(onboarding, "Onboarding", "Set up appearance and integrations.", onboardingAPI, "onboarding")
+	result[len(result)-1]["flavors"].([]M)[0]["options_schema"] = onboardingOptions
 	add(terminal, "Terminal", "Run a shell or command in a pseudoterminal.", blockAPI, "shell")
 	add(tunnel, "Tunnel", "Forward a loopback service or a Unix socket.", M{"methods": M{"info": M{}}, "events": M{"connection_requested": M{}}}, "dial", "listen")
-	return result
+	return append(result, d.pluginCatalog()...)
 }

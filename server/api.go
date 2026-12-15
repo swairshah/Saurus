@@ -16,6 +16,8 @@ type target struct {
 	Session string `json:"session_id,omitempty"`
 	Window  string `json:"window_id,omitempty"`
 	Block   string `json:"block_id,omitempty"`
+	Client  string `json:"client_id,omitempty"`
+	Where   string `json:"where,omitempty"`
 	Label   string `json:"label"`
 }
 
@@ -55,10 +57,15 @@ func (d *Server) resolve(q, scope string, kinds ...any) (target, error) {
 	return hits[0], nil
 }
 func (d *Server) call(peer *Peer, method string, p M) (any, error) {
-	if strings.HasPrefix(method, "server.tailscale.") {
+	if peer != nil && peer.remote != nil && localMethod(method) {
+		return nil, &requestError{"forbidden", method + " requires the local server socket", 403}
+	}
+	if strings.HasPrefix(method, "server.tailscale.") || method == "saurus.tailnet.policy" {
 		return d.tailCommand(peer, method, p)
 	}
 	switch method {
+	case "client.perform":
+		return d.beginPerform(peer, p).wait()
 	case "saurus.wait":
 		return d.waitTarget(peer, p)
 	case "client.set_script":
@@ -67,8 +74,27 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 		if v, ok, e := d.boundKey(peer, p); ok {
 			return v, e
 		}
+	case "server.plugin_restart":
+		name := str(p, "name")
+		if name == "" {
+			return nil, badRequest("name is required")
+		}
+		if err := d.syncPlugins(name, false); err != nil {
+			return nil, err
+		}
+		d.Lock()
+		defer d.Unlock()
+		if current := d.plugins[name]; current != nil {
+			return current.status(), nil
+		}
+		return nil, pluginOffline()
 	case "server.config_reload":
-		return M{"path": configPath()}, d.reload()
+		if err := d.reload(); err != nil {
+			return nil, err
+		}
+		d.Lock()
+		defer d.Unlock()
+		return M{"path": configPath(), "generation": d.config.configVersion["generation"], "diagnostics": d.config.diagnostics}, nil
 	case "client.action", "lua.run":
 		return d.action(peer, method, p)
 	}
@@ -119,12 +145,23 @@ func (d *Server) client(peer *Peer, key string) *Peer {
 func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	ok := M{}
 	switch method {
+	case "saurus.plugins":
+		return M{"plugins": d.pluginStatus()}, nil
+	case "saurus.origins":
+		return d.changeOrigin(peer, p)
 	case "server.pairing.open", "server.pairing.close", "server.pairing.confirm", "server.pairing.reject", "server.pairing.remove":
 		return d.pairCommand(peer, method, p)
 	case "help.all":
 		return d.help(), nil
+	case "saurus.control":
+		peer.disableControl = !flag(p, "enabled", true)
+		return ok, nil
 	case "saurus.subscribe":
+		peer.disableControl = !flag(p, "remote_control", true)
 		peer.gui = true
+		if offered := asMaps(p, "actions"); len(offered) > 0 {
+			peer.offered = offered
+		}
 		peer.Info["kind"] = "mac"
 		peer.Label = str(p, "label")
 		peer.send(encoded(d.snapshot()))
@@ -133,9 +170,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		desired := map[string]*Block{}
 		for _, v := range list(p, "blocks") {
 			k, _ := v.(string)
-			if b := d.blocks[k]; b != nil && b.Creator == terminal {
+			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal {
 				desired[k] = b
 				if peer.watch[k] == nil {
+					d.setOwnership(peer, b, true, true)
 					b.viewers.Add(1)
 					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot()}))
 				}
@@ -143,6 +181,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		for k, b := range peer.watch {
 			if desired[k] == nil {
+				if d.blocks[k] == b {
+					d.setOwnership(peer, b, false, false)
+				}
 				b.viewers.Add(-1)
 			}
 		}
@@ -156,10 +197,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "server.apple.grant_file_access":
 		return readableFiles(peer, p)
 	case "server.version":
-		return M{"version": version, "rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}, nil
+		return M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}, nil
 	case "server.whoami":
-		return M{"principal": M{"id": peer.principal(), "name": os.Getenv("USER")}, "account": M{"login_name": os.Getenv("USER")}}, nil
-	case "server.status":
+		return M{"principal": peer.identity(), "account": accountName()}, nil
+	case "server.status", "saurus.status":
 		ts := d.tail.snapshot()
 		if peer.remote != nil {
 			safe := M{}
@@ -170,16 +211,33 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 			ts = safe
 		}
-		var pair M
+		var pair, origins M
 		if peer.remote == nil {
+			origins = d.originStatus()
 			pair = d.pairStatus()
 		}
 		endpoint := "unix://" + socketPath()
-		listeners := []M{{"transport": "unix", "endpoint": endpoint, "primary": true, "addresses": []string{socketPath()}, "admission": "private_socket"}}
+		listeners := []M{{"transport": "unix", "endpoint": endpoint, "primary": true, "addresses": []string{socketPath()}, "admission": "peer_credentials"}}
 		if u := str(obj(ts, "https"), "url"); u != "" {
 			listeners = append(listeners, M{"transport": "https", "endpoint": u})
 		}
-		return M{"name": "saurus", "version": version, "rex_version": version, "api_revision": 41, "api_min_revision": 0, "started_at": d.started, "instance_id": d.instance, "listeners": listeners, "tailscale": ts, "pairing": pair, "host_id": d.HostID, "session_count": len(d.Sessions), "pid": os.Getpid(), "endpoint": endpoint, "config": M{"path": configPath()}, "config_error": d.configError}, nil
+		status := M{"api_revision": 41, "api_min_revision": 0, "started_at": d.started, "instance_id": d.instance, "listeners": listeners, "tailscale": ts, "host_id": d.HostID, "session_count": len(d.Sessions), "exit_empty": d.opts.exitEmpty, "pid": os.Getpid(), "config": fields(d.config.configVersion, "generation hash")}
+		if pair != nil {
+			status["pairing"] = pair
+		}
+		if method == "saurus.status" && peer.remote == nil {
+			if len(d.plugins) > 0 {
+				status["plugins"] = d.pluginStatus()
+			}
+			status["name"] = "saurus"
+			status["version"] = version
+			status["rex_version"] = version
+			status["websocket_origins"] = origins
+			status["endpoint"] = endpoint
+			status["config"] = d.config.configVersion
+			status["config_error"] = d.configError
+		}
+		return status, nil
 	case "server.stop":
 		if flag(p, "if_idle", false) && len(d.Sessions) > 0 {
 			return nil, fmt.Errorf("sessions still active")
@@ -231,67 +289,44 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			results = append(results, r)
 		}
 		return M{"results": results}, nil
-	case "hosts.list":
-		return M{"hosts": d.Hosts}, nil
-	case "hosts.put", "hosts.remove":
-		h := obj(p, "host")
-		if len(h) == 0 {
-			h = p
-		}
-		label := str(h, "label")
-		key := first(str(h, "host_id"), str(h, "id"))
-		if method == "hosts.put" {
-			addr, err := hostTarget(first(str(h, "address"), str(h, "endpoint")))
-			if err != nil || label == "" {
-				return nil, fmt.Errorf("expected label and SSH host")
-			}
-			h = M{"host_id": first(key, id("host")), "address": addr, "label": label}
-		}
-		d.Hosts = slices.DeleteFunc(d.Hosts, func(v M) bool {
-			return (label != "" && str(v, "label") == label) || (key != "" && str(v, "host_id") == key)
-		})
-		if method == "hosts.put" {
-			d.Hosts = append(d.Hosts, h)
-		}
-		d.event("hosts_changed", M{})
-		return h, nil
-	case "client.keymap", "client.actions":
+	case "hosts.list", "hosts.put", "hosts.remove":
+		return d.hostRequest(method, p)
+	case "client.keymap":
+		return d.keymap(peer, p)
+	case "saurus.keymap", "client.actions":
 		return d.config.meta, nil
 	case "client.list", "session.list_clients":
-		return M{"clients": d.clients(str(p, "session_id"))}, nil
-	case "client.inspect", "client.perform", "client.set_label":
-		c := d.client(peer, str(p, "client_id"))
-		if method == "client.set_label" {
-			if key := str(p, "client_id"); key != "" && key != peer.ID {
-				return nil, fmt.Errorf("may only label this client")
+		clients := d.clients(str(p, "session_id"))
+		if method == "session.list_clients" {
+			for _, client := range clients {
+				delete(client, "session_ids")
 			}
-			c = peer
 		}
-		if c == nil {
-			return nil, fmt.Errorf("no connected client")
+		if kinds := list(p, "kinds"); len(kinds) > 0 {
+			clients = slices.DeleteFunc(clients, func(c M) bool {
+				kind := str(obj(c, "info"), "kind")
+				return !slices.Contains(kinds, any(kind)) && !(kind == "app" && slices.Contains(kinds, any("gui")))
+			})
 		}
-		if method == "client.set_label" {
-			c.Label = str(p, "label")
+		return M{"clients": clients}, nil
+	case "client.inspect":
+		return d.inspectClient(str(p, "client_id"))
+	case "client.set_label":
+		if key := str(p, "client_id"); key != "" && key != peer.ID {
+			return nil, badRequest("may only label this client")
 		}
-		if method == "client.perform" {
-			c.send(encoded(M{"type": "perform", "action": str(p, "action"), "args": obj(p, "args")}))
-			return ok, nil
-		}
-		return c.summary(), nil
+		peer.Label = str(p, "label")
+		d.event("client_changed", M{"client": peer.summary()})
+		return peer.summary(), nil
 	case "client.reply":
-		if ch := d.prompts[str(p, "request_id")]; ch != nil {
-			select {
-			case ch <- p:
-			default:
-			}
-		}
-		return ok, nil
+		return d.reply(peer, p)
 	case "client.undo_close":
-		if err := d.restoreClose(); err != nil {
+		if id := str(p, "client_id"); id != "" && id != peer.ID {
+			return nil, badRequest("may only undo this client’s closes")
+		}
+		if err := d.restoreClose(peer); err != nil {
 			return nil, err
 		}
-		d.tidy()
-		d.event("session_view_changed", M{"session_id": d.Active})
 		s := d.session(d.Active)
 		if s != nil {
 			ok["session_id"] = s.ID
@@ -301,43 +336,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 		}
 		return ok, nil
-	case "saurus.forward":
-		for len(d.forward) > 0 {
-			i := len(d.forward) - 1
-			k := d.forward[i]
-			d.forward = d.forward[:i]
-			if s := d.session(k); s != nil && s.window(k) != nil {
-				rest := d.forward
-				w := s.window(k)
-				d.focus(s, w, k)
-				d.forward = rest
-				d.event("active_window_changed", M{"session_id": s.ID, "window_id": w.ID, "block_id": k})
-				return M{"block_id": k}, nil
-			}
-		}
-		return ok, nil
 	case "focus_history.reverse":
-		for len(d.history) > 0 {
-			last := len(d.history) - 1
-			k := d.history[last]
-			d.history = d.history[:last]
-			if s := d.session(k); s != nil && s.window(k) != nil {
-				w := s.window(k)
-				if active := d.session(d.Active); active != nil {
-					if from := active.window(active.Active); from != nil {
-						d.forward = append(d.forward, from.Focus)
-					}
-				}
-				w.Zoom = ""
-				w.layer(k).Minimized = false
-				d.Active = s.ID
-				s.Active = w.ID
-				w.Focus = k
-				d.event("active_window_changed", M{"session_id": s.ID, "window_id": w.ID, "block_id": k})
-				return M{"session_id": s.ID, "window_id": w.ID, "block_id": k, "reversed": true}, nil
-			}
-		}
-		return ok, nil
+		return d.previousFocus(peer, p)
 	case "block_creator.list":
 		return M{"creators": d.creators()}, nil
 	case "session.create":
@@ -370,7 +370,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		windows := []M{}
 		for _, spec := range specs {
 			opts, _ := spec.(M)
-			w, e := d.newWindow(s, opts, "")
+			w, e := d.newWindow(s, opts, "", peer.ID)
 			if e != nil {
 				for _, old := range s.Windows {
 					d.discard(old.keys())
@@ -391,6 +391,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return result, nil
 	}
 	sid, wid, key := str(p, "session_id"), str(p, "window_id"), str(p, "block_id")
+	if method == "block.close" && peer.revision > 0 && !peer.gui && (key == "") == (wid == "") {
+		return nil, badRequest("send a block_id or a window_id")
+	}
 	if sid != "" && d.session(sid) == nil {
 		t, e := d.resolve(sid, "", "session")
 		if e != nil {
@@ -451,12 +454,29 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ok["revision"] = s.Revision
 		return ok, nil
 	}
-	undo := flag(p, "undoable", flag(p, "undo", false))
+	undo, undoErr := undoRequest(peer, sid, p)
+	if undoErr != nil {
+		return nil, undoErr
+	}
+	keep := flag(p, "keep_session", !peer.gui && peer.revision > 0)
+	// Only the native desktop uses this extra response field. Capture the shell
+	// directory before removal even when its prompt did not emit OSC 7.
+	if peer.gui && undo != nil && (method == "block.close" || method == "session.close_window") {
+		if current := d.blocks[key]; current != nil && current.Creator == terminal {
+			ok["cwd"] = current.Cwd
+			if current.PID > 0 && !current.Exited {
+				if _, detail := current.describeProcess(current.PID); str(detail, "cwd") != "" {
+					ok["cwd"] = detail["cwd"]
+				}
+			}
+		}
+	}
 	switch method {
 	case "session.attach":
 		d.attachClient(peer, sid)
 		return M{"client_id": peer.ID, "view": d.view(s)}, nil
 	case "session.detach":
+		d.clearUndo(func(u undoItem) bool { return u.owner == peer.ID && u.session == s })
 		if peer.attached[sid] {
 			delete(peer.attached, sid)
 			d.event("client_disconnected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.summary()["principal"]})
@@ -469,6 +489,16 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "session.new_block":
 		if err := capacity("blocks", d.opts.maxBlocks, len(d.blocks), 1); err != nil {
 			return nil, err
+		}
+		if flavor := str(p, "flavor"); flavor == audio+".speaker" || flavor == audio+".microphone" {
+			if len(obj(p, "options")) != 0 {
+				return nil, badRequest("audio requires no options")
+			}
+			b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: peer.ID, Creator: audio, Flavor: flavor, Label: first(str(p, "label"), strings.TrimPrefix(flavor, audio+"."))}
+			d.blocks[b.ID] = b
+			s.Detached = append(s.Detached, b)
+			ok["block_id"], ev["block_id"] = b.ID, b.ID
+			return done("block_created")
 		}
 		if flavor := str(p, "flavor"); flavor == tunnel+".dial" || flavor == tunnel+".listen" {
 			b, err := newTunnel(peer, d.HostID, sid, p)
@@ -496,7 +526,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			ev["block_id"] = b.ID
 			return done("block_created")
 		}
-		node, e := d.layout(M{"block": p}, cwd, 0)
+		node, e := d.layout(M{"block": p}, cwd, 0, s.ID, peer.ID)
 		if e != nil {
 			return nil, e
 		}
@@ -516,13 +546,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				blocks = append(blocks, d.blocks[k])
 			}
 		}
-		return M{"blocks": blocks}, nil
+		return M{"blocks": publicBlocks(blocks, true)}, nil
 	case "session.new_window":
-		win, e := d.newWindow(s, p, cwd)
+		win, e := d.newWindow(s, p, cwd, peer.ID)
 		if e != nil {
 			return nil, e
 		}
 		if flag(p, "focus", true) {
+			d.noteFocus(peer, win.Focus)
 			d.Active = sid
 		}
 		ok = M{"window_id": win.ID, "block_ids": win.keys(), "block_id": win.Focus}
@@ -545,24 +576,50 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["label"] = s.Label
 		return done("session_label_changed")
 	case "session.destroy":
-		if undo {
-			d.remember(undoItem{session: s})
+		if len(s.Windows) == 0 {
+			undo = nil
+		}
+		d.clearUndo(func(u undoItem) bool { return u.session == s && (undo == nil || u.owner != peer.ID) })
+		if undo != nil {
+			d.remember(undoItem{session: s}, undo)
 		} else {
 			d.dropSession(s)
 		}
 		d.Sessions = remove(d.Sessions, s)
-		return done("session_destroyed")
+		d.tidy()
+		d.event("session_destroyed", ev)
+		for _, p := range d.peers {
+			delete(p.attached, sid)
+		}
+		return ok, nil
 	}
 	b := d.blocks[key]
 	if b == nil {
 		return nil, fmt.Errorf("session has no target block")
+	}
+	if b.plugin != nil && (method == "session.describe_block" || method == "block.method" || method == "block.event" || method == "client.key" || method == "data.connect" || strings.HasPrefix(method, b.Creator+".") || strings.HasPrefix(method, terminal+".")) {
+		return d.pluginRequest(b, method, p)
+	}
+	if b.Creator == audio {
+		if method == audio+".status" || (method == "block.method" && str(p, "method") == "status") {
+			if len(obj(p, "args")) != 0 {
+				return nil, badRequest("status takes no arguments")
+			}
+			return d.audioStatus(b), nil
+		}
+		if method == "session.describe_block" {
+			return M{"block": publicBlock(b, true), "api": audioAPI}, nil
+		}
+		if method != "block.close" && method != "data.connect" && method != "session.set_block_label" {
+			return nil, badRequest("unsupported audio operation")
+		}
 	}
 	if b.Creator == tunnel {
 		if method == tunnel+".info" || method == "block.method" && str(p, "method") == "info" {
 			return b.forward.info(), nil
 		}
 		if method == "session.describe_block" {
-			return M{"block": b, "session_id": sid, "api": M{"methods": M{"info": M{}}}}, nil
+			return M{"block": publicBlock(b, true), "api": M{"methods": M{"info": M{}}}}, nil
 		}
 		if method != "block.close" && method != "data.connect" {
 			return nil, fmt.Errorf("unsupported tunnel operation")
@@ -570,29 +627,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	}
 	if b.Creator == onboarding {
 		if method == "session.describe_block" {
-			return M{"block": b, "session_id": sid, "api": M{"methods": M{"state": M{}, "set_step": M{}}}}, nil
+			return M{"block": publicBlock(b, true), "api": onboardingAPI}, nil
 		}
 		if method == "block.method" || strings.HasPrefix(method, onboarding+".") {
 			name := str(p, "method")
 			if method != "block.method" {
 				name = strings.TrimPrefix(method, onboarding+".")
 			}
-			if name == "set_step" {
-				step := str(obj(p, "args"), "step")
-				if len(step) > 128 {
-					return nil, fmt.Errorf("invalid step")
-				}
-				if step != b.Step {
-					b.Step = step
-					b.Generation++
-					ev["step"] = step
-					ev["generation"] = b.Generation
-					d.event("onboarding.step_changed", ev)
-				}
-			} else if name != "state" {
-				return nil, fmt.Errorf("unknown onboarding method")
-			}
-			return M{"step": b.Step, "generation": b.Generation}, nil
+			return d.onboardingMethod(b, name, p)
 		}
 		if method == "client.key" || method == "block.event" || strings.HasPrefix(method, terminal+".") {
 			return nil, fmt.Errorf("not a terminal")
@@ -610,7 +652,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			return d.prepare(peer, b, name, obj(p, "args"))
 		}
 		if method == "session.describe_block" {
-			return M{"block": b, "api": fsAPI}, nil
+			return M{"block": publicBlock(b, true), "api": fsAPI}, nil
 		}
 		if method != "block.close" {
 			return nil, fmt.Errorf("unsupported file block operation")
@@ -620,15 +662,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return d.ticketFor(peer, b, p)
 	}
 	if method == "client.key" {
-		key := obj(p, "key")
-		if str(key, "action") == "release" {
-			return M{"handled": true}, nil
+		data, err := b.ghost.encodeClientKey(obj(p, "key"))
+		if err != nil {
+			return nil, err
 		}
-		name := strings.TrimPrefix(strings.TrimPrefix(str(key, "key"), "key_"), "arrow_")
-		if strings.Contains(str(key, "mods"), "ctrl") {
-			name = "ctrl+" + name
+		if len(data) == 0 {
+			return M{"handled": false}, nil
 		}
-		return M{"handled": true}, b.write([]byte(first(str(key, "text"), keyBytes(name))))
+		return M{"handled": false}, b.write(data)
 	}
 	if strings.HasPrefix(method, terminal+".") || method == "block.method" || method == "block.event" {
 		name := strings.TrimPrefix(method, terminal+".")
@@ -643,7 +684,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	}
 	switch method {
 	case "session.describe_block":
-		return M{"block": b, "window_id": wid, "session_id": sid, "api": blockAPI}, nil
+		return M{"block": publicBlock(b, true), "api": blockAPI}, nil
 	case "session.set_block_label":
 		b.Label = str(p, "label")
 		ev["label"] = b.Label
@@ -667,7 +708,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 			w.layer(anchor).Root.find(anchor).split(p, &Node{Block: key})
 			s.Detached = remove(s.Detached, b)
-			d.focus(s, w, key)
+			d.focus(peer, s, w, key)
 			return done("session_view_changed")
 		}
 		return nil, fmt.Errorf("block is detached")
@@ -700,7 +741,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			dest.layer(dest.Focus).Root.find(dest.Focus).split(p, &Node{Block: key})
 			dest.Zoom = ""
 		}
-		d.focus(s, dest, key)
+		d.focus(peer, s, dest, key)
 		ev["window_id"] = dest.ID
 		ok["window_id"] = dest.ID
 		return done("session_view_changed")
@@ -713,12 +754,31 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return done("window_label_changed")
 
 	case "session.close_window":
-		d.closeWindow(s, w, undo, flag(p, "keep_session", false))
+		keys := w.keys()
+		d.closeWindow(s, w, undo, keep)
+		d.tidy()
+		if undo == nil {
+			for _, id := range keys {
+				d.event("block_closed", M{"session_id": sid, "window_id": w.ID, "block_id": id, "reason": "request"})
+			}
+		}
 		return done("window_closed")
 	case "block.close":
 		ev = closedEvent(s.ID, b, "request")
 		ev["window_id"] = w.ID
-		d.closeBlock(s, w, key, undo, flag(p, "keep_session", false))
+		last := len(w.keys()) == 1
+		if last && flag(p, "keep_last", false) {
+			return nil, badRequest("the window must keep a block")
+		}
+		ok["block_id"] = key
+		d.closeBlock(s, w, key, undo, keep)
+		if last {
+			d.tidy()
+			d.event("window_closed", M{"session_id": sid, "window_id": w.ID})
+		}
+		if undo != nil {
+			return done("session_view_changed")
+		}
 		return done("block_closed")
 	case "session.focus_next_window", "session.focus_previous_window":
 		n := len(s.Windows)
@@ -734,7 +794,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		key = w.Focus
 		fallthrough
 	case "session.focus_window", "session.focus_block":
-		d.focus(s, w, key)
+		d.focus(peer, s, w, key)
 		ev["window_id"] = w.ID
 		ev["block_id"] = key
 		return done("active_window_changed")
@@ -765,7 +825,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				return ok, nil
 			}
 		}
-		d.focus(s, w, next)
+		d.focus(peer, s, w, next)
 		ev["block_id"] = next
 		return done("session_view_changed")
 	case "session.move_window", "session.transfer_window":
@@ -787,8 +847,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			i = slices.Index(dest.Windows, v)
 		}
 		dest.Windows = slices.Insert(dest.Windows, max(0, min(i, len(dest.Windows))), w)
-		if method == "session.move_window" || flag(p, "focus", false) || len(dest.Windows) == 1 {
-			d.focus(dest, w, key)
+		// Reordering never changes the active terminal. Only a transfer may request focus.
+		if dest != s && (flag(p, "focus", false) || len(dest.Windows) == 1) {
+			d.focus(peer, dest, w, key)
 		}
 		if dest != s {
 			dest.Revision++
@@ -807,7 +868,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err := d.allowLayout(len(w.keys()), obj(p, "layout")); err != nil {
 			return nil, err
 		}
-		node, e := d.layout(obj(p, "layout"), cwd, 0)
+		node, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, peer.ID)
 		if e != nil {
 			return nil, e
 		}
@@ -825,7 +886,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		w.Zoom = ""
 		ids := node.leaves()
 		if flag(p, "focus", false) {
-			d.focus(s, w, ids[0])
+			d.focus(peer, s, w, ids[0])
 		}
 		ok["block_ids"] = ids
 		ok["block_id"] = ids[0]
@@ -837,7 +898,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		} else {
 			w.Zoom = ""
 		}
-		d.focus(s, w, key)
+		d.focus(peer, s, w, key)
 		ok["block_id"] = key
 		ok["zoomed"] = w.Zoom != ""
 		return done("session_view_changed")
@@ -890,7 +951,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 			z.split(p, a)
 		}
-		d.focus(s, dest, key)
+		d.focus(peer, s, dest, key)
 		return done("session_view_changed")
 	case "session.float_block":
 		if len(l.Root.leaves()) == 1 {
@@ -908,19 +969,25 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if k := str(p, "layer_id"); k != "" {
 			l = w.layer(k)
 		}
+		if method == "session.set_layer_state" {
+			if l == nil || l.ID != str(p, "layer_id") {
+				return nil, &requestError{"not_found", "no such layer", 404}
+			}
+			changed, e := d.setLayerState(peer, s, w, l, p)
+			if e != nil {
+				return nil, e
+			}
+			if !changed {
+				return M{"revision": s.Revision}, nil
+			}
+			return done("session_view_changed")
+		}
 		if l == nil || l.Kind != "floating" {
 			return nil, fmt.Errorf("no floating layer")
 		}
 		switch method {
 		case "session.resize_layer":
 			l.setBounds(p)
-		case "session.set_layer_state":
-			l.Minimized = flag(p, "minimized", str(p, "state") == "minimized")
-			if l.Minimized {
-				w.Focus = w.Layers[0].Root.leaves()[0]
-			} else {
-				w.Focus = l.Root.leaves()[0]
-			}
 		case "session.raise_layer", "session.lower_layer":
 			raising := method == "session.raise_layer"
 			idx := 1
@@ -943,7 +1010,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			w.Layers = move(w.Layers, l, idx)
 		case "session.close_layer":
 			if len(w.Layers) == 1 {
-				d.closeWindow(s, w, false)
+				d.closeWindow(s, w, nil)
 			} else {
 				d.discard(l.Root.leaves())
 				w.Layers = remove(w.Layers, l)
@@ -986,15 +1053,31 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 	case "upload_begin", "download_begin":
 		return d.prepare(peer, b, name, a)
 	case "pwd":
-		return M{"pwd": b.Cwd, "owner": b.Owner}, nil
-	case "title":
-		return M{"title": b.Title, "owner": b.Owner}, nil
-	case "size":
-		v := M{"cols": b.Cols, "columns": b.Cols, "rows": b.Rows, "owner": b.Owner, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight}
-		if sz, ok := b.desired[peer.ID]; ok {
-			v["desired"] = M{"columns": sz[0], "rows": sz[1]}
+		out := M{}
+		if b.reportedPWD != "" {
+			out["pwd"] = b.reportedPWD
 		}
-		return v, nil
+		if b.pwdProgram != nil {
+			out["owner"] = b.pwdProgram
+		}
+		return out, nil
+	case "title":
+		out := M{"title": b.Title}
+		if b.titleProgram != nil {
+			out["owner"] = b.titleProgram
+		}
+		return out, nil
+	case "size":
+		requests := make([]M, 0, len(b.desired))
+		for id, sz := range b.desired {
+			requests = append(requests, M{"client_id": id, "columns": sz.cols, "rows": sz.rows, "updated_at": sz.updated})
+		}
+		slices.SortFunc(requests, func(a, b M) int { return b["updated_at"].(time.Time).Compare(a["updated_at"].(time.Time)) })
+		var owner any
+		if b.Owner != "" {
+			owner = b.Owner
+		}
+		return M{"columns": b.Cols, "rows": b.Rows, "owner": owner, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight, "desired": requests}, nil
 	case "modes":
 		return b.modes(), nil
 	case "input_mode":
@@ -1004,6 +1087,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 	case "process":
 		return b.process(), nil
 	case "program_resume_records":
+		d.checkProgram(b)
 		return b.resumeRecords(), nil
 	case "program_status":
 		records := []M{}
@@ -1030,16 +1114,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		}
 		return M{"records": records}, nil
 	case "format":
-		text := b.format(str(a, "format") == "vt", flag(a, "active", false) || str(obj(obj(a, "area"), "from"), "tag") == "active")
-		if str(a, "format") == "html" {
-			if data := b.ghost.render(2); data != nil {
-				text = string(data)
-			}
-		}
-		if flag(a, "trim", false) {
-			text = strings.TrimRight(text, " \t\r\n")
-		}
-		return b.capture(text, a)
+		return b.captureRequest(a)
 	case "list_dir":
 		return b.listDir(a)
 	case "resize":
@@ -1047,13 +1122,12 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		if cols < 1 || rows < 1 || cols > 1024 || rows > 512 {
 			return nil, fmt.Errorf("invalid terminal size")
 		}
-		b.desired[peer.ID] = [2]int{cols, rows}
+		size := terminalSizeRequest{cols, rows, int(num(a, "cell_width_px", 0)), int(num(a, "cell_height_px", 0)), time.Now()}
+		b.desired[peer.ID] = size
 		if b.Owner != "" && b.Owner != peer.ID {
 			return M{"applied": false}, nil
 		}
-		b.cellWidth = int(num(a, "cell_width_px", 0))
-		b.cellHeight = int(num(a, "cell_height_px", 0))
-		return M{"applied": true}, d.resizeTerminal(b, cols, rows, peer)
+		return M{"applied": true}, d.resizeTerminal(b, size, peer)
 	case "clear", "reset":
 		seq := "\x1b[2J\x1b[3J\x1b[H"
 		if name == "reset" {
@@ -1065,7 +1139,13 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		b.vt.ClearScrollback()
 		d.output(b, []byte(seq))
 		return M{}, nil
-	case "write", "input", "block.event":
+	case "input":
+		data, err := b.encodeParts(a)
+		if err != nil {
+			return nil, badRequest("invalid input: " + err.Error())
+		}
+		return M{"bytes_written": len(data)}, b.write(data)
+	case "write", "block.event":
 		text := first(str(a, "data"), str(a, "text"))
 		if raw := str(a, "base64"); raw != "" {
 			v, e := base64.StdEncoding.DecodeString(raw)
@@ -1077,10 +1157,6 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		if name == "block.event" {
 			payload := obj(a, "payload")
 			text = first(str(payload, "text"), text, keyBytes(str(payload, "key")))
-		}
-		for _, part := range list(a, "parts") {
-			part, _ := part.(M)
-			text += first(str(part, "text"), str(part, "paste"), keyBytes(str(part, "key")))
 		}
 		return M{"bytes": len(text), "bytes_written": len(text)}, b.write([]byte(text))
 	}

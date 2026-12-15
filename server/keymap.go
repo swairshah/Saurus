@@ -1,0 +1,352 @@
+package main
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+func (r *Runtime) readKeys() error {
+	v, err := r.invoke("_keys")
+	r.keys, _ = v.(M)
+	r.keyPaths = make(map[string]bool)
+	// Named definitions with identical arguments share their first row.
+	// Lua callbacks stay independent, but use one forwarding row at the
+	// position of the most recently registered function for that path.
+	type identity struct{ mode, key, action, args string }
+	visible := map[identity]M{}
+	for _, step := range asMaps(r.keys, "steps") {
+		id := identity{str(step, "mode"), str(step, "key"), str(step, "action"), string(encoded(step["args"]))}
+		switch str(step, "op") {
+		case "remove":
+			for prev := range visible {
+				if prev.mode == id.mode && (id.key == "" || prev.key == id.key) && (id.action == "" || prev.action == id.action) {
+					delete(visible, prev)
+					if prev.mode == "" && prev.action == "client.key.forward" {
+						delete(r.keyPaths, prev.key)
+					}
+				}
+			}
+		case "bind":
+			old := visible[id]
+			if flag(step, "handler", false) {
+				r.keyPaths[id.key] = true
+				if old != nil {
+					old["op"] = "skip"
+				}
+			} else if old != nil {
+				step["op"] = "skip"
+				continue
+			}
+			visible[id] = step
+		}
+	}
+	if r.meta != nil {
+		r.meta["key_steps"] = r.keys["steps"]
+	}
+	return err
+}
+func (r *Runtime) versionKeys(d *Server, old *Runtime) {
+	data, err := os.ReadFile(configPath())
+	hash := sha256.New()
+	hash.Write(data)
+	hash.Write(encoded(r.keys))
+	hash.Write(encoded(r.meta))
+	r.configVersion = M{"path": configPath(), "exists": err == nil, "instance_id": d.instance, "generation": num(old.configVersion, "generation", 0) + 1, "hash": fmt.Sprintf("%x", hash.Sum(nil))}
+	r.meta["key_revision"] = r.configVersion["hash"]
+}
+
+var modeName = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+func canonicalKey(key string) string {
+	if normalized, err := parseChord(key); err == nil {
+		return normalized
+	}
+	// Public clients may advertise additional, client-specific keys.
+	return key
+}
+
+type shortcut struct {
+	mode, action, source string
+	keys                 []string
+	args                 any
+	builtin              bool
+}
+
+func (b shortcut) row() M {
+	v := M{"keys": b.keys, "action": b.action, "source": b.source}
+	if b.mode != "" {
+		v["mode"] = b.mode
+	}
+	if b.args != nil {
+		v["args"] = b.args
+	}
+	return v
+}
+
+type keyMode struct {
+	exclusive bool
+	blocked   [][]string
+	source    string
+}
+type shortcutTable struct {
+	entries  []shortcut
+	modes    map[string]*keyMode
+	order    []string
+	warnings []M
+	known    map[string]bool
+}
+
+func (t *shortcutTable) warn(b shortcut, message string) {
+	if b.builtin {
+		return
+	}
+	w := M{"severity": "warning", "source": b.source, "message": message, "key": strings.Join(b.keys, ">")}
+	if b.action != "" {
+		w["action"] = b.action
+	}
+	if b.mode != "" {
+		w["mode"] = b.mode
+	}
+	t.warnings = append(t.warnings, w)
+}
+func (t *shortcutTable) mode(name string) *keyMode {
+	if t.modes[name] == nil {
+		t.modes[name] = &keyMode{}
+		t.order = append(t.order, name)
+	}
+	return t.modes[name]
+}
+func (t *shortcutTable) apply(op string, b shortcut) error {
+	if b.mode != "" && (!modeName.MatchString(b.mode) || b.mode == "root") {
+		return badRequest("invalid mode name")
+	}
+	if op == "remove" && len(b.keys) == 0 && b.mode != "" {
+		if b.action != "" {
+			return badRequest("cannot remove a mode by action")
+		}
+		delete(t.modes, b.mode)
+		t.order = remove(t.order, b.mode)
+		t.entries = slices.DeleteFunc(t.entries, func(e shortcut) bool { return e.mode == b.mode })
+		return nil
+	}
+	if len(b.keys) == 0 {
+		return badRequest("missing keys")
+	}
+	for i, k := range b.keys {
+		if k == "" {
+			return badRequest("expected nonempty keys")
+		}
+		b.keys[i] = canonicalKey(k)
+	}
+	if op == "remove" {
+		before := len(t.entries)
+		t.entries = slices.DeleteFunc(t.entries, func(e shortcut) bool {
+			return e.mode == b.mode && slices.Equal(e.keys, b.keys) && (b.action == "" || b.action == e.action)
+		})
+		if b.mode != "" && b.action == "" {
+			m := t.mode(b.mode)
+			if !slices.ContainsFunc(m.blocked, func(k []string) bool { return slices.Equal(k, b.keys) }) {
+				m.blocked = append(m.blocked, b.keys)
+			}
+		} else if len(t.entries) == before {
+			t.warn(b, fmt.Sprintf("nothing is bound to %q", strings.Join(b.keys, ">")))
+		}
+		return nil
+	}
+	if b.action == "" {
+		return badRequest("binding requires action")
+	}
+	if b.mode != "" {
+		t.mode(b.mode)
+	}
+	t.entries = append(t.entries, b)
+	return nil
+}
+func (t *shortcutTable) script(r *Runtime) error {
+	if r == nil {
+		return nil
+	}
+	for _, entry := range asMaps(r.keys, "steps") {
+		op := str(entry, "op")
+		b := shortcut{action: str(entry, "action"), mode: str(entry, "mode"), source: str(entry, "source"), args: entry["args"]}
+		switch op {
+		case "mode":
+			m := t.mode(b.mode)
+			m.exclusive = flag(entry, "exclusive", false)
+			m.source = b.source
+		case "bind", "remove":
+			if k := str(entry, "key"); k != "" {
+				for _, part := range list(entry, "keys") {
+					if key, ok := part.(string); ok {
+						b.keys = append(b.keys, key)
+					}
+				}
+				if len(b.keys) == 0 {
+					b.keys = strings.Split(k, ">")
+				}
+			}
+			if e := t.apply(op, b); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (t *shortcutTable) layers(rows []M, names map[string]bool, builtin bool) error {
+	for _, layer := range rows {
+		name := str(layer, "name")
+		if name == "" || names[name] || strings.Contains(name, ":") {
+			return badRequest("expected a unique layer name without a colon")
+		}
+		names[name] = true
+		for _, field := range []string{"removals", "bindings"} {
+			op := "bind"
+			if field == "removals" {
+				op = "remove"
+			}
+			for _, entry := range asMaps(layer, field) {
+				b := shortcut{mode: str(entry, "mode"), action: str(entry, "action"), args: entry["args"], source: name, builtin: builtin}
+				for _, key := range list(entry, "keys") {
+					value, _ := key.(string)
+					b.keys = append(b.keys, value)
+				}
+				if err := t.apply(op, b); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+func (t *shortcutTable) finish(result M, checks bool) {
+	modes := []M{}
+	used := map[string]bool{}
+	bindings := []M{}
+	for _, b := range t.entries {
+		used[b.mode] = true
+		if checks && !t.known[b.action] {
+			t.warn(b, fmt.Sprintf("unknown action %q", b.action))
+		}
+		if b.action == "client.mode.enter" {
+			a, _ := b.args.(M)
+			if name := str(a, "name"); t.modes[name] == nil {
+				t.warn(b, fmt.Sprintf("unknown mode %q", name))
+			}
+		}
+		bindings = append(bindings, b.row())
+	}
+	first := map[string]shortcut{}
+	warned := map[string]bool{}
+	for _, b := range slices.Backward(t.entries) {
+		k := b.mode + "/" + b.keys[0]
+		if top, ok := first[k]; !ok {
+			first[k] = b
+		} else if (len(b.keys) > 1) != (len(top.keys) > 1) && !warned[k] {
+			b.builtin = b.builtin && top.builtin
+			t.warn(b, fmt.Sprintf("a higher binding for %q hides this binding", b.keys[0]))
+			warned[k] = true
+		}
+	}
+	slices.Sort(t.order)
+	for _, name := range t.order {
+		m := t.modes[name]
+		row := M{"name": name, "exclusive": m.exclusive}
+		if len(m.blocked) > 0 {
+			row["blocked"] = m.blocked
+		}
+		if !used[name] && m.source != "" && len(m.blocked) == 0 {
+			t.warn(shortcut{source: m.source, mode: name}, fmt.Sprintf("no keys bound in mode %q", name))
+		}
+		modes = append(modes, row)
+	}
+	slices.Reverse(bindings)
+	result["bindings"] = bindings
+	result["diagnostics"] = t.warnings
+	if len(modes) > 0 {
+		result["modes"] = modes
+	}
+}
+
+var blockActions = func() []M {
+	rows := []M{}
+	for _, creator := range apiHelp["block_types"].([]M) {
+		for _, method := range creator["methods"].([]M) {
+			name := str(creator, "creator") + "." + str(method, "name")
+			action := M{"name": name, "kind": "block", "args": method["args_schema"]}
+			if name == terminal+".clear" || name == terminal+".reset" {
+				delete(action, "args")
+				if name == terminal+".clear" {
+					action["title"] = "Clear Screen"
+				} else {
+					action["title"] = "Reset Terminal"
+				}
+			}
+			rows = append(rows, action)
+		}
+	}
+	slices.SortFunc(rows, func(a, b M) int { return strings.Compare(str(a, "name"), str(b, "name")) })
+	return rows
+}()
+
+func (d *Server) keymap(peer *Peer, p M) (M, error) {
+	if id := str(p, "client_id"); id != "" && id != peer.ID {
+		return nil, badRequest("expected this client's ID")
+	}
+	if _, legacy := p["bindings"]; legacy {
+		return nil, badRequest("send bindings in defaults")
+	}
+	offered := asMaps(p, "actions")
+	table := shortcutTable{modes: map[string]*keyMode{}, warnings: append([]M{}, d.config.diagnostics...), known: map[string]bool{"client.key.forward": true}}
+	for _, a := range offered {
+		if str(a, "name") == "" {
+			return nil, badRequest("action name is required")
+		}
+		table.known[str(a, "name")] = true
+	}
+	actions := []M{}
+	for _, entry := range asMaps(d.config.keys, "actions") {
+		name := str(entry, "name")
+		spec := maps.Clone(obj(obj(d.config.meta, "actions"), name))
+		spec["name"] = name
+		spec["kind"] = "lua"
+		spec["source"] = entry["source"]
+		actions = append(actions, spec)
+		table.known[name] = true
+	}
+	for _, a := range blockActions {
+		table.known[str(a, "name")] = true
+	}
+	result := M{"config": d.config.configVersion}
+	switch str(p, "server_actions") {
+	case "none":
+	case "configured":
+		if len(actions) > 0 {
+			result["actions"] = actions
+		}
+	default:
+		result["actions"] = append(actions, blockActions...)
+	}
+	names := map[string]bool{}
+	if e := table.layers(asMaps(p, "defaults"), names, true); e != nil {
+		return nil, e
+	}
+	if e := table.script(d.config); e != nil {
+		return nil, e
+	}
+	if e := table.script(peer.script); e != nil {
+		return nil, e
+	}
+	if e := table.layers(asMaps(p, "overrides"), names, false); e != nil {
+		return nil, e
+	}
+	table.finish(result, len(offered) > 0)
+	if _, ok := p["actions"]; ok {
+		peer.offered = offered
+	}
+	return result, nil
+}

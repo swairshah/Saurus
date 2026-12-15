@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,14 +25,18 @@ import (
 // The embedded node has independent state and never controls the system's
 // Tailscale installation. No listener exists until an explicit local enable.
 type tailService struct {
-	mu       sync.Mutex
-	commands sync.Mutex
-	node     *tsnet.Server
-	client   *local.Client
-	host     string
-	allow    bool
-	cancel   context.CancelFunc
-	status   M
+	mu         sync.Mutex
+	commands   sync.Mutex
+	node       *tsnet.Server
+	client     *local.Client
+	host       string
+	allow      bool
+	route      *tailRoute
+	members    context.Context
+	endMembers context.CancelFunc
+	control    string
+	cancel     context.CancelFunc
+	status     M
 }
 
 type remoteContext struct{}
@@ -51,11 +56,20 @@ func (t *tailService) snapshot() M {
 	if t.status == nil {
 		return M{"state": "disabled", "allow_tailnet_members": false}
 	}
-	return t.status
+	result := maps.Clone(t.status)
+	result["allow_tailnet_members"] = t.allow
+	if t.route != nil {
+		result["outbound"] = true
+	}
+	if t.control != "" {
+		result["control_url"] = t.control
+	}
+	return result
 }
 func (t *tailService) shutdown(logout bool) error {
 	t.mu.Lock()
 	node, c, stop := t.node, t.client, t.cancel
+	t.configureRoutes(false, false)
 	if node == nil {
 		t.mu.Unlock()
 		return nil
@@ -73,6 +87,21 @@ func (t *tailService) shutdown(logout bool) error {
 }
 
 var hostPattern = regexp.MustCompile(`^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+
+// Rex publishes its tailnet URL as HTTPS. Preserve SSH aliases, explicit
+// schemes and user@machine even when the destination has a tailnet name.
+func normalizeHostEndpoint(v string) string {
+	if strings.Contains(v, "://") || strings.Contains(v, "@") {
+		return v
+	}
+	u, err := url.Parse("https://" + v)
+	if err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), ".ts.net") && eligibleHost(u.Hostname()) {
+		if addr, err := validateEndpoint("https://" + v); err == nil {
+			return addr
+		}
+	}
+	return v
+}
 
 func validateEndpoint(v string) (string, error) {
 	u, e := url.Parse(v)
@@ -124,16 +153,46 @@ func (d *Server) tailCommand(peer *Peer, method string, p M) (any, error) {
 	defer cancel()
 	action := strings.TrimPrefix(method, "server.tailscale.")
 	switch action {
+	case "saurus.tailnet.policy":
+		// A switch in Settings updates exactly one policy on a running node.
+		// Do not restart a disabled node or reapply a stale access grant.
+		if node == nil || str(p, "instance_id") != d.instance {
+			return nil, &requestError{"conflict", "refresh the server status before changing Tailscale settings", 409}
+		}
+		key := str(p, "field")
+		value, ok := p["value"].(bool)
+		if !ok || (key != "outbound" && key != "allow_tailnet_members") {
+			return nil, badRequest("expected one Tailscale policy switch")
+		}
+		t.mu.Lock()
+		if key == "outbound" {
+			t.configureRoutes(t.allow, value)
+		} else {
+			t.configureRoutes(value, t.route != nil)
+		}
+		t.mu.Unlock()
 	case "logout", "disable":
 		if err := t.shutdown(action == "logout"); err != nil {
 			return nil, err
 		}
 	case "enable":
-		host = first(str(p, "hostname"), host, "saurus")
+		for _, key := range []string{"allow_tailnet_members", "outbound"} {
+			if _, ok := p[key].(bool); !ok && p[key] != nil {
+				return nil, badRequest(key + " must be a boolean")
+			}
+		}
+		allow, outbound := flag(p, "allow_tailnet_members", false), flag(p, "outbound", false)
+		if node != nil {
+			t.mu.Lock()
+			t.configureRoutes(allow, outbound)
+			t.mu.Unlock()
+			break
+		}
+		host = first(str(p, "hostname"), host, d.opts.tail.hostname, "saurus")
 		if !hostPattern.MatchString(host) {
 			return nil, fmt.Errorf("expected a single DNS label")
 		}
-		control := str(p, "control_url")
+		control := first(str(p, "control_url"), d.opts.tail.control)
 		if control != "" {
 			normalized, e := validateEndpoint(control)
 			if e != nil {
@@ -141,63 +200,48 @@ func (d *Server) tailCommand(peer *Peer, method string, p M) (any, error) {
 			}
 			control = normalized
 		}
-		allow := flag(p, "allow_tailnet_members", false)
 		tags := []string{}
 		for _, v := range list(p, "advertise_tags") {
 			tag, ok := v.(string)
-			if !ok || !strings.HasPrefix(tag, "tag:") {
+			if !ok || !strings.HasPrefix(tag, "tag:") || !hostPattern.MatchString(strings.TrimPrefix(tag, "tag:")) {
 				return nil, fmt.Errorf("expected tag:NAME")
 			}
 			tags = append(tags, tag)
 		}
-		if node != nil {
-			if host != t.host || control != "" || len(tags) > 0 || str(p, "auth_key") != "" {
-				return nil, fmt.Errorf("disable the node before reconfiguring it, or use rename")
-			}
-			t.mu.Lock()
-			previous := t.allow
-			t.allow = allow
-			t.mu.Unlock()
-			if previous && !allow {
-				// Changing policy must also end existing upgraded sockets.
-				if err := t.shutdown(false); err != nil {
-					return nil, err
-				}
-				node = nil
-			}
+		if len(tags) > 0 && !allow {
+			return nil, badRequest("tagged devices require allow_tailnet_members")
 		}
-		if node == nil {
-			if e := pinControl(control); e != nil {
-				return nil, e
-			}
-			node = &tsnet.Server{Dir: filepath.Join(stateDir(), "tailnet"), Hostname: host, ControlURL: control, AuthKey: str(p, "auth_key"), AdvertiseTags: tags,
-				Logf: func(string, ...any) {}, UserLogf: func(string, ...any) {}}
-			if e := node.Start(); e != nil {
-				node.Close()
-				return nil, e
-			}
-			client, e := node.LocalClient()
-			if e != nil {
-				node.Close()
-				return nil, e
-			}
-			life, stop := context.WithCancel(context.Background())
-			t.mu.Lock()
-			t.node, t.client, t.cancel, t.host, t.allow = node, client, stop, host, allow
-			t.status = M{"state": "starting", "allow_tailnet_members": allow, "https": M{"state": "pending"}}
-			t.mu.Unlock()
-			go d.watchNode(life, node, client)
+		if e := pinControl(control); e != nil {
+			return nil, e
 		}
+		node = &tsnet.Server{Dir: filepath.Join(stateDir(), "tailnet"), Hostname: host, ControlURL: control, AuthKey: str(p, "auth_key"), AdvertiseTags: tags,
+			Logf: func(string, ...any) {}, UserLogf: func(string, ...any) {}}
+		if e := node.Start(); e != nil {
+			node.Close()
+			return nil, e
+		}
+		client, e := node.LocalClient()
+		if e != nil {
+			node.Close()
+			return nil, e
+		}
+		life, stop := context.WithCancel(context.Background())
+		t.mu.Lock()
+		t.node, t.client, t.cancel, t.host, t.control = node, client, stop, host, control
+		t.configureRoutes(allow, outbound)
+		t.status = M{"state": "starting", "allow_tailnet_members": allow, "https": M{"state": "pending"}}
+		t.mu.Unlock()
+		go d.watchNode(life, node, client)
 	case "login":
 		if c == nil {
-			return nil, fmt.Errorf("enable Tailscale first")
+			return nil, &requestError{"conflict", "enable Tailscale before requesting a sign-in link", 409}
 		}
 		if e := c.StartLoginInteractive(ctx); e != nil {
 			return nil, e
 		}
 	case "rename":
 		if c == nil {
-			return nil, fmt.Errorf("enable Tailscale first")
+			return nil, &requestError{"conflict", "enable Tailscale before renaming it", 409}
 		}
 		host = str(p, "hostname")
 		if !hostPattern.MatchString(host) {
@@ -296,6 +340,9 @@ func (d *Server) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/control", d.control)
 	mux.HandleFunc("/api/data", d.data)
+	for _, path := range []string{"/api/help", "/llms.txt", "/llms.html"} {
+		mux.HandleFunc("GET "+path, d.serveHelp)
+	}
 	return mux
 }
 func sameOwner(st *ipnstate.Status, source *tailcfg.Node) bool {
@@ -305,7 +352,7 @@ func (d *Server) tailHandler(life context.Context, client *local.Client) http.Ha
 	mux := d.mux()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reject := func() { http.Error(w, "access denied", http.StatusForbidden) }
-		if r.Header.Get("Origin") != "" || life.Err() != nil {
+		if !d.checkOrigin(r) || life.Err() != nil {
 			reject()
 			return
 		}
@@ -321,19 +368,28 @@ func (d *Server) tailHandler(life context.Context, client *local.Client) http.Ha
 			d.pairRequest(w, r, identity)
 			return
 		}
+		st, err := client.StatusWithoutPeers(ctx)
+		owner := err == nil && sameOwner(st, who.Node)
 		d.tail.mu.Lock()
-		allow := d.tail.allow
+		members := d.tail.members
 		d.tail.mu.Unlock()
-		if !allow {
-			st, e := client.StatusWithoutPeers(ctx)
-			allow = e == nil && sameOwner(st, who.Node)
+		requestLife := life
+		if !owner && members != nil {
+			linked, stop := context.WithCancel(life)
+			defer stop()
+			defer context.AfterFunc(members, stop)()
+			requestLife = linked
 		}
-		valid, release, ok := d.authorization(life, identity, allow)
+		valid, release, ok := d.authorization(requestLife, identity, owner || members != nil)
 		if !ok {
 			reject()
 			return
 		}
 		defer release()
+		if valid.Err() != nil || (!owner && members != nil && members.Err() != nil) {
+			reject()
+			return
+		}
 		principal := &transportPeer{principal: identity, ctx: valid}
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteContext{}, principal)))
 	})

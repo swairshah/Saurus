@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,19 +31,28 @@ func socketPath() string {
 }
 
 type Peer struct {
-	remote   *transportPeer
-	script   *Runtime
-	ID       string `json:"client_id"`
-	Label    string `json:"label"`
-	Info     M      `json:"client"`
-	conn     *websocket.Conn
-	out      chan []byte
-	done     chan struct{}
-	watch    map[string]*Block
-	gui      bool
-	joined   time.Time
-	attached map[string]bool
-	scope    string
+	revision       int
+	serial         uint64
+	question       *prompt
+	routes         map[string]chan routeResult
+	performing     []*performance
+	offered        []M
+	uploads        map[string]*uploadBatch
+	remote         *transportPeer
+	local          M
+	script         *Runtime
+	ID             string `json:"client_id"`
+	Label          string `json:"label"`
+	Info           M      `json:"client"`
+	conn           *websocket.Conn
+	out            chan []byte
+	done           chan struct{}
+	watch          map[string]*Block
+	gui            bool
+	disableControl bool
+	joined         time.Time
+	attached       map[string]bool
+	scope          string
 }
 
 func (p *Peer) principal() string {
@@ -60,7 +72,9 @@ func (p *Peer) send(data []byte) {
 	}
 }
 func (d *Server) snapshot() M {
-	return M{"type": "state", "state": d.State, "config": d.config.meta, "config_error": d.configError, "seq": d.seq}
+	state := d.State
+	state.Hosts = d.book.desktop
+	return M{"type": "state", "extended_status": true, "state": state, "config": d.config.meta, "config_error": d.configError, "seq": d.seq}
 }
 func closedEvent(sid string, b *Block, reason string) M {
 	return M{"session_id": sid, "block_id": b.ID, "reason": reason, "creator_name": b.Creator, "label": b.Label, "flavor": b.Flavor}
@@ -70,7 +84,11 @@ func (d *Server) event(name string, data M) {
 		close(d.wake)
 		d.wake = nil
 	}
+	if d.opts.exitEmpty {
+		d.updateIdleDeadline(time.Now())
+	}
 	d.seq++
+	d.pluginEvent(name, data)
 	transient := strings.HasPrefix(name, "client_")
 	if s := d.session(str(data, "session_id")); s != nil {
 		s.Revision++
@@ -116,8 +134,24 @@ func (d *Server) output(b *Block, data []byte) {
 		}
 	}
 }
+
+// The ordered portion ends when the request completes or suspends for a
+// user prompt. Replies and read-only calls can always use this connection.
+func orderedRPC(method string) bool {
+	switch method {
+	case "client.action", "client.key", "block.event", "client.undo_close", "block.close", "session.destroy",
+		"session.new_block", "session.new_window", "session.close_window", "session.move_window",
+		"session.transfer_window", "session.move_block", "session.detach_block", "session.focus_next_window",
+		"session.focus_previous_window", "session.focus_window", "session.focus_block", "session.focus_next_pane",
+		"session.focus_previous_pane", "session.focus_direction", "session.new_split", "session.new_layer",
+		"session.zoom_block", "session.resize_pane", "session.swap_blocks", "session.float_block",
+		"session.resize_layer", "session.set_layer_state", "session.raise_layer", "session.lower_layer", "session.close_layer":
+		return true
+	}
+	return false
+}
 func (d *Server) control(w http.ResponseWriter, r *http.Request) {
-	up := websocket.Upgrader{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 5 * time.Second}
+	up := websocket.Upgrader{CheckOrigin: d.checkOrigin, Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 5 * time.Second}
 	c, e := up.Upgrade(w, r, nil)
 	if e != nil {
 		return
@@ -133,16 +167,18 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
-	p := &Peer{joined: time.Now().UTC(), remote: remote(r), ID: id("client"), Info: obj(hello, "client"), out: make(chan []byte, 512), conn: c, done: make(chan struct{}), watch: map[string]*Block{}}
+	p := &Peer{offered: asMaps(hello, "actions"), revision: int(num(hello, "api_revision", 0)), joined: time.Now().UTC(), remote: remote(r), ID: id("client"), Info: obj(hello, "client"), out: make(chan []byte, 512), conn: c, done: make(chan struct{}), watch: map[string]*Block{}}
 	d.Lock()
+	p.local, _ = r.Context().Value(localConnectionKey{}).(M)
 	d.peers[p.ID] = p
-	p.send(encoded(M{"type": "welcome", "client": M{"client_id": p.ID, "id": p.ID}, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS}, "seq": d.seq}))
+	p.send(encoded(M{"type": "welcome", "client": M{"client_id": p.ID, "id": p.ID}, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true}, "seq": d.seq}))
 	d.event("client_joined", M{"client": p.summary()})
 	d.Unlock()
 	defer func() {
 		d.Lock()
 		delete(d.peers, p.ID)
 		if d.opts.exitEmpty && len(d.peers) == 0 {
+			d.updateIdleDeadline(time.Now())
 			select {
 			case d.changed <- struct{}{}:
 			default:
@@ -180,6 +216,23 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	ordered := make(chan func(), 512)
+	go func() {
+		for {
+			select {
+			case <-p.done:
+				return
+			case work := <-ordered:
+				select {
+				case <-p.done:
+					return
+				default:
+					work()
+				}
+			}
+		}
+	}()
+	var previous string
 	for {
 		var msg M
 		if c.ReadJSON(&msg) != nil {
@@ -187,29 +240,86 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 		}
 		method := str(msg, "method")
 		args := obj(msg, "payload")
-		respond := func() {
-			result, err := d.call(p, method, args)
+		var pending *performance
+		if method == "client.perform" {
+			pending = d.beginPerform(p, args)
+		}
+		after := previous
+		respond := func(release func()) {
+			var result any
+			var err error
+			if release != nil {
+				defer release()
+			}
+			if pending != nil {
+				result, err = pending.wait()
+			} else if method == "client.action" {
+				result, err = d.actionWithYield(p, method, args, release)
+			} else {
+				result, err = d.call(p, method, args)
+			}
+			if after != "" && method == "client.action" && err == nil {
+				if m, ok := result.(M); ok {
+					m["ordered_after"] = after
+				}
+			}
 			resp := M{"type": "response", "id": msg["id"], "payload": result}
 			if err != nil {
 				resp["error"] = M{"code": "request_failed", "message": err.Error()}
+				if method == "client.action" {
+					resp["error"] = M{"code": "internal", "status": 500, "message": err.Error()}
+				}
+				if failure, ok := err.(*requestError); ok {
+					resp["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
+				}
 			}
 			d.Lock()
 			resp["seq"] = d.seq
 			p.send(encoded(resp))
 			d.Unlock()
 		}
-		if method == "client.action" || method == "lua.run" || method == "saurus.wait" {
-			go respond()
+		if orderedRPC(method) {
+			work := func() {
+				if method != "client.action" {
+					respond(nil)
+					return
+				}
+				ready := make(chan struct{})
+				go respond(sync.OnceFunc(func() { close(ready) }))
+				select {
+				case <-ready:
+				case <-p.done:
+				}
+			}
+			select {
+			case ordered <- work:
+				previous = str(msg, "id")
+			default:
+				p.send(encoded(M{"type": "response", "id": msg["id"], "error": M{"code": "busy", "status": 429, "message": "ordered request queue is full"}}))
+			}
+		} else if pending != nil || method == "lua.run" || method == "saurus.wait" {
+			go respond(nil)
 		} else {
-			respond()
+			respond(nil)
 		}
 	}
 }
 func newServer() *Server {
-	d := &Server{opts: defaultOptions(), instance: id("instance"), started: time.Now().UTC(), State: State{HostID: uuid.NewString(), Sessions: []*Session{}, Hosts: []M{}}, blocks: map[string]*Block{}, peers: map[string]*Peer{}, changed: make(chan struct{}, 1), stop: make(chan struct{}), prompts: map[string]chan M{}}
+	d := &Server{opts: defaultOptions(), instance: uuid.NewString(), started: time.Now().UTC(), State: State{HostID: uuid.NewString(), Sessions: []*Session{}, Hosts: []M{}}, blocks: map[string]*Block{}, peers: map[string]*Peer{}, changed: make(chan struct{}, 1), stop: make(chan struct{})}
 	d.config = newRuntime(d)
 	return d
 }
+
+// Called with the server lock. Repeated state notifications while empty
+// must not extend the grace period. Any new control client cancels it.
+func (d *Server) updateIdleDeadline(now time.Time) {
+	if len(d.peers) != 0 || len(d.Sessions) != 0 {
+		d.idleDeadline = time.Time{}
+	} else if d.idleDeadline.IsZero() {
+		d.idleDeadline = now.Add(10 * time.Second)
+	}
+}
+
 func serve(opts serverOptions) error {
 	dir := stateDir()
 	if e := os.MkdirAll(dir, 0700); e != nil {
@@ -226,43 +336,64 @@ func serve(opts serverOptions) error {
 	if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
 		return fmt.Errorf("server already running")
 	}
-	sock := socketPath()
-	if st, e := os.Lstat(sock); e == nil {
-		if st.Mode()&os.ModeSocket == 0 {
-			return fmt.Errorf("refusing to replace non-socket path")
-		}
-		if c, e := net.Dial("unix", sock); e == nil {
-			c.Close()
-			return fmt.Errorf("socket in use")
-		}
-		if e = os.Remove(sock); e != nil {
-			return e
-		}
+	serverLog, logError := configureLogging(dir, opts)
+	if logError != nil {
+		return logError
 	}
-	mask := syscall.Umask(0077)
-	ln, e := net.Listen("unix", sock)
-	syscall.Umask(mask)
+	if serverLog != nil {
+		defer func() { serverLog.file.Close() }()
+	}
+	sock := socketPath()
+	ln, e := controlListener(sock)
 	if e != nil {
 		return e
 	}
 	defer ln.Close()
 	d := newServer()
 	d.opts = opts
+	if err := d.web.load(opts.origins); err != nil {
+		return fmt.Errorf("web client origins: %w", err)
+	}
 	if err := d.pair.load(); err != nil {
 		return err
 	}
+	defer d.tail.shutdown(false)
+	if opts.tail.start {
+		params, err := opts.tail.parameters()
+		if err != nil {
+			return err
+		}
+		if _, err = d.tailCommand(&Peer{}, "server.tailscale.enable", params); err != nil {
+			return err
+		}
+	}
 	if err := d.reload(); err != nil {
-		log.Print(err)
+		slog.Error("configuration failed", "error", err)
 	}
 	d.Lock()
 	e = d.load()
+	if e == nil {
+		e = d.persistentHostID()
+	}
+	if e == nil {
+		d.loadHosts()
+	}
 	d.Unlock()
 	if e != nil {
 		return e
 	}
+	if err := d.syncPlugins("", false); err != nil {
+		return err
+	}
+	defer d.stopPlugins()
+	pluginDone := make(chan struct{})
+	defer close(pluginDone)
+	go d.monitorPlugins(pluginDone)
+	slog.Info("server started", "pid", os.Getpid(), "socket", sock)
+	defer slog.Info("server stopped", "pid", os.Getpid())
 	mux := d.mux()
-	defer d.tail.shutdown(false)
-	srv := http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	mux.HandleFunc(routePath, d.handleTailRoute)
+	srv := http.Server{Handler: localOnly(mux), ConnContext: localConnection, ReadHeaderTimeout: 5 * time.Second}
 	errors := make(chan error, 1)
 	go func() { errors <- srv.Serve(ln) }()
 	sig := make(chan os.Signal, 2)
@@ -272,37 +403,69 @@ func serve(opts serverOptions) error {
 		srv.Close()
 		d.Lock()
 		d.stopping = true
+		d.scanPrograms()
 		for _, b := range d.blocks {
 			b.kill()
 		}
+		audio, _ := d.deviceBackend.(interface{ shutdown() })
 		d.Unlock()
+		if audio != nil {
+			audio.shutdown()
+		}
 		if err := d.save(); err != nil {
-			log.Print(err)
+			slog.Error("could not save server state", "error", err)
 		}
 	}()
-	var tick <-chan time.Time
+	refresh := time.NewTicker(1500 * time.Millisecond)
+	defer refresh.Stop()
+	var tick, idle <-chan time.Time
+	var scheduled time.Time
 	for {
+		if opts.exitEmpty {
+			d.Lock()
+			d.updateIdleDeadline(time.Now())
+			deadline := d.idleDeadline
+			d.Unlock()
+			if deadline != scheduled {
+				scheduled, idle = deadline, nil
+				if !deadline.IsZero() {
+					idle = time.After(time.Until(deadline))
+				}
+			}
+		}
 		select {
+		case <-idle:
+			d.Lock()
+			stillEmpty := d.idleDeadline == scheduled && len(d.peers) == 0 && len(d.Sessions) == 0
+			d.Unlock()
+			if stillEmpty {
+				return nil
+			}
+			scheduled, idle = time.Time{}, nil
+		case <-refresh.C:
+			d.Lock()
+			d.scanPrograms()
+			d.Unlock()
 		case <-d.changed:
 			if tick == nil {
 				tick = time.After(120 * time.Millisecond)
 			}
 		case <-tick:
 			tick = nil
-			if opts.exitEmpty {
-				d.Lock()
-				empty := len(d.peers) == 0 && len(d.Sessions) == 0
-				d.Unlock()
-				if empty {
-					return nil
-				}
-			}
 			if e := d.save(); e != nil {
-				log.Print(e)
+				slog.Error("could not save server state", "error", e)
 			}
 		case s := <-sig:
 			if s == syscall.SIGHUP {
-				d.reload()
+				if serverLog != nil {
+					if err := serverLog.reopen(dir); err != nil {
+						slog.Error("could not reopen log", "error", err)
+					} else {
+						slog.Info("server log reopened")
+					}
+				} else if err := d.reload(); err != nil {
+					slog.Error("configuration failed", "error", err)
+				}
 			} else {
 				return nil
 			}
@@ -313,29 +476,20 @@ func serve(opts serverOptions) error {
 		}
 	}
 }
-func dial(auto bool) (*websocket.Conn, error) {
+func dial(auto bool, metadata ...*M) (*websocket.Conn, error) {
+	return dialWithStart(auto, nil, metadata...)
+}
+func dialWithStart(auto bool, launch *startRequest, metadata ...*M) (*websocket.Conn, error) {
 	path := socketPath()
 	connect := func() (net.Conn, error) { return net.DialTimeout("unix", path, time.Second) }
 	conn, err := connect()
+	if err == nil && launch != nil && len(launch.env) > 0 {
+		fmt.Fprintln(os.Stderr, "Server is already running. Environment unchanged:", strings.Join(slices.Sorted(maps.Keys(launch.env)), ", "))
+	}
 	if err != nil && auto {
-		exe, _ := os.Executable()
-		if e := os.MkdirAll(stateDir(), 0700); e != nil {
+		if e := startDetached(launch); e != nil {
 			return nil, e
 		}
-		logFile, e := os.OpenFile(filepath.Join(stateDir(), "server.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-		if e != nil {
-			return nil, e
-		}
-		defer logFile.Close()
-		cmd := exec.Command(exe, "server", "run")
-		cmd.Dir = home()
-		cmd.Stdout = logFile
-		cmd.Stderr = logFile
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if e = cmd.Start(); e != nil {
-			return nil, e
-		}
-		cmd.Process.Release()
 		for range 100 {
 			time.Sleep(30 * time.Millisecond)
 			conn, err = connect()
@@ -348,22 +502,42 @@ func dial(auto bool) (*websocket.Conn, error) {
 		return nil, fmt.Errorf("%w (check %s/server.log)", err, stateDir())
 	}
 	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 10 * time.Second, NetDialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
-	return handshake(dialer, "ws://localhost/api/control", conn)
+	return handshake(dialer, "ws://localhost/api/control", conn, metadata...)
 }
+
+// A socket reported by Rex may be a file URL with escaped spaces. Give
+// an existing literal path priority so a '%' in a file name stays valid.
+func socketURLPath(endpoint string) string {
+	raw := strings.TrimPrefix(endpoint, "unix://")
+	if strings.Contains(raw, "%") {
+		if _, err := os.Lstat(raw); os.IsNotExist(err) {
+			if path, e := url.PathUnescape(raw); e == nil && !strings.ContainsAny(path, "\x00\r\n") {
+				return path
+			}
+		}
+	}
+	return raw
+}
+
 func hostTarget(s string) (string, error) {
+	s = normalizeHostEndpoint(s)
+	if strings.HasPrefix(s, "unix:///") && len(s) > len("unix:///") && !strings.ContainsAny(s, "\x00\r\n") {
+		return s, nil
+	}
 	if strings.HasPrefix(s, "https://") {
 		return validateEndpoint(s)
 	}
-	return sshTarget(s)
+	_, e := parseSSH(s)
+	return strings.TrimPrefix(s, "ssh://"), e
 }
-func dialTLS(endpoint string) (*websocket.Conn, error) {
+func dialTLS(endpoint string, metadata ...*M) (*websocket.Conn, error) {
 	u, e := validateEndpoint(endpoint)
 	if e != nil {
 		return nil, e
 	}
-	return handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 12 * time.Second}, "wss://"+strings.TrimPrefix(u, "https://")+"/api/control", nil)
+	return handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 12 * time.Second, NetDialContext: dialHost}, "wss://"+strings.TrimPrefix(u, "https://")+"/api/control", nil, metadata...)
 }
-func handshake(dialer websocket.Dialer, address string, conn net.Conn) (*websocket.Conn, error) {
+func handshake(dialer websocket.Dialer, address string, conn net.Conn, metadata ...*M) (*websocket.Conn, error) {
 	c, _, e := dialer.Dial(address, nil)
 	if e != nil {
 		if conn != nil {
@@ -371,7 +545,11 @@ func handshake(dialer websocket.Dialer, address string, conn net.Conn) (*websock
 		}
 		return nil, e
 	}
-	e = c.WriteJSON(M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": "cli", "name": "saurus", "version": version, "platform": runtime.GOOS}})
+	kind := "cli"
+	if len(metadata) > 0 && metadata[0] != nil && str(*metadata[0], "kind") == "app" {
+		kind = "app"
+	}
+	e = c.WriteJSON(M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": "saurus", "version": version, "platform": runtime.GOOS}})
 	var welcome M
 	if e == nil {
 		e = c.ReadJSON(&welcome)
@@ -379,6 +557,9 @@ func handshake(dialer websocket.Dialer, address string, conn net.Conn) (*websock
 	if e != nil || str(welcome, "type") != "welcome" {
 		c.Close()
 		return nil, fmt.Errorf("handshake failed: %v", e)
+	}
+	if len(metadata) > 0 && metadata[0] != nil {
+		*metadata[0] = welcome
 	}
 	return c, nil
 }
@@ -428,7 +609,11 @@ func rpc(c *websocket.Conn, method string, args M) (M, error) {
 			return nil, err
 		}
 		if str(msg, "type") == "log" {
-			fmt.Println(str(msg, "message"))
+			if flag(msg, "stderr", false) {
+				fmt.Fprintln(os.Stderr, str(msg, "message"))
+			} else {
+				fmt.Println(str(msg, "message"))
+			}
 		}
 		if str(msg, "type") != "response" {
 			continue
@@ -439,13 +624,6 @@ func rpc(c *websocket.Conn, method string, args M) (M, error) {
 		return obj(msg, "payload"), nil
 	}
 }
-func sshTarget(s string) (string, error) {
-	s = strings.TrimPrefix(s, "ssh://")
-	if s == "" || strings.HasPrefix(s, "-") || strings.ContainsAny(s, " \t\r\n/") {
-		return "", fmt.Errorf("expected [user@]host or an SSH config alias")
-	}
-	return s, nil
-}
 
 func wireEvent(name string, data M) M {
 	sid := str(data, "session_id")
@@ -455,6 +633,9 @@ func wireEvent(name string, data M) M {
 	}
 	if sid == "" || name == "session_destroyed" {
 		return event
+	}
+	if name == "block_event" {
+		event["payload"] = fields(data, "block_id creator_name name payload")
 	}
 	if prefix, key, ok := strings.Cut(name, "."); ok {
 		event = M{"type": "block_event", "payload": M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": key, "payload": data}}

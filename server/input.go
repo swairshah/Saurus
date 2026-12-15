@@ -1,0 +1,165 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+type inputKey struct {
+	name string
+	mods int
+	text string
+	base rune
+}
+
+const (
+	shiftMod = 1 << iota
+	ctrlMod
+	altMod
+	superMod
+)
+
+func wireMods(value string) int {
+	mods := 0
+	for _, v := range strings.Split(value, "+") {
+		switch v {
+		case "ctrl", "control":
+			mods |= ctrlMod
+		case "alt", "option":
+			mods |= altMod
+		case "shift":
+			mods |= shiftMod
+		case "super", "cmd", "command":
+			mods |= superMod
+		case "caps_lock":
+			mods |= 1 << 4
+		case "num_lock":
+			mods |= 1 << 5
+		case "shift_side":
+			mods |= 1 << 6
+		case "ctrl_side":
+			mods |= 1 << 7
+		case "alt_side":
+			mods |= 1 << 8
+		case "super_side":
+			mods |= 1 << 9
+		}
+	}
+	return mods
+}
+
+const keyBases = "`1234567890-=[]\\;',./"
+const keyShifted = "~!@#$%^&*()_+{}|:\"<>?"
+
+var inputNames = map[string]string{
+	"esc": "escape", "return": "enter", "page_up": "pageup", "page_down": "pagedown",
+	"arrow_up": "up", "arrow_down": "down", "arrow_left": "left", "arrow_right": "right",
+	"pgup": "pageup", "pgdn": "pagedown", "plus": "+", "minus": "-",
+}
+
+func parseInputKey(key string) (inputKey, error) {
+	var k inputKey
+	key = strings.ToLower(key)
+	for len(key) > 1 && strings.Contains(key, "+") {
+		mod, tail, _ := strings.Cut(key, "+")
+		switch mod {
+		case "ctrl", "control":
+			k.mods |= ctrlMod
+		case "shift":
+			k.mods |= shiftMod
+		case "alt", "option":
+			k.mods |= altMod
+		case "super", "cmd", "command":
+			k.mods |= superMod
+		default:
+			return k, fmt.Errorf("unknown modifier %q", mod)
+		}
+		key = tail
+	}
+	if s := inputNames[key]; s != "" {
+		key = s
+	}
+	if s := keySymbols[key]; s != "" && len(s) == 1 {
+		key = s
+	}
+	switch key {
+	case "enter", "tab", "backspace", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "insert", "delete":
+	case "space", " ":
+		key = "space"
+		k.base = ' '
+		k.text = " "
+	default:
+		if strings.HasPrefix(key, "f") && len(key) > 1 {
+			n, e := strconv.Atoi(key[1:])
+			if e != nil || n < 1 || n > 25 {
+				return k, fmt.Errorf("unknown function key %q", key)
+			}
+			key = fmt.Sprintf("f%d", n)
+		} else if len(key) == 1 && key[0] >= 33 && key[0] <= 126 {
+			if i := strings.IndexByte(keyShifted, key[0]); i >= 0 {
+				key = string(keyBases[i])
+				k.mods |= shiftMod
+			}
+			k.base = rune(key[0])
+			k.text = key
+			if k.mods&shiftMod != 0 {
+				if i := strings.IndexByte(keyBases, key[0]); i >= 0 {
+					k.text = string(keyShifted[i])
+				} else {
+					k.text = strings.ToUpper(key)
+				}
+			}
+		} else {
+			return k, fmt.Errorf("unknown key %q", key)
+		}
+	}
+	k.name = key
+	return k, nil
+}
+
+// Build one write only after every part has been checked and encoded.
+func (b *Block) encodeParts(args M) ([]byte, error) {
+	parts, ok := args["parts"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected an array of input parts")
+	}
+	var buf []byte
+	for i, x := range parts {
+		part, ok := x.(M)
+		if !ok || len(part) != 1 {
+			return nil, fmt.Errorf("parts[%d]: expected exactly one of text, paste or key", i)
+		}
+		switch {
+		case part["text"] != nil:
+			v, ok := part["text"].(string)
+			if !ok {
+				return nil, fmt.Errorf("parts[%d]: expected text", i)
+			}
+			buf = append(buf, v...)
+		case part["paste"] != nil:
+			v, ok := part["paste"].(string)
+			if !ok {
+				return nil, fmt.Errorf("parts[%d]: expected paste text", i)
+			}
+			paste, e := b.ghost.paste(v)
+			if e != nil {
+				return nil, e
+			}
+			buf = append(buf, paste...)
+		case part["key"] != nil:
+			k, e := parseInputKey(str(part, "key"))
+			if e != nil {
+				return nil, fmt.Errorf("parts[%d]: %w", i, e)
+			}
+			data, e := b.ghost.encodeKey(k)
+			if e != nil {
+				return nil, e
+			}
+			buf = append(buf, data...)
+		default:
+			return nil, fmt.Errorf("parts[%d]: expected text, paste or key", i)
+		}
+	}
+	return buf, nil
+}

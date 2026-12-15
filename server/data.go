@@ -16,6 +16,7 @@ import (
 const dataProtocol = "rex.data.terminal.v1"
 
 type ticket struct {
+	audio    *audioPipe
 	ref      string
 	transfer *transfer
 	block    *Block
@@ -24,6 +25,9 @@ type ticket struct {
 }
 
 func (d *Server) ticketFor(peer *Peer, b *Block, p M) (any, error) {
+	if b.Creator == audio {
+		return d.audioTicket(peer, b, p)
+	}
 	if b.forward != nil {
 		ref := str(p, "data_ref_id")
 		if b.Owner != peer.ID || str(p, "subprotocol") != byteProtocol || !strings.HasPrefix(ref, "conn:") || len(ref) > 100 {
@@ -66,12 +70,21 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 	if len(refs) > 0 {
 		ref = refs[0]
 	}
-	d.tickets[string(key)] = ticket{ref: ref, block: b, expires: now.Add(30 * time.Second), owner: peer, transfer: x}
+	lifetime := 30 * time.Second
+	if x != nil && !x.archive {
+		lifetime = time.Minute
+	}
+	d.tickets[string(key)] = ticket{ref: ref, block: b, audio: b.audio, expires: now.Add(lifetime), owner: peer, transfer: x}
+	if x != nil && !x.archive {
+		return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}, nil
+	}
 	protocol := dataProtocol
-	if x != nil || ref != "" {
+	if b.Creator == audio {
+		protocol = b.audioProtocol(ref)
+	} else if x != nil || ref != "" {
 		protocol = byteProtocol
 	}
-	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "subprotocol": protocol, "expires_in_ms": 30000}, nil
+	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "subprotocol": protocol, "expires_in_ms": lifetime.Milliseconds()}, nil
 }
 
 type dataChannel struct {
@@ -97,7 +110,7 @@ func (b *Block) stream(buf []byte) {
 	}
 }
 func (d *Server) data(w http.ResponseWriter, r *http.Request) {
-	up := websocket.Upgrader{Subprotocols: []string{dataProtocol, byteProtocol}, HandshakeTimeout: 5 * time.Second}
+	up := websocket.Upgrader{CheckOrigin: d.checkOrigin, Subprotocols: []string{dataProtocol, byteProtocol, micProtocol, speakerProtocol, deviceProtocol}, HandshakeTimeout: 5 * time.Second}
 	conn, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -110,7 +123,7 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(1024)
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	typ, hello, err := conn.ReadMessage()
-	if err != nil || (conn.Subprotocol() != dataProtocol && conn.Subprotocol() != byteProtocol) || typ != websocket.BinaryMessage || len(hello) != 17 || hello[0] != 1 {
+	if err != nil || conn.Subprotocol() == "" || typ != websocket.BinaryMessage || len(hello) != 17 || hello[0] != 1 {
 		return
 	}
 	conn.SetReadDeadline(time.Time{})
@@ -124,9 +137,19 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	if ok && t.owner.principal() == principal {
 		delete(d.tickets, key)
 	}
-	if !ok || (t.transfer != nil || t.ref != "") != (conn.Subprotocol() == byteProtocol) || t.owner.principal() != principal || time.Now().After(t.expires) || t.block.closed {
+	expected := dataProtocol
+	if ok && t.block.Creator == audio {
+		expected = t.block.audioProtocol(t.ref)
+	} else if t.transfer != nil || t.ref != "" {
+		expected = byteProtocol
+	}
+	if !ok || conn.Subprotocol() != expected || t.owner.principal() != principal || time.Now().After(t.expires) || t.block.closed {
 		d.Unlock()
 		conn.WriteMessage(websocket.BinaryMessage, []byte{0x82, 1})
+		return
+	}
+	if t.block.Creator == audio {
+		d.serveAudio(conn, t)
 		return
 	}
 	if t.ref != "" {

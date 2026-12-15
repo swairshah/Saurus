@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
@@ -24,6 +25,9 @@ const onboarding = "com.superlogical.onboarding"
 const terminal = "com.superlogical.terminal"
 
 type Block struct {
+	plugin                          *pluginBlock
+	PluginMethods                   []string `json:"plugin_methods,omitempty"`
+	audio                           *audioPipe
 	forward                         *forwarding
 	Step                            string `json:"step,omitempty"`
 	Generation                      int    `json:"generation,omitempty"`
@@ -39,12 +43,14 @@ type Block struct {
 	nextBlob, cellWidth, cellHeight int
 	token                           string
 	resume                          *Resume
+	restart                         *savedProgram
+	resumeView                      M
 	Placement                       string `json:"placement"`
 	waiters                         []string
-	desired                         map[string][2]int
+	desired                         map[string]terminalSizeRequest
 	ID                              string `json:"block_id"`
 	Session                         string `json:"session_id"`
-	Window                          string `json:"window_id"`
+	Window                          string `json:"window_id,omitempty"`
 	Layer                           string `json:"layer_id,omitempty"`
 	Creator                         string `json:"creator_name"`
 	Flavor                          string `json:"flavor"`
@@ -60,6 +66,8 @@ type Block struct {
 	Cols                            int    `json:"cols"`
 	Rows                            int    `json:"rows"`
 	PID                             int    `json:"pid"`
+	argv0, reportedPWD              string
+	titleProgram, pwdProgram        M
 	Owner                           string `json:"owner,omitempty"`
 	pty                             *os.File
 	vt                              *vt.Emulator
@@ -69,7 +77,7 @@ type Block struct {
 	done                            chan struct{}
 	records                         map[string]M
 	autoClose                       bool
-	closed                          bool
+	closed, held                    bool
 	viewers                         atomic.Int32
 }
 
@@ -78,6 +86,7 @@ func (b *Block) kill() {
 		return
 	}
 	b.closed = true
+	b.endAudio()
 	if b.forward != nil {
 		b.forward.close()
 	}
@@ -297,6 +306,9 @@ func (b *Block) prompt() {
 }
 func (d *Server) spawn(b *Block, o M) error {
 	b.Cwd = expand(b.Cwd)
+	if info, err := os.Stat(b.Cwd); err != nil || !info.IsDir() {
+		b.Cwd = home()
+	}
 	sh := first(str(o, "shell"), os.Getenv("SHELL"), "/bin/sh")
 	args := []string{}
 	for _, v := range list(o, "command") {
@@ -317,7 +329,10 @@ func (d *Server) spawn(b *Block, o M) error {
 		if sh == "none" {
 			sh = first(os.Getenv("SHELL"), "/bin/sh")
 		}
-		args = []string{sh, "-l"}
+		args = []string{sh}
+		if flag(o, "login", true) {
+			args = append(args, "-l")
+		}
 	}
 	if args[0] == "" {
 		return fmt.Errorf("empty executable")
@@ -330,20 +345,36 @@ func (d *Server) spawn(b *Block, o M) error {
 			return e
 		}
 	}
-	b.autoClose = flag(obj(o, "exit"), "on_completion", interactive)
+	exe, _ := os.Executable()
+	// A typed resume plan can only be supplied by the local snapshot loader.
+	resuming, _ := o["resumeProgram"].(*savedProgram)
+	if resuming != nil {
+		args = resumeShellArgs(sh, exe)
+	}
+	policy := obj(o, "exit")
+	b.autoClose = flag(policy, "on_completion", true)
+	threshold := num(policy, "quick_exit_threshold_ms", 250)
+	if threshold < 0 || threshold > 4294967295 || threshold != float64(int64(threshold)) {
+		return fmt.Errorf("invalid quick exit threshold")
+	}
+	quick := time.Duration(threshold) * time.Millisecond
 	command := exec.Command(args[0], args[1:]...)
 	command.Dir = b.Cwd
-	exe, _ := os.Executable()
 	bin := filepath.Dir(exe)
 	env := []string{}
 	for _, v := range os.Environ() {
 		k, _, _ := strings.Cut(v, "=")
-		if obj(o, "env")[k] == false || strings.HasPrefix(k, "REX_") || strings.HasPrefix(k, "GHOSTTY_") || k == "ZDOTDIR" {
+		if obj(o, "env")[k] == false || strings.HasPrefix(k, "REX_") || strings.HasPrefix(k, "GHOSTTY_") || k == "ZDOTDIR" || k == "OSC7577_TOKEN" || k == restartVariable {
 			continue
 		}
 		env = append(env, v)
 	}
-	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=Saurus", "SAURUS_BLOCK="+b.ID, "PATH="+bin+":"+os.Getenv("PATH"))
+	env = append(env, "TERM="+terminalType(), "COLORTERM=truecolor", "TERM_PROGRAM=Saurus", "SAURUS_BLOCK="+b.ID, "PATH="+bin+":"+os.Getenv("PATH"))
+	if _, specified := obj(o, "env")["BROWSER"]; !specified && os.Getenv("BROWSER") == "" && os.Getenv("SAURUS_BROWSER") != "off" {
+		if st, e := os.Stat(filepath.Join(bin, "saurus-open")); e == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
+			env = append(env, "BROWSER=saurus-open")
+		}
+	}
 	zshDir := filepath.Join(bin, "../Resources/GhosttyKit_GhosttyTerminal.bundle/Contents/Resources/Ghostty/shell-integration/zsh")
 	if _, e := os.Stat(filepath.Join(zshDir, ".zshenv")); interactive && b.Program == "zsh" && e == nil {
 		if orig, ok := os.LookupEnv("ZDOTDIR"); ok {
@@ -354,6 +385,9 @@ func (d *Server) spawn(b *Block, o M) error {
 		env = append(env, "ZDOTDIR="+orig)
 	}
 	for k, v := range obj(o, "env") {
+		if k == "OSC7577_TOKEN" {
+			continue
+		}
 		if k == "" || strings.ContainsAny(k, "=\x00") {
 			return fmt.Errorf("invalid environment key")
 		}
@@ -361,15 +395,27 @@ func (d *Server) spawn(b *Block, o M) error {
 			env = append(env, k+"="+fmt.Sprint(v))
 		}
 	}
-	b.token = newToken()
-	command.Env = append(env, "OSC7577_TOKEN="+b.token)
+	if resuming != nil {
+		payload := M{"program_path": resuming.ProgramPath, "command": resuming.Command, "cwd": resuming.Cwd, "env": resuming.Env, "helper": exe}
+		env = append(env, restartVariable+"="+string(encoded(payload)))
+	}
+	if !d.opts.noRestore && os.Geteuid() != 0 {
+		b.token = newToken()
+		env = append(env, "OSC7577_TOKEN="+b.token)
+	}
+	command.Env = env
+	started := time.Now()
 	f, err := pty.StartWithSize(command, &pty.Winsize{Cols: uint16(b.Cols), Rows: uint16(b.Rows)})
 	if err != nil {
 		return err
 	}
 	b.PID = command.Process.Pid
+	b.argv0 = args[0]
+	b.reportedPWD = ""
+	b.titleProgram, b.pwdProgram = nil, nil
 	b.themes = map[string]*terminalTheme{}
-	b.desired = map[string][2]int{}
+	b.desired = map[string]terminalSizeRequest{}
+	b.cellWidth, b.cellHeight = 8, 16
 	b.pty = f
 	b.ghost = newScreen(b.Cols, b.Rows)
 	b.vt = vt.NewEmulator(b.Cols, b.Rows)
@@ -378,16 +424,30 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.done = make(chan struct{})
 	b.records = map[string]M{}
 	event := func(name string, p M) {
+		if b.held {
+			return
+		}
 		p["block_id"] = b.ID
 		p["session_id"] = b.Session
 		p["creator_name"] = terminal
 		d.event("terminal."+name, p)
 	}
 	b.vt.SetCallbacks(vt.Callbacks{
+		EnableMode: func(mode ansi.Mode) {
+			if m, ok := mode.(ansi.DECMode); ok {
+				b.ghost.fallbackMode(int(m), true)
+			}
+		},
+		DisableMode: func(mode ansi.Mode) {
+			if m, ok := mode.(ansi.DECMode); ok {
+				b.ghost.fallbackMode(int(m), false)
+			}
+		},
 		Title: func(title string) {
 			if title != b.Title && len(title) < 4096 {
 				b.Title = title
-				event("title_changed", M{"title": title})
+				b.titleProgram = b.reportingProgram()
+				event("title_changed", M{"title": title, "owner": b.titleProgram})
 			}
 		},
 		WorkingDirectory: func(path string) {
@@ -395,12 +455,14 @@ func (d *Server) spawn(b *Block, o M) error {
 			if u, e := url.Parse(path); e == nil && u.Scheme == "file" {
 				path = u.Path
 			}
-			if filepath.IsAbs(path) && path != b.Cwd {
+			if filepath.IsAbs(path) && (raw != b.reportedPWD || path != b.Cwd) {
 				b.Cwd = path
 				if !strings.HasPrefix(raw, "file:") {
 					raw = (&url.URL{Scheme: "file", Path: path}).String()
 				}
-				event("pwd_changed", M{"pwd": raw})
+				b.reportedPWD = raw
+				b.pwdProgram = b.reportingProgram()
+				event("pwd_changed", M{"pwd": raw, "owner": b.pwdProgram})
 			}
 		},
 		Bell: func() { event("bell", M{}) },
@@ -413,7 +475,8 @@ func (d *Server) spawn(b *Block, o M) error {
 		return false
 	})
 	b.vt.RegisterOscHandler(7577, func(data []byte) bool {
-		if b.report(strings.TrimPrefix(string(data), "7577;"), obj(d.config.meta, "settings")) {
+		if b.report(strings.TrimPrefix(string(data), "7577;")) {
+			d.refreshProgram(b)
 			event("program_resume_changed", M{})
 		}
 		return true
@@ -430,10 +493,8 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.vt.RegisterOscHandler(133, func(data []byte) bool {
 		if strings.HasPrefix(string(data), "133;A") {
 			old := b.State
-			if b.resume != nil {
-				b.resume = nil
-				event("program_resume_changed", M{})
-			}
+			// A prompt mark carries no proof of ownership. Lifetime is checked
+			// against the foreground process when the server refreshes its records.
 			b.prompt()
 			if old != b.State {
 				event("program_status_changed", M{"records": b.records})
@@ -485,6 +546,7 @@ func (d *Server) spawn(b *Block, o M) error {
 			}
 		}
 		command.Wait()
+		elapsed := time.Since(started)
 		d.Lock()
 		defer d.Unlock()
 		b.Exited = true
@@ -494,7 +556,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		if b.closed || d.stopping {
 			return
 		}
-		b.resume = nil
+		b.resume, b.restart, b.resumeView = nil, nil, nil
 		b.prompt()
 		d.recordExit(b)
 		exit := M{"exit_code": b.ExitCode}
@@ -502,14 +564,14 @@ func (d *Server) spawn(b *Block, o M) error {
 			exit["error"] = command.ProcessState.String()
 		}
 		event("child_exited", exit)
-		if b.autoClose {
+		if b.autoClose && (b.ExitCode == 0 || elapsed >= quick) {
 			if s := d.session(b.Session); s != nil {
 				if s.detached(b.ID) != nil {
 					s.Detached = remove(s.Detached, b)
 					d.discard([]string{b.ID})
 					d.event("block_closed", closedEvent(s.ID, b, "exit"))
 				} else if w := s.window(b.ID); w != nil {
-					d.closeBlock(s, w, b.ID, false)
+					d.closeBlock(s, w, b.ID, nil)
 					d.tidy()
 					d.event("block_closed", closedEvent(s.ID, b, "exit"))
 				}

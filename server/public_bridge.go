@@ -1,0 +1,500 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/gorilla/websocket"
+	"golang.org/x/term"
+	"io"
+	"maps"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Native clients consume one state tree and a set of ordered PTY byte
+// streams. Keep the original session views around for request addressing.
+type publicDesktop struct {
+	*publicClient
+	config   M
+	sessions []string
+	details  map[string]M
+	streams  map[string]*terminalStream
+	packets  chan streamPacket
+	stopped  chan struct{}
+}
+type streamPacket struct {
+	source *terminalStream
+	id     string
+	replay bool
+	data   []byte
+	err    error
+}
+
+func (d *publicDesktop) inspect(sid string, b M) M {
+	bid := str(b, "block_id")
+	result := M{"program": str(b, "label")}
+	if str(b, "creator_name") == onboarding {
+		state, _ := d.terminal(sid, bid, "state", M{})
+		result["step"] = state["step"]
+		return result
+	}
+	if str(b, "creator_name") != terminal {
+		if info, err := d.call("session.describe_block", M{"session_id": sid, "block_id": bid}); err == nil {
+			result["plugin_methods"] = sortedMethods(obj(info, "api"))
+		}
+		return result
+	}
+	process, e := d.terminal(sid, bid, "process", M{})
+	if e == nil {
+		child, fg := obj(process, "child"), obj(process, "foreground")
+		result["program"] = first(str(fg, "name"), str(child, "name"), "shell")
+		result["pid"] = child["pid"]
+		result["cwd"] = first(str(fg, "cwd"), str(child, "cwd"))
+		if exit := obj(process, "last_exit"); len(exit) > 0 && len(child) == 0 {
+			result["exited"] = true
+			result["exit_code"] = exit["exit_code"]
+		}
+	}
+	title, _ := d.terminal(sid, bid, "title", M{})
+	result["title"] = title["title"]
+	status, _ := d.terminal(sid, bid, "program_status", M{})
+	records := asMaps(status, "records")
+	if len(records) > 0 {
+		result["status_count"] = len(records)
+		var rank int
+		for _, rec := range records {
+			state := str(rec, "state")
+			order := map[string]int{"idle": 1, "done": 2, "working": 3, "running": 3, "blocked": 4, "error": 5}[state]
+			if order >= rank {
+				result["state"] = state
+				result["message"] = rec["msg"]
+				result["status_title"] = rec["title"]
+				result["app"] = rec["app"]
+				result["progress"] = rec["progress"]
+				rank = order
+			}
+		}
+	}
+	return result
+}
+func flattened(n M) M {
+	if s := obj(n, "split"); len(s) > 0 {
+		v := fields(s, "direction ratio split_id")
+		v["rect"] = n["rect"]
+		v["before"] = flattened(obj(s, "before"))
+		v["after"] = flattened(obj(s, "after"))
+		return v
+	}
+	return n
+}
+func (d *publicDesktop) snapshot(force bool) (M, error) {
+	d.mu.Lock()
+	update, dirty, changed := d.refreshList, d.revisions, d.metadata
+	d.revisions = map[string]bool{}
+	d.metadata = map[string]bool{}
+	d.refreshList = false
+	d.mu.Unlock()
+	if force || update {
+		m, e := d.call("session.list", M{})
+		if e != nil {
+			return nil, e
+		}
+		d.sessions = nil
+		live := map[string]bool{}
+		for _, s := range asMaps(m, "sessions") {
+			sid := str(s, "session_id")
+			if sid == "" {
+				continue
+			}
+			live[sid] = true
+			d.sessions = append(d.sessions, sid)
+		}
+		for id := range d.attached {
+			if !live[id] {
+				delete(d.attached, id)
+				delete(d.views, id)
+			}
+		}
+		if !live[d.active] {
+			d.active = ""
+			if len(d.sessions) > 0 {
+				d.active = d.sessions[0]
+			}
+		}
+	}
+	sessions := []M{}
+	blocks := map[string]bool{}
+	for _, sid := range d.sessions {
+		view := d.views[sid]
+		var err error
+		if !d.attached[sid] {
+			view, err = d.attach(sid)
+		} else if force || dirty[sid] || update {
+			view, err = d.call("session.view", M{"session_id": sid})
+		}
+		if err != nil {
+			// A session may have disappeared after session.list.
+			check, e := d.call("session.list", M{})
+			if e != nil || findRow(check, "sessions", "session_id", sid) != nil {
+				return nil, err
+			}
+			delete(d.attached, sid)
+			delete(d.views, sid)
+			d.refreshSoon()
+			continue
+		}
+		d.views[sid] = view
+		var v M
+		if e := json.Unmarshal(encoded(view), &v); e != nil {
+			return nil, e
+		}
+		for _, w := range asMaps(v, "windows") {
+			wid := str(w, "window_id")
+			if len(wid) > 8 && str(w, "label") == "Window "+wid[len(wid)-8:] {
+				w["label"] = ""
+			}
+			for _, l := range asMaps(w, "layers") {
+				l["layout"] = flattened(obj(l, "layout"))
+				l["minimized"] = str(l, "state") == "minimized" || flag(l, "minimized", false)
+				for _, b := range asMaps(l, "blocks") {
+					bid := str(b, "block_id")
+					if bid == "" {
+						continue
+					}
+					blocks[bid] = true
+					if changed[bid] || force || d.details[bid] == nil {
+						d.details[bid] = d.inspect(sid, b)
+					}
+					maps.Copy(b, d.details[bid])
+					b["session_id"] = sid
+					b["window_id"] = wid
+					b["layer_id"] = l["layer_id"]
+					if str(b, "label") == "shell" && str(b, "creator_name") == terminal {
+						b["label"] = ""
+					}
+				}
+			}
+		}
+		sessions = append(sessions, v)
+	}
+	for bid := range d.details {
+		if !blocks[bid] {
+			delete(d.details, bid)
+		}
+	}
+	return M{"type": "state", "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
+}
+func (d *publicDesktop) readActions() {
+	v, e := d.call("client.keymap", M{"server_actions": "configured"})
+	if e != nil {
+		return
+	}
+	actions := M{}
+	for _, a := range asMaps(v, "actions") {
+		if str(a, "kind") == "lua" && str(a, "name") != "" {
+			actions[str(a, "name")] = a
+		}
+	}
+	d.config = M{"actions": actions}
+}
+func (d *publicDesktop) refreshSoon() {
+	d.mu.Lock()
+	d.refreshList = true
+	d.mu.Unlock()
+	d.signal()
+}
+func (d *publicDesktop) release(sid, bid string) {
+	// The control connection owns the pane. Closing its data socket alone
+	// leaves other viewers waiting for resize authority. A pane that has
+	// already exited can no longer be disowned.
+	_, _ = d.call("session.disown_block", M{"session_id": sid, "block_ids": []string{bid}})
+}
+func (d *publicDesktop) watch(p M) error {
+	desired := map[string]bool{}
+	for _, k := range list(p, "blocks") {
+		if bid, ok := k.(string); ok {
+			desired[bid] = true
+		}
+	}
+	for bid, s := range d.streams {
+		if !desired[bid] {
+			delete(d.streams, bid)
+			s.c.Close()
+			d.release(s.sid, bid)
+		}
+	}
+	for bid := range desired {
+		if d.streams[bid] != nil {
+			continue
+		}
+		sid, _, _, e := d.scope(M{"block_id": bid})
+		if e != nil {
+			return e
+		}
+		if _, e = d.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": "request"}); e != nil {
+			return e
+		}
+		stream, e := d.openTerminal(sid, bid)
+		if e != nil {
+			d.release(sid, bid)
+			return e
+		}
+		d.streams[bid] = stream
+		go func() {
+			err := stream.read(func(replay bool, b []byte) error {
+				select {
+				case d.packets <- streamPacket{stream, bid, replay, b, nil}:
+					return nil
+				case <-d.stopped:
+					return io.EOF
+				}
+			})
+			select {
+			case d.packets <- streamPacket{source: stream, id: bid, err: err}:
+			case <-d.stopped:
+			}
+		}()
+	}
+	return nil
+}
+
+func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Writer) error {
+	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
+	defer func() {
+		close(d.stopped)
+		for _, s := range d.streams {
+			s.c.Close()
+		}
+	}()
+	enc := json.NewEncoder(output)
+	incoming := make(chan M)
+	go func() {
+		defer close(incoming)
+		dec := json.NewDecoder(input)
+		for {
+			var m M
+			if dec.Decode(&m) != nil {
+				return
+			}
+			select {
+			case incoming <- m:
+			case <-d.stopped:
+				return
+			}
+		}
+	}()
+	var due <-chan time.Time
+	pending := map[string]any{}
+	for {
+		select {
+		case m := <-d.desktop:
+			if str(m, "type") == "response" {
+				id := str(m, "id")
+				original, ok := pending[id]
+				if !ok {
+					return fmt.Errorf("unknown desktop response")
+				}
+				delete(pending, id)
+				m["id"] = original
+			}
+			if err := enc.Encode(m); err != nil {
+				return err
+			}
+		case <-d.closed:
+			return d.readError
+		case <-d.changed:
+			if due == nil {
+				due = time.After(16 * time.Millisecond)
+			}
+		case <-due:
+			due = nil
+			snapshot, err := d.snapshot(false)
+			if err != nil {
+				return err
+			}
+			if err = enc.Encode(snapshot); err != nil {
+				return err
+			}
+		case chunk := <-d.packets:
+			if d.streams[chunk.id] != chunk.source {
+				continue
+			}
+			if chunk.err != nil {
+				delete(d.streams, chunk.id)
+				d.release(chunk.source.sid, chunk.id)
+				if !websocket.IsCloseError(chunk.err, 1000, 1001, 4000) && !errors.Is(chunk.err, io.EOF) {
+					return fmt.Errorf("terminal stream: %w", chunk.err)
+				}
+				d.refreshSoon()
+				continue
+			}
+			kind := "output"
+			if chunk.replay {
+				kind = "replay"
+			}
+			if err := enc.Encode(M{"type": kind, "block_id": chunk.id, "data": chunk.data}); err != nil {
+				return err
+			}
+		case msg, ok := <-incoming:
+			if !ok {
+				return nil
+			}
+			method, p := str(msg, "method"), obj(msg, "payload")
+			var answer M
+			var err error
+			switch method {
+			case "client.action", "client.perform":
+				if len(pending) >= 64 {
+					err = fmt.Errorf("too many pending desktop calls")
+					break
+				}
+				args := p
+				if method == "client.action" {
+					args, err = d.actionParameters(p)
+				}
+				if err != nil {
+					break
+				}
+				d.seq++
+				id := fmt.Sprintf("desktop:%d", d.seq)
+				pending[id] = msg["id"]
+				d.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := d.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": args}); err != nil {
+					return err
+				}
+				continue
+			case "saurus.subscribe":
+				if label := str(p, "label"); label != "" {
+					if _, err = d.call("client.set_label", M{"label": label}); err != nil {
+						return err
+					}
+				}
+				if _, err = d.call("session.attach_all", M{"event_scope": "all"}); err != nil {
+					return err
+				}
+				d.readActions()
+				state, e := d.snapshot(true)
+				if e != nil {
+					return e
+				}
+				if e = enc.Encode(state); e != nil {
+					return e
+				}
+			case "server.config_reload":
+				answer, err = d.call(method, M{})
+				if err == nil {
+					d.readActions()
+					d.refreshSoon()
+				}
+			case "saurus.watch":
+				err = d.watch(p)
+			case "saurus.state":
+				answer, err = d.snapshot(true)
+			default:
+				answer, err = d.request(method, p)
+				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
+					d.signal()
+				}
+			}
+			response := M{"type": "response", "id": msg["id"], "payload": answer}
+			if err != nil {
+				response["error"] = M{"message": err.Error()}
+				if failure, ok := err.(*requestError); ok {
+					response["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
+				}
+			}
+			if err = enc.Encode(response); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (r *publicClient) attachTTY(p M) error {
+	sid, _, bid, e := r.scope(p)
+	if e != nil {
+		return e
+	}
+	if bid == "" {
+		return fmt.Errorf("no focused terminal")
+	}
+	if _, e = r.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": "request"}); e != nil {
+		return e
+	}
+	resize := func() error {
+		cols, rows, err := term.GetSize(0)
+		if err != nil {
+			return err
+		}
+		if cols > 0 && rows > 0 {
+			_, err = r.terminal(sid, bid, "resize", M{"columns": cols, "rows": rows})
+		}
+		return err
+	}
+	if e = resize(); e != nil {
+		return e
+	}
+	stream, e := r.openTerminal(sid, bid)
+	if e != nil {
+		return e
+	}
+	defer stream.c.Close()
+	old, e := term.MakeRaw(0)
+	if e != nil {
+		return e
+	}
+	defer term.Restore(0, old)
+	done := make(chan error, 1)
+	go func() {
+		done <- stream.read(func(_ bool, data []byte) error { _, err := os.Stdout.Write(data); return err })
+	}()
+	resizeSignal := make(chan os.Signal, 1)
+	signal.Notify(resizeSignal, syscall.SIGWINCH)
+	defer signal.Stop(resizeSignal)
+	keys := make(chan string)
+	go func() {
+		defer close(keys)
+		for {
+			buf := make([]byte, 4096)
+			n, err := os.Stdin.Read(buf)
+			if n > 0 {
+				keys <- string(buf[:n])
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-r.closed:
+			return r.readError
+		case err := <-done:
+			if websocket.IsCloseError(err, 1000, 1001, 4000) {
+				return nil
+			}
+			return err
+		case <-resizeSignal:
+			if err := resize(); err != nil {
+				return err
+			}
+		case v, ok := <-keys:
+			if !ok {
+				return nil
+			}
+			text, _, stop := strings.Cut(v, "\x1d")
+			if text != "" {
+				if _, e = r.terminal(sid, bid, "write", M{"data": text}); e != nil {
+					return e
+				}
+			}
+			if stop {
+				return nil
+			}
+		}
+	}
+}
