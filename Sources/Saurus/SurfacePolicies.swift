@@ -15,6 +15,12 @@ enum TerminalLink: Equatable {
     if ["http", "https"].contains(scheme) {
       return url.host?.isEmpty == false ? .open(url) : .ignore
     }
+    if scheme == "mailto" {
+      guard url.host == nil, let address = raw.removingPercentEncoding,
+        address.rangeOfCharacter(from: .controlCharacters) == nil
+      else { return .ignore }
+      return .open(url)
+    }
     guard
       !["file", "javascript", "data", "blob", "about", "x-apple.systempreferences"].contains(scheme)
     else { return .ignore }
@@ -63,8 +69,10 @@ extension Surface {
     state.onOpenURL = { [weak ws, weak self] raw, _ in
       DispatchQueue.main.async { [weak ws, weak self] in
         guard let source = self?.linkSource?(), source.connected else { return }
-        if case .web(let url) = PreviewLink.explicit(raw) {
-          source.open(.web(url))
+        if let link = PreviewLink.explicit(raw) {
+          // File URLs belong to the originating pane's host, just as they
+          // do on Command-click. Keep the file-type and executable checks.
+          source.open(link)
         } else {
           ws?.activateLink(raw)
         }

@@ -22,11 +22,16 @@ import Testing
 @Test func linkDecisions() throws {
   let app = try #require(URL(string: "test-saurus://example.local/file"))
   let web = try #require(URL(string: "https://example.local/file"))
+  let mail = try #require(URL(string: "mailto:dev@example.local?subject=Review%20request"))
+  for mode in ["ask", "always", "never"] {
+    #expect(TerminalLink.decision(mail.absoluteString, policy: mode) == .open(mail))
+  }
   #expect(TerminalLink.decision(web.absoluteString, policy: "never") == .open(web))
   #expect(TerminalLink.decision(app.absoluteString, policy: "ask") == .confirm(app))
   #expect(TerminalLink.decision(app.absoluteString, policy: "always") == .open(app))
   #expect(TerminalLink.decision(app.absoluteString, policy: "never") == .ignore)
   for link in [
+    "mailto://example.local", "mailto:dev@example.local?subject=x%0ay",
     "file:///tmp/foo", "https://user:pass@example.local", "missing scheme",
     "javascript:void(0)", "data:text/plain,hello", "foo:bar\r",
   ] {
@@ -85,6 +90,7 @@ import Testing
   #expect(parse(local.absoluteString, false) == .web(local))
   let file = URL(fileURLWithPath: "/tmp/notes #1.txt")
   #expect(parse(file.absoluteString) == .file(file))
+  #expect(PreviewLink.explicit(file.absoluteString) == .file(file.path))
   let web = try #require(URL(string: "https://example.invalid/"))
   #expect(parse(web.absoluteString) == .web(web))
   for str in [
