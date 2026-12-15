@@ -389,6 +389,7 @@ struct Sidebar: View {
             drag = current
           }
         }
+        .task(id: scrollDirection) { await autoScroll() }
         .onChange(of: tracking) { _, active in
           if !active {
             ws.cancelSidebarDrag = nil
@@ -495,7 +496,9 @@ struct Sidebar: View {
                 if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
               }, add: { ws.newTab(h, s) }, suppressHover: drag != nil
             )
-            
+            .simultaneousGesture(
+              reorder(h, s.id, group: true), including: canReorder ? .all : .subviews
+            )
             .modifier(shift(h, s.id, group: false))
             .contextMenu {
               Button("New Tab") { ws.newTab(h, s) }
@@ -526,10 +529,12 @@ struct Sidebar: View {
             {
               ForEach(matches) { tab in
                 TabRow(
-                  ws: ws, h: h, tab: tab, reordering: false, lifted: dragging(h, tab.id),
+                  ws: ws, h: h, tab: tab, reordering: canReorder, lifted: dragging(h, tab.id),
                   suppressHover: drag != nil
                 )
-                
+                .simultaneousGesture(
+                  reorder(h, tab.id, group: false), including: canReorder ? .all : .subviews
+                )
                 .modifier(shift(h, tab.id, group: false))
                 .id(tab.id)
                 if ws.activity, let a = tab.alert {

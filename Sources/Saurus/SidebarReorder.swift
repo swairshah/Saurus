@@ -199,4 +199,62 @@ extension Sidebar {
   func dragging(_ h: Host, _ id: String) -> Bool {
     drag?.host == h.id && drag?.origin.id == id
   }
+  func reorder(_ h: Host, _ id: String, group: Bool) -> some Gesture {
+    DragGesture(minimumDistance: 4, coordinateSpace: .named("sidebarList"))
+      .updating($tracking) { _, state, _ in state = true }
+      .onChanged { value in
+        guard canReorder, !dragCancelled, h.connected else { return }
+        if drag == nil {
+          drag = SidebarReorder(
+            host: h.id, generation: h.connectionGeneration,
+            sessions: ws.sidebarSessions(on: h), collapsed: ws.collapsed, id: id,
+            group: group, horizontal: ws.horizontal)
+          guard drag != nil else { return }
+          drag?.scrollStart = viewport.visible.minY
+          let pending = $drag
+          let cancelled = $dragCancelled
+          ws.cancelSidebarDrag = { [weak ws = self.ws] in
+            cancelled.wrappedValue = true
+            pending.wrappedValue = nil
+            ws?.cancelSidebarDrag = nil
+          }
+        }
+        guard dragging(h, id), var current = drag else { return }
+        current.pointer = value.location
+        current.move(by: value.translation.height + viewport.visible.minY - current.scrollStart)
+        drag = current
+      }
+      .onEnded { value in
+        guard dragging(h, id), var current = drag else { return }
+        defer {
+          drag = nil
+          ws.cancelSidebarDrag = nil
+        }
+        guard canReorder, !dragCancelled, value.location.x >= -10, value.location.x <= ws.width + 10
+        else { return }
+        current.move(by: value.translation.height + viewport.visible.minY - current.scrollStart)
+        ws.commitSidebarMove(current)
+      }
+  }
+
+  var scrollSpeed: CGFloat {
+    drag.map { viewport.speed(at: $0.pointer) } ?? 0
+  }
+  var scrollDirection: Int {
+    let speed = scrollSpeed
+    return speed < 0 ? -1 : speed > 0 ? 1 : 0
+  }
+  func autoScroll() async {
+    let direction = scrollDirection
+    guard direction != 0 else { return }
+    var last = ProcessInfo.processInfo.systemUptime
+    while !Task.isCancelled {
+      do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+      guard direction == scrollDirection else { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      let advance = scrollSpeed * min(now - last, 0.05)
+      last = now
+      scrollPosition.scrollTo(y: min(viewport.maximum, max(0, viewport.visible.minY + advance)))
+    }
+  }
 }

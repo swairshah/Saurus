@@ -1,0 +1,167 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+@Test func sidebarReorderBoundaries() throws {
+  let list = [("a", 2), ("b", 5), ("c", 1), ("d", 2)].map { name, count in
+    Session(["session_id": name, "windows": (0..<count).map { ["window_id": "\(name)\($0)"] }])
+  }
+  func start(_ id: String, group: Bool = false, collapsed: Set<String> = []) throws
+    -> SidebarReorder
+  {
+    try #require(
+      SidebarReorder(
+        host: "remote", generation: 1, sessions: list, collapsed: collapsed, id: id, group: group,
+        horizontal: false))
+  }
+  var group = try start("b", group: true)
+  group.move(by: -47)
+  #expect(group.result == nil)
+  group.move(by: -48)
+  #expect(group.result?.before == "a")
+  #expect(group.displacement("a") == 192)
+  group.move(by: 60)
+  #expect(group.result?.before == "d")
+  #expect(group.displacement("c") == -192)
+  group.move(by: 200)
+  #expect(group.result?.method == "session.move")
+  #expect(group.result?.before == nil)
+  group.move(by: 0)
+  #expect(group.result == nil)
+  var tab = try start("b4")
+  tab.move(by: -16)
+  #expect(tab.result?.before == "b3")
+  #expect(tab.displacement("b3") == 32)
+  tab.move(by: -1000)
+  #expect(tab.result?.before == "a0")
+  tab.move(by: 28)
+  #expect(tab.result?.before == "c0")
+  #expect(tab.result?.destination == "c")
+  #expect(tab.result?.parameters(selected: "b4")["focus"] as? Bool == true)
+  tab.move(by: 1000)
+  #expect(tab.result?.destination == "d")
+  #expect(tab.result?.before == nil)
+  var closed = try start("a1", collapsed: ["b"])
+  closed.move(by: 25)
+  #expect(closed.result?.destination == "b" && closed.result?.before == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REORDER_LAB"] == "1"))
+@MainActor func desktopReorder() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = [:]
+  ws.horizontal = false
+  ws.dark = false
+  ws.width = 167
+  let h = Host("lab", "Lab", try #require(env["SAURUS_REORDER_ADDRESS"]))
+  ws.hosts = [h]
+  ws.host = h
+  ws.connect(h)
+  defer { ws.stop() }
+  func waitFor(_ name: String, _ predicate: () -> Bool) async throws {
+    for _ in 0..<180 {
+      if predicate() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(
+      domain:
+        "\(name) \(ws.notice) \(h.status) \(h.sessions.map(\.label)) \(h.session?.tabs.map(\.label) ?? [])",
+      code: 1)
+  }
+  try await waitFor("connect") { h.connected && h.sessions.count == 3 }
+  let first = h.sessions[0]
+  let initial = first.tabs
+  #expect(initial.count == 3)
+  ws.select(h, initial[2])
+  try await waitFor("focus") { h.pendingTabFocus == nil && h.tab?.id == initial[2].id }
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 167, height: 556), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let view = NSHostingView(
+    rootView: Sidebar(ws: ws).frame(width: 167, height: 556).background(ws.chrome).environment(
+      \.colorScheme, .light))
+  window.contentView = view
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  try await Task.sleep(for: .milliseconds(180))
+  view.layoutSubtreeIfNeeded()
+  func event(_ type: NSEvent.EventType, y: CGFloat) async throws {
+    let event = try #require(
+      NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: 52, y: 556 - y), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    window.sendEvent(event)
+    try await Task.sleep(for: .milliseconds(70))
+    view.layoutSubtreeIfNeeded()
+  }
+  func drag(_ label: String, from: CGFloat, to: CGFloat) async throws {
+    try await event(.leftMouseDown, y: from)
+    try await event(.leftMouseDragged, y: from + (to > from ? 6 : -6))
+    try await event(.leftMouseDragged, y: to)
+    if let dir = env["SAURUS_REORDER_RENDER"] {
+      try await Task.sleep(for: .milliseconds(230))
+      let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: image)
+      try image.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: dir).appendingPathComponent(label + ".png"))
+    }
+    try await event(.leftMouseUp, y: to)
+    try await Task.sleep(for: .milliseconds(200))
+  }
+  try await drag("session-drag", from: 218, to: 282)
+  try await waitFor("group") { h.sessions.map(\.label) == ["one", "three", "two"] }
+  try await drag("tab-drag", from: 186, to: 154)
+  try await waitFor("selected") { h.sessions[0].tabs[1].id == initial[2].id }
+  try await drag("background-drag", from: 122, to: 186)
+  try await waitFor("background") {
+    h.sessions[0].tabs.map(\.id) == [initial[2].id, initial[1].id, initial[0].id]
+  }
+  #expect(h.tab?.id == initial[2].id)
+  try await drag("first-drag", from: 282, to: 90)
+  try await waitFor("first") { h.sessions.map(\.label) == ["two", "one", "three"] }
+  #expect(h.tab?.id == initial[2].id)
+  try await drag("transfer", from: 218, to: 314)
+  try await waitFor("across groups") { h.sessions[2].tabs.last?.id == initial[1].id }
+  #expect(h.tab?.id == initial[2].id)
+  try await drag("return", from: 314, to: 218)
+  try await waitFor("return") {
+    h.sessions[1].tabs.map(\.id) == [initial[2].id, initial[1].id, initial[0].id]
+  }
+  #expect(h.tab?.id == initial[2].id)
+  try await drag("cancel", from: 88, to: 98)
+  #expect(h.sessions.map(\.label) == ["two", "one", "three"])
+  #expect(ws.collapsed.isEmpty)
+  try await event(.leftMouseDown, y: 186)
+  try await event(.leftMouseDragged, y: 234)
+  let escape = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+      charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+  #expect(ws.handle(escape))
+  try await event(.leftMouseDragged, y: 277)
+  try await event(.leftMouseUp, y: 277)
+  try await Task.sleep(for: .milliseconds(200))
+  #expect(h.sessions[1].tabs.map(\.id) == [initial[2].id, initial[1].id, initial[0].id])
+  try await event(.leftMouseDown, y: 88)
+  try await event(.leftMouseUp, y: 88)
+  #expect(ws.collapsed == [h.sessions[0].id])
+}
+
+@Test func sidebarScrollEdgeSpeed() {
+  var view = SidebarViewport(visible: CGRect(x: 0, y: 0, width: 200, height: 300), height: 820)
+  #expect(view.speed(at: .zero) == 0)
+  #expect(view.speed(at: CGPoint(x: 20, y: 300)) == 540)
+  #expect(view.speed(at: CGPoint(x: 20, y: 280)) < 300)
+  #expect(view.speed(at: CGPoint(x: 220, y: 300)) == 0)
+  view.visible.origin.y = view.maximum
+  #expect(view.speed(at: .zero) == -540)
+  #expect(view.speed(at: CGPoint(x: 20, y: 300)) == 0)
+}
