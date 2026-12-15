@@ -241,7 +241,7 @@ struct Preferences: View {
       "Web Client Origins allowed origins origin pattern browser websocket security cors wildcard subdomain"
     )
     let showAPI = matches("Local API URL copy server address endpoint unix socket path")
-    let hits = preferences.filter { matches($0.title + " " + $0.id + " " + $0.group) }
+    let hits = settingsPreferences.filter { matches($0.title + " " + $0.id + " " + $0.group) }
     var pages =
       (settingsCategories.map(\.id) + [
         "Tabs", "Panes", "Advanced Fonts", "Quick Terminal Window", "Advanced Customization",

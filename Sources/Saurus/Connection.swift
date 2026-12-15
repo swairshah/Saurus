@@ -500,13 +500,5 @@ final class Surface {
     }
     state.configuration = TerminalSurfaceOptions(
       backend: .inMemory(session), resizeThrottleMilliseconds: 32)
-    state.onClipboardConfirmationRequest = { req in
-      let a = NSAlert()
-      a.messageText = "Allow clipboard access?"
-      a.informativeText = String(req.contents.prefix(600))
-      a.addButton(withTitle: "Allow")
-      a.addButton(withTitle: "Cancel")
-      req.respond(allow: a.runModal() == .alertFirstButtonReturn)
-    }
   }
 }

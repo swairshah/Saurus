@@ -187,6 +187,8 @@ final class Workspace: ObservableObject {
       config = config.backgroundOpacity(quickOpacity)
     }
     config = config.minimumContrast(textContrast)
+      // Ask even for Allow so the app can reject reads from background panes.
+      .custom("clipboard-read", clipboardAccess == .deny ? "deny" : "ask")
       .custom("adjust-cursor-thickness", option("terminal.cursor.thickness"))
       .cursorOpacity(customCursor ? 0 : 1)
       .custom("adjust-cell-height", option("terminal.typography.line_height") + "%")

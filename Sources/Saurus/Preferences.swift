@@ -196,6 +196,8 @@ let preferences = [
   Preference("remote_hosts.ssh.custom_path", "SSH agent socket", ""),
 ]
 
+let settingsPreferences = preferences + [ClipboardReadAccess.preference]
+
 extension Workspace {
   func option(_ key: String) -> String {
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
@@ -216,7 +218,7 @@ extension Workspace {
     {
       return "custom"
     }
-    return prefs[key] ?? preferences.first { $0.id == key }?.initial ?? ""
+    return prefs[key] ?? settingsPreferences.first { $0.id == key }?.initial ?? ""
   }
   func enabled(_ key: String) -> Bool { option(key) == "true" }
   func metric(_ key: String) -> Double { Double(option(key)) ?? 0 }

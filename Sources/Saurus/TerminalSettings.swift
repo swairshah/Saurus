@@ -81,10 +81,14 @@ extension Preferences {
       card("Keyboard") { rows("terminal.keyboard") }
       card("Scrolling") { rows("terminal.scrolling") }
       card("Resizing") { rows("terminal.resizing") }
-      card("Links") { rows("terminal.links") }
       card("Selection") {
         SelectionSample(ws: ws)
         rows("terminal.selection")
+      }
+      card("Permissions") {
+        row(ClipboardReadAccess.preference.id)
+        Divider()
+        row("terminal.links.custom_schemes")
       }
       card("Integrated Path Browser") { rows("terminal.path_browser") }
       card("Titles") { rows("terminal.titles") }

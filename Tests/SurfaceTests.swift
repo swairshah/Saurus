@@ -95,3 +95,29 @@ import Testing
     #expect(parse(str) == nil)
   }
 }
+
+@Test @MainActor func focusedClipboardPolicy() {
+  let item = ClipboardReadAccess.preference
+  #expect(settingsPreferences.filter { $0.id == item.id }.count == 1)
+  #expect(!preferences.contains { $0.action == item.action })
+  #expect(item.options == ["ask", "allow", "deny"])
+  for policy in ClipboardReadAccess.allCases {
+    for kind in [TerminalClipboardRequestKind.osc52Read, .osc52Write, .paste] {
+      #expect(policy.decide(kind, focused: false) == .deny)
+    }
+    #expect(policy.decide(.paste, focused: true) == .prompt)
+    #expect(policy.decide(.osc52Write, focused: true) == .prompt)
+  }
+  #expect(ClipboardReadAccess.ask.decide(.osc52Read, focused: true) == .prompt)
+  #expect(ClipboardReadAccess.allow.decide(.osc52Read, focused: true) == .allow)
+  #expect(ClipboardReadAccess.deny.decide(.osc52Read, focused: true) == .deny)
+
+  let ws = Workspace()
+  for raw in ["ask", "allow", "deny", "unknown"] {
+    ws.prefs = [item.id: raw]
+    ws.updateAppearance()
+    #expect(ws.controller.lastConfigurationIssue == nil)
+    let engine = raw == "deny" ? "deny" : "ask"
+    #expect(ws.controller.renderedConfig.contains("clipboard-read = \(engine)"))
+  }
+}

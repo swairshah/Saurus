@@ -27,12 +27,12 @@ extension Preferences {
     Binding(
       get: { ws.option(key) },
       set: { v in
-        if let p = preferences.first(where: { $0.id == key }) { ws.setPreference(p, v) }
+        if let p = settingsPreferences.first(where: { $0.id == key }) { ws.setPreference(p, v) }
       })
   }
   func row(_ id: String) -> some View {
     let value = string(id)
-    let item = preferences.first { $0.id == id }
+    let item = settingsPreferences.first { $0.id == id }
     return HStack(spacing: 10) {
       if let item {
         Text(item.title)

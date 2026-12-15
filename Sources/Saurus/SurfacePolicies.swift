@@ -47,6 +47,7 @@ extension Workspace {
 
 extension Surface {
   func preferences(_ ws: Workspace) {
+    configureClipboard(ws)
     display.configure(ws, self)
     selectionBackground =
       ws.enabled("terminal.selection.corners") ? NSColor(ws.background).cgColor : nil
