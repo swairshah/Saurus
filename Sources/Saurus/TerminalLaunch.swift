@@ -10,7 +10,7 @@ enum TerminalLaunch {
     case invalid = "Remove the null character from Terminal → Startup command."
   }
 
-  static func arguments(_ text: String) throws -> [String] {
+  static func arguments(_ text: String) throws(Issue) -> [String] {
     var words: [String] = []
     var word = ""
     var started = false
@@ -46,6 +46,13 @@ enum TerminalLaunch {
     if started { words.append(word) }
     if words.first == "" { throw Issue.executable }
     return words
+  }
+
+  static func issue(_ command: String) -> Issue? {
+    do {
+      _ = try arguments(command)
+      return nil
+    } catch { return error }
   }
 
   static func options(local: Bool, command: String, directory: String?) throws -> Object {

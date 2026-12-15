@@ -2,13 +2,45 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+struct SettingsMenu: View {
+  let item: Preference
+  @Binding var value: String
+  var options: [String]? = nil
+
+  var body: some View {
+    Menu {
+      Picker(item.title, selection: $value) {
+        ForEach(options ?? item.options, id: \.self) { key in
+          Text(item.choiceTitle(key)).tag(key)
+        }
+      }.labelsHidden().pickerStyle(.inline)
+    } label: {
+      HStack(spacing: 6) {
+        Text(item.choiceTitle(value)).lineLimit(1)
+        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
+          .frame(width: 20, height: 20).background(.primary.opacity(0.06), in: Circle())
+      }.contentShape(Rectangle())
+    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(.primary)
+      .accessibilityLabel(item.title).accessibilityValue(item.choiceTitle(value))
+  }
+}
+
 extension Preferences {
-  func card<Content: View>(_ title: String = "", @ViewBuilder content: () -> Content)
+  func card<Content: View>(
+    _ title: String = "", shortcut: String = "", @ViewBuilder content: () -> Content
+  )
     -> some View
   {
     VStack(alignment: .leading, spacing: 12) {
       if !title.isEmpty {
-        Text(title).font(.system(size: 13.5, weight: .semibold)).padding(.leading, 10)
+        HStack(spacing: 7) {
+          Text(title).font(.system(size: 13.5, weight: .semibold))
+          if !shortcut.isEmpty {
+            Text(shortcut).font(.system(size: 11, weight: .medium, design: .rounded))
+              .foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 2)
+              .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
+          }
+        }.padding(.leading, 10)
       }
       VStack(spacing: 0) {
         content()
@@ -30,12 +62,18 @@ extension Preferences {
         if let p = settingsPreferences.first(where: { $0.id == key }) { ws.setPreference(p, v) }
       })
   }
-  func row(_ id: String) -> some View {
+  func row(_ id: String, title: String? = nil, detail: String? = nil) -> some View {
     let value = string(id)
     let item = settingsPreferences.first { $0.id == id }
     return HStack(spacing: 10) {
       if let item {
-        Text(item.title)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(title ?? item.title)
+          if let detail {
+            Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }.padding(.vertical, detail == nil ? 0 : 9)
         Spacer(minLength: 4)
         if item.toggle {
           Toggle(
@@ -51,7 +89,8 @@ extension Preferences {
               set: { value.wrappedValue = String(Int($0.rounded())) }),
             in: Double(range.lowerBound)...Double(range.upperBound), step: 1
           ).frame(width: 155).accessibilityLabel(item.title)
-          Text(value.wrappedValue).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 20)
+          Text(value.wrappedValue + (id == "terminal.cursor.thickness" ? " px" : ""))
+            .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 20)
           if id == SidebarGrid.key {
             Button("Use System Size", systemImage: "arrow.counterclockwise") {
               ws.change(item, ["reset": true])
@@ -59,15 +98,7 @@ extension Preferences {
               .disabled(ws.prefs[id] == nil)
           }
         } else if !item.options.isEmpty {
-          Picker(item.title, selection: value) {
-            ForEach(item.options, id: \.self) { key in Text(settingTitle(key)).tag(key) }
-          }.labelsHidden().pickerStyle(.menu).buttonStyle(.plain).tint(.primary).fixedSize()
-            .padding(.trailing, 24)
-            .overlay(alignment: .trailing) {
-              Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
-                .frame(width: 20, height: 20).background(.primary.opacity(0.06), in: Circle())
-                .allowsHitTesting(false)
-            }
+          SettingsMenu(item: item, value: value)
         } else {
           TextField(item.title, text: value).labelsHidden().textFieldStyle(.roundedBorder).frame(
             maxWidth: 230)

@@ -23,6 +23,22 @@ struct Preference: Identifiable {
   }
   var toggle: Bool { ["true", "false"].contains(initial) }
   var action: String { "client.setting." + id }
+
+  func choiceTitle(_ value: String) -> String {
+    switch (id, value) {
+    case ("terminal.links.custom_schemes", "always"): return "Always Open"
+    case ("terminal.links.custom_schemes", "never"): return "Never Open"
+    case ("terminal.keyboard.option", "automatic"): return "Automatic (by keyboard layout)"
+    case ("terminal.keyboard.option", "composes_characters"): return "Compose special characters"
+    case ("terminal.keyboard.option", "sends_alt"): return "Send Alt"
+    case ("terminal.keyboard.option", "left_sends_alt"): return "Left Option sends Alt"
+    case ("terminal.keyboard.option", "right_sends_alt"): return "Right Option sends Alt"
+    case ("terminal.colors.bold_bright", "light_themes"): return "Light themes only"
+    case ("terminal.colors.bold_bright", "dark_themes"): return "Dark themes only"
+    case ("terminal.advanced_fonts.character_spacing_unit", _): return value
+    default: return settingTitle(value)
+    }
+  }
 }
 let preferences = [
   Preference("terminal.colors.palette", "Force theme palette for text", "false"),
@@ -186,7 +202,7 @@ let preferences = [
     ["automatic", "composes_characters", "sends_alt", "left_sends_alt", "right_sends_alt"]),
   Preference("terminal.keyboard.sequence_hints", "Show key sequence hints", "true"),
   Preference("terminal.selection.corners", "Rounded corners", "true"),
-  Preference("terminal.selection.copy_on_select", "Copy on select", "false"),
+  Preference("terminal.selection.copy_on_select", "Copy on selection", "false"),
   Preference(
     "terminal.titles.prefer_generated", "Prefer generated titles", "false"),
   Preference("terminal.new_sessions.default_folder", "Default folder", "~"),
@@ -370,7 +386,7 @@ struct PreferenceRow: View {
     } else if !item.options.isEmpty {
       Picker(item.title, selection: value) {
         ForEach(item.options, id: \.self) { key in
-          Text(settingTitle(key)).tag(key)
+          Text(item.choiceTitle(key)).tag(key)
         }
       }
     } else {

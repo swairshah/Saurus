@@ -7,6 +7,12 @@ extension Workspace {
     return ["IosevkaTerm Nerd Font Mono", "Iosevka Slab", "Menlo"].first(where: available.contains)
       ?? "Menlo"
   }()
+  var previewFace: String {
+    let style = option("terminal.typography.style").nonempty
+      ?? (font.hasPrefix("Iosevka") ? "Medium" : "Regular")
+    let members = NSFontManager.shared.availableMembers(ofFontFamily: font) ?? []
+    return members.first { $0.count > 1 && $0[1] as? String == style }?.first as? String ?? font
+  }
   var customCursor: Bool { enabled("terminal.cursor.smooth") || enabled("terminal.cursor.corners") }
   var textContrast: Double {
     max(enabled("terminal.colors.palette") ? 3 : 1, metric("terminal.colors.contrast"))

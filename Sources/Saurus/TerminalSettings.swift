@@ -8,93 +8,280 @@ extension Preferences {
         card("Typography") { FontSettings(ws: ws) }
         card { link("Advanced font settings", "Advanced Fonts").frame(height: 38) }
       }
-      card("Colors") {
-        row("terminal.colors.display_p3")
-        Divider()
-        HStack {
+      terminalColors
+      cursorOptions
+      terminalInput
+      terminalSessions
+    }
+  }
+
+  private func footnote(_ text: String) -> some View {
+    Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
+      .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func group<Content: View>(
+    _ name: String, shortcut: String = "", note: String, @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      card(name, shortcut: shortcut, content: content)
+      footnote(note).padding(.horizontal, 10)
+    }
+  }
+
+  private var terminalColors: some View {
+    let forced = ws.enabled("terminal.colors.palette")
+    let ratio = string("terminal.colors.contrast")
+    return card("Colors") {
+      row("terminal.colors.display_p3")
+      Divider()
+      HStack {
+        VStack(alignment: .leading, spacing: 3) {
           Text("Improve text contrast")
-          Spacer()
-          Toggle(
-            "Improve text contrast",
-            isOn: Binding(
-              get: { ws.textContrast > 1 },
-              set: { string("terminal.colors.contrast").wrappedValue = $0 ? "3" : "1" }
-            )
-          ).labelsHidden().controlSize(.small).disabled(ws.enabled("terminal.colors.palette"))
-        }.frame(height: 38)
-        if ws.textContrast > 1 && !ws.enabled("terminal.colors.palette") {
-          row("terminal.colors.contrast")
+          footnote("Adjust faint text so it’s easier to read against the background.")
+        }.padding(.vertical, 9)
+        Spacer()
+        Toggle(
+          "Improve text contrast",
+          isOn: Binding(
+            get: { ws.textContrast > 1 },
+            set: { ratio.wrappedValue = $0 ? "3" : "1" }
+          )
+        ).labelsHidden().controlSize(.small).disabled(forced)
+      }.contentShape(Rectangle())
+        .contextMenu {
+          Menu("Minimum contrast") {
+            ForEach(1...21, id: \.self) { level in
+              Button {
+                ratio.wrappedValue = String(level)
+              } label: {
+                if Int(ws.textContrast) == level {
+                  Label(String(level), systemImage: "checkmark")
+                } else {
+                  Text(String(level))
+                }
+              }.disabled(forced && level < 3)
+            }
+          }
         }
+      Divider()
+      row(
+        "terminal.colors.palette",
+        detail: "Use the nearest theme colors and improve text contrast.")
+      Divider()
+      row("terminal.colors.bold_bright")
+    }
+  }
+
+  private var terminalInput: some View {
+    Group {
+      group(
+        "Keyboard",
+        note:
+          "Automatic sends Alt on a U.S. keyboard and composes characters on other layouts. The keyboard layout on this Mac applies to remote terminals too."
+      ) {
+        row("terminal.keyboard.sequence_hints")
         Divider()
-        row("terminal.colors.bold_bright")
-        Divider()
-        row("terminal.colors.palette")
+        row("terminal.keyboard.option")
       }
-      card("Cursor") {
-        CursorSample(ws: ws)
-        HStack {
-          Text("Cursor style")
-          Spacer()
-          Picker("Cursor style", selection: $ws.style) {
-            Text("Block").tag("block")
-            Text("Bar").tag("bar")
-            Text("Underline").tag("underline")
-          }.labelsHidden().pickerStyle(.segmented).frame(width: 242)
-        }.frame(height: 40)
-        Divider()
-        row("terminal.cursor.blink")
-        if ws.option("terminal.cursor.blink") == "custom" {
-          Divider()
-          row("terminal.cursor.interval")
-        }
-        Divider()
-        row("terminal.cursor.thickness")
-        Divider()
-        row("terminal.cursor.corners")
-        Divider()
-        row("terminal.cursor.smooth")
-        Divider()
-        row("terminal.cursor.force")
-        Divider()
-        HStack {
-          Text("Cursor shader")
-          Spacer()
-          let choice = Binding<String>(
-            get: {
-              ws.enabled("terminal.cursor.shaders") ? ws.option("terminal.cursor.shader") : "off"
-            },
-            set: { name in
-              if name == "off" {
-                string("terminal.cursor.shaders").wrappedValue = "false"
-              } else {
-                string("terminal.cursor.shader").wrappedValue = name
-              }
-            })
-          Picker("Cursor shader", selection: choice) {
-            Text("Off").tag("off")
-            ForEach(
-              preferences.first { $0.id == "terminal.cursor.shader" }?.options ?? [], id: \.self
-            ) { key in Text(settingTitle(key)).tag(key) }
-          }.labelsHidden().fixedSize()
-        }.frame(height: 38)
+      card("Scrolling") {
+        row(
+          "terminal.scrolling.smooth",
+          detail:
+            "Follow precise trackpad movement. Find and programs that control scrolling still move by whole lines."
+        )
       }
-      card("Keyboard") { rows("terminal.keyboard") }
-      card("Scrolling") { rows("terminal.scrolling") }
-      card("Resizing") { rows("terminal.resizing") }
+      card("Resizing") {
+        row(
+          "terminal.resizing.smooth",
+          detail:
+            "Reflow the terminal as you resize the window, without waiting for a reply from the server."
+        )
+      }
       card("Selection") {
-        SelectionSample(ws: ws)
-        rows("terminal.selection")
+        SelectionSample(ws: ws).padding(.top, 7)
+        row("terminal.selection.copy_on_select")
+        Divider()
+        row("terminal.selection.play_animation_on_copy")
+        Divider()
+        row("terminal.selection.foreground", title: "Foreground")
+        Divider()
+        row("terminal.selection.background", title: "Background")
+        Divider()
+        row("terminal.selection.corners")
       }
       card("Permissions") {
         row(ClipboardReadAccess.preference.id)
+        footnote(
+          "Controls whether a program in the focused pane can read your clipboard. This includes programs on remote hosts."
+        ).padding(.bottom, 10)
         Divider()
         row("terminal.links.custom_schemes")
+        footnote(
+          "Applies to links that launch another app. Web, email and file links open separately. Saurus checks files that could run code."
+        ).padding(.bottom, 10)
       }
-      card("Integrated Path Browser") { rows("terminal.path_browser") }
-      card("Titles") { rows("terminal.titles") }
-      card("New Sessions") { rows("terminal.new_sessions") }
-      card("Shell") { rows("terminal.shell") }
     }
+  }
+
+  private var terminalSessions: some View {
+    let shortcut = pretty(ws.shortcuts.shortcuts["pane.insert_path"] ?? "")
+    let startup = string("terminal.shell.command")
+    return Group {
+      group(
+        "Integrated Path Browser", shortcut: shortcut,
+        note: "Recent paths are shared across sessions on the same host."
+      ) {
+        row("terminal.path_browser.recent_paths")
+      }
+      group(
+        "Titles",
+        note:
+          "Use the program and folder in place of titles set by the shell. Keep names you assign and titles set by other programs."
+      ) {
+        row("terminal.titles.prefer_generated")
+      }
+      group(
+        "New Sessions",
+        note:
+          "New tabs and splits inherit the current pane’s folder. If the folder is unavailable, the terminal starts in your home folder on that host."
+      ) {
+        StartFolder(path: string("terminal.new_sessions.default_folder"))
+      }
+      group(
+        "Shell",
+        note:
+          "Enter an executable and its arguments. Quote paths with spaces. This command runs on this Mac only. Remote hosts use their default shell."
+      ) {
+        HStack {
+          Text("Startup command")
+          Spacer(minLength: 12)
+          TextField("Default login shell", text: startup)
+            .textFieldStyle(.roundedBorder).frame(maxWidth: 270).accessibilityLabel(
+              "Startup command")
+        }.frame(minHeight: 38)
+        if let issue = TerminalLaunch.issue(startup.wrappedValue) {
+          Text(issue.rawValue).font(.callout).foregroundStyle(.red)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 9)
+        }
+      }
+    }
+  }
+
+  private var cursorOptions: some View {
+    card("Cursor") {
+      CursorSample(ws: ws)
+      HStack {
+        Text("Cursor style")
+        Spacer()
+        Picker("Cursor style", selection: $ws.style) {
+          Text("Block").tag("block")
+          Text("Bar").tag("bar")
+          Text("Underline").tag("underline")
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 242)
+      }.frame(height: 40)
+      Divider()
+      row("terminal.cursor.blink")
+      if ws.option("terminal.cursor.blink") == "custom" {
+        Divider()
+        row("terminal.cursor.interval")
+      }
+      Divider()
+      row("terminal.cursor.thickness")
+      Divider()
+      row("terminal.cursor.corners")
+      Divider()
+      row("terminal.cursor.smooth")
+      Divider()
+      row(
+        "terminal.cursor.force",
+        detail: "Keep this cursor style even when a program requests a different shape.")
+      Divider()
+      HStack {
+        Text("Cursor shader")
+        Spacer()
+        let choice = Binding<String>(
+          get: {
+            ws.enabled("terminal.cursor.shaders") ? ws.option("terminal.cursor.shader") : "off"
+          },
+          set: { name in
+            if name == "off" {
+              string("terminal.cursor.shaders").wrappedValue = "false"
+            } else {
+              string("terminal.cursor.shader").wrappedValue = name
+            }
+          })
+        if let item = preferences.first(where: { $0.id == "terminal.cursor.shader" }) {
+          SettingsMenu(item: item, value: choice, options: ["off"] + item.options)
+        }
+      }.frame(height: 38)
+    }
+  }
+}
+
+private struct StartFolder: View {
+  @Binding var path: String
+  @State private var editing = false
+  @State private var draft = ""
+
+  private func chooseFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Choose"
+    let current = (path as NSString).expandingTildeInPath
+    if current.hasPrefix("/") {
+      panel.directoryURL = URL(fileURLWithPath: current, isDirectory: true)
+    }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    path = url.path.shortPath
+  }
+
+  var body: some View {
+    HStack {
+      Text("Default folder")
+      Spacer(minLength: 16)
+      Menu {
+        Button("Choose Folder…", action: chooseFolder)
+        Button("Enter Path…") {
+          draft = path
+          editing = true
+        }
+        Button("Use Home Folder") { path = "~" }
+      } label: {
+        Label(path.nonempty ?? "~", systemImage: "folder")
+          .lineLimit(1).truncationMode(.middle)
+      }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .frame(
+          width: min(
+            265,
+            37
+              + (path as NSString).size(withAttributes: [
+                .font: NSFont.systemFont(ofSize: 13.25)
+              ]).width)
+        )
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(.primary.opacity(0.05), in: Capsule())
+        .help(path.nonempty ?? "~")
+        .popover(isPresented: $editing) {
+          VStack(alignment: .leading, spacing: 12) {
+            Text("Default folder").font(.headline)
+            TextField("~/Projects", text: $draft).textFieldStyle(.roundedBorder)
+            HStack {
+              Spacer()
+              Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+              Button("Save") {
+                path = draft.nonempty ?? "~"
+                editing = false
+              }
+              .keyboardShortcut(.defaultAction)
+              .disabled(draft.rangeOfCharacter(from: .controlCharacters) != nil)
+            }
+          }.padding(14).frame(width: 320)
+        }
+    }.frame(minHeight: 38)
   }
 }
 
@@ -130,9 +317,9 @@ private struct SelectionSample: View {
           in: RoundedRectangle(
             cornerRadius: ws.enabled("terminal.selection.corners") ? 4 : 0))
       Text(" -5")
-    }.font(.custom(ws.font, size: min(ws.size, 18))).lineLimit(1)
-      .foregroundStyle(fg).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-      .background(bg, in: RoundedRectangle(cornerRadius: 9))
+    }.font(.custom(ws.previewFace, size: ws.size)).tracking(ws.previewCharacterSpacing).lineLimit(1)
+      .foregroundStyle(fg).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+      .background(bg, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, -4)
       .accessibilityElement(children: .ignore).accessibilityLabel("Selection preview")
   }
 }
@@ -209,6 +396,8 @@ private struct FontSettings: View {
         Spacer()
         Text(ws.font).font(.custom(face, size: 13)).lineLimit(1)
         Button("Choose…") { showing = true }
+          .buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 10)
+          .background(.primary.opacity(0.07), in: Capsule())
           .popover(isPresented: $showing) {
             VStack {
               TextField("Filter Fonts", text: $filter).textFieldStyle(.roundedBorder)
