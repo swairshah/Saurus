@@ -6,9 +6,11 @@ struct HostEditor: View {
   @State var draft: HostDraft
   @State private var saving = false
   @State private var error = ""
+  @State private var port = ""
   @State private var ports = [Int]()
   @State private var showAddressTools = false
   @FocusState private var focus: UUID?
+  @FocusState private var portActive: Bool
   @FocusState private var nameActive: Bool
   private let icons = [
     ("", "Desktop"), ("server.rack", "Server"), ("laptopcomputer", "Laptop"),
@@ -29,13 +31,19 @@ struct HostEditor: View {
     return ws.homeList.online
       ? "Saved to \(ws.homeList.title)." : "Saved here until \(ws.homeList.title) reconnects."
   }
+  private var newPort: Int? {
+    guard let value = Int(port), (1...65535).contains(value), !ports.contains(value) else {
+      return nil
+    }
+    return value
+  }
   private func save() {
     guard !saving, draft.valid else { return }
     saving = true
     Task {
       defer { saving = false }
       do {
-        try await ws.saveHost(draft, ports: ports)
+        try await ws.saveHost(draft, ports: ports + [newPort].compactMap { $0 })
         dismiss()
       } catch { self.error = error.localizedDescription }
     }
@@ -176,6 +184,61 @@ struct HostEditor: View {
       }.padding(.horizontal, 10).background(card)
     }.onHover { showAddressTools = $0 }
   }
+  private func portRow(_ saved: Int?) -> some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 3) {
+        Text((draft.name.nonempty ?? "host") + ":").lineLimit(1).truncationMode(.middle)
+        if let saved {
+          Text(String(saved)).foregroundStyle(ws.ink)
+        } else {
+          TextField("port", text: $port).focused($portActive).font(.system(size: 13)).padding(
+            .horizontal, 6
+          ).frame(width: 55, height: 22).background(entry(portActive))
+            .foregroundStyle(ws.ink).accessibilityLabel("Forward port")
+            .onSubmit { addPort() }
+        }
+      }
+      Image(systemName: "arrow.right")
+      Text("localhost:" + (saved.map(String.init) ?? (port.nonempty ?? "port"))).lineLimit(1)
+        .fixedSize()
+      Spacer(minLength: 0)
+      if let saved {
+        Button {
+          ports.removeAll { $0 == saved }
+        } label: {
+          Image(systemName: "minus.circle")
+        }
+        .buttonStyle(.plain).accessibilityLabel("Remove forward \(saved)")
+      } else {
+        Button("Add") { addPort() }.buttonStyle(HostButton(color: accent, small: true)).disabled(
+          newPort == nil)
+      }
+    }.font(.system(size: 11, design: .monospaced)).foregroundStyle(muted).frame(height: 40)
+  }
+  private func addPort() {
+    guard let newPort else { return }
+    ports.append(newPort)
+    port = ""
+  }
+  private var forwards: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Forwards").fontWeight(.semibold).padding(.leading, 10).frame(height: 18)
+      VStack(spacing: 0) {
+        if !ports.isEmpty {
+          ScrollView {
+            VStack(spacing: 0) {
+              ForEach(ports, id: \.self) { value in portRow(value) }
+            }
+          }.frame(height: CGFloat(min(ports.count, 3)) * 40)
+          Divider()
+        }
+        portRow(nil)
+      }.padding(.horizontal, 10).background(card)
+      Text("Links to localhost in this host’s terminals open through a forward on their own.")
+        .font(.system(size: 10.5)).foregroundStyle(muted).padding(.leading, 10).fixedSize(
+          horizontal: false, vertical: true)
+    }
+  }
   private var footer: some View {
     HStack(spacing: 8) {
       if draft.editing {
@@ -197,7 +260,7 @@ struct HostEditor: View {
       Button(draft.editing ? "Save" : "Add Host") { save() }
         .buttonStyle(HostButton(color: accent, primary: true)).keyboardShortcut(.defaultAction)
         .disabled(
-          !draft.valid
+          !draft.valid || (!port.isEmpty && newPort == nil)
             || (!draft.macOnly && !ws.local.connected) || saving || ws.homeBusy
             || (!draft.macOnly && !draft.editing && !ws.homeList.remote && HomeDirectory.configured)
         )
@@ -209,6 +272,7 @@ struct HostEditor: View {
       Divider()
       VStack(alignment: .leading, spacing: 0) {
         details
+        forwards.padding(.top, 30)
         if let source = draft.original.text("source").nonempty {
           Text("Saving overrides the declaration at \(source). The Lua file stays unchanged.").font(
             .callout
@@ -218,6 +282,8 @@ struct HostEditor: View {
           Text(error).foregroundStyle(.red).padding(.top, 8)
         } else if !ws.local.connected && !draft.macOnly {
           Text("The local server is offline.").foregroundStyle(muted).padding(.top, 8)
+        } else if !port.isEmpty && newPort == nil {
+          Text("Enter an unused port from 1 to 65535.").foregroundStyle(.red).padding(.top, 8)
         } else if draft.endpoints.contains(where: { !$0.isEmpty && !HostEndpoint.valid($0) }) {
           Text("Use an HTTPS URL, SSH address or absolute Unix socket URL.").foregroundStyle(.red)
             .padding(.top, 8)
