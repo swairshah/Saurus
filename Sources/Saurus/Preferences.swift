@@ -247,6 +247,19 @@ extension Workspace {
     default: return .bottom
     }
   }
+  static func affectsSurface(_ key: String) -> Bool {
+    if key.hasPrefix("themes.") || affectsBackdrop(key) { return true }
+    guard key.hasPrefix("terminal.") else { return false }
+    switch key {
+    case "terminal.shell.command", "terminal.new_sessions.default_folder",
+      "terminal.path_browser.recent_paths", "terminal.links.custom_schemes",
+      "terminal.keyboard.sequence_hints", "terminal.selection.play_animation_on_copy",
+      "terminal.titles.prefer_generated":
+      return false
+    default: return true
+    }
+  }
+
   func setPreference(_ item: Preference, _ value: String) {
     let key = item.id
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
@@ -281,9 +294,8 @@ extension Workspace {
       if value == "true" { requestNotifications() }
     }
     AppPresence.shared.sync(self, key: key)
-    if key.hasPrefix("terminal.") || key.hasPrefix("themes.") || key == "interface.panes.headers"
-      || Self.affectsBackdrop(key)
-    {
+    if key == "terminal.titles.prefer_generated" { updateTitle() }
+    if Self.affectsSurface(key) || key == "interface.panes.headers" {
       updateAppearance()
     }
   }

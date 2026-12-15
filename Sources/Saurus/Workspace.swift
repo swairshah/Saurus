@@ -169,11 +169,18 @@ final class Workspace: ObservableObject {
         && NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     updateAppearance()
   }
+  // New attachments always get a theme in refresh(). Existing panes only need
+  // another set_theme request when the palette or the active scheme changes.
+  private var lastAppearance: (dark: Bool, definition: GhosttyThemeDefinition)?
   func updateAppearance() {
     controller.setColorScheme(dark ? .dark : .light)
+    let light = definition(dark: false)
+    let night = definition(dark: true)
+    let current = dark ? night : light
+    let publishTheme = lastAppearance?.dark != dark || lastAppearance?.definition != current
+    lastAppearance = (dark, current)
     let selected = TerminalTheme(
-      light: definition(dark: false).toTerminalConfiguration(),
-      dark: definition(dark: true).toTerminalConfiguration())
+      light: light.toTerminalConfiguration(), dark: night.toTerminalConfiguration())
     _ = controller.setTheme(selected)
     var config = TerminalConfiguration().fontFamily(font).fontSize(Float(size))
       .cursorStyle(TerminalCursorStyle(rawValue: style) ?? .block).cursorStyleBlink(false)
@@ -246,7 +253,7 @@ final class Workspace: ObservableObject {
     updateTitle()
     for h in hosts where h.connected {
       for surface in h.surfaces.values { surface.preferences(self) }
-      sendTheme(h, to: h.watching)
+      if publishTheme { sendTheme(h, to: h.watching) }
     }
     let defaults = UserDefaults.standard
     for (key, val) in [

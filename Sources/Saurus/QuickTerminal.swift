@@ -109,9 +109,8 @@ extension Workspace {
       workspace = nil
       return
     }
-    if key.hasPrefix("terminal.") || key.hasPrefix("themes.")
-      || key.hasPrefix("interface.quick_terminal.") || Workspace.affectsBackdrop(key)
-    {
+    if key == "terminal.titles.prefer_generated" { model.updateTitle() }
+    if Workspace.affectsSurface(key) || key.hasPrefix("interface.quick_terminal.") {
       model.updateAppearance()
     }
     if key.hasPrefix("interface.quick_terminal.") {

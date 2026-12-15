@@ -109,7 +109,8 @@ final class AppPresence: NSObject {
           host.call("client.set_label", ["label": ws.option(key).nonempty ?? Host.currentName])
         }
       }
-      if key.hasPrefix("terminal.") || key.hasPrefix("themes.") || Workspace.affectsBackdrop(key) {
+      if key == "terminal.titles.prefer_generated" { other.updateTitle() }
+      if Workspace.affectsSurface(key) {
         other.updateAppearance()
       }
     }

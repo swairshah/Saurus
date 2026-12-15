@@ -205,3 +205,15 @@ import Testing
   #expect(TerminalDisplay.cursorFrame(cell, shape: 4, width: 2, flipped: true).maxY == cell.maxY)
   #expect(TerminalDisplay.cursorFrame(cell, shape: 4, width: 2, flipped: false).minY == cell.minY)
 }
+
+@Test @MainActor func terminalSettingsRefreshScope() {
+  for key in ["terminal.shell.command", "terminal.new_sessions.default_folder",
+              "terminal.titles.prefer_generated", "terminal.path_browser.recent_paths"] {
+    #expect(!Workspace.affectsSurface(key))
+  }
+  for key in [ClipboardReadAccess.preference.id, "terminal.keyboard.option",
+              "terminal.cursor.thickness", "terminal.colors.display_p3",
+              "terminal.selection.foreground", "themes.dark.extended_palette"] {
+    #expect(Workspace.affectsSurface(key))
+  }
+}
