@@ -1,0 +1,46 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestOpenPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example #2")
+	if e := os.WriteFile(path, []byte("ok"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	link, e := openURL(path)
+	if e != nil || !strings.HasSuffix(link, "example%20%232") {
+		t.Fatal(link, e)
+	}
+	if v, e := openURL(link); e != nil || v != link {
+		t.Fatal(v, e)
+	}
+	for _, s := range []string{"http://", "https://name:pass@example.invalid/", "file://host/path", "javascript:alert(1)", "mail\nto:example", "/missing-file-for-saurus-test"} {
+		if _, e := openURL(s); e == nil {
+			t.Fatal(s)
+		}
+	}
+}
+func TestClientTargets(t *testing.T) {
+	f := setup(t)
+	key := f.create()
+	f.call("saurus.subscribe", M{"label": "First"})
+	other := &Peer{ID: "client:other", Label: "Second", gui: true}
+	f.d.Lock()
+	defer f.d.Unlock()
+	f.d.peers[other.ID] = other
+	if len(f.d.clientQuery("", M{})) != 2 {
+		t.Fatal("ambiguous selector picked a target")
+	}
+	f.d.blocks[key].Owner = other.ID
+	for _, query := range []string{"", "other", "Second", other.ID} {
+		hits := f.d.clientQuery(query, M{"block_id": key})
+		if len(hits) != 1 || hits[0].Client != other.ID {
+			t.Fatal(query, hits)
+		}
+	}
+}
