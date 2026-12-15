@@ -272,6 +272,7 @@ struct TabRow: View {
       )
       .help(tab.name + " " + tab.path)
       .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
+      .accessibilityValue(tab.alert.map { $0.message.nonempty ?? $0.state } ?? "")
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
       .contextMenu {
         if let range = ws.rangeIncluding(h, tab.id) {
@@ -280,26 +281,28 @@ struct TabRow: View {
           Button("Rename Tab…") {
             ws.rename(.tab(tab.id), on: h)
           }
-          Button("New Tab") {
-            if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
-              ws.newTab(h, s)
-            }
-          }
-          Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
-          Menu("Move to Session") {
-            ForEach(ws.sidebarSessions(on: h)) { s in
-              Button(s.label) {
-                h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
-              }
-            }
-          }
           Divider()
           Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
-            ws.perform("client.tab.mute", ["window_id": tab.id])
+            ws.muteTabs([tab.id], muted: !ws.muted.contains(tab.id))
           }
           Button(ws.tabUnread(h, tab) ? "Mark as Read" : "Mark as Unread") {
             ws.markTab(h, tab)
           }
+          Divider()
+          let source = ws.tabSession(tab.id, on: h)
+          Button(horizontalBar ? "Move Tab Left" : "Move Tab Up") {
+            ws.stepTab(tab.id, on: h, forward: false)
+          }.disabled(source?.adjacentMove(tab.id, forward: false) == nil)
+          Button(horizontalBar ? "Move Tab Right" : "Move Tab Down") {
+            ws.stepTab(tab.id, on: h, forward: true)
+          }.disabled(source?.adjacentMove(tab.id, forward: true) == nil)
+          let destinations = ws.sidebarSessions(on: h).filter { $0.id != source?.id }
+          Menu("Move to Session") {
+            ForEach(destinations) { session in
+              Button(session.label) { ws.transferTab(tab.id, on: h, to: session.id) }
+            }
+          }.disabled(destinations.isEmpty)
+          Divider()
           Button("Close Tab") {
             ws.closeItem(h, tab: tab.id)
           }

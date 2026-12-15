@@ -159,7 +159,38 @@ struct SidebarReorder {
   }
 }
 
+extension Session {
+  func adjacentMove(_ id: String, forward: Bool) -> SidebarReorder.Move? {
+    guard let i = tabs.firstIndex(where: { $0.id == id }),
+      tabs.indices.contains(i + (forward ? 1 : -1))
+    else { return nil }
+    let anchor = forward ? i + 2 : i - 1
+    return SidebarReorder.Move(
+      id: id, session: self.id, destination: self.id,
+      before: tabs.indices.contains(anchor) ? tabs[anchor].id : nil)
+  }
+}
+
 extension Workspace {
+  func tabSession(_ id: String, on h: Host) -> Session? {
+    sidebarSessions(on: h).first { $0.tabs.contains { $0.id == id } }
+  }
+
+  func stepTab(_ id: String, on h: Host, forward: Bool) {
+    guard let move = tabSession(id, on: h)?.adjacentMove(id, forward: forward) else { return }
+    commitSidebarMove(move, on: h)
+  }
+
+  @discardableResult
+  func transferTab(_ id: String, on h: Host, to destination: String) -> Bool {
+    guard let source = tabSession(id, on: h), source.id != destination,
+      sidebarSessions(on: h).contains(where: { $0.id == destination })
+    else { return false }
+    let move = SidebarReorder.Move(
+      id: id, session: source.id, destination: destination, before: nil)
+    return commitSidebarMove(move, on: h)
+  }
+
   @discardableResult
   func commitSidebarMove(_ drag: SidebarReorder) -> Bool {
     guard let h = hosts.first(where: { $0.id == drag.host }), h.connected,
@@ -168,14 +199,25 @@ extension Workspace {
         host: h.id, generation: h.connectionGeneration, sessions: sidebarSessions(on: h),
         collapsed: collapsed, id: change.id, group: change.isGroup, horizontal: horizontal,
         grid: sidebarGrid, selection: drag.selection),
-      current.rows == drag.rows, let bridge = h.bridge
+      current.rows == drag.rows, h.bridge != nil
     else { return false }
     if let range = drag.selection {
       guard h === host, range == tabSelection, range.matches(h) else { return false }
       moveRange(range, to: change.destination, before: change.before)
       return true
     }
+    return commitSidebarMove(change, on: h)
+  }
+
+  @discardableResult
+  private func commitSidebarMove(_ change: SidebarReorder.Move, on h: Host) -> Bool {
+    guard h.connected, hosts.contains(where: { $0 === h }), let bridge = h.bridge else {
+      return false
+    }
     let selected = host === h ? tab?.id : nil
+    if change.destination != change.session && selected == change.id {
+      collapsed.remove(change.destination)
+    }
     let token = UUID().uuidString
     h.routes[token] = { [weak self, weak h] response in
       guard let self, let h, let error = response.object("error").text("message").nonempty else {

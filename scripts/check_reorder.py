@@ -105,7 +105,35 @@ def check_long(server):
         )
 
 
+def check_commands(server):
+    with endpoint(server) as lab:
+        for label in ("source", "target"):
+            lab("new", label, "--shell=none", "--", "/bin/cat")
+        for label in ("middle", "selected"):
+            lab("window", "new", label, "-s", "source", "--shell=none", "--", "/bin/cat")
+
+        def view(session):
+            return json.loads(lab("session", "inspect", session, "--json"))
+
+        moved, middle, selected = [w["window_id"] for w in view("source")["windows"]]
+        target = view("target")["active_window_id"]
+        env = dict(lab.env, SAURUS_MOVE_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_REORDER_ADDRESS=lab.address)
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopTabMoves"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=50,
+        )
+        assert run.returncode == 0 and "desktopTabMoves() passed" in run.stdout, run.stdout[-1700:]
+        assert [w["window_id"] for w in view("source")["windows"]] == [middle]
+        final = view("target")
+        assert [w["window_id"] for w in final["windows"]] == [moved, target, selected]
+        assert final["active_window_id"] == selected
+        print(f"{Path(server).name} preserved focus on background moves and followed the selected tab.")
+
+
 if __name__ == "__main__":
     for binary in (SAURUS, REX):
         check(binary)
         check_long(binary)
+        check_commands(binary)

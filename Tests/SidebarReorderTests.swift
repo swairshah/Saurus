@@ -251,3 +251,68 @@ import Testing
   #expect(view.speed(at: .zero) == -540)
   #expect(view.speed(at: CGPoint(x: 20, y: 300)) == 0)
 }
+
+@Test func singleTabMoveBoundaries() throws {
+  let s = Session(["session_id": "s", "windows": ["a", "b", "c"].map { ["window_id": $0] }])
+  #expect(s.adjacentMove("a", forward: false) == nil)
+  #expect(s.adjacentMove("c", forward: true) == nil)
+  #expect(s.adjacentMove("stale", forward: true) == nil)
+  #expect(s.adjacentMove("a", forward: true)?.before == "c")
+  #expect(s.adjacentMove("c", forward: false)?.before == "b")
+  let last = try #require(s.adjacentMove("b", forward: true))
+  #expect(last.before == nil && last.method == "session.move_window")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_MOVE_LAB"] == "1"))
+@MainActor func desktopTabMoves() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = [:]
+  let h = Host("moves", "Lab", try #require(env["SAURUS_REORDER_ADDRESS"]))
+  ws.hosts = [h]
+  ws.host = h
+  ws.connect(h)
+  defer { ws.stop() }
+  func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(
+      domain: "\(label) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })",
+      code: 1)
+  }
+  try await waitFor("ready") { h.connected && h.sessions.count == 2 && h.sessions[0].tabs.count == 3 }
+  let source = h.sessions[0], target = h.sessions[1]
+  let tabs = source.tabs, moved = tabs[0], selected = tabs[2]
+  func order(_ s: Session) -> [String] {
+    h.sessions.first { $0.id == s.id }?.tabs.map(\.id) ?? []
+  }
+  ws.select(h, selected)
+  try await waitFor("focus") { h.pendingTabFocus == nil && h.tab?.id == selected.id }
+  #expect(!ws.transferTab(moved.id, on: h, to: source.id))
+  #expect(!ws.transferTab(moved.id, on: h, to: "unavailable"))
+  ws.stepTab(moved.id, on: h, forward: true)
+  try await waitFor("move down") {
+    h.routes.isEmpty && order(source) == [tabs[1].id, moved.id, selected.id]
+  }
+  #expect(h.tab?.id == selected.id)
+  ws.horizontal = true
+  ws.perform("client.tab.move.backward", ["window_id": moved.id])
+  try await waitFor("move left") { h.routes.isEmpty && order(source) == tabs.map(\.id) }
+  #expect(ws.transferTab(moved.id, on: h, to: target.id))
+  try await waitFor("background transfer") {
+    order(target).last == moved.id && order(source) == [tabs[1].id, selected.id]
+  }
+  #expect(h.tab?.id == selected.id && h.sessions[1].active == target.active)
+  ws.perform("client.tab.move.backward", ["window_id": moved.id])
+  try await waitFor("other session") { h.routes.isEmpty && order(target).first == moved.id }
+  #expect(h.tab?.id == selected.id)
+  ws.collapsed.insert(target.id)
+  ws.perform("client.tab.move_to_next_session")
+  try await waitFor("foreground transfer") {
+    h.session?.id == target.id && h.tab?.id == selected.id && order(source) == [tabs[1].id]
+  }
+  #expect(!ws.collapsed.contains(target.id))
+}

@@ -525,15 +525,14 @@ extension Workspace {
     case "client.tab.goto":
       if let n = a["index"] as? Int { switchTab(index: n) }
     case "client.tab.move.backward", "client.tab.move.forward":
-      if let i = s?.tabs.firstIndex(where: { $0.id == wid }) {
-        h.call("session.move_window", ["window_id": wid, "index": i + (dir == "forward" ? 1 : -1)])
-      }
+      stepTab(wid, on: h, forward: name.hasSuffix(".forward"))
     case "client.tab.move_to_next_session", "client.tab.move_to_previous_session":
-      if let i = h.sessions.firstIndex(where: { $0.id == sid }), h.sessions.count > 1 {
-        let dest = h.sessions[
-          (i + (name.contains("next") ? 1 : -1) + h.sessions.count) % h.sessions.count]
-        h.call(
-          "session.transfer_window", ["window_id": wid, "to_session_id": dest.id, "focus": true])
+      let sessions = sidebarSessions(on: h)
+      if let source = tabSession(wid, on: h), sessions.count > 1,
+        let i = sessions.firstIndex(where: { $0.id == source.id })
+      {
+        let j = (i + (name.contains("next") ? 1 : -1) + sessions.count) % sessions.count
+        transferTab(wid, on: h, to: sessions[j].id)
       }
     case "pane.split.auto":
       let frame = surface?.attachedPlatformView?.bounds ?? .zero
