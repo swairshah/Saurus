@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.saurus.audio</string>
+    <key>CFBundleExecutable</key><string>SaurusAudio</string>
+    <key>CFBundleName</key><string>SaurusAudio</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFPlugInDynamicRegistration</key><string>NO</string>
+    <key>CFPlugInFactories</key>
+    <dict>
+        <key>7531BD42-E6A2-49D3-AEF5-E77C4D5B104E</key><string>SaurusAudioFactory</string>
+    </dict>
+    <key>CFPlugInTypes</key>
+    <dict>
+        <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+        <array><string>7531BD42-E6A2-49D3-AEF5-E77C4D5B104E</string></array>
+    </dict>
+</dict>
+</plist>
