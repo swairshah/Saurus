@@ -313,7 +313,8 @@ struct GroupLine: View {
   let ink: Color
   let label, icon, plusTitle: String
   let collapsed: Bool
-  let toggle, add: () -> Void
+  let toggle: () -> Void
+  let add: (() -> Void)?
   var suppressHover = false
   @State private var hovering = false
   var hover: Bool { hovering && !suppressHover }
@@ -326,7 +327,7 @@ struct GroupLine: View {
       Text(label).font(.system(size: (icon.isEmpty ? 11.5 : 12.5) * grid.scale, weight: .semibold))
         .lineLimit(1)
       Spacer(minLength: 0)
-      if hover { IconButton("plus.circle", plusTitle, add) }
+      if hover, let add { IconButton("plus.circle", plusTitle, add) }
       if hover || collapsed {
         Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(
           .system(size: 9 * grid.scale, weight: .bold))
@@ -336,7 +337,9 @@ struct GroupLine: View {
     .foregroundStyle(ink.opacity(icon.isEmpty ? 0.5 : 0.74))
     .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hovering = $0 }
     .accessibilityElement(children: .contain).accessibilityLabel(label)
-    .accessibilityAction(named: Text(plusTitle), add)
+    .accessibilityActions {
+      if let add { Button(plusTitle, action: add) }
+    }
     .accessibilityAction(
       named: Text((collapsed ? "Expand " : "Collapse ") + (icon.isEmpty ? "Session" : "Host")),
       toggle)
@@ -361,6 +364,8 @@ struct Sidebar: View {
   @State var viewport = SidebarViewport()
   @State var scrollPosition = ScrollPosition(edge: .top)
   @State var dragCancelled = false
+  @State var showDisconnected = false
+  @State private var scrolling = false
   func toggle(_ id: String) { if !ws.collapsed.insert(id).inserted { ws.collapsed.remove(id) } }
   var body: some View {
     VStack(spacing: 0) {
@@ -417,17 +422,7 @@ struct Sidebar: View {
           // A lazy stack can evict the source session while its row is being
           // dragged. Keep a stable scroll height and gesture owner across groups.
           VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
-            let hosts = ws.sidebarHosts
-            if hosts.isEmpty {
-              VStack(spacing: 8) {
-                Text(ws.hostFilter == .online ? "No online hosts" : "No matching hosts")
-                  .font(.callout).foregroundStyle(ws.ink.opacity(0.65))
-                Button("Show All Hosts") { ws.chooseHosts(.all) }
-              }.frame(maxWidth: .infinity).padding(.top, 15)
-            }
-            ForEach(hosts) { h in
-              if ws.activity && ws.activityPriority { priorities(h) } else { hostSection(h) }
-            }
+            hostList(SidebarHosts(ws))
           }.padding(.horizontal, 10)
         }
         .mask {
@@ -440,6 +435,7 @@ struct Sidebar: View {
           }
         }
         .coordinateSpace(name: "sidebarList")
+        .onScrollPhaseChange { _, phase in scrolling = phase.isScrolling }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: SidebarViewport.self) {
           SidebarViewport(visible: $0.visibleRect, height: $0.contentSize.height)
@@ -495,14 +491,10 @@ struct Sidebar: View {
       }
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
-  @ViewBuilder func priorities(_ h: Host) -> some View {
+  @ViewBuilder func priorities(_ h: Host, sessions: [Session]) -> some View {
     ForEach(["blocked", "error", "working", "done", "idle"], id: \.self) { state in
-      let tabs = ws.sidebarSessions(on: h).flatMap(\.tabs).filter {
-        $0.alert?.state == state
-          && (ws.filter.isEmpty || $0.name.localizedCaseInsensitiveContains(ws.filter))
-      }
-      if !tabs.isEmpty && (state != "idle" || ws.enabled("notifications.activity.idle_in_activity"))
-      {
+      let tabs = sessions.flatMap(\.tabs).filter { $0.alert?.state == state }
+      if !tabs.isEmpty {
         Text(h.label + " · " + state.capitalized).font(.caption.bold()).foregroundStyle(.secondary)
           .padding(.leading, 10).padding(.top, 8)
         ForEach(tabs) { t in
@@ -515,113 +507,91 @@ struct Sidebar: View {
       }
     }
   }
-  @ViewBuilder func hostSection(_ h: Host) -> some View {
+  @ViewBuilder func hostSection(_ h: Host, sessions: [Session]) -> some View {
     GroupLine(
       grid: ws.sidebarGrid, ink: ws.ink,
       label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
-      plusTitle: "New Session", collapsed: ws.collapsed.contains(h.id), toggle: { toggle(h.id) },
-      add: { ws.newSession(h) }, suppressHover: drag != nil
+      plusTitle: "New Session", collapsed: ws.collapsed.contains(h.id) && ws.filter.isEmpty,
+      toggle: { toggle(h.id) },
+      add: h.connected ? { ws.newSession(h) } : nil, suppressHover: drag != nil || scrolling
     )
-    .contextMenu {
-      Button("New Session") { ws.newSession(h) }.disabled(!h.connected)
-      if h !== ws.local {
-        HostMenuItems(ws: ws, host: h) {
-          ws.hostEditor = HostDraft(
-            h.record, sourceHome: h.homeToken.isEmpty ? "" : ws.homeList.endpoint)
-        }
-      } else if !h.connected && h.bridge == nil {
-        Button("Reconnect") { ws.reconnectHost(h) }
-      }
-    }
-    if !ws.collapsed.contains(h.id) {
-      if !h.connected {
-        Text(h.status).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
-          .lineLimit(3)
-      }
-      ForEach(ws.sidebarSessions(on: h)) { s in
-        let matches = s.tabs.filter { t in
-          (ws.filter.isEmpty
-            || (s.label + " " + t.name + " " + t.path).localizedCaseInsensitiveContains(ws.filter))
-            && (!ws.activity
-              || (t.alert != nil
-                && (t.alert?.state != "idle"
-                  || ws.enabled("notifications.activity.idle_in_activity"))))
-        }
-        if !matches.isEmpty || (!ws.activity && ws.filter.isEmpty) {
-          VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
-            GroupLine(
-              grid: ws.sidebarGrid, ink: ws.ink,
-              label: s.label, icon: "", plusTitle: "New Tab",
-              collapsed: ws.collapsed.contains(s.id),
-              toggle: {
-                if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
-              }, add: { ws.newTab(h, s) }, suppressHover: drag != nil
-            )
-            .simultaneousGesture(
-              reorder(h, s.id, group: true), including: canReorder ? .all : .subviews
-            )
-            .modifier(shift(h, s.id, group: false))
-            .contextMenu {
-              Button("New Tab") { ws.newTab(h, s) }
-              Button("Rename Session…") {
-                ws.input("Rename Session", value: s.label, confirm: "Rename") {
-                  h.call("session.set_label", ["session_id": s.id, "label": $0])
-                }
-              }
-              Button("Collapse Others") {
-                ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))
-              }
-              Divider()
-              Button("Close Session") {
-                ws.closeItem(h, session: s.id)
+    .contextMenu { hostCommands(h) }
+    if !ws.collapsed.contains(h.id) || !ws.filter.isEmpty {
+      hostStatus(h, empty: sessions.isEmpty)
+      ForEach(sessions) { s in
+        VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
+          GroupLine(
+            grid: ws.sidebarGrid, ink: ws.ink,
+            label: s.label, icon: "", plusTitle: "New Tab",
+            collapsed: ws.collapsed.contains(s.id) && ws.filter.isEmpty,
+            toggle: {
+              if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
+            }, add: { ws.newTab(h, s) }, suppressHover: drag != nil || scrolling
+          )
+          .simultaneousGesture(
+            reorder(h, s.id, group: true), including: canReorder ? .all : .subviews
+          )
+          .modifier(shift(h, s.id, group: false))
+          .contextMenu {
+            Button("New Tab") { ws.newTab(h, s) }
+            Button("Rename Session…") {
+              ws.input("Rename Session", value: s.label, confirm: "Rename") {
+                h.call("session.set_label", ["session_id": s.id, "label": $0])
               }
             }
-            .dropDestination(for: String.self) { v, _ in
-              guard let id = v.first, id.hasPrefix("window:"),
-                h.sessions.contains(where: {
-                  $0.id != s.id && $0.tabs.contains(where: { $0.id == id })
-                })
-              else { return false }
-              h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
-              return true
+            Button("Collapse Others") {
+              ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))
             }
-            if (!ws.horizontal || ws.activity)
-              && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
-            {
-              ForEach(matches) { tab in
-                TabRow(
-                  ws: ws, h: h, tab: tab, reordering: canReorder, lifted: dragging(h, tab.id),
-                  suppressHover: drag != nil
-                )
-                .simultaneousGesture(
-                  reorder(h, tab.id, group: false), including: canReorder ? .all : .subviews
-                )
-                .modifier(shift(h, tab.id, group: false))
-                .id(tab.id)
-                if ws.activity, let a = tab.alert {
-                  Text(a.message.nonempty ?? a.state.capitalized).lineLimit(3).font(.caption)
-                    .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 5)
-                }
+            Divider()
+            Button("Close Session") {
+              ws.closeItem(h, session: s.id)
+            }
+          }
+          .dropDestination(for: String.self) { v, _ in
+            guard let id = v.first, id.hasPrefix("window:"),
+              h.sessions.contains(where: {
+                $0.id != s.id && $0.tabs.contains(where: { $0.id == id })
+              })
+            else { return false }
+            h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
+            return true
+          }
+          if (!ws.horizontal || ws.activity)
+            && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
+          {
+            ForEach(s.tabs) { tab in
+              TabRow(
+                ws: ws, h: h, tab: tab, reordering: canReorder, lifted: dragging(h, tab.id),
+                suppressHover: drag != nil || scrolling
+              )
+              .simultaneousGesture(
+                reorder(h, tab.id, group: false), including: canReorder ? .all : .subviews
+              )
+              .modifier(shift(h, tab.id, group: false))
+              .id(tab.id)
+              if ws.activity, let a = tab.alert {
+                Text(a.message.nonempty ?? a.state.capitalized).lineLimit(3).font(.caption)
+                  .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 5)
               }
             }
           }
-          .background {
-            if dragging(h, s.id) {
-              RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.regularMaterial).overlay(
-                  ws.chrome.opacity(0.45), in: RoundedRectangle(cornerRadius: 18)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.35), lineWidth: 0.75)
-                )
-                .shadow(color: .black.opacity(0.21), radius: 11, y: 4)
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                .padding(-4)
-            }
-          }
-          .modifier(shift(h, s.id, group: true))
-          .zIndex(drag?.host == h.id && drag?.origin.session == s.id ? 1 : 0)
         }
+        .background {
+          if dragging(h, s.id) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+              .fill(.regularMaterial).overlay(
+                ws.chrome.opacity(0.45), in: RoundedRectangle(cornerRadius: 18)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.35), lineWidth: 0.75)
+              )
+              .shadow(color: .black.opacity(0.21), radius: 11, y: 4)
+              .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+              .padding(-4)
+          }
+        }
+        .modifier(shift(h, s.id, group: true))
+        .zIndex(drag?.host == h.id && drag?.origin.session == s.id ? 1 : 0)
       }
     }
   }

@@ -67,7 +67,7 @@ final class Workspace: ObservableObject {
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
-  @Published var activityPriority = false
+  @Published var activityPriority = true
   @Published var paletteStep = 0
   @Published var paletteConfirm = 0
   @Published var revealHeaders = false

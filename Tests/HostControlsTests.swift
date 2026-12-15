@@ -81,6 +81,9 @@ import Testing
   let bridge = try #require(lab.bridge)
   first.moveHost(studio, to: lab)
   #expect(first.hosts[2] === lab && lab.session?.id == active && lab.bridge === bridge)
+  #expect(SidebarHosts(first).sections.last?.host === missing)
+  first.chooseHosts(.online)
+  #expect(first.sidebarHosts.map(\.label) == ["This Mac", "Studio", "Lab"])
   first.disconnectHost(missing)
   let failedGeneration = missing.connectionGeneration
   first.disconnectHost(lab)
@@ -95,10 +98,15 @@ import Testing
     second.hosts.count == 4 && second.hosts[1].connected
   }
   #expect(second.hosts.map(\.label) == ["This Mac", "Studio", "Lab", "Unavailable"])
+  #expect(second.hostFilter == .online)
+  #expect(second.sidebarHosts.map(\.label) == ["This Mac", "Studio"])
+  second.chooseHosts(.all)
+  #expect(SidebarHosts(second).disconnected.map(\.label) == ["Lab", "Unavailable"])
   let saved = second.hosts[2]
   #expect(saved.bridge == nil && saved.connectionGeneration == 0)
   second.reconnectHost(saved)
   try await waitFor("reconnect via fallback") { saved.connected }
+  #expect(SidebarHosts(second).disconnected.map(\.label) == ["Unavailable"])
   #expect(saved.session?.id == active && saved.address == saved.endpoints.last)
   #expect(second.hosts[3].bridge == nil)
   second.disconnectHost(saved)

@@ -255,3 +255,65 @@ import Testing
   try await click(80, 135)
   #expect(ws.hostFilter == .all)
 }
+
+@Test @MainActor func sidebarHostGroupsAndFiltering() throws {
+  _ = NSApplication.shared
+  let suite = "saurus.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let settings = HostPreferences(defaults)
+  let ws = Workspace(hostPreferences: settings)
+  ws.horizontal = false
+  ws.prefs = [SidebarGrid.key: "14"]
+  let paused = Host("a", "Studio", "unix:///tmp/a")
+  let failed = Host("b", "Build", "unix:///tmp/b")
+  let lab = Host("c", "Lab", "unix:///tmp/c")
+  ws.hosts = [ws.local, paused, failed, lab]
+  ws.local.connected = true
+  settings.pause(paused.id, true)
+  failed.status = "Connection timed out"
+  lab.connected = true
+  let pane: Object = [
+    "block_id": "pane", "state": "working", "program": "zsh", "cwd": "/tmp/Saurus",
+  ]
+  let session: Object = [
+    "session_id": "lab", "label": "tools", "windows": [
+      ["window_id": "one", "layers": [["blocks": [pane]]]], ["window_id": "two", "label": "Notes"],
+    ] as [Object],
+  ]
+  lab.sessions = [Session(session)]
+  let listing = SidebarHosts(ws)
+  #expect(listing.disconnected.map(\.id) == ["a"])
+  #expect(listing.sections.map(\.id) == ["local", "b", "c"])
+  #expect(listing.sections.first?.sessions.isEmpty == true)
+  #expect(listing.emptyMessage.isEmpty)
+  if let path = ProcessInfo.processInfo.environment["SAURUS_HOST_PROOF"] {
+    let view = NSHostingView(
+      rootView: Sidebar(ws: ws).frame(width: 167, height: 472).background(ws.chrome))
+    view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    view.layoutSubtreeIfNeeded()
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+  }
+  ws.collapsed = ["c", "lab"]
+  ws.filter = "sAURuS"
+  #expect(SidebarHosts(ws).sections.map(\.id) == ["c"])
+  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.map(\.id) == ["one"])
+  ws.filter = "tools"
+  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.count == 2)
+  ws.activity = true
+  #expect(ws.activityPriority)
+  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.count == 1)
+  ws.filter = "missing"
+  #expect(SidebarHosts(ws).emptyMessage == "No matching tabs")
+  ws.filter = ""
+  ws.hostFilter = .only(["local"])
+  #expect(SidebarHosts(ws).emptyMessage == "No activity")
+  ws.hostFilter = .online
+  ws.local.connected = false
+  lab.connected = false
+  #expect(SidebarHosts(ws).emptyMessage == "No online hosts")
+  #expect(ws.collapsed == ["c", "lab"])
+  #expect(lab.sessions.first?.tabs.count == 2)
+}
