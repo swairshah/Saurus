@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import select
 import socket
+from statistics import median
 import subprocess
 import threading
 import time
@@ -118,6 +119,23 @@ def check():
             assert connect < rtt * 20 and typing < rtt * 9 and busy < rtt * 12
             # More than one input queue, including every original receipt.
             burst(12)
+
+            # A background build may update its title more often than a
+            # metadata round trip. No echo should have to wait for that loop.
+            lab("window", "new", "build", "-s", "changed", "--shell=none", "--", "/bin/sh", "-c",
+                r"""i=0; while [ "$i" -lt 100 ]; do i=$((i+1)); printf '\033]2;Build-%d\007' "$i"; sleep .04; done; exec /bin/cat""")
+            until(lambda m: m["type"] == "state" and "Build-" in json.dumps(m["state"]))
+            samples = []
+            for key in "live-key-echo":
+                start = time.monotonic()
+                token = send.start("block.method", block_id=bid, method="write", args={"data": key})
+                echoed = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
+                samples.append(time.monotonic() - start)
+                assert b64decode(echoed["data"]) == key.encode()
+                assert send.finish(token)["bytes_written"] == 1
+                time.sleep(.025)
+            print(f"Median echo during continuous title changes {median(samples)*1000:.0f} ms", flush=True)
+            assert median(samples) < rtt * 3, samples
 
 
 def desktop(server):

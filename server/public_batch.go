@@ -32,15 +32,24 @@ func (q *controlQuery) receive(reply M) {
 	q.result = obj(reply, "payload")
 }
 
+// Only the desktop input path can write while a refresh is in progress.
+// Its replies go to desktop, separate from batch results on responses.
+func (r *publicClient) sendControl(prefix, method string, params M) (string, error) {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+	r.seq++
+	id := prefix + strconv.Itoa(r.seq)
+	r.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return id, r.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": params})
+}
+
 func (r *publicClient) exchange(batch controlBatch, timeout time.Duration) error {
 	for len(batch) > 0 {
 		count := min(len(batch), maxControlBatch)
 		pending := make(map[string]*controlQuery, count)
 		for _, q := range batch[:count] {
-			r.seq++
-			id := strconv.Itoa(r.seq)
-			r.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := r.conn.WriteJSON(M{"type": "request", "id": id, "method": q.method, "payload": q.params}); err != nil {
+			id, err := r.sendControl("", q.method, q.params)
+			if err != nil {
 				return err
 			}
 			pending[id] = q

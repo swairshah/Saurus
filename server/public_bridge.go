@@ -313,8 +313,8 @@ func (d *publicDesktop) watch(p M) error {
 	return nil
 }
 
-// Send interactive methods on the same ordered control socket, without
-// making each keystroke wait for the preceding one's acknowledgement.
+// Terminal replies use the desktop queue so the bridge can still relay
+// output and client prompts while an input acknowledgement is pending.
 func interactiveMethod(p M) bool {
 	switch str(p, "method") {
 	case "write", "input", "resize", "set_theme":
@@ -323,7 +323,10 @@ func interactiveMethod(p M) bool {
 	return false
 }
 
-func (d *publicDesktop) inputParameters(p M) (M, error) {
+func (d *publicDesktop) inputParameters(p M, watched *terminalStream) (M, error) {
+	if watched != nil {
+		return blockParameters(watched.sid, str(p, "block_id"), p)
+	}
 	sid, _, bid, err := d.scope(p)
 	if err != nil {
 		return nil, err
@@ -362,6 +365,31 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		}
 	}()
+	// While this is running, snapshot exclusively owns session views and
+	// metadata. Only a watched pane's input, data and already-routed replies
+	// can bypass it. Join before any request requiring the control actor.
+	var refreshed chan struct{}
+	var state M
+	var refreshErr error
+	finishRefresh := func() error {
+		if refreshed == nil {
+			return nil
+		}
+		<-refreshed
+		refreshed = nil
+		if refreshErr != nil {
+			return refreshErr
+		}
+		err := enc.Encode(state)
+		state = nil
+		return err
+	}
+	defer func() {
+		if refreshed != nil {
+			c.Close()
+			<-refreshed
+		}
+	}()
 	var due <-chan time.Time
 	pending := map[string]any{}
 	var inputID string
@@ -374,6 +402,10 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		if inputID != "" {
 			requests = nil
+		}
+		changes := d.changed
+		if refreshed != nil {
+			changes = nil
 		}
 		select {
 		case <-stalled:
@@ -403,17 +435,19 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		case <-d.closed:
 			return d.readError
-		case <-d.changed:
+		case <-changes:
 			if due == nil {
 				due = time.After(16 * time.Millisecond)
 			}
 		case <-due:
 			due = nil
-			snapshot, err := d.snapshot(false)
-			if err != nil {
-				return err
-			}
-			if err = enc.Encode(snapshot); err != nil {
+			refreshed = make(chan struct{})
+			go func(done chan struct{}) {
+				state, refreshErr = d.snapshot(false)
+				close(done)
+			}(refreshed)
+		case <-refreshed:
+			if err := finishRefresh(); err != nil {
 				return err
 			}
 		case chunk := <-d.packets:
@@ -421,6 +455,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				continue
 			}
 			if chunk.err != nil {
+				if err := finishRefresh(); err != nil {
+					return err
+				}
 				delete(d.streams, chunk.id)
 				d.release(chunk.source.sid, chunk.id)
 				if !websocket.IsCloseError(chunk.err, 1000, 1001, 4000) && !errors.Is(chunk.err, io.EOF) {
@@ -441,6 +478,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
+			var watched *terminalStream
+			if refreshed != nil && method == "block.method" && (str(p, "method") == "write" || str(p, "method") == "input") {
+				if s := d.streams[str(p, "block_id")]; s != nil && first(str(p, "session_id"), s.sid) == s.sid {
+					watched = s
+				}
+			}
+			if watched == nil {
+				if err := finishRefresh(); err != nil {
+					return err
+				}
+			}
 			var answer M
 			var err error
 			switch method {
@@ -456,24 +504,24 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				args := p
 				if input {
-					args, err = d.inputParameters(p)
+					args, err = d.inputParameters(p, watched)
 				} else if method == "client.action" {
 					args, err = d.actionParameters(p)
 				}
 				if err != nil {
 					break
 				}
-				d.seq++
-				id := fmt.Sprintf("desktop:%d", d.seq)
+				if input {
+					receipts = collectWrites(msg, args, incoming, deferred)
+				}
+				id, sendErr := d.sendControl("desktop:", method, args)
+				if sendErr != nil {
+					return sendErr
+				}
 				pending[id] = msg["id"]
 				if input {
 					inputID = id
-					receipts = collectWrites(msg, args, incoming, deferred)
 					stalled = time.After(12 * time.Second)
-				}
-				d.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err := d.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": args}); err != nil {
-					return err
 				}
 				continue
 			case "saurus.subscribe":

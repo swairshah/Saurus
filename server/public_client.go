@@ -1,7 +1,7 @@
 package main
 
 // Client for servers that speak the public Rex API and do not implement our
-// local UI extensions. Only the control actor sends RPCs. The reader keeps
+// local UI extensions. Control calls share one serialized writer. The reader keeps
 // receiving events while a request is in flight (including a rapid PTY exit).
 import (
 	"fmt"
@@ -19,6 +19,7 @@ type publicClient struct {
 	desktop   chan M
 	closed    chan struct{}
 	changed   chan struct{}
+	writeMu   sync.Mutex
 	seq       int
 	readError error
 	active    string
