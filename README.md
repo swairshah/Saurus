@@ -186,6 +186,26 @@ Use `rex.exec.start` to stream output and keep a process handle. `rex.exec.sessi
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
 
+### rexd and rex-stack
+
+The local Mac server can load [rex-stack](https://github.com/swairshah/rex-stack) through [rexd](https://github.com/swairshah/rexd). Use the updated server and CLI together. A running older server keeps its original code when you rebuild the app. Save work before stopping a live server, since stopping it ends its processes.
+
+With rexd 0.4.0, Go, Xcode command line tools, Node.js 24 or newer and npm on PATH, run these commands from the checkout. Setup edits the Saurus Lua configuration. Installation builds and runs plugin code from the specified repository.
+
+```sh
+./dist/saurus rexd setup
+./dist/saurus rexd install swairshah/rex-stack
+./dist/saurus rexd daemon
+```
+
+Keep the last command running for automatic checkpoints and resume. In another terminal run `./dist/saurus rexd status`. Open a new Saurus pane to get the plugin environment. Press Control-Option-Shift-E to toggle Files or Control-Option-Shift-M for Monitor. Find the other actions under **rex-stack** in the command palette.
+
+The wrapper defaults to the current local Saurus socket and skips login service installation. It keeps plugins, logs, daemon state and a private `rex` link under `$SAURUS_HOME/rexd` (by default `~/.local/state/saurus/rexd`). Ordinary shells keep their PATH. With this integration enabled, new panes receive Rex block and session identifiers. On macOS they may use a shorter TMPDIR alias pointing to the same directory so the TUI can open its Unix socket. After moving the app, rerun setup to refresh the link.
+
+The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./dist/saurus rexd logs tornikegomareli.rex-stack` or `./dist/saurus rexd remove tornikegomareli.rex-stack`. To disconnect the manager as well, stop the foreground daemon and run `./dist/saurus rexd teardown`. Claude Code hook and MCP setup are separate operations that can affect other projects.
+
+To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. See the [test coverage and limits](docs/PARITY.md).
+
 ### Executable block plugins
 
 The [counter example](examples/counter.go) implements a standalone block with `value`, `add` and `stats` methods. Try it without touching your running server or config by running `python3 scripts/check_plugins.py` after a build. The check creates disposable servers and also runs against the installed Rex helper when available.
