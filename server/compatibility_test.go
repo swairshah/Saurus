@@ -1,0 +1,203 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRetryAndBootstrap(t *testing.T) {
+	f := setup(t)
+	req := M{"idempotency_key": "local-1", "initial_windows": []M{{"layout": leaf("/bin/cat")}}}
+	s := f.call("session.create", req)
+	if str(f.call("session.create", req), "session_id") != str(s, "session_id") || len(list(f.call("session.list", M{}), "sessions")) != 1 {
+		t.Fatal("duplicate session after retry")
+	}
+	k := str(s, "block_id")
+	right := f.call("session.new_split", M{"anchor_id": k, "layout": leaf("/bin/cat"), "idempotency_key": "local-1"})
+	if str(right, "block_id") == k {
+		t.Fatal("key shared across methods")
+	}
+	ids := []string{"missing", str(s, "session_id"), str(s, "session_id")}
+	boot := f.call("session.bootstrap", M{"attach_session_ids": ids, "data_tickets": []M{{"data_ref_id": "terminal", "creator_name": terminal}}})
+	if len(list(boot, "attached_sessions")) != 1 || len(list(boot, "data_tickets")) != 2 {
+		t.Fatal("missing or duplicate bootstrap data")
+	}
+	window := list(obj(obj(boot, "selected_session"), "view"), "windows")[0].(M)
+	if str(window, "focused_block_id") != k {
+		t.Fatal("split default changed focus")
+	}
+	f.call("session.create", M{"label": "empty"})
+	if len(list(f.call("session.view", M{}), "windows")) != 0 {
+		t.Fatal("created a shell for empty session")
+	}
+}
+
+func TestUndoPreservesLayout(t *testing.T) {
+	f := setup(t)
+	k := f.create()
+	v := f.call("session.new_split", M{"anchor_id": k, "layout": leaf("/bin/cat"), "side": "before", "ratio": .3, "direction": "vertical"})
+	a := str(v, "block_id")
+	f.call("session.new_split", M{"anchor_id": k, "layout": leaf("/bin/cat"), "ratio": .6})
+	layout := func() string {
+		w := list(f.call("session.view", M{}), "windows")[0].(M)
+		return string(encoded(list(w, "layers")[0].(M)["layout"]))
+	}
+	want := layout()
+	f.call("block.close", M{"block_id": a, "undoable": true})
+	undo := f.call("client.undo_close", M{})
+	if layout() != want || str(undo, "block_id") != a {
+		t.Fatalf("%s vs %s", layout(), want)
+	}
+	f.call("session.float_block", M{"block_id": a})
+	f.call("block.close", M{"block_id": a, "undoable": true})
+	f.call("client.undo_close", M{})
+	if len(list(list(f.call("session.view", M{}), "windows")[0].(M), "layers")) != 2 {
+		t.Fatal("floating layer not restored")
+	}
+}
+
+func TestOwnershipAndDetached(t *testing.T) {
+	f := setup(t)
+	a := f.create()
+	b := str(f.call("session.new_block", M{"options": obj(obj(leaf("/bin/cat"), "block"), "options")}), "block_id")
+	f.call("session.move_block", M{"block_id": b, "anchor_block_id": a})
+	f.call("session.detach_block", M{"block_id": b})
+	if str(obj(f.call("session.describe_block", M{"block_id": b}), "block"), "placement") != "detached" {
+		t.Fatal("did not detach")
+	}
+	f.call("session.own_block", M{"block_ids": []string{b}})
+	g := fixture{t, f.d, &Peer{ID: "client:other"}}
+	g.call("session.own_block", M{"block_ids": []string{b}, "mode": "request"})
+	if flag(g.call(terminal+".resize", M{"block_id": b, "args": M{"columns": 81, "rows": 29}}), "applied", true) {
+		t.Fatal("non-owner resized")
+	}
+	f.call("session.disown_block", M{"block_ids": []string{b}})
+	size := g.call(terminal+".size", M{"block_id": b})
+	if str(size, "owner") != g.p.ID || num(size, "columns", 0) != 81 {
+		t.Fatal(size)
+	}
+}
+
+func TestCapturePages(t *testing.T) {
+	f := setup(t)
+	k := f.create()
+	f.call(terminal+".write", M{"block_id": k, "args": M{"data": "界🐾\t\"<stuff> END\r"}})
+	f.waitFor(k, "END")
+	format := func(n int) M { return f.call(terminal+".format", M{"block_id": k, "args": M{"max_bytes": n}}) }
+	full := str(format(0), "content")
+	first := format(9)
+	text := str(first, "content")
+	if flag(first, "eof", true) {
+		t.Fatal(first)
+	}
+	for len(text) < len(full) {
+		next := f.call(terminal+".blob_read", M{"block_id": k, "args": M{"id": first["id"], "offset": len(text), "max_bytes": 9}})
+		if n := len(encoded(next["data"])) - 2; n > 9 || n == 0 {
+			t.Fatal(n)
+		}
+		text += str(next, "data")
+	}
+	if text != full {
+		t.Fatalf("fragmented UTF-8 %q vs %q", text, full)
+	}
+}
+
+func TestScriptWaitTimersAndKey(t *testing.T) {
+	f := setup(t)
+	k := f.create()
+	script := `
+ local hits=0
+ rex.every(0.001,function(t) hits=hits+1 end)
+ rex.after(0.01,function(t) assert(rex.session.set_block_label{block_id=rex.block_id,label="timer"}) end)
+ local ev,ctx=rex.wait("block_label_changed",{block_id=assert(rex.block())},1)
+ assert(ev and ev.label=="timer" and hits>0)
+ rex.stop(0)
+ `
+	if num(f.call("lua.run", M{"script": script, "block_id": k}), "exit_code", -1) != 0 {
+		t.Fatal("script didn't stop")
+	}
+	f.call("client.set_script", M{"scripts": []M{{"source": `rex.bind("ctrl+k",function(c,e) assert(e.keybinding=="ctrl+k");assert(rex.session.set_block_label{block_id=c.block_id,label="key"});return true end)`}}})
+	f.call("client.key", M{"block_id": k, "key": M{"action": "press", "key": "key_k", "mods": "ctrl"}})
+	if str(obj(f.call("session.describe_block", M{"block_id": k}), "block"), "label") != "key" {
+		t.Fatal("client script ignored")
+	}
+}
+
+func TestScriptInvokeAndPrompts(t *testing.T) {
+	f := setup(t)
+	f.create()
+	script := `rex.action{name="ask",title="Ask",args={x="integer"},run=function(ctx,a)
+ local input=assert(rex.ui.input{title="Name"})
+ rex.client.queue("pane.zoom")
+ return input..a.x
+ end}`
+	os.WriteFile(configPath(), []byte(script), 0600)
+	f.call("server.config_reload", M{})
+	if _, e := f.d.call(f.p, "client.action", M{"action": "ask", "args": M{"x": "bad"}}); e == nil {
+		t.Fatal("accepted invalid type")
+	}
+	f.d.Lock()
+	f.p.gui = true
+	f.d.Unlock()
+	done := make(chan string, 1)
+	go func() {
+		v, e := f.d.call(f.p, "lua.run", M{"script": `return assert(rex.invoke("ask",{x=3}))`})
+		if e != nil {
+			done <- e.Error()
+			return
+		}
+		done <- string(encoded(v))
+	}()
+	select {
+	case msg := <-f.p.out:
+		var args M
+		if err := json.Unmarshal(msg, &args); err != nil || str(args, "kind") != "input" {
+			t.Fatalf("%s", msg)
+		}
+		f.call("client.reply", M{"request_id": args["request_id"], "value": "hello"})
+	case <-time.After(time.Second):
+		t.Fatal("missing input request")
+	}
+	select {
+	case v := <-done:
+		if !strings.Contains(v, "hello3") {
+			t.Fatal(v)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("action never completed")
+	}
+	if msg := <-f.p.out; !strings.Contains(string(msg), "pane.zoom") {
+		t.Fatal("missing client action")
+	}
+}
+
+func TestSignedResume(t *testing.T) {
+	token := newToken()
+	now := time.Now().Unix()
+	encode := func(s string) string { return base64.RawStdEncoding.EncodeToString([]byte(s)) }
+	argv := []string{"codex", "resume", "00112233-abcd-5678-a123-112233445566"}
+	raw := fmt.Sprintf("pid=123:time=%d:argv=%s,%s,%s", now, encode(argv[0]), encode(argv[1]), encode(argv[2]))
+	body := fmt.Sprintf("%s:mac=%x", raw, sha256.Sum256([]byte(raw+":"+token)))
+	r := parseReport(body, token, now)
+	if r == nil || !allowed(r, M{}) {
+		t.Fatal("valid report rejected")
+	}
+	if parseReport(body, newToken(), now) != nil || parseReport(body, token, now+61) != nil || parseReport(strings.Replace(body, "123", "124", 1), token, now) != nil {
+		t.Fatal("invalid report accepted")
+	}
+	r.Cwd = t.TempDir()
+	if allowed(r, M{"resume.trust.codex": false}) || allowed(r, M{"resume.trust.codex.dir": filepath.Join(r.Cwd, "missing")}) {
+		t.Fatal("ignored restrictions")
+	}
+	r.Argv[2] = "--unsafe"
+	if allowed(r, M{}) {
+		t.Fatal("accepted untrusted argument")
+	}
+}

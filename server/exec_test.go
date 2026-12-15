@@ -1,0 +1,83 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestLuaExec(t *testing.T) {
+	f := setup(t)
+	k := f.create()
+	t.Setenv("SAURUS_REMOVE_TEST", "must go")
+	code := `
+ local wrong,err=rex.exec({"saurus-missing-program"})
+ assert(not wrong and err)
+ local res=assert(rex.exec({"sh","-c","test -z \"$SAURUS_REMOVE_TEST\" && printf %s \"$MSG\"; echo warning >&2; exit 3"},
+  {env={SAURUS_REMOVE_TEST=false,MSG="hello"},stderr=false}))
+ assert(not res.ok and res.code==3 and res.stdout=="hello" and res.stderr=="")
+ local input,other="",""
+ local h=assert(rex.exec.start({"/bin/sh","-c","cat; printf end >&2"},{
+ stdin=true,stdout=function(t) input=input..t end,stderr=function(t) other=other..t end}))
+ assert(h.pid>0 and h:running())
+ local r,e=h:wait(0.01)
+ assert(not r and e=="timeout")
+ assert(h:write("hello "))
+ assert(h:write("世界"))
+ assert(h:close_stdin())
+ assert(h:wait(3).ok)
+ assert(input=="hello 世界" and other=="end" and not h:running())
+ local sig=assert(rex.exec.start({"/bin/sleep","8"}))
+ assert(sig:kill("SIGTERM"))
+ assert(sig:wait(2).signal=="SIGTERM")
+ assert(rex.exec({"/bin/sleep","2"},{timeout=0.03}).timed_out)
+ local term=assert(rex.exec.session({"/bin/sh","-c","test -t 0 && test -t 1 && printf '\\033[32m%s\\033[0m\\n' \"$PAGER\""},
+  {block=rex.block_id}))
+ assert(term.ok and term.output=="cat\n",term.output)
+ local truncated=assert(rex.exec.session({"/bin/echo","abcdef"},{max_bytes=3}))
+ assert(truncated.ok and truncated.output=="abc" and truncated.truncated)
+ local child=assert(rex.exec.start({"/bin/sleep","4"}))
+ return child.pid
+ `
+	pid := int(num(f.call("lua.run", M{"script": code, "block_id": k}), "result", 0))
+	if pid <= 0 {
+		t.Fatal("no pid")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		if time.Now().After(deadline) {
+			t.Fatal("command outlived action")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+func TestStreamingCallbackDuringSleep(t *testing.T) {
+	f := setup(t)
+	f.create()
+	script := `local text=""
+ local h=assert(rex.exec.start({"/bin/echo","hello"},{stdout=function(chunk) text=text..chunk end}))
+ for i=1,30 do if text~="" then break end;rex.sleep(0.03) end
+ assert(text=="hello\n")
+ assert(h:wait().ok)
+ return text`
+	if str(f.call("lua.run", M{"script": script}), "result") != "hello\n" {
+		t.Fatal("missing result")
+	}
+}
+func TestLuaActionExec(t *testing.T) {
+	f := setup(t)
+	f.create()
+	code := `rex.action{name="status",title="Status",run=function(ctx)
+ local h=assert(rex.exec.start({"echo","ready"},{clear_env=true,env={PATH="/bin:/usr/bin"}}))
+ return h:wait().stdout
+ end}`
+	if e := os.WriteFile(configPath(), []byte(code), 0600); e != nil {
+		t.Fatal(e)
+	}
+	f.call("server.config_reload", M{})
+	if str(f.call("client.action", M{"action": "status"}), "result") != "ready\n" {
+		t.Fatal("action lost result")
+	}
+}

@@ -1,0 +1,311 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/gorilla/websocket"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type forwardSpec struct {
+	reverse bool
+	spec    string
+}
+type forwardRequest struct {
+	block, ref, network, address string
+	conn                         net.Conn
+}
+
+// Recognize [address:]port:host:port and absolute or ~/ Unix socket paths
+// in place of either endpoint. Require brackets for IPv6 literals.
+func parseForward(spec string) (M, M, error) {
+	raw := strings.ReplaceAll(spec, "[::1]", "[v6]")
+	if strings.Contains(raw, "::") {
+		return nil, nil, fmt.Errorf("invalid port mapping")
+	}
+	parts := strings.Split(raw, ":")
+	parse := func(s string, listen bool) (M, error) {
+		if strings.Contains(s, "/") {
+			return M{"path": s}, nil
+		}
+		k := "host"
+		if listen {
+			k = "address"
+		}
+		addr, port, pair := strings.Cut(s, ":")
+		if !pair {
+			port = addr
+			addr = "127.0.0.1"
+		}
+		if addr == "[v6]" {
+			addr = "::1"
+		}
+		n, e := strconv.ParseUint(port, 10, 16)
+		if e != nil {
+			return nil, fmt.Errorf("invalid port")
+		}
+		return M{k: addr, "port": float64(n)}, nil
+	}
+	n := len(parts)
+	if n < 2 || n > 4 || strings.Contains(spec, ":::") || strings.HasPrefix(spec, ":") || strings.HasSuffix(spec, ":") {
+		return nil, nil, fmt.Errorf("expected [bind_address:]port:host:port or socket paths")
+	}
+	split := n - 2
+	if strings.Contains(parts[n-1], "/") {
+		split = n - 1
+	}
+	if split < 1 || split > 2 {
+		return nil, nil, fmt.Errorf("invalid forwarding endpoints")
+	}
+	l, e := parse(strings.Join(parts[:split], ":"), true)
+	if e != nil {
+		return nil, nil, e
+	}
+	r, e := parse(strings.Join(parts[split:], ":"), false)
+	if e != nil {
+		return nil, nil, e
+	}
+	for i, a := range []M{l, r} {
+		if _, _, e := forwardEndpoint(a, i == 0); e != nil {
+			return nil, nil, e
+		}
+	}
+	return l, r, nil
+}
+func showForward(c *websocket.Conn, sid, sub, key string, jsonOut bool) error {
+	if sub == "close" {
+		if key == "" {
+			return fmt.Errorf("missing forward block ID")
+		}
+		a := M{"session_id": sid, "block_id": key}
+		block, e := rpc(c, "session.describe_block", a)
+		if e != nil {
+			return e
+		}
+		v := obj(block, "block")
+		if str(v, "creator_name") != tunnel {
+			return fmt.Errorf("expected a tunnel block")
+		}
+		_, e = rpc(c, "block.close", M{"block_id": v["block_id"]})
+		return e
+	}
+	if sub != "ls" && sub != "list" {
+		return fmt.Errorf("expected forward new, ls or close")
+	}
+	view, e := rpc(c, "session.list_blocks", M{"session_id": sid})
+	if e != nil {
+		return e
+	}
+	results := []M{}
+	for _, v := range list(view, "blocks") {
+		b, _ := v.(M)
+		if str(b, "creator_name") != tunnel {
+			continue
+		}
+		m, e := rpc(c, tunnel+".info", M{"block_id": b["block_id"]})
+		if e != nil {
+			continue
+		}
+		m["block_id"] = b["block_id"]
+		results = append(results, m)
+		if !jsonOut {
+			fmt.Printf("%s  %s → %s   %v connections\n", m["block_id"], first(str(m, "address"), str(m, "client_address")), first(str(m, "target"), str(m, "client_target")), m["connections"])
+		}
+	}
+	if jsonOut {
+		return json.NewEncoder(os.Stdout).Encode(M{"forwards": results})
+	}
+	return nil
+}
+func (r forwardRequest) connect(ctx context.Context, host, ticket string) error {
+	c := r.conn
+	if c == nil {
+		d := net.Dialer{Timeout: 8 * time.Second}
+		var e error
+		c, e = d.DialContext(ctx, r.network, r.address)
+		if e != nil {
+			return e
+		}
+	}
+	defer c.Close()
+	s, e := openStream(host, ticket)
+	if e != nil {
+		return e
+	}
+	defer s.conn.Close()
+	defer context.AfterFunc(ctx, func() { s.conn.Close(); c.Close() })()
+	s.duplex = true
+	relay(c, s)
+	return nil
+}
+func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error {
+	if len(specs) == 0 {
+		return fmt.Errorf("specify -L or -R and a port mapping")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if _, e := rpc(c, "session.attach", M{"session_id": sid}); e != nil {
+		return e
+	}
+	incoming := make(chan forwardRequest)
+	blocks := map[string]forwardRequest{}
+	listeners := map[string]net.Listener{}
+	defer func() {
+		for _, l := range listeners {
+			l.Close()
+		}
+	}()
+	for _, spec := range specs {
+		left, right, e := parseForward(spec.spec)
+		if e != nil {
+			return e
+		}
+		flavor, kind, opts := tunnel+".dial", "-L", right
+		netType, addr, _ := forwardEndpoint(left, true)
+		dstNet, dst, _ := forwardEndpoint(right, false)
+		var l net.Listener
+		if spec.reverse {
+			kind, flavor, opts = "-R", tunnel+".listen", left
+			opts["client_target"] = dst
+		} else {
+			l, e = net.Listen(netType, addr)
+			if e != nil {
+				return e
+			}
+			if netType == "unix" {
+				if e := os.Chmod(addr, 0600); e != nil {
+					l.Close()
+					return e
+				}
+			}
+			opts["client_address"] = l.Addr().String()
+		}
+		res, e := rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd " + kind + " " + spec.spec, "flavor": flavor, "options": opts})
+		if e != nil {
+			if l != nil {
+				l.Close()
+			}
+			return e
+		}
+		k := str(res, "block_id")
+		blocks[k] = forwardRequest{block: k, network: dstNet, address: dst}
+		if l != nil {
+			listeners[k] = l
+			go func() {
+				for {
+					conn, e := l.Accept()
+					if e != nil {
+						return
+					}
+					select {
+					case incoming <- forwardRequest{block: k, ref: id("conn"), conn: conn}:
+					case <-ctx.Done():
+						conn.Close()
+						return
+					}
+				}
+			}()
+		}
+	}
+	msgs := make(chan M)
+	go func() {
+		defer close(msgs)
+		for {
+			var m M
+			if c.ReadJSON(&m) != nil {
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	pending := map[string]forwardRequest{}
+	defer func() {
+		for _, r := range pending {
+			if r.conn != nil {
+				r.conn.Close()
+			}
+		}
+	}()
+	request := func(r forwardRequest) error {
+		if len(pending) >= 128 {
+			return fmt.Errorf("too many pending connections")
+		}
+		key := id("stream")
+		pending[key] = r
+		return c.WriteJSON(M{"id": key, "type": "request", "method": "data.connect", "payload": M{"block_id": r.block, "data_ref_id": r.ref, "subprotocol": byteProtocol}})
+	}
+	for len(blocks) > 0 {
+		select {
+		case <-ctx.Done():
+			return nil
+		case r := <-incoming:
+			if _, ok := blocks[r.block]; !ok {
+				r.conn.Close()
+				continue
+			}
+			if e := request(r); e != nil {
+				r.conn.Close()
+				return e
+			}
+		case m, ok := <-msgs:
+			if !ok {
+				return fmt.Errorf("connection closed")
+			}
+			if str(m, "type") == "response" {
+				key := str(m, "id")
+				r, ok := pending[key]
+				if !ok {
+					continue
+				}
+				delete(pending, key)
+				if v := str(obj(m, "error"), "message"); v != "" {
+					if r.conn != nil {
+						r.conn.Close()
+					}
+					fmt.Fprintln(os.Stderr, v)
+					continue
+				}
+				go func() {
+					if e := r.connect(ctx, host, str(obj(m, "payload"), "ticket")); e != nil && ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, e)
+					}
+				}()
+				continue
+			}
+			outer := obj(m, "payload")
+			if str(outer, "type") == "session_destroyed" {
+				return nil
+			}
+			ev := obj(obj(outer, "payload"), "event")
+			p := obj(ev, "payload")
+			k := str(p, "block_id")
+			r, ok := blocks[k]
+			if !ok {
+				continue
+			}
+			if str(ev, "type") == "block_closed" {
+				if l := listeners[k]; l != nil {
+					l.Close()
+				}
+				delete(blocks, k)
+			} else if str(p, "name") == "connection_requested" && listeners[k] == nil {
+				r.ref = str(obj(p, "payload"), "ref")
+				if e := request(r); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}
