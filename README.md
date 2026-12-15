@@ -8,6 +8,8 @@ Saurus is an independent macOS terminal and persistent session server modeled on
 
 Open **dist/Saurus.app** on this Mac. The local server starts on demand. The CLI lives in the bundle and is linked as **dist/saurus**.
 
+For development, run `swift run` from the checkout. Saurus wraps SwiftPM’s executable in a development app in `.build/swift-run` before starting SwiftUI. This gives macOS notifications an app identity and includes the Ghostty resources, Sparkle and server helper. The first launch builds the helper. Subsequent launches reuse the signed app if its inputs are unchanged. Quit Saurus Dev with ⌘Q to return to your shell. Saurus Dev has separate app preferences and uses the same local server by default. It leaves `dist` alone.
+
 ```sh
 ./dist/saurus ls
 ./dist/saurus new demo
@@ -18,25 +20,93 @@ Open **dist/Saurus.app** on this Mac. The local server starts on demand. The CLI
 ./dist/saurus do -e 'return rex.session.list()'
 ```
 
+Use `./dist/saurus window move logs -s work --to build --before results --focus` to move a live window. To change order in place, use `window move` or `session move` with `--index 1`, `--before TARGET` or `--after TARGET`. Positions start at 1. `client inspect [CLIENT] --json` resolves client IDs, labels and unique ID suffixes.
+
+Use `block call METHOD [JSON|@file|-]` to call a terminal method, for example `./dist/saurus block call process -b BLOCK_ID`. Use `send --submit` for a paste followed by Enter. To keep mixed input together, call `block call input '{"parts":[{"paste":"pwd"},{"key":"enter"}]}'`. Raw `send` sends text directly.
+
 Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** to detach. Use `./dist/saurus help` and `./dist/saurus api list` for commands and API names. Target a specific pane with `-b BLOCK_ID`.
 
 | Mac shortcut | Action |
 | --- | --- |
-| ⌘N · ⌘T · ⇧⌘N | New session · tab · window |
+| ⌘N · ⌘T · ⇧⌘N | New window · tab · session |
 | ⌘D · ⇧⌘D | Split right · down |
 | ⌘[ · ⌘] | Previous · next pane |
+| ⌥⌘[ · ⌥⌘] | Go Back · Go Forward across panes and hosts |
 | ⇧⌘Return · ⌥⌘Return | Zoom · float |
-| ⌘W · ⇧⌘T | Close pane · undo recent close |
+| ⌃Tab · ⌃⇧Tab | Next · previous tab across session groups |
+| ⇧⌘] · ⇧⌘[ | Next · previous tab across session groups |
+| ⌘1–⌘8 · ⌘9 | Tab by sidebar order · last tab |
+| ⌘W · ⌥⌘W · ⇧⌘T | Close pane · close tab · reopen |
 | ⌘K · ⌘P | Choose session · pane |
 | ⇧⌘P | Command palette, including **Open Onboarding Session** and **Toggle Quick Terminal** |
 | ⌘F · ⇧⌘C | Find · copy mode |
+| ⌃⌘I · ⇧⌘G | Insert path · go to directory |
 | ⌘Y | Quick Look for visible files and links |
 | ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
-| ⌘, | Settings |
+| ⌘, · ⇧⌘, | Settings · diagnostics |
 
-Right-click a tab and choose **Move Tab to New Window** to view its live terminal in another Mac window. Web links in Quick Look require choosing the link before Saurus loads it. Remote hosts never supply local file previews.
+Double-click the blank area by the red, yellow and green window buttons to fit the window to the screen. Double-click it again to restore the previous size. Drag the same area to move the window.
 
-Settings → Themes has independent light and dark choices. Use **Import Theme** to read a Ghostty color theme or an iTerm color preset. Saurus imports colors only. The interface and terminal preferences are separate from the server configuration.
+**Paste a screenshot with ⌘V** or choose **Edit → Paste** in a terminal. In a remote pane Saurus sends the image to the connected server, then inserts the resulting path into that pane without pressing Return. The Mac removes its temporary copy after the transfer. In a local pane Saurus pastes a path under `~/Library/Caches/Saurus/Clipboard`. TIFF screenshots become PNGs. Pasting file references from Finder asks for confirmation before uploading. Ordinary text still uses Ghostty’s paste handling.
+
+The remote pane must belong to a connected host in Saurus. SSH typed into a local shell does not make that shell a remote pane. A Saurus SSH host uses OpenSSH and the selected agent. For stock Rex Server, forward the remote server’s Unix socket over SSH and add the forwarded socket as a `unix://` host. Saurus uses that tunnel for both the terminal and its separate upload stream.
+
+In the command palette, choose **Insert File** to choose files from this Mac. **Insert Photo** uses the macOS Photos picker and exports the chosen images to the Saurus cache. Local terminals receive quoted paths. A remote terminal receives files over its connection, and the server inserts the paths once the full batch arrives. Dropping files onto a remote pane also offers to upload them. These operations do not press Return. To send files from the CLI use `saurus -S ssh://alias insert -s SESSION -b BLOCK -- FILE ...` with the session and block IDs. A batch can contain up to 128 regular files. Files delivered to the Saurus server stay under `uploads` in its state directory.
+
+The integrated path browser lists files on the selected host. Use ↑ and ↓ to select, Return or Tab to enter a directory or insert a quoted file path, ⌘↑ to go up and ⌘Return to accept the current directory. Go to Directory sends a `cd` command to the active terminal. Choose **Open in New Tab** to start a separate shell there. Turn off **Show recently used paths** in Terminal settings to stop showing and recording path history.
+
+Right-click a tab and choose **Move Tab to New Window** to view its live terminal in another Mac window. Press ⌘Y for Quick Look. It starts at the file or web link under the pointer and includes other visible links in the pane. Use ← and → to step through them. Space or Escape closes the window. For a single link, ⇧⌘-click it or choose **Quick Look** from its context menu. That menu also offers **Open Link** and **Copy Link**.
+
+Relative paths use the shell’s working directory. For a remote terminal, Saurus asks that server which files exist and downloads the selected file for the duration of the preview. ⌘-click a remote file to save a copy in `~/Downloads/Saurus/<host>` and open it. Existing files keep their names. Unrecognized and potentially executable file types require confirmation. Links that open other apps default to Ask in **Settings → Terminal**.
+
+Choose **Open Onboarding Session…** from the command palette to set a light and dark theme, move the tab bar, review permissions and integrations, and see shortcuts from your keymap. Use the arrows, Return, Space or Shift-Space to navigate. If Saurus detects a compatible local configuration and coding agent, **Migrate** offers a prompt to review and copy. It checks file names and executable locations. No configuration content is sent to an agent. The mobile page points to [Rex for iPhone and iPad](https://apps.apple.com/us/app/rex-by-superlogical/id6813649254). Pairing Saurus with that client remains unverified.
+
+Use **Settings → Interface** to place the toolbar above, below, left or right. **Customize tabs** previews the icon stack and **Customize panes** changes padding, focus and borders. **Settings → Shortcuts** records application shortcuts. Recorded shortcuts override normal Lua bindings. Use the configuration menu in the Shortcuts toolbar to export them as Lua or reset them. Toggle Visibility and Toggle Quick Terminal support global shortcuts while Saurus is running. The Mac app stores these changes separately from `init.lua`. **Settings → General** controls startup, the Dock and menu bar icons, the client label and whether other clients can send actions. Remote Control applies to client actions. It does not restrict shell access by a server connection.
+
+**Settings → Interface → Advanced customization** controls window transparency, backdrop effects and edge highlights. These use public macOS materials. Under **Customize panes**, choose the corner for minimized floating panes. Drag their buttons to change the corner or click to restore and focus.
+
+Swipe left with two fingers to hide the left sidebar and right to show it. A right-hand sidebar mirrors those directions. Settings supports Option-swipe and disabling gestures. Vertical scrolling still goes to the terminal. The canvas handles its own panning.
+
+Drag a session heading to move its tabs as a group. Drag an individual tab up or down to change its position or move it into another session on the same host. Neighboring rows make room before you drop. A short drag back to the original position leaves the order unchanged. Click the heading to collapse or expand it. Clear the tab filter and leave Activity to use the full list for reordering.
+
+A [preview of both sidebar appearances](dist/Saurus-sidebar.png) uses sample sessions. Tab shortcuts follow the sidebar across sessions and visible connected hosts. Quick Terminal stays separate. When the target tab is already open in a window on a different macOS Space, Saurus asks macOS to bring that window forward.
+
+Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 30 seconds, the maximum is 600 and zero disables undo. Disconnecting releases those processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
+
+In **Settings → Interface → Quick Terminal**, record a global shortcut and choose This Mac or a configured host. **Customize quick terminal** selects a display, pin edge, width, height and toolbar behavior. Choose Custom to adjust pane style and transparency independently. Escape hides the panel. The server keeps its **Quick Terminal** session. The screen sharing switch requests that macOS exclude the panel. Some capture apps may still record it.
+
+Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
+
+By default ⌘N and ⇧⌘N follow the installed Rex app’s observed shortcut assignments. They differ from the public action reference.
+
+**Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions when `SAURUS_BLOCK` is set and ignore the prompt. Some clients require separate trust approval before they run hooks.
+
+Use `saurus skill status`, `saurus skill show` and `saurus skill setup --agent codex --dry-run` to inspect changes. Repeat `--agent` to select several tools. Omit `--dry-run` to apply and add `--session-naming` to include naming instructions. Use `saurus skill remove --agent codex` to remove managed entries. `--project` targets the repository root, skips project Codex hooks and uses Claude's local settings. Edited skills are preserved unless setup explicitly uses `--force`. JSON hook files are reformatted when changes are applied.
+
+In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Style ignores cursor shape requests from terminal programs. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
+
+**Settings → Themes** has independent light and dark selections. The built-in rows contain 14 light and 27 dark themes. Click a swatch to apply it. Right-click to duplicate a theme or edit a custom one. Each row has its own extended palette switch for colors 16–255. Use **Import** for a Ghostty or iTerm color preset. Imports are assigned to light or dark mode by background luminance. The separate Ghostty menus offer additional schemes. **Settings → Interface → Tint with theme** controls the surrounding interface independently of the terminal. The interface and terminal preferences are separate from the server configuration.
+
+**Settings → Terminal → Selection** previews the foreground, background and corners of a selection. Under **Advanced font settings**, Font smoothing uses Ghostty’s font thickening option. Existing Thicken text preferences carry over.
+
+### App updates
+
+In **Settings → General**, choose Stable, Preview or Snapshot. Preview also includes Stable. Snapshot includes all three. The info button opens the schedule and download options. Newly built copies check hourly when a feed is present and default to notifying you. Automatic installation waits until the app's windows have been out of sight for three seconds. The server and its terminal processes continue running. Restarting the server to use a different daemon binary ends its current terminals.
+
+This build reads a signed `appcast.xml` beside Saurus.app. If you move the app, Control-click the version card and choose **Choose Update Folder…** to point it at the folder with the feed and matching ZIP files. A short-lived helper serves files on loopback while the updater needs them. There is no public Saurus feed. An empty folder skips scheduled checks.
+
+With the Mac app connected, use `./dist/saurus do client.update.status` or `./dist/saurus do client.update.check`. The local client also supports `client.update.accept`, `client.update.accept_when_idle`, `client.update.install`, `client.update.set_automation` with `level` set to `notify`, `download` or `install`, and `client.update.set_channel` with `channel` set to `stable`, `preview` or `snapshot`.
+
+### Diagnostics
+
+Choose **Window → Saurus Diagnostics**. Use the info button to open the inspector.
+
+- **Saurus Binary** shows the helper location, launch command and SHA-256.
+- **Saurus Server** shows the status and recent log output. Clearing the view preserves the file. Stopping the server terminates local jobs in every connected window. Starting again restores the layout with new shells.
+- **Saurus API** opens a separate connection to the selected host. Try `server.version` with a blank payload, then expand the call to read the response. A blank field omits the payload. Enter `{}` to send an empty object. Calls execute on the chosen host and can change state. Responses and events may contain terminal data.
+- **SaurusSync** lists the active terminal settings, hosts, sessions and watched panes.
+- **Network** records timing, method names and byte counts between the app and helper. Recording starts on demand. Record from Launch applies on the next launch. Clear removes the in-memory history.
+- **GPU** samples device utilization and reports the memory allocated by the app’s Metal device.
 
 ### Lua
 
@@ -53,23 +123,220 @@ rex.action {
 rex.bind("ctrl+cmd+w", "work")
 ```
 
-Run `./dist/saurus config reload` or press **⌃⇧⌘R**. A failed reload keeps the previous runtime. Changes to the server executable itself need a server restart. **Stopping the server ends its PTYs.** A subsequent start restores the saved layout and launches shells, with limited opt-in program resume. Save work first.
+Check a trusted configuration with `./dist/saurus config check [PATH] --json`. It runs Lua in a separate local runtime, including top-level code and required modules. It reports key bindings, removals, actions, settings, resume rules and diagnostics. It does not reload the server or verify which actions a particular Mac client offers.
+
+Press **⌃⇧⌘R** or choose **Reload** under **Settings → Developer → Configuration** with Developer Mode on to reload each connected server’s own `init.lua`. Errors and warnings include the host and source line. The Mac keeps the details in Settings until the next reload. Use `./dist/saurus config reload` to target one server. A Lua load failure keeps the previous runtime. Invalid individual settings or actions produce diagnostics, and valid declarations still apply. Use lowercase letters, digits and underscores for action names. Dotted names are reserved for clients and block types.
+
+In scripts, `print` goes to stdout and `rex.log` goes to stderr. Add `-v` to show debug messages. Use `rex.exec` for processes. The Lua runtime rejects `io.popen` and `os.execute`.
 
 By default, `saurus run -- COMMAND` uses the login shell environment. Add `--interactive` before the separator to read interactive startup files or `--shell=none` to run the command directly.
 
-Use `rex.exec.start` to stream output and keep a process handle. `rex.exec.session` runs a command in a separate PTY using a session pane’s working directory. [examples/jobs.lua](examples/jobs.lua) demonstrates both.
+A named action can pause for `rex.ui.input` or `rex.ui.pick`. Return submits input or toggles the highlighted item in a multi-select picker. Press ⌘Return to submit all checked rows, or Escape to cancel. Other windows showing the same prompt close it when the first answer arrives. Lua receives selected IDs in the original list order. With `allow_other=true` typed answers are tables with a `text` field.
+
+[examples/hosts.lua](examples/hosts.lua) uses `rex.servers()` and `rex.server(label)` to browse sessions and tabs on connected hosts. Add it to your local configuration, reload and press ⌃⌘H. The Mac app routes calls from local configuration through connections it has already opened. A remote server cannot use this route to call a different host or This Mac. When a remote pane is focused, a local action's default session and block refer to that host.
+
+### Shortcuts and key sequences
+
+Shortcuts set in the app take priority over your Lua configuration, which takes priority over the defaults. Keys follow the active keyboard layout. Brackets select a physical position. For example, `ctrl+[KeyK]` uses the K position on a US keyboard. A later binding decides whether the first key starts a sequence or immediately performs an action.
+
+```lua
+rex.bind("ctrl+[KeyK]>n", "client.tab.next")
+rex.bind("ctrl+[KeyK]>p", "client.tab.previous")
+rex.bind("ctrl+[KeyK]>h", "client.key_hints.show")
+rex.bind("ctrl+[KeyK]>r", "client.mode.enter", {name="resize"})
+rex.mode("resize", {exclusive=true})
+rex.bind("resize/right", "pane.resize", {direction="right", amount=3})
+rex.bind("resize/left", "pane.resize", {direction="left", amount=3})
+```
+
+Press Control-K, then H to see the choices, or R to resize with the arrow keys. Escape cancels a sequence or exits the current mode. A mode can bind Escape explicitly. Use `once=true` in the enter action to leave after one shortcut. Nonexclusive modes check the next mode down before using the normal shortcuts. To block one key inside a mode, use `rex.unbind("resize/left")`.
+
+A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks decline a sequence, only the final key reaches the terminal.
+
+For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
+
+Use `rex.exec.start` to stream output and keep a process handle. `rex.exec.session` runs a command in a separate PTY using a session pane’s working directory. [examples/jobs.lua](examples/jobs.lua) demonstrates both. A stream handled by a callback has no corresponding result field. Call `job:close_stdin()` without testing a return value. With the demo session running, use `./dist/saurus do -s demo examples/jobs.lua`. You can also specify a window and a named pane with `-w` and `-b`.
+
+Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
+
+### Executable block plugins
+
+The [counter example](examples/counter.go) implements a standalone block with `value`, `add` and `stats` methods. Try it without touching your running server or config by running `python3 scripts/check_plugins.py` after a build. The check creates disposable servers and also runs against the installed Rex helper when available.
+
+Build the example with `(cd server && go build -o ../.build/counter ../examples/counter.go)`. To use it in the Mac app, put the absolute path to the new executable in your Saurus Lua config and reload it.
+
+```lua
+rex.plugin {
+  name = "counter",
+  program = "/absolute/path/to/Saurus/.build/counter"
+}
+```
+
+Choose **Pane → Open Block…** in an existing session, pick **Counter**, and enter `{"begin":35}`. Choose **add**, enter `{"amount":7}`, and click **Run**. The result should contain 42. The pane shares the usual tab, split, float, rename and close controls. You can also call `saurus block call value -b BLOCK_ID` or `assert(rex.block(id)):add({amount=7})` in Lua.
+
+Only load trusted executables. They run with your account's permissions and inherit the server environment. The server accepts repeated `--block-dir DIR` options to launch regular executables directly inside those directories, and `--block-plugin-reload` to watch for executable changes. Configured plugins also support `args`, `env`, `settings` and `disabled`. Relative paths starting with `./` resolve from the configuration folder. Saurus passes settings as JSON in `REX_BLOCKSERVER_SETTINGS`. Local `saurus api call saurus.plugins` shows names and state. Restart one with `saurus api call server.plugin_restart '{"name":"counter"}'`.
+
+The [protocol notes](docs/PLUGINS.md) cover lifecycle messages, recovery, and compatibility limits.
+
+### Capture and shell completion
+
+Use `saurus capture --unwrap --trim` to join soft-wrapped lines. The choices for `--format` are `text`, `vt` and `html`. Add `--active` for just the live rows. The block method also accepts inclusive zero-based coordinates for a linear or rectangular selection.
+
+```sh
+saurus block call format '{"area":{"from":{"tag":"active","x":0,"y":0},"to":{"tag":"active","x":12,"y":2},"rectangle":true},"trim":true}'
+```
+
+For Zsh, initialize the completion system and run `source <(saurus completion zsh)`. For Bash use `source <(saurus completion bash)`. Replace `zsh` with `fish`, `powershell` or `nu` to print the other scripts. Saurus must be on PATH. Generating suggestions only reads the built-in command and method names.
+
+### Terminal capabilities
+
+New shells start with `TERM=xterm-256color` by default. Use `saurus terminfo status` to inspect the choice or `saurus terminfo show` to read the source derived from Ghostty. Set `SAURUS_TERM` in the server environment to force another entry. Use `auto` for automatic selection.
+
+- Preview changes with `saurus terminfo setup --dry-run --json`. The Mac app never runs setup automatically.
+- `saurus terminfo setup --entry-only` compiles `xterm-saurus` into `~/.terminfo` with `tic`. Full `setup` also writes a managed SSH fragment in the Saurus configuration directory and adds an Include at the start of `~/.ssh/config`. New local panes then use the richer entry. SSH announces `xterm-256color` to destinations without a matching record. The probe checks the generated fragment separately, so account-specific overrides can affect the actual connection.
+- `saurus terminfo host install user@host -- -p 2222` asks the destination to compile the entry under that account and records the host and resolved name. Other accounts on that machine may lack the entry. Use `host ls` and `host forget HOST` to manage records.
+- `saurus terminfo remove` restores the user config and keeps the compiled entry available to existing terminals. The optional `--system` mode uses a system SSH include directory and needs root to make changes.
+
+### Terminal canvas
+
+Press ⇧⌘O for an overview of the current host. Drag on the background to select a group, then drag any selected pane to move it. Hold ⌘ while dragging to bypass alignment guides. Scroll or Option-drag to pan. Pinch or ⌘-scroll to zoom around the pointer. Space toggles a close-up of the selection. ⌘0 fits all panes. Tab and ⇧Tab step through panes. Return or a double-click opens a pane. Move to the upper right for controls, or press Escape to close the overview. Positions are stored locally by host. Previews sample the active terminal grid and leave ownership with the existing client.
 
 ### Local state and remote access
 
-The private Unix socket defaults to `~/.local/state/saurus/server.sock`. The same directory holds `state.json`, logs and any device enrollment data. Use `SAURUS_HOME` for an independent profile, `SAURUS_SOCKET` for an explicit socket, and `SAURUS_CONFIG` for the config file. State includes directories, labels and trusted resume arguments. Keep it private.
+Use `saurus api describe session.new_split --json` to inspect a method. For an offline API guide, use `curl --unix-socket "$HOME/.local/state/saurus/server.sock" http://localhost/llms.txt`. The same socket offers `/llms.html` and `/api/help`. Discovery includes top-level parameter types and required fields.
 
-Run `saurus server run` in the foreground with `--listen unix:///absolute/path`, `--state-dir DIR` and `--config FILE` to set the socket, profile and Lua file. Choose a private state directory with mode `0700`. Use `--restore=false` to skip reading or saving sessions, `--exit-empty` to shut down once sessions and control clients are gone, or `--no-fs` to disable the file-copy block. A shell still has normal file access. Limits default to 64 sessions, 1,024 blocks, 64 windows per session and 64 panes per window. Use `--max-sessions`, `--max-blocks`, `--max-windows` or `--max-panes` with a number, where zero removes that limit.
+The private Unix socket defaults to `~/.local/state/saurus/server.sock`. The same directory holds `state.json`, logs and any device enrollment data. Use `SAURUS_HOME` for an independent profile, `SAURUS_SOCKET` for an explicit socket, and `SAURUS_CONFIG` for the config file. State includes directories, labels and trusted resume arguments and environment values. Keep it private.
 
-- For SSH, put the matching `saurus` executable in the remote noninteractive PATH. Use **Add Remote Host** with an SSH alias or run `./dist/saurus -S ssh://alias ls`. The app uses batch-mode OpenSSH. Configure host verification and key authentication in your normal SSH client first. Use `./dist/saurus -S ssh://alias cp file :path` to copy a file.
+Run `saurus server run` in the foreground with `--listen unix:///absolute/path`, `--state-dir DIR` and `--config FILE` to set the socket, profile and Lua file. Choose a private state directory with mode `0700`. Use `--restore=false` to skip reading or saving sessions, `--exit-empty` to shut down after ten seconds without sessions or control clients, or `--no-fs` to disable the file-copy block. A shell still has normal file access. Limits default to 64 sessions, 1,024 blocks, 64 windows per session and 64 panes per window. Use `--max-sessions`, `--max-blocks`, `--max-windows` or `--max-panes` with a number, where zero removes that limit.
+
+Use `saurus server start` to detach the daemon. The same local profile, capacity and restoration flags apply at launch. Add `--env NAME=VALUE` for the new server. Starting it again leaves the running server and its environment unchanged. `saurus server stop --if-idle` refuses to stop a server with sessions.
+
+Use `saurus whoami --json` to inspect the current account, client credentials, server instance, API revision and endpoint. Inside a pane the command resolves its block, window and session. An explicit `-S` ignores local pane context. The private socket checks the connecting process's user ID against the server's effective user ID.
+
+Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `--state-dir DIR` for another profile and `--all` for the full file. On launch, `--log-format json`, `--log-level warn` and `--log-max-size 50MiB` control structured logging. The detached logger clears its old contents before writing past the byte limit. Zero disables this limit. SIGHUP reopens the detached log after rotation. A foreground daemon reloads its configuration on SIGHUP.
+
+- For a running Rex server on a tailnet, open **Settings → Remote Hosts → Add Remote Host**. Paste the full HTTPS URL or a bare machine name ending in `.ts.net`. Both use the HTTPS control endpoint. The same address works with `./dist/saurus -S machine.example.ts.net ls`. For SSH to that machine, specify `ssh://` or `user@machine`.
+- For a running local Rex server, choose **Use Rex on This Mac** to fill its standard socket. Local and tailnet endpoints may serve different sessions. For a nonstandard socket, use **Add Remote Host** with `unix:///absolute/path/to/server.sock`. The CLI accepts `./dist/saurus -S unix:///absolute/path/to/server.sock ls`. Use an isolated profile to experiment. A connected client can take ownership of a visible pane, resize it and change server state. Saurus detects the server at connection time. With Rex, `saurus do` runs Lua in the CLI process, including `rex.exec` and `rex.exec.start`. Use `rex.exec.session` for a command in a detached server PTY.
+- For SSH, put the matching `saurus` executable in the remote noninteractive PATH. Use **Add Remote Host** with an SSH alias or run `./dist/saurus -S ssh://user@host:2222 ls`. The app uses batch-mode OpenSSH. Configure host verification and key authentication in your normal SSH client first. Use `./dist/saurus -S ssh://alias cp file :path` to copy a file.
+- In **Settings → Remote Hosts** select System to use OpenSSH’s normal agent configuration or select a provider or custom socket for new SSH connections and forwards. **Check** asks the selected agent how many keys it offers. Only the count is displayed. A CLI process outside the app can use `SAURUS_SSH_AGENT_SOCKET=/absolute/path/to/socket`. This selects a local authentication agent. It does not enable agent forwarding.
 - **Forward Port** accepts a local and target port, for example `8080:3000`. You can also use `./dist/saurus forward new -L 8080:127.0.0.1:3000` or `-R` for the reverse direction. Saurus server forwarding supports loopback TCP addresses and Unix sockets. Stop the command to release the mapping. SSH connections use the system SSH client for forwarding.
 - For the embedded Tailscale node, see **Settings → Server**. It starts disabled. An enabled node has independent sign-in state and needs tailnet HTTPS for the endpoint. Use `./dist/saurus -S https://your-machine.your-tailnet.ts.net ls` from a permitted device. Default access is restricted to matching untagged Tailscale accounts and explicitly paired devices. **A connected device can run commands as you and access files.** Only approve trusted devices. Avoid broad tailnet access.
 - Device pairing uses a Saurus-specific expiring link. On the other device use `saurus pair -`, paste the link and finish stdin. Compare the displayed codes before approving. Remove a pairing in Server settings. Revoking a pairing does not remove access independently granted to a same-account device. The pairing flow has been tested with simulated identities only.
-- A portable Go build can run on Linux. It uses a different server-side VT implementation and has reduced snapshot support. The desktop app requires macOS.
+- The two Linux releases statically link libghostty-vt 1.1.0, including terminal snapshots and key encoding. The optional pure Go build has reduced snapshot support. The desktop app requires macOS.
+
+### Saved hosts
+
+Use **Settings → Remote Hosts → Add Remote Host** to name a host, pick its icon, and order its addresses. Click the info button to edit a host. Use the plus next to Host Details for fallback addresses. Ports saved under Forwards open on this Mac when the host has a connected session. Clicking a localhost link in a remote terminal starts a forward on demand. If the local server only supports the older SSH host format, the app keeps new entries on this Mac. Those entries and the local Rex shortcut are private to the app profile. Use the full URL in the CLI. A host can have a local forwarded Unix socket, an SSH alias, or an HTTPS address. Label lookups ignore case. The CLI checks earlier endpoints before handing the command to one server. A failed command is never replayed on another machine.
+
+```sh
+saurus hosts add Studio unix:///tmp/studio.sock ssh://studio --icon desktopcomputer
+saurus hosts edit Studio --label Build --endpoint ssh://build --endpoint ssh://backup
+saurus hosts list --json
+saurus hosts check Build --timeout 5s --json
+saurus -S Build ls
+saurus hosts remove Build
+```
+
+Lua can declare a host with `rex.host{label="Studio", endpoints={"unix:///tmp/studio.sock", "ssh://studio"}}`. An edit to a Lua host stores an override on the original server and leaves the Lua file untouched. Saved host records and the server identity survive `--restore=false`.
+
+Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in the row menu or sidebar. **Disconnect** pauses automatic retries on this Mac, including after relaunch, and closes its app-managed forwards to that host. Remote jobs keep running. **Reconnect** starts with the first address. The CLI's `hosts check` asks only the selected saved hosts for server status, or all saved hosts when no names are given. It remembers a successful address for subsequent commands until the address list changes.
+
+### Home server
+
+Each Mac uses its own server for saved hosts by default. To share the list, expand **Settings → Remote Hosts → Home Server** and supply the address of a trusted server. You can also use the CLI.
+
+```sh
+saurus home set ssh://studio --label Studio
+saurus home --json
+saurus hosts list
+saurus home unset
+```
+
+The last command returns to the local list. The CLI checks the selected server's identity before saving it. `SAURUS_HOME_SERVER` overrides the choice for one invocation. `SAURUS_HOME` is already used for Saurus's local state directory. Use `-S` for a session or API call. The `hosts` and `home` commands always use the configured directory.
+
+New hosts go to the home server. Local names take priority in a collision. An edit or removal goes to the server that supplied the host. The Mac fetches the list on launch and after a change in the editor. Choose **Refresh Hosts** to pick up changes made elsewhere. The first connection to a shared entry requires approval on the Mac. Changing its addresses requires approval again. Check all listed addresses before approving. An SSH home needs the `saurus` executable in its noninteractive PATH.
+
+If the home goes offline, Saurus uses the last saved list. Host edits queue on this machine until the next successful refresh or host command. Unsent additions have `held: true` in the JSON result. The server's host ID must still match before replay. If another device changed the same record, the new server version is preserved and a warning appears. Review the current version on the server before reapplying an edit. `home unset` keeps the saved copy and pending changes for that home. The directory shares host records only. Lua files, keyboard shortcuts and app preferences stay on each device.
+
+### Embedded Tailscale
+
+Open **Settings → Server** or use `saurus server tailscale on --hostname my-mac`. Use `saurus server status --json` for sign-in and HTTPS status. Once HTTPS is ready, **Pair via QR Code** and `saurus server tailscale pair` display only the address. Anyone scanning it still needs authorization. The separate **Create Pairing Code** flow grants a particular device access after confirmation.
+
+To connect to a saved peer through this server, enable **Developer mode** and **Connect through this server’s Tailscale** in **Settings → Developer**. The CLI equivalent for owner-only access is `saurus server tailscale on --outbound`. Running `on` reapplies both outbound and member access flags every time. Each defaults to off. **Allow tailnet members grants shell access to other devices admitted by the tailnet.** Review the device list and network policy before changing it.
+
+Saurus looks up known peer names and assigned Tailscale IPs using the embedded node. It can route HTTPS, SSH and file transfers through the local server. The destination still needs a valid certificate or trusted SSH host key. Disabling outbound closes existing routed streams. Use `saurus server tailscale off` to turn off the embedded node. Use `logout` while the node is on to sign out.
+
+For startup use `saurus server start --tailscale --tailscale-hostname my-mac --tailscale-outbound`. For one-time enrollment use `--tailscale-auth-key-file FILE` or `-` for stdin. The `on` command spells this option `--auth-key-file`. Use an absolute path for a systemd service. Use a separate `SAURUS_HOME` for each coordination service to keep device identities and pairing approvals separate.
+
+### Public and desktop status
+
+Use `saurus api call server.status` for the public server response. Use `saurus server status --json` to include desktop configuration details and pending browser permissions on a local Saurus server. Terminal `title` and `pwd` report the program responsible for each update when available. The `pwd` field comes from a shell-supplied OSC 7 report. To query a running process’s working directory separately, use `saurus block call process -b BLOCK_ID`.
+
+### Web clients
+
+**Settings → Developer → Local API** shows the private Unix socket URL. Under **Web Client Origins**, you can add or remove sites allowed to initiate browser WebSocket connections. A website with access can run commands as you. Keep this list empty unless you trust every script served by the site. Changes apply on the next server restart, which ends running jobs. Save your work first.
+
+For a single launch, repeat `--websocket-origin-pattern` with `server run` or `server start`. Use an exact HTTPS origin, an HTTP loopback origin, or a quoted one-level wildcard such as `'https://*.example.org'`. The port must match. Sites still need a reachable, authenticated transport. Adding a pattern does not open a separate listener.
+
+### Audio
+
+Both CLIs can use the network side of a Saurus audio block. The Mac bundle contains an experimental Core Audio plug-in. It stays inside the app until explicitly installed. The release tests load it in an isolated host and do not change system audio, capture the microphone or request permission.
+
+Check the exact bundle and installation plan with `./dist/saurus microphone install --dry-run`. Installation with `sudo ./dist/saurus microphone install` adds both devices in `/Library/Audio/Plug-Ins/HAL/SaurusAudio.driver` and restarts Core Audio, briefly interrupting all audio. Repeating it with identical files leaves the service alone. The helper only accepts a driver matching the digest embedded at build time. The bundle is ad hoc signed and system-wide loading has not been verified. To remove it, remove that specific bundle as an administrator and restart the Mac.
+
+With the driver loaded, choose **Saurus Microphone** in a recording app and use `saurus microphone send --wait -s demo input.wav` on the client. For the other direction, `saurus microphone access` requests macOS audio input permission for the server. Route playback to **Saurus Speaker** and run `saurus speaker record -s demo --duration 10s recorded.wav`. The server checks the virtual device identifiers, direction, format and transport. It never falls back to the physical microphone or automatically changes your system output. Only use these devices on a trusted system. Other programs can read virtual input or send sound to a virtual output.
+
+#### Linux virtual devices
+
+The Linux helper uses [pactl](https://man.archlinux.org/man/pactl.1.en) with the server user's local PulseAudio socket. The sound server must support [module-pipe-source](https://docs.pipewire.org/page_pulse_module_pipe_source.html) and [module-pipe-sink](https://docs.pipewire.org/page_pulse_module_pipe_sink.html). Leave `PULSE_SERVER` unset for the standard socket in `$XDG_RUNTIME_DIR/pulse/native`, or set it to a local `unix:/absolute/path` before starting Saurus. Audio data goes through named pipes in a private directory. No physical capture device is opened.
+
+Run `saurus microphone send --wait -s demo input.wav` from the client. On the Linux host, select **Saurus Microphone** in the recording program. The sender waits for the program to start recording. Removing the source restores the original input if PulseAudio selected the virtual source automatically.
+
+**While a client records the speaker, Saurus Speaker becomes the Linux user's default output.** Audio from other programs using that output can reach the listening client. Only allow trusted clients on that server. When recording ends, Saurus restores the previous default if the virtual speaker is still selected. It respects a different output chosen during recording. Existing playback streams pinned to another output must be switched in the playback program.
+
+Set `SAURUS_PULSE_DEFAULT_SINK=0` before starting the server to select the speaker manually. Set `SAURUS_AUDIO=pipe` to use only the explicit pipes below. A missing sound server, unavailable pipe modules or a denied connection can be diagnosed with the session's `microphone status` or `speaker status`. A forced process kill can leave a sound module loaded.
+
+#### Software pipes
+
+The local software pipe works without installing a driver on either Mac or Linux.
+
+Use two shells on a running session named `demo`. Start the first command on the server, then run the second from the connecting client.
+
+```sh
+./dist/saurus microphone listen -s demo received.wav
+./dist/saurus microphone send -s demo --wait input.wav
+```
+
+The microphone takes mono, 16 kHz, 16-bit PCM. To send audio in the other direction, use a stereo, 48 kHz, 16-bit PCM WAV file.
+
+```sh
+./dist/saurus speaker play -s demo stereo.wav
+./dist/saurus speaker record -s demo --duration 10s recorded.wav
+```
+
+Use `-` for raw little-endian PCM on stdin or stdout. Use a fresh filename for output. A stream ends when either end disconnects. A listener should trust the other clients on its server since another client can take control of an audio block. Check the block with `saurus microphone status -s demo` or `saurus speaker status -s demo`. Add `--json` to inspect the owner and streaming state.
+
+### Linux service
+
+Run `saurus server install --dry-run` to inspect a proposed [systemd socket](https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html) and user service. With an existing Linux binary in its permanent location, `saurus server install --user` enables socket activation at login. Leave off `--user` to also request [account lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) for startup at boot. Optional daemon flags follow `--`, for example `-- --config /absolute/path/to/init.lua --max-sessions 12`. The socket uses the default Saurus profile. An existing standalone daemon must be stopped before the service can use that socket.
+
+`saurus server uninstall` stops the managed server, ending its PTYs, and removes its units. It leaves account lingering as configured. The commands refuse to replace modified or unmanaged files. For a remote Linux machine with Saurus on its SSH PATH, append `ssh://user@host` before the optional daemon flags. The remote command asks for confirmation unless `--yes` or `--dry-run` is supplied. This does not distribute binaries or set up a system-wide package.
+
+## Restoring foreground programs
+
+Quitting the Mac app leaves jobs running on the server. **Stopping a server ends its PTYs.** Save work before restarting to upgrade a server. With restore enabled, startup reconstructs the saved layout and opens new shells. A matching program may restart in its previous directory. Only the program itself can restore its in-memory work.
+
+By default, Saurus recognizes authenticated [program resume reports](https://www.superlogical.com/rex/docs/build/program-resume) for Claude, Codex, Copilot, Crush, Gemini, OpenCode, Pi and Vibe. A rule can instead opt into inspecting the foreground command with `detect = true`. The [Lua example](examples/resume.lua) limits automatic detection to an argument-free `htop` under `~/code`, changes how Claude’s model flag is handled and removes Codex’s environment override. Check the example before copying the relevant rules to the server’s configuration.
+
+```sh
+./dist/saurus config check examples/resume.lua
+./dist/saurus config check --json
+./dist/saurus block call program_resume_records -b BLOCK_ID
+```
+
+The first command checks the example. The second prints the effective rules for your configured Lua file, including omitted rules and diagnostics. The last inspects a running terminal. Replace `BLOCK_ID` with its ID from `./dist/saurus block ls`.
+
+Use `rex.set("resume.trust.codex", false)` to remove one default or `rex.set("resume.defaults", false)` to turn off all built-ins. Explicit whole rules remain active. Configure only programs, commands and directories you trust. **Kept arguments and environment values are stored in plaintext** in the server’s private `state.json` and visible in the block’s resume record. Avoid secrets. The server rechecks the rule, executable and directory before starting a program. Removing the rule or a required file falls back to a shell. Running as root or with `--restore=false` disables program resume.
 
 ## Build and verify
 
@@ -79,13 +346,35 @@ On macOS 15 or later use Xcode with Swift 6.2 or newer, Go with automatic toolch
 ./scripts/build.sh
 ./scripts/test.sh
 ./scripts/check_cli.sh
+python3 scripts/check_server.py
+SAURUS_TEST_DESKTOP_PLUGINS=1 python3 scripts/check_plugins.py
+python3 scripts/check_prompts.py
+python3 scripts/check_keymap.py
+python3 scripts/check_routes.py
+python3 scripts/check_diagnostics.py
 ./scripts/interop.sh
 ./scripts/coverage.sh
 python3 scripts/compare.py
+python3 scripts/check_lua.py
+python3 scripts/check_resume.py
+python3 scripts/check_config_reload.py
+python3 scripts/check_resources.py
+python3 scripts/check_input.py
+python3 scripts/reverse.py
 ```
 
-The CLI tests need `jq`. The interoperability test also uses Python 3. The last three scripts require Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage compares method names only. The comparison script runs the same CLI checks against disposable instances of both servers. Builds use local ad hoc signing. The app has no installer, notarization or auto-update service.
+The CLI tests need `jq`. The interoperability test also uses Python 3. The last nine scripts require Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. Builds use local ad hoc signing. These builds are unnotarized.
 
-`scripts/package-source.sh` packages the source, tests and documentation as `dist/Saurus-source.zip`. `scripts/release.sh` runs the build and tests, cross-compiles both Linux servers, and packages `dist/Saurus.zip` and `dist/SHA256SUMS`.
+`uv run --script scripts/check_ssh.py` exercises OpenSSH with disposable credentials, an isolated AsyncSSH endpoint and a temporary SFTP root. The release script includes this test when `uv` is available. With the Rex helper installed, `SAURUS_TEST_DESKTOP_PASTE=1 uv run --script scripts/check_ssh.py` adds image transfers via SSH and a forwarded Rex socket. After building the tests, `python3 scripts/check_reorder.py` drives an isolated AppKit sidebar against both servers. `python3 scripts/check_swift_run.py` checks the development bundle on a temporary profile.
+
+`dist/Saurus-setup.png`, `dist/Saurus-hosts.png` and `dist/Saurus-canvas.png` are offscreen renders of the native views with example data. `scripts/package-source.sh` packages the source, tests and documentation as `dist/Saurus-source.zip`. `scripts/release.sh` runs the build and tests, cross-compiles both Linux servers, and produces `dist/Saurus.zip`, `dist/appcast.xml` and `dist/SHA256SUMS`.
+
+Updates use [Sparkle](https://sparkle-project.org/documentation/) with a signed feed and archive verification before extraction. The build creates a development Ed25519 seed in `.build/updates/ed25519`. Only the public key goes into the app. Keep that private file outside shared archives. Deleting it breaks update continuity for copies you already built. To keep a signing key outside the build tree, set `SAURUS_UPDATE_SEED_FILE` to the absolute path of an owner-only file containing the base64 seed. Use the same key for every build in a release series.
+
+For a distribution build set `SAURUS_UPDATE_FEED` to your HTTPS appcast URL before building, `SAURUS_RELEASE_CHANNEL` to the release channel and `SAURUS_BUILD_NUMBER` to a unique increasing integer. The defaults use the local folder, Stable and Unix time in seconds. To combine channels, retain sibling archives such as `Saurus-stable.zip` and `Saurus-preview.zip`, then run `python3 scripts/appcast.py dist/Saurus-stable.zip dist/Saurus-preview.zip`. See [Sparkle publishing](https://sparkle-project.org/documentation/publishing/) before distributing builds. The scripts do not publish anything.
+
+Run `scripts/linux.sh` on macOS to build both static Linux executables. It verifies pinned downloads of Zig 0.17.0 and the [libghostty-vt source and dependency archives](https://lib.ghostty.org/vt/installing.html). Keep `dist/Ghostty-LICENSE` alongside the binaries. `SAURUS_TEST_LINUX=1 scripts/linux.sh` on Apple Silicon also boots a disposable [Alpine Linux](https://alpinelinux.org/downloads/) guest with no network interface, shared folders or disks. It runs the Go tests, starts both servers and exercises PTY input, capture, keymaps and Lua. A non-root account tests program restart on ARM64. The AMD64 executables run through QEMU user mode. Downloads and build caches stay in `.build` and the Go cache.
+
+The offline guest also tests the audio path with a private PulseAudio daemon and generated PCM. The fixture downloads checksum-pinned Alpine packages into the build cache. The two release binaries use the local `pactl` executable and do not bundle the fixture or its libraries.
 
 For a portable server build use `cd server && CGO_ENABLED=0 go build -o saurus .`. Add `GOOS=linux GOARCH=arm64` or `GOOS=linux GOARCH=amd64` before `go build` to cross-compile.
