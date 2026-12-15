@@ -29,10 +29,14 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
     ]
   }
   let windows: [Object] = [
-    ["window_id": "main", "focused_block_id": "shell",
-     "layers": [["layer_id": "base", "blocks": Array(blocks.prefix(3))]]],
-    ["window_id": "tools", "focused_block_id": "quiet",
-     "layers": [["layer_id": "extra", "blocks": Array(blocks.dropFirst(3))]]],
+    [
+      "window_id": "main", "focused_block_id": "shell",
+      "layers": [["layer_id": "base", "blocks": Array(blocks.prefix(3))]],
+    ],
+    [
+      "window_id": "tools", "focused_block_id": "quiet",
+      "layers": [["layer_id": "extra", "blocks": Array(blocks.dropFirst(3))]],
+    ],
   ]
   return Session(["session_id": "work", "label": "Work", "windows": windows])
 }
@@ -68,4 +72,52 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
   h.sessions = []
   ws.activityChanges(old, h)
   #expect(ws.unreadPanes.isEmpty && ws.muted.isEmpty)
+}
+
+@Test @MainActor func activityShowsEachPaneAndSelectsItsCurrentTab() throws {
+  let ws = activityFixture()
+  let h = ws.local
+  ws.activity = true
+  ws.collapsed = ["work", "local"]
+  ws.markPane(h, "shell")
+  let listing = ProgramActivity(ws, query: "")
+  #expect(listing.sections.map(\.id) == ["blocked", "unread", "working", "idle"])
+  #expect(listing.items.map(\.pane.id) == ["review", "shell", "build", "quiet"])
+  #expect(ProgramActivity(ws, query: "Approve work").items.map(\.pane.id) == ["review"])
+  #expect(ProgramActivity(ws, query: "sAuRuS").items.map(\.pane.id) == ["build"])
+  ws.prefs["notifications.activity.idle_in_activity"] = "false"
+  ws.prefs["status.working.enabled"] = "false"
+  #expect(ProgramActivity(ws, query: "").items.map(\.pane.id) == ["review", "shell"])
+  ws.activityPriority = false
+  #expect(ProgramActivity(ws, query: "").sections.map(\.title) == ["This Mac · Work"])
+  #expect(ProgramActivity(ws, query: "Codex", includeMatches: true).items.count == 1)
+  let review = try #require(listing.items.first)
+  ws.visitActivity(review)
+  #expect(ws.tab?.id == "main" && ws.block?.id == "review")
+  #expect(ws.unreadPanes.count == 1)
+  ws.visitActivity(listing.items[1])
+  #expect(ws.block?.id == "shell" && ws.unreadPanes.isEmpty)
+  h.closingBlocks.insert("review")
+  ws.visitActivity(review)
+  #expect(ws.block?.id == "shell")
+  #expect(ProgramActivity(ws, query: "").items.isEmpty)
+  #expect(ws.collapsed == ["work", "local"])
+}
+
+@Test @MainActor func activitySidebarAppearance() throws {
+  let ws = activityFixture()
+  ws.activity = true
+  ws.dayTheme = "Buttercream Diner"
+  ws.dark = false
+  ws.prefs[SidebarGrid.key] = "13"
+  ws.markPane(ws.local, "shell")
+  let view = NSHostingView(rootView: Sidebar(ws: ws).frame(width: 184, height: 530))
+  view.frame = CGRect(origin: .zero, size: view.fittingSize)
+  view.layoutSubtreeIfNeeded()
+  #expect(view.bounds.width == 184)
+  let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+  view.cacheDisplay(in: view.bounds, to: rep)
+  if let output = ProcessInfo.processInfo.environment["SAURUS_ACTIVITY_SIDEBAR"] {
+    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: output))
+  }
 }

@@ -10,29 +10,30 @@ struct SidebarHosts {
   }
 
   var sections = [Section]()
+  var programs = [ProgramActivity.Section]()
   var disconnected = [Host]()
   var emptyMessage = ""
 
   @MainActor init(_ ws: Workspace) {
     let hosts = ws.sidebarHosts
     let paused = ws.hostPreferences.paused
-    let showIdle = ws.enabled("notifications.activity.idle_in_activity")
+    if ws.activity && !hosts.isEmpty {
+      programs = ProgramActivity(ws, query: ws.filter).sections
+      if programs.isEmpty { emptyMessage = ws.filter.isEmpty ? "No activity" : "No matching tabs" }
+      return
+    }
     for host in hosts {
       if paused.contains(host.id) {
-        if !ws.activity && ws.filter.isEmpty { disconnected.append(host) }
+        if ws.filter.isEmpty { disconnected.append(host) }
         continue
       }
       var sessions = host.connected ? ws.sidebarSessions(on: host) : []
-      if ws.activity || !ws.filter.isEmpty {
+      if !ws.filter.isEmpty {
         sessions = sessions.compactMap { session in
           var section = session
           section.tabs = session.tabs.filter { tab in
-            if ws.activity {
-              guard let state = tab.alert?.state, state != "idle" || showIdle else { return false }
-            }
-            return ws.filter.isEmpty
-              || (session.label + " " + tab.name + " " + tab.path)
-                .localizedCaseInsensitiveContains(ws.filter)
+            (session.label + " " + tab.name + " " + tab.path)
+              .localizedCaseInsensitiveContains(ws.filter)
           }
           return section.tabs.isEmpty ? nil : section
         }
@@ -61,12 +62,15 @@ extension Sidebar {
         }
       }.frame(maxWidth: .infinity).padding(.top, 15)
     }
-    ForEach(list.sections) { section in
-      if ws.activity && ws.activityPriority {
-        priorities(section.host, sessions: section.sessions)
-      } else {
-        hostSection(section.host, sessions: section.sessions)
+    ForEach(list.programs) { section in
+      Text(section.title).font(.system(size: ws.sidebarGrid.font - 1, weight: .semibold))
+        .foregroundStyle(ws.ink.opacity(0.6)).padding(.horizontal, 9).padding(.top, 8)
+      ForEach(section.items) { item in
+        ActivityRow(ws: ws, item: item) { ws.visitActivity(item) }.id(item.id)
       }
+    }
+    ForEach(list.sections) { section in
+      hostSection(section.host, sessions: section.sessions)
     }
     if !list.disconnected.isEmpty {
       Button {

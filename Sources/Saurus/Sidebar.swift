@@ -492,7 +492,13 @@ struct Sidebar: View {
         }
         .accessibilityLabel(ws.activity ? "Activity" : "Tabs")
         .scrollIndicators(.hidden)
-        .onChange(of: ws.tab?.id) { _, key in if let key { proxy.scrollTo(key) } }
+        .onChange(of: ws.tab?.id) { _, key in
+          if !ws.activity, let key { proxy.scrollTo(key) }
+        }
+        .onChange(of: ws.activity ? ws.block?.id : nil) { _, key in
+          if let key { proxy.scrollTo(PaneAddress(host: ws.host.id, block: key), anchor: .center) }
+          else if let tab = ws.tab { proxy.scrollTo(tab.id, anchor: .center) }
+        }
       }
       HStack(spacing: 5) {
         SidebarFilterButton(ws: ws)
@@ -511,22 +517,6 @@ struct Sidebar: View {
         }
       }
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
-  }
-  @ViewBuilder func priorities(_ h: Host, sessions: [Session]) -> some View {
-    ForEach(["blocked", "error", "working", "done", "idle"], id: \.self) { state in
-      let tabs = sessions.flatMap(\.tabs).filter { $0.alert?.state == state }
-      if !tabs.isEmpty {
-        Text(h.label + " · " + state.capitalized).font(.caption.bold()).foregroundStyle(.secondary)
-          .padding(.leading, 10).padding(.top, 8)
-        ForEach(tabs) { t in
-          TabRow(ws: ws, h: h, tab: t)
-          if let message = t.alert?.message.nonempty {
-            Text(message).lineLimit(3).font(.caption).foregroundStyle(.secondary).padding(
-              .horizontal, 10)
-          }
-        }
-      }
-    }
   }
   @ViewBuilder func hostSection(_ h: Host, sessions: [Session]) -> some View {
     GroupLine(
@@ -581,7 +571,7 @@ struct Sidebar: View {
             }
             return true
           }
-          if (!ws.horizontal || ws.activity)
+          if !ws.horizontal
             && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
           {
             ForEach(s.tabs) { tab in
@@ -594,10 +584,6 @@ struct Sidebar: View {
               )
               .modifier(shift(h, tab.id, group: false))
               .id(tab.id)
-              if ws.activity, let a = tab.alert {
-                Text(a.message.nonempty ?? a.state.capitalized).lineLimit(3).font(.caption)
-                  .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 5)
-              }
             }
           }
         }

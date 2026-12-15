@@ -169,7 +169,7 @@ let preferences = [
     "notifications.overview.position", "Notification position", "bottom_center",
     ["top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"]),
   Preference("notifications.activity.tab_activity", "Show activity in tabs", "true"),
-  Preference("notifications.activity.idle_in_activity", "Include idle processes", "false"),
+  Preference("notifications.activity.idle_in_activity", "Include idle processes", "true"),
   Preference("notifications.activity.dock_badge", "Show Dock badge", "false"),
   Preference("notifications.activity.sounds", "Play sounds", "false"),
   Preference("notifications.activity.sound_volume", "Volume (%)", "50", [], 0...100),

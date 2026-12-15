@@ -304,7 +304,7 @@ import Testing
   #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.count == 2)
   ws.activity = true
   #expect(ws.activityPriority)
-  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.count == 1)
+  #expect(SidebarHosts(ws).programs.flatMap(\.items).map(\.pane.id) == ["pane"])
   ws.filter = "missing"
   #expect(SidebarHosts(ws).emptyMessage == "No matching tabs")
   ws.filter = ""
