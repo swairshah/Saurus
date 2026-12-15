@@ -9,9 +9,6 @@ import (
 )
 
 func TestRexdTempLink(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS socket path limit")
-	}
 	original := t.TempDir()
 	t.Setenv("TMPDIR", original)
 	d := &Server{}
@@ -19,6 +16,12 @@ func TestRexdTempLink(t *testing.T) {
 	short, err := d.rexdTemp()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS != "darwin" {
+		if short != "" || d.rexdTempLink != "" {
+			t.Fatal("non-Mac terminals must keep their original temporary directory")
+		}
+		return
 	}
 	if len(short) > 20 || short == "" {
 		t.Fatalf("expected a short alias, got %q", short)
