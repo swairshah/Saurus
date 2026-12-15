@@ -7,7 +7,11 @@ enum HostEndpoint {
 
   static func normalized(_ raw: String) -> String {
     let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    return value
+    guard !value.contains("://"), !value.contains("@"),
+      let url = URLComponents(string: "https://" + value),
+      url.host?.lowercased().hasSuffix(".ts.net") == true
+    else { return value }
+    return "https://" + (value.hasSuffix("/") ? String(value.dropLast()) : value)
   }
 
   static func name(_ value: String) -> String {

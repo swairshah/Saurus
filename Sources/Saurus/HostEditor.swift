@@ -63,6 +63,14 @@ struct HostEditor: View {
     HStack(spacing: 10) {
       Text("Host Details").fontWeight(.semibold)
       Spacer()
+      if !draft.editing
+        && FileManager.default.fileExists(atPath: String(HostEndpoint.localRex.dropFirst(7)))
+      {
+        Button("Use Rex on This Mac") {
+          draft.addresses[0].value = HostEndpoint.localRex
+          if draft.label.isEmpty { draft.label = draft.suggestion }
+        }.buttonStyle(.plain).foregroundStyle(accent).font(.callout)
+      }
       Button {
         let row = HostDraft.Address(value: "")
         draft.addresses.append(row)
@@ -226,7 +234,14 @@ struct HostEditor: View {
         ports = ws.hostPreferences.ports(draft.original)
         focus = draft.addresses.first?.id
       }
-
+      .onChange(of: draft.suggestion) { old, new in
+        if !draft.editing && (draft.label.isEmpty || draft.label == old) { draft.label = new }
+      }
+      .onChange(of: focus) { old, _ in
+        if let old, let i = draft.addresses.firstIndex(where: { $0.id == old }) {
+          draft.addresses[i].value = HostEndpoint.normalized(draft.addresses[i].value)
+        }
+      }
   }
 }
 

@@ -49,3 +49,107 @@ import Testing
   #expect(peer.address == addresses[0])
 }
 
+@Test func rexHostURLAndName() {
+  var draft = HostDraft(["endpoints": ["  studio.home.ts.net  "]])
+  #expect(draft.valid && draft.endpoints == ["https://studio.home.ts.net"])
+  #expect(draft.record.text("label") == "studio")
+  draft.label = "My Laptop"
+  draft.addresses[0].value = "studio.home.ts.net:8443/"
+  #expect(draft.endpoints == ["https://studio.home.ts.net:8443"] && draft.name == "My Laptop")
+  for address in [
+    "build", "ssh://studio.home.ts.net", "user@studio.home.ts.net", "studio.ts.net.example",
+    "unix:///tmp/a b",
+  ] {
+    draft.addresses[0].value = address
+    #expect(draft.valid && draft.endpoints == [address])
+  }
+  for address in [
+    "http://insecure", "https://name:pass@host", "https://bad/path", "-oProxyCommand", "ssh://",
+    "https://", "unix://relative", "https://host:70000",
+  ] {
+    draft.addresses[0].value = address
+    #expect(!draft.valid)
+  }
+  let shortcut = HostDraft(["endpoints": [HostEndpoint.localRex]])
+  #expect(shortcut.valid && shortcut.macOnly && shortcut.name == "Rex on This Mac")
+}
+
+@Test @MainActor func legacyHostBook() async throws {
+  let suite = "saurus.host.lab." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let preferences = HostPreferences(defaults)
+  let ws = Workspace(
+    hostPreferences: preferences, helperURL: URL(fileURLWithPath: "/nonexistent/saurus"))
+  let draft = HostDraft(["endpoints": ["studio.home.ts.net"]])
+  #expect(throws: HostSaveFailure.self) {
+    try ws.acceptHostReply(["error": ["message": "permission denied"]], draft: draft)
+  }
+  #expect(preferences.macRows.isEmpty)
+  try ws.acceptHostReply(["error": ["message": "expected label and SSH host"]], draft: draft)
+  let h = try #require(ws.hosts.last)
+  #expect(
+    h.id.hasPrefix("mac:") && h.label == "studio" && h.address == "https://studio.home.ts.net")
+  preferences.pause(h.id, true)
+  let second = Workspace(hostPreferences: HostPreferences(defaults))
+  second.reconcileHosts([])
+  let peer = try #require(second.hosts.last)
+  #expect(peer.id == h.id && peer.bridge == nil)
+  var changed = HostDraft(peer.record)
+  changed.label = "Studio 2"
+  try await second.saveHost(changed, ports: [8090])
+  #expect(peer.label == "Studio 2" && preferences.ports(peer.record) == [8090])
+  #expect(preferences.ports(["label": peer.label, "endpoints": ["https://another.test"]]).isEmpty)
+  second.updateMacHosts([])
+  #expect(second.hosts.count == 1 && preferences.macRows.isEmpty)
+  ws.stop()
+  second.stop()
+}
+
+// Optional desktop integration. Save to a disposable Saurus profile and compare
+// the unselected sidebar session IDs to those reported by the Rex CLI.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_TEST_PEER"] != nil))
+@MainActor func desktopRexHostURL() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let suite = "saurus.host.lab." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  _ = NSApplication.shared
+  let ws = Workspace(hostPreferences: HostPreferences(defaults), helperURL: helper)
+  ws.start()
+  defer { ws.stop() }
+  func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<600 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: label, code: 1)
+  }
+  try await waitFor("local") { ws.local.connected }
+  let draft = HostDraft(["label": "Rex Test", "endpoints": [try #require(env["SAURUS_TEST_PEER"])]])
+  let expected = try #require(env["SAURUS_TEST_SESSIONS"]).components(separatedBy: ",").sorted()
+  let ports = [env["SAURUS_TEST_PORT"].flatMap(Int.init)].compactMap { $0 }
+  if env["SAURUS_TEST_LEGACY"] == "1" {
+    try ws.acceptHostReply(["error": ["message": "expected label and SSH host"]], draft: draft)
+  } else {
+    try await ws.saveHost(draft, ports: ports)
+  }
+  try await waitFor("remote list") { ws.hosts.contains { $0.label == draft.name && $0.connected } }
+  let h = try #require(ws.hosts.first { $0.label == draft.name })
+  #expect(h.sessions.map(\.id).sorted() == expected)
+  #expect(h.watching.isEmpty && ws.host === ws.local)
+  if let port = ports.first {
+    let manager = PortForwards.shared
+    defer { manager.stop(hostID: h.id) }
+    try await waitFor("forward") {
+      manager.items.contains { $0.hostID == h.id && $0.local == port }
+    }
+    try await Task.sleep(for: .milliseconds(600))
+    #expect(manager.items.first { $0.hostID == h.id }?.task.isRunning == true)
+    let bridge = h.bridge
+    try await ws.saveHost(HostDraft(h.record), ports: [])
+    #expect(manager.items.allSatisfy { $0.hostID != h.id })
+    #expect(bridge === h.bridge)
+  }
+}
