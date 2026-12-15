@@ -409,6 +409,12 @@ func (r *publicClient) request(method string, params M) (M, error) {
 				p["args"] = M{"data": string(bytes)}
 			}
 		case "resize":
+			// Older desktop builds may send provisional zero cell metrics.
+			// A grid-only resize preserves the server's previous pixel size.
+			if num(a, "cell_width_px", 0) == 0 || num(a, "cell_height_px", 0) == 0 {
+				delete(a, "cell_width_px")
+				delete(a, "cell_height_px")
+			}
 			if a["cols"] != nil {
 				a["columns"] = a["cols"]
 				delete(a, "cols")

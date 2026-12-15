@@ -446,6 +446,16 @@ final class SurfaceOutput: @unchecked Sendable {
     get { lock.withLock { active } }
     set { lock.withLock { active = newValue } }
   }
+  static func resizeArguments(_ size: InMemoryTerminalViewport) -> Object? {
+    guard size.columns > 1 && size.rows > 1 else { return nil }
+    var args: Object = ["cols": Int(size.columns), "rows": Int(size.rows)]
+    // Ghostty reports the grid before the first drawable has measured its cells.
+    if size.cellWidthPixels > 0 && size.cellHeightPixels > 0 {
+      args["cell_width_px"] = Int(size.cellWidthPixels)
+      args["cell_height_px"] = Int(size.cellHeightPixels)
+    }
+    return args
+  }
   func send(_ bridge: Bridge?, _ payload: Object) {
     lock.withLock { if active { bridge?.send("block.method", payload) } }
   }
@@ -472,17 +482,8 @@ final class Surface {
           ["block_id": id, "method": "write", "args": ["base64": bytes.base64EncodedString()]])
       },
       resize: { [weak bridge] size in
-        guard size.columns > 1 && size.rows > 1 else { return }
-        gate.send(
-          bridge,
-          [
-            "block_id": id, "method": "resize",
-            "args": [
-              "cols": Int(size.columns), "rows": Int(size.rows),
-              "cell_width_px": Int(size.cellWidthPixels),
-              "cell_height_px": Int(size.cellHeightPixels),
-            ],
-          ])
+        guard let args = SurfaceOutput.resizeArguments(size) else { return }
+        gate.send(bridge, ["block_id": id, "method": "resize", "args": args])
       }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
     state.makePlatformView = { [weak self, weak session, weak state] in

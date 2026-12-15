@@ -4,6 +4,21 @@ import Testing
 
 @testable import Saurus
 
+@Test func terminalResizeWaitsForBothCellMeasurements() throws {
+  var size = InMemoryTerminalViewport(columns: 80, rows: 24)
+  for width: UInt32 in [0, 9] {
+    size.cellWidthPixels = width
+    let args = try #require(SurfaceOutput.resizeArguments(size))
+    #expect(args as? [String: Int] == ["cols": 80, "rows": 24])
+  }
+  size.cellHeightPixels = 19
+  let args = try #require(SurfaceOutput.resizeArguments(size))
+  #expect(args["cell_width_px"] as? Int == 9)
+  #expect(args["cell_height_px"] as? Int == 19)
+  size.rows = 1
+  #expect(SurfaceOutput.resizeArguments(size) == nil)
+}
+
 @Test func linkDecisions() throws {
   let app = try #require(URL(string: "test-saurus://example.local/file"))
   let web = try #require(URL(string: "https://example.local/file"))

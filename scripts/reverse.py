@@ -127,7 +127,12 @@ def check(rex):
         state_matching(lambda w: w["focused_block_id"] == bid)
         send("saurus.watch", blocks=[bid])
         assert "replay-界".encode() in read("replay", bid)
-        send("block.method", block_id=bid, method="resize", args={"cols": 110, "rows": 32})
+        for cols, metrics in [(108, (9, 19)), (109, (0, 19)), (110, (0, 0))]:
+            send("block.method", block_id=bid, method="resize",
+                 args={"cols": cols, "rows": 32, "cell_width_px": metrics[0], "cell_height_px": metrics[1]})
+            size = send("block.method", block_id=bid, method="size", args={})
+            assert (size["columns"], size["rows"]) == (cols, 32), size
+            assert (size["cell_width_px"], size["cell_height_px"]) == (9, 19), size
         send("block.method", block_id=bid, method="write", args={"base64": b64encode("live-π\r".encode()).decode()})
         text = b""
         while b"live-\xcf\x80" not in text:
