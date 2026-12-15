@@ -1,0 +1,224 @@
+import Foundation
+
+// Only transform the in-memory renderer's input. Stored scrollback, control
+// traffic and data delivered to other clients retain the original bytes.
+struct TextPalette {
+  private let entries: [(Int, Int, Int, Int)]
+  init(_ palette: [Int: String]) {
+    entries = (0..<16).compactMap { i in
+      guard let raw = palette[i],
+        let c = Int(raw.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16)
+      else { return nil }
+      return (i, c >> 16 & 255, c >> 8 & 255, c & 255)
+    }
+  }
+  func match(_ rgb: [Int]) -> String? {
+    guard rgb.count == 3, rgb.allSatisfy({ (0...255).contains($0) }) else { return nil }
+    var best = Int.max
+    var code: String?
+    for (index, r, g, b) in entries {
+      let dr = r - rgb[0]
+      let dg = g - rgb[1]
+      let db = b - rgb[2]
+      let distance = 3 * dr * dr + 6 * dg * dg + 2 * db * db
+      if distance < best {
+        best = distance
+        code = String(index < 8 ? index + 30 : index - 8 + 90)
+      }
+    }
+    return code
+  }
+
+  func indexed(_ n: Int) -> String? {
+    guard (16...255).contains(n) else { return nil }
+    if n >= 232 { return match(Array(repeating: 8 + (n - 232) * 10, count: 3)) }
+    let steps = [0, 95, 135, 175, 215, 255]
+    let k = n - 16
+    return match([steps[k / 36], steps[(k / 6) % 6], steps[k % 6]])
+  }
+
+  // Respect complete background/underline color parameters and both SGR syntaxes.
+  func foreground(_ sgr: String) -> String? {
+    if !sgr.contains("38") { return nil }
+    var changed = false
+    var output = [String]()
+    let tokens = sgr.components(separatedBy: ";")
+    var i = 0
+    while i < tokens.count {
+      let field = tokens[i]
+      var replacement: String?
+      var end = i + 1
+      if field.hasPrefix("38:") {
+        let parts = field.components(separatedBy: ":")
+        if parts.count == 3, parts[1] == "5", let n = Int(parts[2]) { replacement = indexed(n) }
+        if parts.count == 5 || (parts.count == 6 && ["", "0"].contains(parts[2])), parts[1] == "2" {
+          replacement = match(parts.suffix(3).compactMap { Int($0) })
+        }
+      } else if ["38", "48", "58"].contains(field) {
+        guard end < tokens.count else { return nil }
+        let mode = tokens[end]
+        guard mode == "2" || mode == "5" else { return nil }
+        end = i + (mode == "2" ? 5 : 3)
+        guard end <= tokens.count else { return nil }
+        if field == "38" {
+          if mode == "5", let n = Int(tokens[i + 2]) {
+            replacement = indexed(n)
+          } else if mode == "2" {
+            replacement = match(tokens[(i + 2)..<end].compactMap { Int($0) })
+          }
+        }
+      }
+      if let replacement {
+        changed = true
+        output.append(replacement)
+      } else {
+        output.append(contentsOf: tokens[i..<end])
+      }
+      i = end
+    }
+    return changed ? output.joined(separator: ";") : nil
+  }
+}
+
+struct DisplayStream {
+  enum Mode { case normal, escape, csi, string, stringEscape, passthrough }
+  private var mode = Mode.normal
+  private var osc = false
+  private var sequence = [UInt8]()
+  private var partialUTF8 = 0
+  private(set) var visible = true
+  private(set) var requestedStyle = 0
+  var forcedStyle: Int?
+  var palette: TextPalette?
+  var customBlink = false
+  var atBoundary: Bool { mode == .normal && partialUTF8 == 0 }
+  var effectiveStyle: Int {
+    if let forcedStyle { return forcedStyle }
+    if customBlink && requestedStyle % 2 == 1 { return requestedStyle + 1 }
+    return requestedStyle
+  }
+  var styleSequence: Data { Data("\u{1b}[\(effectiveStyle) q".utf8) }
+  static func shape(_ style: String) -> Int {
+    switch style {
+    case "underline": return 4
+    case "bar": return 6
+    default: return 2
+    }
+  }
+  private mutating func finish() -> Data? {
+    guard let last = sequence.last else { return nil }
+    if last == 0x6d, let palette,
+      let sgr = palette.foreground(
+        String(decoding: sequence.dropFirst(2).dropLast(), as: UTF8.self))
+    {
+      return Data("\u{1b}[\(sgr)m".utf8)
+    }
+    if last == 0x71, sequence.count >= 4, sequence[sequence.count - 2] == 32 {
+      let body = sequence.dropFirst(2).dropLast(2)
+      guard body.allSatisfy({ (48...57).contains($0) }),
+        let style = body.isEmpty ? 0 : Int(String(decoding: body, as: UTF8.self)),
+        (0...6).contains(style)
+      else { return nil }
+      requestedStyle = style
+      if effectiveStyle != requestedStyle { return styleSequence }
+    }
+    if last == 0x68 || last == 0x6c, sequence.count >= 6, sequence[2] == 63 {
+      let fields = sequence.dropFirst(3).dropLast().split(separator: 59)
+      if fields.contains(where: { $0.elementsEqual([50, 53]) }) { visible = last == 0x68 }
+    }
+    return nil
+  }
+
+  // A bounded streaming scanner. Leave OSC, DCS, APC and unknown sequences alone.
+  // Delay only incomplete CSI and ESC prefixes. A packet can end inside a scalar.
+  mutating func render(_ input: Data) -> Data {
+    if mode == .normal && !input.contains(0x1b) {
+      if input.count > 4 { partialUTF8 = 0 }
+      for byte in input.suffix(4) { scalar(byte) }
+      return input
+    }
+    var out = Data()
+    out.reserveCapacity(input.count)
+    for byte in input {
+      if byte == 24 || byte == 26 {
+        out.append(contentsOf: sequence)
+        sequence.removeAll(keepingCapacity: true)
+        mode = .normal
+        partialUTF8 = 0
+        out.append(byte)
+        continue
+      }
+      if mode == .string || mode == .stringEscape {
+        out.append(byte)
+        if (mode == .stringEscape && byte == 92) || (osc && byte == 7) {
+          mode = .normal
+        } else {
+          mode = byte == 27 ? .stringEscape : .string
+        }
+        continue
+      }
+      if byte == 27 {
+        partialUTF8 = 0
+        out.append(contentsOf: sequence)
+        sequence = [byte]
+        mode = .escape
+        continue
+      }
+      switch mode {
+      case .normal:
+        scalar(byte)
+        out.append(byte)
+      case .escape:
+        if byte == 91 {
+          sequence.append(byte)
+          mode = .csi
+          continue
+        }
+        out.append(contentsOf: sequence)
+        sequence.removeAll(keepingCapacity: true)
+        out.append(byte)
+        if [93, 80, 88, 94, 95].contains(byte) {
+          mode = .string
+          osc = byte == 93
+        } else if (0x20...0x2f).contains(byte) {
+          mode = .passthrough
+        } else {
+          if byte == 99 {
+            visible = true
+            requestedStyle = 0
+          }
+          mode = .normal
+        }
+      case .csi:
+        sequence.append(byte)
+        if (0x40...0x7e).contains(byte) {
+          if let replacement = finish() {
+            out.append(replacement)
+          } else {
+            out.append(contentsOf: sequence)
+          }
+          sequence.removeAll(keepingCapacity: true)
+          mode = .normal
+        } else if sequence.count >= 512 {
+          out.append(contentsOf: sequence)
+          sequence.removeAll(keepingCapacity: true)
+          mode = .passthrough
+        }
+      case .passthrough:
+        out.append(byte)
+        if (0x40...0x7e).contains(byte) { mode = .normal }
+      case .string, .stringEscape: break
+      }
+    }
+    return out
+  }
+  private mutating func scalar(_ byte: UInt8) {
+    switch byte {
+    case 0xc2...0xdf: partialUTF8 = 1
+    case 0xe0...0xef: partialUTF8 = 2
+    case 0xf0...0xf4: partialUTF8 = 3
+    case 0x80...0xbf: partialUTF8 = max(0, partialUTF8 - 1)
+    default: partialUTF8 = 0
+    }
+  }
+}

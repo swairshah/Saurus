@@ -10,7 +10,14 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSMicrophoneUsageDescription</key><string>Allow Saurus Server to receive audio from the Saurus Speaker virtual device when you request a recording.</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAutomaticallyUpdate</key><false/>
+    <key>SUEnableSystemProfiling</key><false/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

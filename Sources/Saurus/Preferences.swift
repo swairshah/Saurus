@@ -25,10 +25,77 @@ struct Preference: Identifiable {
   var action: String { "client.setting." + id }
 }
 let preferences = [
+  Preference("terminal.colors.palette", "Force theme palette for text", "false"),
+  Preference(
+    "terminal.cursor.blink", "Blink speed", "normal", ["off", "slow", "normal", "fast", "custom"]),
+  Preference("terminal.cursor.interval", "Blink interval (ms)", "500", [], 100...2000),
+  Preference("terminal.cursor.thickness", "Adjust thickness", "1", [], 0...8),
+  Preference("terminal.cursor.corners", "Rounded corners", "false"),
+  Preference("terminal.cursor.smooth", "Smooth movement", "false"),
+  Preference("terminal.cursor.force", "Force style", "false"),
+  Preference("terminal.cursor.shaders", "Cursor shaders", "false"),
+  Preference(
+    "terminal.cursor.shader", "Cursor shader", "warp",
+    [
+      "warp", "sweep", "comet", "blaze", "blaze_tapered", "blaze_no_trail", "rainbow", "gradient",
+      "frozen",
+    ]),
+  Preference(
+    "terminal.links.custom_schemes", "Links that open apps", "ask", ["ask", "always", "never"]),
+  Preference("terminal.scrolling.smooth", "Smooth scrolling", "false"),
+  Preference("terminal.resizing.smooth", "Smooth terminal resizing", "false"),
+  Preference("terminal.selection.play_animation_on_copy", "Play animation on copy", "true"),
+  Preference(
+    "interface.pane_padding.color", "Fill with program colors", "automatic",
+    ["off", "automatic", "always"]),
+  Preference("interface.pane_padding.program_background", "Include pane header", "false"),
+  Preference("developer.experimental.new_quick_switcher", "New quick switcher", "false"),
+  Preference(
+    "developer.experimental.terminal_anchor", "Terminal anchoring", "top", ["top", "bottom"]),
+  Preference("interface.launch.show_window", "Show a window when Saurus opens", "true"),
+  Preference(
+    "interface.app_icon.selection", "App icon", "default",
+    ["default", "bright", "twilight", "vibe", "shell", "spook"]),
+  Preference(
+    "interface.app_icon.show_app_icon", "Show app icon", "dock_only",
+    ["dock_and_menu_bar", "dock_only", "menu_bar_only"]),
+  Preference("general.client.label", "Client label", ""),
+  Preference("general.client.remote_control", "Remote Control", "true"),
+  Preference("interface.quick_terminal.host", "Quick terminal host", "local"),
+  Preference("interface.quick_terminal.close_on_focus_loss", "Close when focus is lost", "true"),
+  Preference(
+    "interface.quick_terminal.open_on", "Open on", "mouse", ["mouse", "active_window", "menu_bar"]),
+  Preference(
+    "interface.quick_terminal.toolbar", "Toolbar", "always_show",
+    ["always_show", "on_hover", "hidden"]),
+  Preference(
+    "interface.quick_terminal.pin_to", "Pin to", "top", ["top", "left", "right", "bottom"]),
+  Preference("interface.quick_terminal.width", "Width", "90", [], 15...100),
+  Preference("interface.quick_terminal.height", "Height", "45", [], 15...100),
+  Preference("interface.quick_terminal.hide_sharing", "Hide during screen sharing", "false"),
+  Preference(
+    "interface.quick_terminal.style", "Style", "match_workspace", ["match_workspace", "custom"]),
+  Preference(
+    "interface.quick_terminal.density", "Pane style", "comfortable", ["comfortable", "compact"]),
+  Preference("interface.quick_terminal.transparency", "Transparency", "20", [], 0...100),
+  Preference("interface.keyboard_trackpad.use_gestures", "Use trackpad gestures", "true"),
+  Preference(
+    "interface.keyboard_trackpad.vim_motions", "Vim motions in list search fields", "true"),
+  Preference("developer.mode.enabled", "Developer mode", "false"),
   Preference("themes.light.extended_palette", "Use extended light palette", "true"),
   Preference("themes.dark.extended_palette", "Use extended dark palette", "true"),
   Preference("interface.appearance.style", "Interface style", "classic", ["classic", "glass"]),
-  Preference("interface.appearance.tint", "Tint with theme", "false"),
+  Preference("interface.appearance.tint", "Tint with theme", "true"),
+  Preference("interface.advanced_customization.enabled", "Enable advanced customization", "false"),
+  Preference(
+    "interface.window_appearance.transparency", "Window transparency (%)", "20", [], 0...100),
+  Preference("interface.window_appearance.blur", "Background blur (%)", "100", [], 0...200),
+  Preference(
+    "interface.window_appearance.saturation", "Background saturation (%)", "100", [], 0...200),
+  Preference(
+    "interface.window_appearance.brightness", "Background brightness (%)", "0", [], -100...100),
+  Preference("interface.window_appearance.inactive", "Use system appearance when inactive", "true"),
+  Preference("interface.appearance_effects.specular", "Specular highlights", "true"),
   Preference(
     "interface.animation.style", "Animation style", "natural", ["snappy", "natural", "off"]),
   Preference(
@@ -47,14 +114,23 @@ let preferences = [
   Preference(
     "interface.tabs.shell_icon_theme", "Shell icon theme", "default",
     ["default", "theme", "theme_accent"]),
-  Preference("interface.tabs.count", "Tab icon count", "1", [], 0...8),
+  Preference("interface.tabs.count", "Show tab icons", "3", [], 0...3),
+  Preference("interface.undo_close.time_limit", "Time limit (seconds)", "30", [], 0...600),
+  Preference(
+    "interface.floating_windows.minimized", "Minimized floating windows", "bottom_right",
+    ["top_left", "top_right", "bottom_left", "bottom_right"]),
   Preference("interface.window.window_width", "Preserve width when resizing sidebar", "true"),
   Preference(
-    "interface.window.sidebar_swipe", "Sidebar swipe gesture", "off",
+    "interface.window.sidebar_swipe", "Use a gesture to toggle the sidebar", "swipe",
     ["off", "swipe", "option_swipe"]),
   Preference("terminal.typography.style", "Terminal font style", ""),
   Preference("terminal.advanced_fonts.fallback_fonts", "Fallback fonts (comma separated)", ""),
-  Preference("terminal.advanced_fonts.thicken", "Thicken text", "false"),
+  Preference(
+    "terminal.advanced_fonts.character_spacing_unit", "Character spacing unit", "px", ["px", "%"]),
+  Preference("terminal.advanced_fonts.bold_face", "Bold face", ""),
+  Preference("terminal.advanced_fonts.italic_face", "Italic face", ""),
+  Preference("terminal.advanced_fonts.bold_italic_face", "Bold italic face", ""),
+  Preference("terminal.advanced_fonts.smoothing", "Font smoothing", "false"),
   Preference(
     "terminal.advanced_fonts.bold_italic", "Render bold and italic", "both",
     ["both", "bold_only", "italic_only", "neither"]),
@@ -69,10 +145,12 @@ let preferences = [
     "terminal.selection.background", "Selection background", "theme",
     ["theme", "cell_foreground", "cell_background"]),
   Preference("interface.appearance.scheme", "Appearance", "auto", ["auto", "light", "dark"]),
-  Preference("interface.toolbar.layout", "Tab position", "left", ["left", "right", "above"]),
-  Preference("interface.panes.density", "Pane spacing", "comfortable", ["comfortable", "compact"]),
   Preference(
-    "interface.panes.headers", "Pane headers", "always_show", ["always_show", "on_hover", "hidden"]),
+    "interface.toolbar.layout", "Toolbar layout", "left", ["above", "left", "right", "below"]),
+  Preference("interface.panes.density", "Pane style", "comfortable", ["comfortable", "compact"]),
+  Preference(
+    "interface.panes.headers", "Pane header behavior", "always_show",
+    ["always_show", "on_hover", "hidden"]),
   Preference("interface.window.sidebar_text_size", "Sidebar text size", "13", [], 10...20),
   Preference("interface.pane_padding.horizontal", "Horizontal padding", "10", [], 0...60),
   Preference("interface.pane_padding.vertical", "Vertical padding", "9", [], 0...60),
@@ -97,29 +175,51 @@ let preferences = [
   Preference("notifications.activity.sound_volume", "Volume (%)", "50", [], 0...100),
   Preference("notifications.activity.system_notifications", "Show system notifications", "false"),
   Preference("notifications.macos.terminal_notifications", "Show terminal notifications", "false"),
-  Preference("terminal.typography.line_height", "Extra line height", "0", [], -4...20),
+  Preference("terminal.typography.line_height", "Line height (%)", "0", [], -20...60),
   Preference("terminal.advanced_fonts.character_spacing", "Character spacing", "0", [], -3...10),
   Preference("terminal.advanced_fonts.ligatures", "Use ligatures", "true"),
   Preference("terminal.advanced_fonts.synthesize", "Synthesize missing styles", "true"),
-  Preference("terminal.colors.contrast", "Minimum contrast", "1", [], 1...21),
+  Preference("terminal.colors.contrast", "Minimum contrast", "3", [], 1...21),
   Preference(
     "terminal.keyboard.option", "Option key", "automatic",
     ["automatic", "composes_characters", "sends_alt", "left_sends_alt", "right_sends_alt"]),
   Preference("terminal.keyboard.sequence_hints", "Show key sequence hints", "true"),
+  Preference("terminal.selection.corners", "Rounded corners", "true"),
   Preference("terminal.selection.copy_on_select", "Copy on select", "false"),
   Preference(
     "terminal.titles.prefer_generated", "Prefer program name over reported title", "false"),
   Preference("terminal.new_sessions.default_folder", "Default folder", "~"),
+  Preference("terminal.path_browser.recent_paths", "Show recently used paths", "true"),
   Preference("terminal.shell.command", "Shell", ""),
-  Preference("remote_hosts.ssh.custom_path", "SSH_AUTH_SOCK", ""),
+  Preference("remote_hosts.ssh.agent", "SSH agent", "system", SSHAgent.choices),
+  Preference("remote_hosts.ssh.custom_path", "SSH agent socket", ""),
 ]
 
 extension Workspace {
   func option(_ key: String) -> String {
-    prefs[key] ?? preferences.first { $0.id == key }?.initial ?? ""
+    if isQuick {
+      if key == "interface.panes.headers" { return quick("toolbar") }
+      if key == "interface.panes.density" && quick("style") == "custom" { return quick("density") }
+    }
+    if key == "terminal.advanced_fonts.smoothing" && prefs[key] == nil {
+      return prefs["terminal.advanced_fonts.thicken"] ?? "false"
+    }
+    if key == "terminal.cursor.blink" && prefs[key] == nil
+      && UserDefaults.standard.bool(forKey: "blink")
+    {
+      return "normal"
+    }
+    if key == "remote_hosts.ssh.agent", prefs[key] == nil,
+      prefs["remote_hosts.ssh.custom_path"]?.nonempty != nil
+    {
+      return "custom"
+    }
+    return prefs[key] ?? preferences.first { $0.id == key }?.initial ?? ""
   }
   func enabled(_ key: String) -> Bool { option(key) == "true" }
   func metric(_ key: String) -> Double { Double(option(key)) ?? 0 }
+  var undoSeconds: Int { max(0, min(600, Int(option("interface.undo_close.time_limit")) ?? 30)) }
+  var bottomToolbar: Bool { horizontal && option("interface.toolbar.layout") == "below" }
   var sidebarOnRight: Bool { option("interface.toolbar.layout") == "right" }
   var borderColor: Color {
     switch option("interface.active_panes.active_border_color") {
@@ -146,15 +246,28 @@ extension Workspace {
   func setPreference(_ item: Preference, _ value: String) {
     let key = item.id
     prefs[key] = value
+    if key == "terminal.cursor.shader" { prefs["terminal.cursor.shaders"] = "true" }
     UserDefaults.standard.set(prefs, forKey: "preferences")
+    if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
+      AppPresence.shared.apply()
+    }
+    if key == "general.client.label" {
+      for host in hosts where host.connected {
+        host.call("client.set_label", ["label": value.nonempty ?? Host.currentName])
+      }
+    }
+    if key == "general.client.remote_control", local.connected {
+      local.call("saurus.control", ["enabled": value == "true"])
+    }
     if key == "interface.toolbar.layout" {
-      horizontal = value == "above"
+      horizontal = ["above", "below"].contains(value)
       sidebar = !horizontal
       UserDefaults.standard.set(horizontal, forKey: "horizontal")
     }
     if key == "interface.panes.headers" { headers = value == "always_show" }
     if key == "interface.appearance.scheme" {
-      window?.appearance =
+      applyScheme(value)
+      SettingsPanel.window?.appearance =
         value == "auto" ? nil : NSAppearance(named: value == "dark" ? .darkAqua : .aqua)
     }
     if key == "notifications.activity.dock_badge" { updateBadge() }
@@ -163,7 +276,10 @@ extension Workspace {
     {
       if value == "true" { requestNotifications() }
     }
-    if key.hasPrefix("terminal.") || key.hasPrefix("themes.") || key == "interface.panes.headers" {
+    AppPresence.shared.sync(self, key: key)
+    if key.hasPrefix("terminal.") || key.hasPrefix("themes.") || key == "interface.panes.headers"
+      || Self.affectsBackdrop(key)
+    {
       updateAppearance()
     }
   }
@@ -181,7 +297,7 @@ extension Workspace {
     }
     if let range = item.limits {
       if args["reset"] as? Bool == true { value = item.initial }
-      var n = Int(value) ?? Int(current) ?? 0
+      var n = max(-1_000_000, min(1_000_000, Int(value) ?? Int(current) ?? 0))
       if let amount = args["increase"] as? NSNumber { n += min(1000, max(0, amount.intValue)) }
       if let amount = args["decrease"] as? NSNumber { n -= min(1000, max(0, amount.intValue)) }
       if args.isEmpty {
@@ -192,7 +308,11 @@ extension Workspace {
       return
     }
     if !item.options.isEmpty {
-      if item.options.contains(value) {
+      if args["reset"] as? Bool == true {
+        setPreference(item, item.initial)
+      } else if value.isEmpty, let index = item.options.firstIndex(of: current) {
+        setPreference(item, item.options[(index + 1) % item.options.count])
+      } else if item.options.contains(value) {
         setPreference(item, value)
       } else {
         palette = Palette(
@@ -230,7 +350,7 @@ struct PreferenceRow: View {
     } else if !item.options.isEmpty {
       Picker(item.title, selection: value) {
         ForEach(item.options, id: \.self) { key in
-          Text(key.replacingOccurrences(of: "_", with: " ").capitalized).tag(key)
+          Text(settingTitle(key)).tag(key)
         }
       }
     } else {
@@ -239,154 +359,24 @@ struct PreferenceRow: View {
   }
 }
 
-struct Preferences: View {
-  @ObservedObject var ws: Workspace
-  @State var section: String? = "Interface"
-  @State var previewDark: Bool?
-  @State var filter = ""
-  let sections = [
-    ("Interface", "macwindow"), ("Terminal", "terminal"), ("Themes", "swatchpalette"),
-    ("Shortcuts", "keyboard"), ("Notifications", "bell"), ("Remote Hosts", "network"),
-    ("Server", "server.rack"),
-  ]
-  func matches(_ title: String) -> Bool {
-    filter.isEmpty || title.localizedCaseInsensitiveContains(filter)
-  }
-  var body: some View {
-    HStack(spacing: 0) {
-      VStack(spacing: 6) {
-        TextField("Search", text: $filter).textFieldStyle(.roundedBorder).padding(.horizontal, 12)
-          .padding(.top, 14)
-        List(selection: $section) {
-          ForEach(sections, id: \.0) { pair in Label(pair.0, systemImage: pair.1).tag(pair.0) }
-        }.listStyle(.sidebar)
-      }.frame(width: 187)
-      Divider()
-      VStack(alignment: .leading, spacing: 0) {
-        Text(section ?? "Settings").font(.title2.bold()).padding(.leading, 22).padding(.top, 16)
-        if section == "Server" {
-          ServerPanel(ws: ws)
-        } else if section == "Themes" {
-          themes
-        } else if section == "Shortcuts" {
-          shortcuts
-        } else {
-          Form {
-            if section == "Terminal" { typography }
-            if section == "Remote Hosts" {
-              hosts
-              ForwardControls(ws: ws)
-            }
-            if section == "Notifications" { StatusPreferences(ws: ws) }
-            let items = preferences.filter {
-              filter.isEmpty ? $0.category == section : matches($0.title + " " + $0.group)
-            }
-            let groups = items.map(\.group).reduce(into: [String]()) {
-              if !$0.contains($1) { $0.append($1) }
-            }
-            ForEach(groups, id: \.self) { group in
-              Section(group) {
-                ForEach(items.filter { $0.group == group }) { p in PreferenceRow(ws: ws, item: p) }
-              }
-            }
-          }.formStyle(.grouped)
-        }
-      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }.frame(minWidth: 765, minHeight: 540)
-      .onChange(of: section) { _, _ in filter = "" }
-      .onChange(of: ws.size) { _, _ in ws.updateAppearance() }
-      .onChange(of: ws.font) { _, _ in ws.updateAppearance() }
-      .onChange(of: ws.style) { _, _ in ws.updateAppearance() }
-      .onChange(of: ws.nightTheme) { _, _ in ws.updateAppearance() }
-      .onChange(of: ws.dayTheme) { _, _ in ws.updateAppearance() }
-      .onChange(of: ws.blinking) { _, _ in ws.updateAppearance() }
-  }
-  var typography: some View {
-    Section("Text and cursor") {
-      Picker("Font", selection: $ws.font) {
-        ForEach(NSFontManager.shared.availableFontFamilies.sorted(), id: \.self) {
-          Text($0).tag($0)
-        }
-      }
-      Stepper("Font size    \(Int(ws.size)) pt", value: $ws.size, in: 7...72)
-      Picker("Cursor", selection: $ws.style) {
-        Text("Block").tag("block")
-        Text("Bar").tag("bar")
-        Text("Underline").tag("underline")
-      }.pickerStyle(.segmented)
-      Toggle("Blink cursor", isOn: $ws.blinking)
-    }
-  }
+extension Preferences {
   var hosts: some View {
     Section("Servers") {
-      ForEach(ws.hosts) { host in
-        LabeledContent(
-          host.label,
-          value: host.connected ? "Connected • \(host.sessions.count) sessions" : host.status)
+      LabeledContent {
+        Text(ws.local.connected ? "Connected" : ws.local.status)
+          .font(.callout).foregroundStyle(.secondary)
+      } label: {
+        Label(ws.local.label, systemImage: "laptopcomputer")
       }
-      Button("Add Remote Host…") {
-        SettingsPanel.window?.close()
-        ws.perform("client.host.add")
+      ForEach(ws.hosts.filter { $0 !== ws.local }) { host in
+        RemoteHostRow(ws: ws, host: host) {
+          editingHost = HostDraft(
+            host.record, sourceHome: host.homeToken.isEmpty ? "" : ws.homeList.endpoint)
+        }
       }
+      Button("Add Remote Host…") { editingHost = HostDraft() }
       Button("Server Diagnostics") { ws.perform("client.diagnostics") }
-    }
+    }.sheet(item: $editingHost) { draft in HostEditor(ws: ws, draft: draft) }
   }
-  @ViewBuilder var themes: some View {
-    let isDark = previewDark ?? ws.dark
-    let selected = Binding(
-      get: { isDark ? ws.nightTheme : ws.dayTheme },
-      set: { (new: String) in if isDark { ws.nightTheme = new } else { ws.dayTheme = new } })
-    let paletteKey = "themes." + (isDark ? "dark" : "light") + ".extended_palette"
-    VStack(alignment: .leading, spacing: 12) {
-      Picker(
-        "Appearance", selection: Binding(get: { previewDark ?? ws.dark }, set: { previewDark = $0 })
-      ) {
-        Text("Light").tag(false)
-        Text("Dark").tag(true)
-      }.pickerStyle(.segmented)
-      List(selection: selected) {
-        ForEach(ws.themeNames.filter { matches($0) }, id: \.self) { name in
-          let theme = ws.colors(name)
-          HStack {
-            Text(name)
-            Spacer()
-            ForEach(1...6, id: \.self) { i in
-              Circle().fill(swatch(theme.palette[i] ?? "000000")).frame(width: 13, height: 13)
-            }
-          }.tag(name)
-        }
-      }
-      HStack {
-        if let setting = preferences.first(where: { $0.id == paletteKey }) {
-          PreferenceRow(ws: ws, item: setting)
-        }
-        Spacer()
-        Button("Import Theme…") {
-          ws.importTheme()
-          previewDark = ws.dark
-        }
-      }
-    }.padding()
-  }
-  var shortcuts: some View {
-    VStack {
-      List(ws.choices().filter { matches($0.title) }) { item in
-        HStack {
-          Text(item.title)
-          Spacer()
-          Text(item.shortcut).foregroundStyle(.secondary)
-        }
-      }
-      HStack {
-        Button("Open init.lua") { ws.perform("config.edit") }
-        Button("Reload Configuration") { ws.perform("config.reload") }
-        Spacer()
-      }
-    }.padding()
-  }
-  func swatch(_ text: String) -> Color {
-    let n = Int(text.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
-    return Color(
-      red: Double(n >> 16) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
-  }
+
 }

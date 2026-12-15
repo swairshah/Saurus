@@ -1,5 +1,5 @@
 {
-  "originHash" : "b68eb139892a446c9729b5d0e5307cb69f21b2d3d60c6b90a5dcbd62e386c9a7",
+  "originHash" : "940fe11b001b050a8ca114904dc97abef2c7e5a9be47f201b6ea9fe3fba5ed42",
   "pins" : [
     {
       "identity" : "displaylink",
@@ -16,6 +16,15 @@
       "location" : "https://github.com/Lakr233/libghostty-spm.git",
       "state" : {
         "revision" : "b18e91f82e56824adbea4c8c924a0291fd251b29"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle",
+      "state" : {
+        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
+        "version" : "2.11.0"
       }
     }
   ],

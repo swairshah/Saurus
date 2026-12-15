@@ -16,7 +16,9 @@ struct Block: Identifiable {
   let id, session, window, program, title, label, cwd, state, message: String
   let progress: Int?
   let statusCount: Int
-  let onboarding: Bool
+  let onboarding, plugin: Bool
+  let flavor: String
+  let methods: [String]
   let step: String
   let exited: Bool
   let exitCode: Int
@@ -30,7 +32,11 @@ struct Block: Identifiable {
   var path: String { name.contains(cwd.shortPath) || !label.isEmpty ? "" : cwd.shortPath }
   init(_ o: Object) {
     id = o.text("block_id")
-    onboarding = o.text("creator_name") == "com.superlogical.onboarding"
+    let creator = o.text("creator_name")
+    onboarding = creator == "com.superlogical.onboarding"
+    plugin = !creator.isEmpty && !creator.hasPrefix("com.superlogical.")
+    flavor = o.text("flavor")
+    methods = o["plugin_methods"] as? [String] ?? []
     step = o.text("step")
     session = o.text("session_id")
     window = o.text("window_id")
@@ -62,7 +68,8 @@ struct Layer: Identifiable {
   }
 }
 struct Tab: Identifiable {
-  let id, label, focus, zoom: String
+  let id, label, zoom: String
+  var focus: String
   let layers: [Layer]
   var blocks: [Block] { layers.flatMap(\.blocks) }
   var focused: Block? { blocks.first { $0.id == focus } ?? blocks.first }
@@ -82,7 +89,7 @@ struct Tab: Identifiable {
 struct Session: Identifiable {
   let id, label: String
   var active: String
-  let tabs: [Tab]
+  var tabs: [Tab]
   init(_ o: Object) {
     id = o.text("session_id")
     label = o.text("label")
@@ -104,30 +111,43 @@ final class Bridge: @unchecked Sendable {
   private let output = Pipe()
   private let errors = Pipe()
   private let address: String
-  init(_ address: String) { self.address = address }
-  func start(receive: @escaping (Object) -> Void, ended: @escaping (String) -> Void) throws {
-    let exe = Bundle.main.executableURL!.deletingLastPathComponent().deletingLastPathComponent()
+  private let raw: Bool
+  private let agent: SSHAgent?
+  private let traceID = UUID()
+  init(_ address: String, raw: Bool = false, helperURL: URL? = nil, agent: SSHAgent? = nil) {
+    self.agent = agent
+    self.address = address
+    self.raw = raw
+    process.executableURL =
+      helperURL
+      ?? Bundle.main.executableURL!.deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Helpers/saurus")
-    process.executableURL = exe
+  }
+  func start(receive: @escaping (Object) -> Void, ended: @escaping (String) -> Void) throws {
     process.arguments =
-      (address.isEmpty ? [] : ["-S", address.hasPrefix("https://") ? address : "ssh://" + address])
-      + ["bridge"]
+      (address.isEmpty ? [] : ["-S", address.contains("://") ? address : "ssh://" + address])
+      + (raw ? ["bridge", "--raw", "--autostart=false"] : ["bridge"])
     process.standardInput = input
     process.standardOutput = output
     process.standardError = errors
-    if let path =
-      (UserDefaults.standard.dictionary(forKey: "preferences")?["remote_hosts.ssh.custom_path"]
-      as? String)?.nonempty, !address.isEmpty
-    {
-      process.environment = ProcessInfo.processInfo.environment.merging([
-        "SSH_AUTH_SOCK": (path as NSString).expandingTildeInPath
-      ]) { _, v in v }
+    if !address.isEmpty && (address.hasPrefix("ssh://") || !address.contains("://")) {
+      let options =
+        UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
+      process.environment = try (agent ?? SSHAgent(options)).environment(
+        for: address, base: ProcessInfo.processInfo.environment)
     }
-    try process.run()
+    let trace = TrafficRecorder.shared
+    let traceID = self.traceID
+    trace.connect(traceID)
+    do { try process.run() } catch {
+      trace.close(traceID, failed: true)
+      throw error
+    }
     let stdout = output.fileHandleForReading
     let stderr = errors.fileHandleForReading
     DispatchQueue.global(qos: .userInitiated).async {
       var buffer = Data()
+      var first = true
       while true {
         let chunk = stdout.availableData
         if chunk.isEmpty { break }
@@ -135,18 +155,23 @@ final class Bridge: @unchecked Sendable {
         while let i = buffer.firstIndex(of: 10) {
           let line = buffer[..<i]
           if let msg = try? JSONSerialization.jsonObject(with: line) as? Object {
+            trace.incoming(traceID, msg, bytes: line.count, first: first)
+            first = false
             DispatchQueue.main.async { receive(msg) }
           }
           buffer.removeSubrange(...i)
         }
       }
       let issue = String(decoding: stderr.readDataToEndOfFile(), as: UTF8.self)
+      trace.close(traceID, failed: !issue.isEmpty)
       DispatchQueue.main.async { ended(issue) }
     }
   }
-  func send(_ method: String, _ args: Object, id: String = "") {
-    let obj: Object = ["type": "request", "method": method, "payload": args, "id": id]
+  func send(_ method: String, _ args: Object?, id: String = "") {
+    var obj: Object = ["type": "request", "method": method, "id": id]
+    obj["payload"] = args
     guard var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    TrafficRecorder.shared.outgoing(traceID, method, id: id, bytes: data.count)
     data.append(10)
     let writer = input.fileHandleForWriting
     writeQueue.async { try? writer.write(contentsOf: data) }
@@ -160,18 +185,63 @@ final class Bridge: @unchecked Sendable {
 
 @MainActor
 final class Host: Identifiable {
-  let id, label, address: String
+  let id: String
+  var label, address: String
+  var record = Object()
+  var homeToken = ""
+  var endpoints: [String] { record["endpoints"] as? [String] ?? [address] }
+  var icon: String {
+    let name = record.text("icon")
+    return !name.isEmpty && NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+      ? name : "desktopcomputer"
+  }
+  func nextEndpoint() {
+    let values = endpoints
+    guard !values.isEmpty else { return }
+    address = values[((values.firstIndex(of: address) ?? -1) + 1) % values.count]
+  }
   var sessions = [Session]()
   var active = ""
-  var config = Object()
+  var config = Object() {
+    didSet {
+      if config.text("key_revision").isEmpty
+        || config.text("key_revision") != oldValue.text("key_revision")
+      {
+        cachedShortcuts = nil
+      }
+    }
+  }
+  private var cachedShortcuts: (overrides: [String: String], bindings: ShortcutBindings)?
+  func keyboard(overrides: [String: String]) -> ShortcutBindings {
+    if let cache = cachedShortcuts, cache.overrides == overrides { return cache.bindings }
+    let value = ShortcutBindings(config: config, overrides: overrides)
+    cachedShortcuts = (overrides, value)
+    return value
+  }
   var configError = ""
+  var statusMethod = "server.status"
   var status = "Connecting…"
   var connected = false
+  var connectionGeneration: UInt64 = 0
   var bridge: Bridge?
   var replies = [String: (Object) -> Void]()
+  var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
+  var pendingTabFocus: String?
   var placement = [String: String]()
-  var surfaces = [String: Surface]()
+  var surfaces = [String: Surface]() {
+    didSet {
+      for (id, prior) in oldValue where surfaces[id] !== prior {
+        prior.awaiting?.cancel()
+      }
+    }
+  }
+  func hasPane(_ id: String) -> Bool {
+    !id.isEmpty
+      && sessions.contains { session in
+        session.tabs.contains { $0.blocks.contains { $0.id == id } }
+      }
+  }
   var session: Session? { sessions.first { $0.id == active } ?? sessions.first }
   var tab: Tab? { session?.tab }
   var block: Block? { tab?.focused }
@@ -181,9 +251,10 @@ final class Host: Identifiable {
     self.address = address
   }
   func call(_ method: String, _ args: Object = [:], reply: ((Object) -> Void)? = nil) {
+    guard let bridge else { return }
     let id = UUID().uuidString
     if let reply { replies[id] = reply }
-    bridge?.send(method, args, id: id)
+    bridge.send(method, args, id: id)
   }
   func terminal(
     _ name: String, _ args: Object = [:], block: String? = nil, reply: ((Object) -> Void)? = nil
@@ -191,7 +262,7 @@ final class Host: Identifiable {
     guard let key = block ?? self.block?.id else { return }
     call("block.method", ["block_id": key, "method": name, "args": args], reply: reply)
   }
-  func watch(_ ids: Set<String>, controller: TerminalController) {
+  func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
     // A change of layer mounts a new native NSView. Reattach even if the
     // set of visible terminal IDs stayed identical.
     var next = [String: String]()
@@ -204,6 +275,13 @@ final class Host: Identifiable {
     placement = next
     for id in ids where surfaces[id] == nil {
       surfaces[id] = Surface(id, bridge: bridge!, controller: controller)
+      surfaces[id]?.linkSource = { [weak self, weak workspace] in
+        guard let self, let workspace, let b = self.tab?.blocks.first(where: { $0.id == id }) else {
+          return nil
+        }
+        return PreviewSource(workspace, self, b)
+      }
+      surfaces[id]?.preferences(workspace)
     }
     subscribeReadyPanes()
   }
@@ -211,7 +289,10 @@ final class Host: Identifiable {
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
   func subscribeReadyPanes() {
-    call("saurus.watch", ["blocks": surfaces.compactMap { id, s in s.ready ? id : nil }])
+    call(
+      "saurus.watch",
+      ["blocks": surfaces.compactMap { id, s in s.ready ? id : nil }]
+    )
   }
   func attached(_ id: String, _ surface: Surface) {
     guard surfaces[id] === surface, !surface.ready else { return }
@@ -231,38 +312,126 @@ final class Host: Identifiable {
 @MainActor
 final class AccessibleTerminal: AppTerminalView {
   weak var session: InMemoryTerminalSession?
+  weak var terminalState: TerminalViewState?
+  weak var linkSurface: Surface?
+  var linkPress = false
+  var linkMenuPress = false
+  let selectionCorners = SelectionCorners()
+  override func rightMouseDown(with event: NSEvent) {
+    linkMenuPress = handleLink(event, menu: true)
+    if !linkMenuPress { super.rightMouseDown(with: event) }
+  }
+  override func rightMouseUp(with event: NSEvent) {
+    if linkMenuPress {
+      linkMenuPress = false
+      return
+    }
+    super.rightMouseUp(with: event)
+  }
+  override func mouseDown(with event: NSEvent) {
+    linkPress = handleLink(event, menu: false)
+    guard !linkPress else { return }
+    super.mouseDown(with: event)
+    selectionCorners.update(self)
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard !linkPress else { return }
+    super.mouseDragged(with: event)
+    selectionCorners.update(self)
+  }
+  override func mouseUp(with event: NSEvent) {
+    if linkPress {
+      linkPress = false
+      return
+    }
+    super.mouseUp(with: event)
+    selectionCorners.update(self)
+  }
+  override func scrollWheel(with event: NSEvent) {
+    super.scrollWheel(with: event)
+    linkSurface?.display.sampleAfterOutput()
+    selectionCorners.update(self)
+  }
+  override func selectAll(_ sender: Any?) {
+    super.selectAll(sender)
+    selectionCorners.update(self)
+  }
+  override func layout() {
+    super.layout()
+    linkSurface?.display.sampleAfterOutput()
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    linkSurface?.display.sampleAfterOutput()
+    selectionCorners.update(self)
+  }
+  var clipboard: () -> NSPasteboard = { .general }
+  @IBAction func pasteAsPlainText(_ sender: Any?) {
+    super.paste(sender)
+  }
+  override func copy(_ sender: Any?) {
+    shine()
+    super.copy(sender)
+  }
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
   override func accessibilityLabel() -> String? { "Terminal" }
   override func accessibilityValue() -> Any? { session?.readViewportText() }
 }
 
+// A native view may deliver one last grid size after the model removed it.
+// Only callbacks from a currently mounted, live surface may reach the PTY.
+final class SurfaceOutput: @unchecked Sendable {
+  private let lock = NSLock()
+  private var active = true
+  var enabled: Bool {
+    get { lock.withLock { active } }
+    set { lock.withLock { active = newValue } }
+  }
+  func send(_ bridge: Bridge?, _ payload: Object) {
+    lock.withLock { if active { bridge?.send("block.method", payload) } }
+  }
+}
+
 @MainActor
 final class Surface {
+  let output = SurfaceOutput()
   let session: InMemoryTerminalSession
   let state: TerminalViewState
+  let display = TerminalDisplay()
+  var selectionBackground: CGColor?
+  var linkSource: (() -> PreviewSource?)?
+  var hoveredLink: String?
   var ready = false
   var awaiting: DispatchWorkItem?
   init(_ id: String, bridge: Bridge, controller: TerminalController) {
+    let gate = output
     session = InMemoryTerminalSession(
       write: { [weak bridge] bytes in
-        bridge?.send(
-          "block.method",
+        gate.send(
+          bridge,
           ["block_id": id, "method": "write", "args": ["base64": bytes.base64EncodedString()]])
       },
       resize: { [weak bridge] size in
         guard size.columns > 1 && size.rows > 1 else { return }
-        bridge?.send(
-          "block.method",
+        gate.send(
+          bridge,
           [
             "block_id": id, "method": "resize",
-            "args": ["cols": Int(size.columns), "rows": Int(size.rows)],
+            "args": [
+              "cols": Int(size.columns), "rows": Int(size.rows),
+              "cell_width_px": Int(size.cellWidthPixels),
+              "cell_height_px": Int(size.cellHeightPixels),
+            ],
           ])
-      }, suppressesPixelOnlyResizes: true)
+      }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
-    state.makePlatformView = { [weak session] in
+    state.makePlatformView = { [weak self, weak session, weak state] in
       let view = AccessibleTerminal(frame: .zero)
+      view.linkSurface = self
       view.session = session
+      view.terminalState = state
+      view.selectionCorners.background = self?.selectionBackground
       return view
     }
     state.configuration = TerminalSurfaceOptions(

@@ -79,8 +79,10 @@ extension Workspace {
     set { if dark { nightTheme = newValue } else { dayTheme = newValue } }
   }
   var themeNames: [String] {
-    ["Charcoal Atelier", "Coastal Linen"] + customThemes.keys.sorted()
-      + GhosttyThemeCatalog.search("").map(\.name)
+    var seen = Set<String>()
+    return
+      (customThemes.keys.sorted() + TerminalSchemes.all.map(\.name)
+      + GhosttyThemeCatalog.search("").map(\.name)).filter { seen.insert($0).inserted }
   }
   func importTheme(path: String = "") {
     let url: URL
@@ -105,44 +107,32 @@ extension Workspace {
         name = "\(base) \(i)"
       }
       let definition = try ThemeFile.parse(data, name: name)
-      var stored = UserDefaults.standard.dictionary(forKey: "customThemes") ?? [:]
-      stored[name] = data
-      UserDefaults.standard.set(stored, forKey: "customThemes")
-      customThemes[name] = definition
-      theme = name
-      updateAppearance()
+      saveTheme(definition, data: data, dark: definition.isDark)
     } catch {
       let alert = NSAlert(error: error)
       alert.runModal()
     }
   }
   func colors(_ name: String) -> GhosttyThemeDefinition {
-    if let item = customThemes[name] ?? GhosttyThemeCatalog.theme(named: name) { return item }
-    let linen = name == "Coastal Linen"
-    let values =
-      linen
-      ? [
-        "332F2A", "AC3736", "4D732E", "A16F23", "345CA1", "84549C", "276B73", "D6CDC0", "867E75",
-        "C94943", "608D39", "B98732", "4D77BC", "9867AC", "408086", "F9F6F0",
-      ]
-      : [
-        "252525", "D98079", "9AAE87", "DCBA84", "89A9C1", "BCA0BD", "87B6B3", "C8C5BE", "74716D",
-        "EA9990", "B4C49F", "EACEA7", "A2C1DB", "D2B7D4", "A1CFCC", "F5F3ED",
-      ]
-    return GhosttyThemeDefinition(
-      name: name, background: linen ? "F9F6F0" : "161616", foreground: linen ? "332F2A" : "D4D1CB",
-      cursorColor: linen ? "44382D" : "D8D5D0", selectionBackground: linen ? "D7DFE9" : "424242",
-      palette: Dictionary(uniqueKeysWithValues: values.enumerated().map { ($0.offset, $0.element) })
-    )
+    let wide = enabled("terminal.colors.display_p3")
+    return customThemes[name] ?? TerminalSchemes.byName[name]?.definition(wide)
+      ?? GhosttyThemeCatalog.theme(named: name)
+      ?? TerminalSchemes.byName[dark ? "Charcoal Atelier" : "Coastal Linen"]!.definition(wide)
   }
   func definition(dark: Bool) -> GhosttyThemeDefinition {
-    let item = colors(dark ? nightTheme : dayTheme)
-    if enabled("themes." + (dark ? "dark" : "light") + ".extended_palette") { return item }
+    let name = dark ? nightTheme : dayTheme
+    let item = colors(name)
+    let extended = enabled("themes." + (dark ? "dark" : "light") + ".extended_palette")
+    // Ghostty renders the theme after configuration. Leave explicit cell
+    // color roles in the configuration so they can follow the selected text.
     return GhosttyThemeDefinition(
       name: item.name, background: item.background, foreground: item.foreground,
       cursorColor: item.cursorColor, cursorText: item.cursorText,
-      selectionBackground: item.selectionBackground, selectionForeground: item.selectionForeground,
-      palette: item.palette.filter { $0.key < 16 })
+      selectionBackground: option("terminal.selection.background") == "theme"
+        ? item.selectionBackground : nil,
+      selectionForeground: option("terminal.selection.foreground") == "theme"
+        ? item.selectionForeground : nil,
+      palette: extended ? item.palette : item.palette.filter { $0.key < 16 })
   }
   func sendTheme(_ h: Host, to keys: Set<String>) {
     if keys.isEmpty { return }
@@ -166,7 +156,7 @@ extension Workspace {
         return
       }
       if dark { nightTheme = name } else { dayTheme = name }
-      updateAppearance()
+      commitAppearance()
     }
     if !requested.isEmpty {
       apply(requested)
@@ -174,7 +164,7 @@ extension Workspace {
     }
     palette = Palette(
       title: dark ? "Dark Theme" : "Light Theme",
-      choices: themeNames.map { name in
+      choices: themeNames.filter { colors($0).isDark == dark || $0 == selected }.map { name in
         Choice(
           id: name, title: name, icon: selected == name ? "checkmark" : "swatchpalette",
           run: { apply(name) })

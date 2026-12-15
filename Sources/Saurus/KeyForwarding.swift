@@ -1,0 +1,146 @@
+import AppKit
+
+// client.key carries both a hardware position (independent of the selected
+// keyboard layout) and the unshifted character used by logical Lua bindings.
+enum ForwardedKey {
+  static let names: [UInt16: String] = {
+    var codes: [UInt16: String] = [
+      10: "intl_backslash", 24: "equal", 27: "minus", 30: "bracket_right",
+      33: "bracket_left", 36: "enter", 39: "quote", 41: "semicolon", 42: "backslash",
+      43: "comma", 44: "slash", 47: "period", 48: "tab", 49: "space", 50: "backquote",
+      51: "backspace", 53: "escape", 65: "numpad_decimal", 67: "numpad_multiply",
+      69: "numpad_add", 71: "numpad_clear", 75: "numpad_divide", 76: "numpad_enter",
+      78: "numpad_subtract", 81: "numpad_equal", 114: "help", 115: "home", 116: "page_up",
+      117: "delete", 119: "end", 121: "page_down", 123: "arrow_left", 124: "arrow_right",
+      125: "arrow_down", 126: "arrow_up",
+    ]
+    let letters: [UInt16] = [
+      0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6,
+    ]
+    let digits: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+    let pad: [UInt16] = [82, 83, 84, 85, 86, 87, 88, 89, 91, 92]
+    let functions: [UInt16] = [
+      122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
+    ]
+    for (code, letter) in zip(letters, "abcdefghijklmnopqrstuvwxyz") {
+      codes[code] = "key_\(letter)"
+    }
+    for (i, code) in digits.enumerated() { codes[code] = "digit_\(i)" }
+    for (i, code) in pad.enumerated() { codes[code] = "numpad_\(i)" }
+    for (i, code) in functions.enumerated() { codes[code] = "f\(i+1)" }
+    return codes
+  }()
+  static func modifierName(_ flags: NSEvent.ModifierFlags) -> String {
+    let mods: [(NSEvent.ModifierFlags, String)] = [
+      (.control, "ctrl+"), (.option, "alt+"), (.shift, "shift+"), (.command, "cmd+"),
+    ]
+    return mods.compactMap { flags.contains($0.0) ? $0.1 : nil }.joined()
+  }
+  static func physical(_ code: UInt16, flags: NSEvent.ModifierFlags) -> String {
+    guard let name = names[code] else { return "" }
+    let position = name.split(separator: "_").map { $0.prefix(1).uppercased() + $0.dropFirst() }
+      .joined()
+    return modifierName(flags) + "[" + position + "]"
+  }
+  static func logical(_ code: UInt16, base: String, flags: NSEvent.ModifierFlags) -> String {
+    let named: [UInt16: String] = [
+      36: "enter", 76: "enter", 53: "escape", 48: "tab", 49: "space", 51: "backspace",
+      123: "left", 124: "right", 125: "down", 126: "up", 115: "home", 119: "end", 116: "pageup",
+      121: "pagedown", 117: "delete", 114: "help",
+    ]
+    let raw = names[code] ?? ""
+    let key: String
+    if let value = named[code] {
+      key = value
+    } else if raw.hasPrefix("f") || raw.hasPrefix("numpad_") {
+      key = raw
+    } else if !base.isEmpty {
+      key = base.lowercased()
+    } else if raw.hasPrefix("key_") || raw.hasPrefix("digit_") {
+      key = String(raw.suffix(1))
+    } else {
+      key = raw
+    }
+    return modifierName(flags) + key
+  }
+  static func base(_ event: NSEvent) -> String {
+    event.characters(byApplyingModifiers: [])?.nonempty ?? event.charactersIgnoringModifiers ?? ""
+  }
+  static func payload(_ event: NSEvent) -> Object {
+    payload(
+      code: event.keyCode, flags: event.modifierFlags, text: event.characters ?? "",
+      base: base(event), repeats: event.isARepeat)
+  }
+  static func payload(
+    code: UInt16, flags: NSEvent.ModifierFlags, text: String,
+    base: String, repeats: Bool
+  ) -> Object {
+    let modifiers: [(NSEvent.ModifierFlags, String)] = [
+      (.shift, "shift"), (.control, "ctrl"), (.option, "alt"), (.command, "super"),
+      (.capsLock, "caps_lock"),
+    ]
+    let active = modifiers.filter { flags.contains($0.0) }.map(\.1)
+    let printable = { (value: String) in
+      !value.isEmpty
+        && value.unicodeScalars.allSatisfy {
+          !CharacterSet.controlCharacters.contains($0) && !(0xf700...0xf8ff).contains($0.value)
+        }
+    }
+    let typed = flags.intersection([.command, .control]).isEmpty && printable(text) ? text : ""
+    let used = active.filter { ($0 == "shift" || $0 == "alt") && !typed.isEmpty && text != base }
+    let point = printable(base) ? base.unicodeScalars.first?.value ?? 0 : 0
+    return [
+      "key": names[code] ?? "unidentified", "action": repeats ? "repeat" : "press",
+      "text": typed, "unshifted_codepoint": Int(point), "mods": active.joined(separator: "+"),
+      "consumed_mods": used.joined(separator: "+"), "composing": false,
+    ]
+  }
+}
+
+// A held key must stay attached to its original PTY and connection even
+// when a Lua action moves the focus before key-up.
+@MainActor struct ForwardedPress {
+  weak var host: Host?
+  weak var bridge: Bridge?
+  let session, block: String
+  let prefix: [String]
+  func send(_ event: NSEvent) {
+    guard let host, let bridge, host.bridge === bridge,
+      host.sessions.contains(where: {
+        $0.id == session
+          && $0.tabs.contains(where: { $0.blocks.contains(where: { $0.id == block }) })
+      })
+    else { return }
+    var key = ForwardedKey.payload(event)
+    if event.type == .keyUp { key["action"] = "release" }
+    host.call(
+      "client.key",
+      [
+        "session_id": session, "block_id": block, "key": key, "prefix": prefix,
+      ])
+  }
+}
+
+extension Workspace {
+  func forwardKey(_ event: NSEvent, prefix: [String]) {
+    guard let b = block else { return }
+    let destination = ForwardedPress(
+      host: host, bridge: host.bridge, session: b.session, block: b.id, prefix: prefix)
+    forwardedPresses[event.keyCode] = destination
+    destination.send(event)
+  }
+  func repeatForwardedKey(_ event: NSEvent) -> Bool {
+    if !event.isARepeat {
+      forwardedPresses.removeValue(forKey: event.keyCode)
+      return false
+    }
+    guard let press = forwardedPresses[event.keyCode] else { return false }
+    if press.host === host && press.block == block?.id { press.send(event) }
+    return true
+  }
+  func releaseForwardedKey(_ event: NSEvent) -> Bool {
+    guard let press = forwardedPresses.removeValue(forKey: event.keyCode) else { return false }
+    press.send(event)
+    return true
+  }
+}

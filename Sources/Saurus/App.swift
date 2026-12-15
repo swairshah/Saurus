@@ -13,56 +13,12 @@ struct SaurusApp: App {
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1160, height: 754)
-    .commands {
-      CommandGroup(replacing: .appSettings) { MenuAction("Settings…", "client.settings", ",") }
-      CommandGroup(replacing: .newItem) {
-        NewWorkspaceButton()
-        MenuAction("Move Tab to New Window", "client.tab.move_to_new_window")
-        MenuAction("Close Window", "client.window.close", "w", [.shift, .command])
-        MenuAction("New Session", "session.new", "n", .command)
-        MenuAction("New Tab", "client.tab.new", "t")
-        MenuAction("Reopen Closed Pane or Tab", "session.undo_close", "t", [.command, .shift])
-        Divider()
-        MenuAction("Toggle Quick Terminal", "client.quick_terminal.toggle")
-        MenuAction("Add Remote Host…", "client.host.add")
-        MenuAction("Forward Port…", "client.host.forward_port")
-        MenuAction("Close Port Forward…", "client.host.close_port_forward")
-        MenuAction("Open Configuration File", "config.edit")
-        MenuAction("Reload Configuration", "config.reload")
-      }
-      CommandGroup(after: .toolbar) {
-        MenuAction("Command Palette…", "client.palette.toggle", "p", [.command, .shift])
-        MenuAction("Switch Session…", "session.switch", "k")
-        MenuAction("Go to Pane…", "pane.go_to", "p")
-        MenuAction("Find…", "client.find.open", "f")
-        MenuAction("Quick Look", "client.quick_look", "y")
-        Divider()
-        MenuAction("Toggle Sidebar", "client.sidebar.toggle", "/")
-        MenuAction("Toggle Activity", "client.sidebar.activity.toggle", ".")
-        MenuAction("Toggle Tab Style", "client.tab_style.toggle", "s", [.command, .shift])
-        MenuAction("Terminal Canvas", "canvas.toggle", "o", [.command, .shift])
-        Divider()
-        MenuAction("Increase Font Size", "client.font.increase", "=")
-        MenuAction("Decrease Font Size", "client.font.decrease", "-")
-        MenuAction("Reset Font Size", "client.font.reset", "0")
-      }
-      CommandMenu("Pane") {
-        MenuAction("Split Pane Right", "pane.split.right", .rightArrow, [.shift, .command])
-        MenuAction("Split Pane Down", "pane.split.down", .downArrow, [.shift, .command])
-        MenuAction("Float Pane", "pane.float", .return, [.option, .command])
-        MenuAction("Zoom Pane", "pane.zoom", .return, [.shift, .command])
-        MenuAction("Balance Panes", "pane.balance")
-        MenuAction("Rename Pane…", "pane.rename")
-        MenuAction("Close Pane", "pane.close", "w")
-      }
-    }
-  }
-}
-struct NewWorkspaceButton: View {
-  @Environment(\.openWindow) var openWindow
-  var body: some View {
-    Button("New Window") { openWindow(id: "workspace") }.keyboardShortcut(
-      "n", modifiers: [.shift, .command])
+    .commands { DesktopCommands() }
+    Window("Saurus Diagnostics", id: "diagnostics") {
+      DiagnosticsView()
+    }.defaultSize(width: 960, height: 600)
+      .restorationBehavior(.disabled)
+      .commandsRemoved()
   }
 }
 
@@ -81,7 +37,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
   func applicationDidFinishLaunching(_ notification: Notification) {
     UNUserNotificationCenter.current().delegate = self
     NSWindow.allowsAutomaticWindowTabbing = false
-    NSApp.setActivationPolicy(.regular)
+    AppPresence.shared.start()
+    for name in [NSMenu.didAddItemNotification, NSMenu.didBeginTrackingNotification] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(checkEditMenu(_:)), name: name, object: nil)
+    }
+    for item in NSApp.mainMenu?.items ?? [] {
+      if let menu = item.submenu { installPlainTextPaste(in: menu) }
+    }
+  }
+  @MainActor @objc private func checkEditMenu(_ note: Notification) {
+    guard let menu = note.object as? NSMenu, menu.supermenu === NSApp.mainMenu else { return }
+    if note.name == NSMenu.didBeginTrackingNotification {
+      installPlainTextPaste(in: menu)
+    } else if menu.items.contains(where: { $0.action == #selector(NSText.paste(_:)) }) {
+      // A focus change can replace the entire SwiftUI menu. Wait for the
+      // insertion pass to finish before adding the AppKit responder.
+      DispatchQueue.main.async { [weak menu] in
+        if let menu, menu.supermenu === NSApp.mainMenu { installPlainTextPaste(in: menu) }
+      }
+    }
   }
   func applicationWillTerminate(_ notification: Notification) { PortForwards.shared.stopAll() }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -93,23 +68,18 @@ extension FocusedValues {
     set { self[WorkspaceKey.self] = newValue }
   }
 }
-struct MenuAction: View {
-  @FocusedValue(\.currentWorkspace) private var ws
-  let label, action: String
-  let shortcut: KeyEquivalent?
-  let mods: EventModifiers
-  init(
-    _ label: String, _ action: String, _ shortcut: KeyEquivalent? = nil,
-    _ mods: EventModifiers = .command
-  ) {
-    self.label = label
-    self.action = action
-    self.shortcut = shortcut
-    self.mods = mods
-  }
-  var body: some View {
-    Button(label) { ws?.perform(action) }.keyboardShortcut(
-      shortcut.map { KeyboardShortcut($0, modifiers: mods) })
+// Keep the system window buttons in AppKit's normal unified title bar.
+// The app draws the controls beside them in the full-size content view.
+enum WorkspaceChrome {
+  static let centerY: CGFloat = 26
+  static let toggleX: CGFloat = 107
+  static let toolbarID = NSToolbar.Identifier("Saurus.Workspace")
+
+  @MainActor static func configure(_ window: NSWindow, quick: Bool) {
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.isMovableByWindowBackground = false
+    window.tabbingMode = .disallowed
   }
 }
 
@@ -130,11 +100,8 @@ struct WindowRef: NSViewRepresentable {
         if scheme != "auto" {
           w.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
         }
-        w.titlebarAppearsTransparent = true
-        w.titleVisibility = .hidden
-        w.isMovableByWindowBackground = false
-        w.toolbarStyle = .unified
-        w.tabbingMode = .disallowed
+        ws.applyWindowOpacity()
+        WorkspaceChrome.configure(w, quick: ws.isQuick)
         ws.updateTitle()
       }
     }
@@ -159,25 +126,28 @@ struct RootView: View {
   @State private var startWidth: CGFloat?
   @State private var hoverToolbar = false
   var topBar: Bool {
-    ws.revealToolbar
-      || (!ws.sidebar || ws.horizontal || ws.sidebarOnRight)
-        && ws.option("interface.toolbar.auto_hide_toolbar") == "always_show"
+    !ws.isQuick
+      && !ws.inlineSidebarToggle
+      && (ws.revealToolbar
+        || (!ws.sidebar || ws.horizontal || ws.sidebarOnRight)
+          && ws.option("interface.toolbar.auto_hide_toolbar") == "always_show")
   }
   var body: some View {
     ZStack {
-      if ws.option("interface.appearance.style") == "glass" {
+      if let style = ws.customBackdrop {
+        DesktopBackdrop(style: style, chrome: ws.chrome)
+      } else if ws.quickOpacity < 1 {
+        Rectangle().fill(.ultraThinMaterial).overlay(ws.chrome.opacity(ws.quickOpacity * 0.5))
+          .ignoresSafeArea()
+      } else if ws.option("interface.appearance.style") == "glass" {
         Rectangle().fill(.ultraThinMaterial).overlay(ws.chrome.opacity(0.45)).ignoresSafeArea()
       } else {
         ws.chrome.ignoresSafeArea()
       }
       HStack(spacing: 0) {
-        if ws.sidebar && !ws.sidebarOnRight {
-          Sidebar(ws: ws)
-            .frame(width: ws.width)
-            .overlay(alignment: .trailing) { sidebarDivider }
-        }
+        if !ws.isQuick && !ws.sidebarOnRight { slidingSidebar }
         VStack(spacing: 0) {
-          if topBar {
+          if topBar && !ws.bottomToolbar {
             TopBar(ws: ws)
           }
           if ws.host.connected {
@@ -185,16 +155,23 @@ struct RootView: View {
           } else {
             VStack(spacing: 12) {
               Text(ws.host.status).foregroundStyle(.secondary)
-              Button("Reconnect") { ws.connect(ws.host) }
+              if ws.host.bridge == nil {
+                Button("Reconnect") { ws.reconnectHost(ws.host) }
+              } else if ws.host !== ws.local {
+                Button("Cancel") { ws.disconnectHost(ws.host) }
+              }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
           }
-        }.padding(.leading, ws.sidebarOnRight || !ws.sidebar ? 8 : 0).padding(
-          .trailing, ws.sidebarOnRight && ws.sidebar ? 0 : 8
-        ).padding(.bottom, 8).padding(
-          .top, topBar ? 0 : 8
+          if topBar && ws.bottomToolbar { TopBar(ws: ws) }
+        }.padding(.leading, ws.sidebarOnRight ? 8 : max(0, 8 - ws.sidebarExtent)).padding(
+          .trailing, ws.sidebarOnRight ? max(0, 8 - ws.sidebarExtent) : 8
+        ).padding(.bottom, topBar && ws.bottomToolbar ? 0 : 8).padding(
+          .top, topBar && !ws.bottomToolbar ? 0 : ws.bottomToolbar ? 34 : 8
         )
-        .overlay(alignment: .top) {
-          if !topBar && ws.option("interface.toolbar.auto_hide_toolbar") == "on_hover" {
+        .overlay(alignment: ws.bottomToolbar ? .bottom : .top) {
+          if !ws.isQuick && !topBar
+            && ws.option("interface.toolbar.auto_hide_toolbar") == "on_hover"
+          {
             VStack(spacing: 0) {
               if hoverToolbar {
                 TopBar(ws: ws).background(.regularMaterial)
@@ -204,32 +181,33 @@ struct RootView: View {
             }.contentShape(Rectangle()).onHover { hoverToolbar = $0 }
           }
         }
-        if ws.sidebar && ws.sidebarOnRight {
-          Sidebar(ws: ws).frame(width: ws.width).overlay(alignment: .leading) { sidebarDivider }
+        if !ws.isQuick && ws.sidebarOnRight { slidingSidebar }
+      }
+      if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 16).ignoresSafeArea() }
+      if ws.canvas { TerminalCanvas(ws: ws) }
+      if let p = ws.palette {
+        if let picker = p.pathPicker {
+          PathBrowserView(model: picker).id(p.id).zIndex(5)
+        } else {
+          PaletteView(ws: ws, model: p).id(p.id).zIndex(5)
         }
       }
-      if ws.canvas { TerminalCanvas(ws: ws) }
-      if let p = ws.palette { PaletteView(ws: ws, model: p).id(p.id).zIndex(5) }
       if !ws.notice.isEmpty || !ws.local.configError.isEmpty || !ws.modes.isEmpty
-        || (!ws.sequence.isEmpty && ws.enabled("terminal.keyboard.sequence_hints"))
+        || !ws.sequence.isEmpty
       {
-        Group {
-          Text(
-            ws.notice.nonempty ?? ws.local.configError.nonempty ?? ws.sequence.nonempty ?? ws.modes
-              .last?.0 ?? ""
-          )
-          .font(.system(size: 12, weight: .medium)).padding(10).background(
-            .regularMaterial, in: Capsule()
-          ).padding(16)
-          .onTapGesture { ws.notice = "" }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ws.noticeAlignment)
+        ShortcutOverlay(ws: ws)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ws.noticeAlignment)
           .allowsHitTesting(false)
       }
     }
-    .frame(minWidth: 650, minHeight: 390)
+    .frame(minWidth: ws.isQuick ? 300 : 650, minHeight: ws.isQuick ? 155 : 390)
+    .onHover { hover in if ws.isQuick { (ws.window as? QuickPanel)?.controls(hover: hover) } }
     .background(WindowRef(ws: ws))
+    .tint(ws.themeAccent).accentColor(ws.themeAccent)
+    .sheet(item: $ws.hostEditor) { draft in HostEditor(ws: ws, draft: draft) }
     .ignoresSafeArea(.container, edges: .top)
     .focusedSceneValue(\.currentWorkspace, ws)
+    .focusedSceneValue(\.saurusMenus, MenuSnapshot(ws))
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("SaurusOpenBlock"))) {
       if let id = $0.object as? String { ws.openBlock(id) }
     }
@@ -242,19 +220,38 @@ struct RootView: View {
       }
     }
     .onAppear {
-      ws.newWindow = { openWindow(id: "workspace") }
-      ws.openTabWindow = { target in openWindow(id: "workspace", value: target) }
+      let open = openWindow
+      let model = ws
+      ws.newWindow = { open(id: "workspace") }
+      ws.openDiagnostics = { [weak model] in
+        guard let model else { return }
+        DiagnosticsModel.shared.open(model)
+        open(id: "diagnostics")
+      }
+      ws.openTabWindow = { target in open(id: "workspace", value: target) }
       ws.dark = scheme == .dark
-      ws.controller.setColorScheme(ws.dark ? .dark : .light)
+      ws.updateAppearance()
       ws.start()
+      if !ws.isQuick { AppPresence.shared.register(ws) }
     }
     .onChange(of: scheme) { _, s in
       ws.dark = s == .dark
-      ws.controller.setColorScheme(ws.dark ? .dark : .light)
       ws.updateAppearance()
       ws.objectWillChange.send()
     }
-    .onDisappear { ws.stop() }
+    .onDisappear { if !ws.isQuick { ws.stop() } }
+  }
+  var slidingSidebar: some View {
+    // Keep the scroll view mounted at its full width. Only the visible
+    // portion changes as the terminal resizes under the user's fingers.
+    Sidebar(ws: ws)
+      .frame(width: ws.width)
+      .frame(width: ws.sidebarExtent, alignment: ws.sidebarOnRight ? .trailing : .leading)
+      .clipped()
+      .contentShape(Rectangle())
+      .overlay(alignment: ws.sidebarOnRight ? .leading : .trailing) { sidebarDivider }
+      .allowsHitTesting(ws.sidebar && ws.sidebarPreview == nil)
+      .accessibilityHidden(!ws.sidebar)
   }
   var sidebarDivider: some View {
     Color.clear.frame(width: 5).contentShape(Rectangle())
@@ -283,6 +280,7 @@ struct RootView: View {
 struct IconButton: View {
   let symbol, title: String
   let action: () -> Void
+  @Environment(\.isEnabled) private var enabled
   @State private var hover = false
   init(_ symbol: String, _ title: String, _ action: @escaping () -> Void) {
     self.symbol = symbol
@@ -292,7 +290,7 @@ struct IconButton: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-        .foregroundStyle(.primary.opacity(hover ? 0.98 : 0.72))
+        .foregroundStyle(.primary.opacity(!enabled ? 0.22 : hover ? 0.98 : 0.67))
         .frame(width: 24, height: 24).contentShape(Rectangle())
         .background(.primary.opacity(hover ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
     }.buttonStyle(.plain).onHover { hover = $0 }.help(title).accessibilityLabel(title)
@@ -303,8 +301,9 @@ struct TopBar: View {
   var body: some View {
     HStack(spacing: 6) {
       if !ws.sidebar || ws.sidebarOnRight {
-        Color.clear.frame(width: 78)
+        if !ws.bottomToolbar { Color.clear.frame(width: WorkspaceChrome.toggleX - 8 - 6 - 12) }
         IconButton("sidebar.left", "Toggle Sidebar") { ws.showSidebar(!ws.sidebar) }
+          .overlay(alignment: .topTrailing) { if !ws.sidebar { SidebarUnreadIndicator(ws: ws) } }
       }
       if ws.horizontal {
         GeometryReader { geo in
@@ -325,15 +324,17 @@ struct TopBar: View {
       }
       IconButton("plus", "New Tab") { ws.perform("client.tab.new") }
       IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }
-    }.frame(height: 44).background(WindowDragArea())
+    }.frame(height: ws.bottomToolbar ? 44 : 2 * WorkspaceChrome.centerY).background(
+      WindowDragArea())
   }
 }
 struct WindowDragArea: NSViewRepresentable {
   final class Drag: NSView {
     override func mouseDown(with event: NSEvent) {
-      if event.clickCount == 2 { window?.zoom(nil) } else { window?.performDrag(with: event) }
+      window?.performDrag(with: event)
     }
   }
   func makeNSView(context: Context) -> NSView { Drag() }
   func updateNSView(_ nsView: NSView, context: Context) {}
 }
+

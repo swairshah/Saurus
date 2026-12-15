@@ -39,19 +39,11 @@ struct LayoutView: View {
             LayerView(ws: ws, tab: tab, layer: layer, total: g.size)
           }
         }
-        VStack {
-          Spacer()
-          HStack(spacing: 6) {
-            ForEach(tab.layers.filter(\.minimized)) { layer in
-              Button {
-                ws.host.call("session.set_layer_state", ["layer_id": layer.id, "minimized": false])
-              } label: {
-                Label(layer.blocks.first?.name ?? "Terminal", systemImage: "rectangle.on.rectangle")
-              }
-            }
-          }
-        }.padding(12).frame(maxWidth: .infinity)
-      }
+        let hidden = tab.layers.filter(\.minimized)
+        if !hidden.isEmpty {
+          MinimizedPanes(ws: ws, layers: hidden, size: g.size)
+        }
+      }.coordinateSpace(name: "saurusPaneArea")
     }
   }
 }
@@ -99,12 +91,13 @@ struct LayerView: View {
             .frame(width: max(1, r.width - 6), height: max(1, r.height - 6))
             .offset(x: r.minX + 3, y: r.minY + 3)
         } else if let block = layer.blocks.first(where: { $0.id == part.id }),
-          let surface = ws.host.surfaces[part.id]
+          block.plugin || ws.host.surfaces[part.id] != nil
         {
           let gap: CGFloat =
             parts.count > 1 ? (ws.option("interface.panes.density") == "compact" ? 1 : 3) : 0
           Pane(
-            ws: ws, block: block, surface: surface, focused: tab.focus == part.id, layer: layer,
+            ws: ws, block: block, surface: ws.host.surfaces[part.id], focused: tab.focus == part.id,
+            layer: layer,
             move: { delta = $0 }, finish: finishMove
           )
           .frame(width: max(1, r.width - 2 * gap), height: max(1, r.height - 2 * gap))
@@ -167,44 +160,86 @@ struct Border: View {
 struct Pane: View {
   @ObservedObject var ws: Workspace
   let block: Block
-  let surface: Surface
+  let surface: Surface?
   let focused: Bool
   let layer: Layer
   var move: (CGSize) -> Void
   var finish: () -> Void
   @State var hover = false
+  @State var programColor: Color?
+  @State var paneSize = CGSize.zero
+  @State var slack: CGFloat = 0
+  @Environment(\.displayScale) var displayScale
+  var paddingBackground: Color {
+    let mode = ws.option("interface.pane_padding.color")
+    if mode == "always"
+      || (mode == "automatic"
+        && !["zsh", "bash", "fish", "sh", "nu"].contains(block.program.lowercased()))
+    {
+      return programColor ?? ws.background
+    }
+    return ws.background
+  }
   func activate() {
     if !focused { ws.host.call("session.focus_block", ["block_id": block.id]) }
     if layer.floating { ws.host.call("session.raise_layer", ["layer_id": layer.id]) }
   }
   var body: some View {
     VStack(spacing: 0) {
-      if ws.headers || layer.floating || ws.revealHeaders { header }
-      TerminalSurfaceView(context: surface.state)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, ws.metric("interface.pane_padding.horizontal")).padding(
-          .bottom, ws.metric("interface.pane_padding.vertical")
-        ).padding(.top, ws.headers ? 4 : ws.metric("interface.pane_padding.vertical"))
-        .opacity(focused ? 1 : ws.metric("interface.inactive_panes.content_opacity") / 100)
-        .onReceive(surface.state.$lastDesktopNotificationAt.compactMap { $0 }) { _ in
-          if !NSApp.isActive && ws.enabled("notifications.macos.terminal_notifications")
-            && !ws.muted.contains(block.window)
-          {
-            ws.notify(
-              surface.state.lastDesktopNotificationTitle ?? block.name,
-              surface.state.lastDesktopNotificationBody ?? "", block.id)
+      if ws.headers || layer.floating || ws.revealHeaders {
+        header.background(
+          ws.enabled("interface.pane_padding.program_background")
+            ? paddingBackground : ws.background.opacity(ws.surfaceOpacity))
+      }
+      if block.plugin {
+        PluginPane(ws: ws, block: block)
+          .id(block.id)
+          .simultaneousGesture(TapGesture().onEnded { activate() })
+          .onGeometryChange(for: CGSize.self) {
+            $0.size
+          } action: {
+            paneSize = $0
           }
-        }
-        .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
-          if size.columns > 1 && size.rows > 1 { ws.host.attached(block.id, surface) }
-        }
-        .onReceive(surface.state.$isFocused) { v in if v && !focused { activate() } }
-        .onAppear { if focused { ws.focus() } }
-        .accessibilityLabel("Terminal")
-        .overlay { if focused, let buffer = ws.copyBuffer { CopyOverlay(ws: ws, buffer: buffer) } }
-        .overlay(alignment: .topTrailing) {
-          if focused && ws.search { FindBar(ws: ws, state: surface.state) }
-        }
+      } else if let surface {
+        TerminalSurfaceView(context: surface.state)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .offset(y: ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0)
+          .clipped()
+          .onReceive(surface.state.$backgroundColor) { color in
+            programColor = Color(
+              ws.wideGamut ? .displayP3 : .sRGB, red: Double(color.red) / 255,
+              green: Double(color.green) / 255, blue: Double(color.blue) / 255)
+          }
+          .padding(.horizontal, ws.metric("interface.pane_padding.horizontal")).padding(
+            .bottom, ws.metric("interface.pane_padding.vertical")
+          ).padding(.top, ws.headers ? 4 : ws.metric("interface.pane_padding.vertical"))
+          .opacity(focused ? 1 : ws.metric("interface.inactive_panes.content_opacity") / 100)
+          .onReceive(surface.state.$lastDesktopNotificationAt.compactMap { $0 }) { _ in
+            if !NSApp.isActive && ws.enabled("notifications.macos.terminal_notifications")
+              && !ws.muted.contains(block.window)
+            {
+              ws.notify(
+                surface.state.lastDesktopNotificationTitle ?? block.name,
+                surface.state.lastDesktopNotificationBody ?? "", block.id)
+            }
+          }
+          .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
+            if size.columns > 1 && size.rows > 1 {
+              let extra = Int(size.heightPixels) - Int(size.rows) * Int(size.cellHeightPixels)
+              slack = CGFloat(max(0, min(extra, Int(size.cellHeightPixels)))) / displayScale
+              ws.host.attached(block.id, surface)
+            }
+          }
+          .onReceive(surface.state.$isFocused) { v in if v && !focused { activate() } }
+          .onAppear { if focused { ws.focus() } }
+          .accessibilityLabel("Terminal")
+          .overlay {
+            if focused, let buffer = ws.copyBuffer { CopyOverlay(ws: ws, buffer: buffer) }
+          }
+          .overlay(alignment: .topTrailing) {
+            if focused && ws.search { FindBar(ws: ws, state: surface.state) }
+          }
+      }
       if block.exited {
         HStack {
           Text("Process exited with status \(block.exitCode)").font(.caption).foregroundStyle(
@@ -214,7 +249,19 @@ struct Pane: View {
         }.padding(9)
       }
     }
-    .background(ws.background)
+    .background(paddingBackground.opacity(ws.surfaceOpacity))
+    .simultaneousGesture(
+      MagnifyGesture(minimumScaleDelta: 0.05).onEnded { event in
+        guard ws.enabled("interface.keyboard_trackpad.use_gestures"), let tab = ws.tab,
+          ws.palette == nil, !ws.canvas, tab.blocks.count > 1
+        else { return }
+        if (tab.zoom.isEmpty && event.magnification > 1.14)
+          || (tab.zoom == block.id && event.magnification < 0.87)
+        {
+          ws.perform("pane.zoom", ["block_id": block.id])
+        }
+      }
+    )
     .overlay(alignment: .top) {
       if hover && !ws.headers && !ws.revealHeaders && !layer.floating
         && ws.option("interface.panes.headers") == "on_hover"
@@ -223,6 +270,7 @@ struct Pane: View {
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: 10))
+    .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 10) } }
     .overlay(
       RoundedRectangle(cornerRadius: 10).strokeBorder(
         focused && ws.enabled("interface.active_panes.active_border")
@@ -247,7 +295,8 @@ struct Pane: View {
       guard let source = items.first, source != block.id, source.hasPrefix("block:") else {
         return false
       }
-      let bounds = surface.state.attachedPlatformView?.bounds ?? .zero
+      let bounds =
+        surface?.state.attachedPlatformView?.bounds ?? CGRect(origin: .zero, size: paneSize)
       let x = location.x / max(1, bounds.width)
       let y = location.y / max(1, bounds.height)
       let vertical = abs(y - 0.5) > abs(x - 0.5)
@@ -267,11 +316,32 @@ struct Pane: View {
   }
   var header: some View {
     HStack(spacing: 5) {
-      ProgramIcon(ws: ws, block: block, selected: true, focused: focused).scaleEffect(0.84)
+      if ws.inlineSidebarToggle {
+        IconButton("sidebar.left", "Show Sidebar (⌘/)") { ws.showSidebar(true) }
+          .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+          .padding(.trailing, 9)
+          .frame(
+            width: max(0, WorkspaceChrome.toggleX + 6 - ws.sidebarExtent), alignment: .trailing
+          )
+          .clipped().contentShape(Rectangle())
+          .allowsHitTesting(!ws.sidebar).accessibilityHidden(ws.sidebar)
+      }
+      if TabProgram(block.program) == .shell && !block.onboarding && !block.plugin {
+        Path { path in
+          path.move(to: CGPoint(x: 1, y: 2))
+          path.addLine(to: CGPoint(x: 5.5, y: 6))
+          path.addLine(to: CGPoint(x: 1, y: 10))
+          path.move(to: CGPoint(x: 7, y: 10))
+          path.addLine(to: CGPoint(x: 13, y: 10))
+        }.stroke(ws.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+          .frame(width: 14, height: 12).frame(width: ws.sidebar ? 14 : 20)
+      } else {
+        ProgramIcon(ws: ws, block: block, selected: true, focused: focused).scaleEffect(0.84)
+      }
       Text(
         ws.enabled("terminal.titles.prefer_generated")
           ? block.label.nonempty ?? block.program : block.name
-      ).font(.system(size: 13, weight: .semibold)).lineLimit(1).draggable(block.id)
+      ).font(.system(size: 13, weight: .medium)).lineLimit(1).draggable(block.id)
       if !block.path.isEmpty {
         Text(block.path).font(.system(size: 13, weight: .medium)).opacity(0.6).lineLimit(1)
           .truncationMode(.middle)
@@ -279,10 +349,10 @@ struct Pane: View {
       Status(block: block)
       Spacer(minLength: 0)
       HStack(spacing: 0) {
-        IconButton("rectangle.split.2x1", "Split Pane Right") {
+        IconButton("rectangle.split.2x1", "Split Right (⌘D)") {
           ws.perform("pane.split.right", ["block_id": block.id])
         }
-        IconButton("rectangle.split.1x2", "Split Pane Down") {
+        IconButton("rectangle.split.1x2", "Split Down (⇧⌘D)") {
           ws.perform("pane.split.down", ["block_id": block.id])
         }
         if layer.floating {
@@ -290,25 +360,31 @@ struct Pane: View {
             ws.perform("pane.minimize_floating", ["block_id": block.id])
           }
         } else {
-          IconButton("rectangle.on.rectangle", "Float Pane") {
+          IconButton("rectangle.on.rectangle", "Float Pane (⌥⌘↩)") {
             ws.perform("pane.float", ["block_id": block.id])
-          }
+          }.disabled(ws.tab?.blocks.count == 1)
         }
         IconButton(
           ws.tab?.zoom.isEmpty == false
             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-          "Toggle Pane Zoom"
-        ) { ws.perform("pane.zoom", ["block_id": block.id]) }
-        IconButton("xmark", "Close Pane") { ws.perform("pane.close", ["block_id": block.id]) }
-      }.opacity(hover ? 0.92 : 0.27)
+          "Zoom Pane (⇧⌘↩)"
+        ) { ws.perform("pane.zoom", ["block_id": block.id]) }.disabled(ws.tab?.blocks.count == 1)
+        IconButton("xmark", "Close Pane (⌘W)") { ws.perform("pane.close", ["block_id": block.id]) }
+          .disabled(ws.tab?.blocks.count == 1)
+      }.opacity(hover ? 1 : 0.89)
     }
-    .foregroundStyle(ws.ink).padding(.horizontal, 7).frame(height: 34)
+    .foregroundStyle(ws.ink).padding(.horizontal, 7)
+    .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
+    .frame(height: ws.compactPanes ? 28 : 34)
+    .padding(
+      .top, ws.inlineSidebarToggle ? WorkspaceChrome.centerY - 8 - (ws.compactPanes ? 14 : 17) : 0
+    )
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }
     .onTapGesture(count: 2) { ws.perform("pane.zoom", ["block_id": block.id]) }
     .onTapGesture {
       activate()
-      surface.state.requestFocus()
+      surface?.state.requestFocus()
     }
     .simultaneousGesture(
       DragGesture(minimumDistance: 3, coordinateSpace: .global).onChanged { v in

@@ -9,9 +9,9 @@ from pathlib import Path
 
 base = Path("dist")
 items = [Path(name) for name in (".gitignore", "README.md", "Package.swift", "Package.resolved")]
-for pattern in ("Sources/Saurus/*.swift", "Tests/*.swift", "docs/*.md", "examples/*.lua",
-                "server/*.go", "server/*.lua", "server/go.mod", "server/go.sum", "scripts/*.sh",
-                "scripts/*.py", "scripts/icon.swift", "scripts/Info.plist"):
+for pattern in ("Sources/Saurus/*.swift", "Sources/Saurus/*.json", "Tests/*.swift", "docs/*.md", "docs/*-LICENSE", "examples/*.lua", "examples/*.go",
+                "audio/*.c", "audio/*.h", "audio/*.plist", "server/*.go", "server/*.m", "server/*.lua", "server/*.terminfo", "server/go.mod", "server/go.sum", "scripts/*.sh",
+                "scripts/*.py", "scripts/fixtures/*.go", "scripts/*.swift", "scripts/Info.plist"):
     items.extend(sorted(Path(".").glob(pattern)))
 archive = base / "Saurus-source.zip"
 with ZipFile(archive, "w", ZIP_DEFLATED) as z:

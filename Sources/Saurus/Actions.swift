@@ -12,21 +12,21 @@ struct Command {
 }
 let baseCommands: [Command] = [
   Command("client.palette.toggle", "Command Palette…", "shift+cmd+p", "command"),
-  Command("session.new", "New Session", "cmd+n", "rectangle.stack.badge.plus"),
-  Command("session.switch", "Switch Session…", "cmd+k", "rectangle.stack"),
+  Command("session.new", "New Session", "shift+cmd+n", "rectangle.stack.badge.plus"),
+  Command("session.switch", "Change Session…", "cmd+k", "rectangle.stack"),
   Command("session.rename", "Rename Session…", "", "pencil"),
   Command("session.close", "Close Session", "", "xmark"),
   Command("session.next", "Next Session"), Command("session.previous", "Previous Session"),
   Command("session.collapse_others", "Collapse Other Sessions", "", "chevron.right.2"),
   Command("session.undo_close", "Reopen Closed Pane or Tab", "shift+cmd+t", "arrow.uturn.backward"),
-  Command("session.refresh", "Refresh Session", "cmd+r", "arrow.clockwise"),
+  Command("session.refresh", "Refresh Sessions", "cmd+r", "arrow.clockwise"),
   Command("client.tab.new", "New Tab", "cmd+t", "plus"),
   Command("client.tab.close", "Close Tab", "alt+cmd+w", "xmark"),
-  Command("client.tab.next", "Next Tab", "shift+cmd+]", "chevron.down"),
-  Command("client.tab.previous", "Previous Tab", "shift+cmd+[", "chevron.up"),
+  Command("client.tab.next", "Show Next Tab", "shift+cmd+]", "chevron.down"),
+  Command("client.tab.previous", "Show Previous Tab", "shift+cmd+[", "chevron.up"),
   Command("client.tab.rename", "Rename Tab…", "", "pencil"),
-  Command("client.tab.move.backward", "Move Tab Up", "ctrl+shift+up", "arrow.up"),
-  Command("client.tab.move.forward", "Move Tab Down", "ctrl+shift+down", "arrow.down"),
+  Command("client.tab.move.backward", "Move Tab Backward", "ctrl+shift+up", "arrow.up"),
+  Command("client.tab.move.forward", "Move Tab Forward", "ctrl+shift+down", "arrow.down"),
   Command("client.tab.move_to_next_session", "Move Tab to Next Session"),
   Command("client.tab.move_to_previous_session", "Move Tab to Previous Session"),
   Command("pane.go_to", "Go to Pane…", "cmd+p", "square.grid.2x2"),
@@ -35,11 +35,11 @@ let baseCommands: [Command] = [
   Command("pane.focus_previous", "Focus Previous Pane", "cmd+[", "arrow.left"),
   Command("pane.float", "Float Pane", "alt+cmd+enter", "rectangle.on.rectangle"),
   Command("pane.new_floating", "New Floating Pane", "", "plus.rectangle.on.rectangle"),
-  Command("pane.minimize_floating", "Minimize Floating Pane", "alt+cmd+m", "minus"),
+  Command("pane.minimize_floating", "Minimize Floating Window", "alt+cmd+m", "minus"),
   Command(
-    "pane.minimize_all_floating", "Minimize All Floating Panes", "alt+shift+cmd+enter",
+    "pane.minimize_all_floating", "Minimize All Floating Windows", "alt+shift+cmd+enter",
     "minus.rectangle"),
-  Command("pane.zoom", "Toggle Pane Zoom", "shift+cmd+enter", "arrow.up.left.and.arrow.down.right"),
+  Command("pane.zoom", "Zoom Pane", "shift+cmd+enter", "arrow.up.left.and.arrow.down.right"),
   Command("pane.balance", "Balance Panes", "", "rectangle.split.2x1"),
   Command("pane.close", "Close Pane", "cmd+w", "xmark"),
   Command("pane.rename", "Rename Pane…", "", "pencil"),
@@ -63,7 +63,8 @@ let baseCommands: [Command] = [
   Command("client.sidebar.toggle", "Toggle Sidebar", "cmd+/", "sidebar.left"),
   Command("client.sidebar.activity.toggle", "Toggle Activity", "cmd+.", "waveform.path.ecg"),
   Command(
-    "client.sidebar.filter.focus", "Filter Tabs", "alt+cmd+f", "line.3.horizontal.decrease.circle"),
+    "client.sidebar.filter.focus", "Focus Tab Filter", "alt+cmd+f",
+    "line.3.horizontal.decrease.circle"),
   Command(
     "client.tab_style.toggle", "Toggle Tab Style", "shift+cmd+s", "rectangle.topthird.inset.filled"),
   Command("client.host.add", "Add Remote Host…", "", "globe"),
@@ -72,13 +73,13 @@ let baseCommands: [Command] = [
     "client.window.fullscreen.toggle", "Toggle Full Screen", "ctrl+cmd+f",
     "arrow.up.left.and.arrow.down.right"),
   Command("client.settings", "Settings…", "cmd+,", "gearshape"),
-  Command("client.diagnostics", "Server Diagnostics", "shift+cmd+,", "stethoscope"),
+  Command("client.diagnostics", "Saurus Diagnostics", "shift+cmd+,", "stethoscope"),
   Command("config.edit", "Open Configuration File", "", "curlybraces"),
   Command("config.reload", "Reload Configuration", "ctrl+shift+cmd+r", "arrow.clockwise"),
   Command("canvas.toggle", "Toggle Terminal Canvas", "shift+cmd+o", "square.grid.3x3"),
 ]
 let commands: [Command] =
-  baseCommands + directions() + workspaceCommands
+  baseCommands + directions() + workspaceCommands + Updates.actions
   + programStates.map {
     Command(
       "client.setting.notifications.activity.status_" + $0, $0.capitalized + " Status Activity", "",
@@ -99,31 +100,63 @@ private func directions() -> [Command] {
   return items
 }
 func keyName(_ event: NSEvent) -> String {
-  let keys: [UInt16: String] = [
-    21: "4", 22: "6", 41: ";", 36: "enter", 76: "enter", 53: "escape", 48: "tab", 49: "space",
-    51: "backspace", 123: "left", 124: "right", 125: "down", 126: "up", 115: "home", 119: "end",
-    116: "pageup", 121: "pagedown", 24: "=", 27: "-", 44: "/", 30: "]", 33: "[", 43: ",", 47: ".",
-  ]
-  let k = keys[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() ?? ""
-  let mods: [(NSEvent.ModifierFlags, String)] = [
-    (.control, "ctrl"), (.option, "alt"), (.shift, "shift"), (.command, "cmd"),
-  ]
-  return (mods.compactMap { event.modifierFlags.contains($0.0) ? $0.1 : nil } + [k]).joined(
-    separator: "+")
+  ForwardedKey.logical(event.keyCode, base: ForwardedKey.base(event), flags: event.modifierFlags)
 }
 func pretty(_ key: String) -> String {
   let symbols = [
     "cmd": "⌘", "alt": "⌥", "ctrl": "⌃", "shift": "⇧", "down": "↓", "up": "↑", "left": "←",
-    "right": "→", "enter": "↩", "escape": "⎋",
+    "right": "→", "enter": "↩", "escape": "⎋", "esc": "⎋", "space": "Space", "tab": "⇥",
   ]
+  if key.contains(">") && !key.hasSuffix(">") {
+    return key.components(separatedBy: ">").map(pretty).joined(separator: "  ")
+  }
+  if key == "+" { return key }
+  if key.hasSuffix("++") { return pretty(String(key.dropLast(2))) + "+" }
   return key.components(separatedBy: "+").map { symbols[$0] ?? $0.uppercased() }.joined()
 }
 
 extension Workspace {
   func handle(_ event: NSEvent) -> Bool {
+    if repeatForwardedKey(event) { return true }
     let key = keyName(event)
+    if key == "escape", let cancel = cancelSidebarDrag {
+      cancel()
+      return true
+    }
+    let physical = ForwardedKey.physical(event.keyCode, flags: event.modifierFlags)
+    if let picker = palette?.pathPicker {
+      switch key {
+      case "escape": dismiss()
+      case "cmd+up": picker.parent()
+      case "tab", "cmd+down": picker.enter()
+      case "cmd+enter": picker.current()
+      case "shift+cmd+enter" where !picker.inserting: picker.current(newTab: true)
+      case "ctrl+j", "ctrl+k":
+        if !enabled("interface.keyboard_trackpad.vim_motions") { return false }
+        picker.step(key == "ctrl+j" ? 1 : -1)
+      default: return false
+      }
+      return true
+    }
     if palette != nil {
-      let action = local.config.object("bindings").object(key).text("action")
+      if palette?.multiple != nil && key == "cmd+enter" {
+        paletteConfirm += 1
+        return true
+      }
+      let action: String
+      if case .run(let item, _) = shortcuts.resolve(
+        key, physical: physical, modes: [], sequence: ShortcutSequence())
+      {
+        action = item.action
+      } else {
+        action = ""
+      }
+      if action.isEmpty, enabled("interface.keyboard_trackpad.vim_motions"),
+        ["ctrl+k", "ctrl+j"].contains(key)
+      {
+        paletteStep += key == "ctrl+j" ? 1 : -1
+        return true
+      }
       if ["client.list.next", "client.list.previous"].contains(action) {
         perform(action)
         return true
@@ -134,8 +167,28 @@ extension Workspace {
       }
       return false
     }
+    if canvas && sequence.isEmpty && modes.isEmpty
+      && [
+        "cmd+a", "cmd+0", "cmd+=", "shift+cmd+=", "cmd+-", "space", "enter", "tab", "shift+tab",
+        "left", "right", "up", "down",
+      ].contains(key)
+    {
+      canvasKeys.send(key)
+      return true
+    }
+    if !canvas && !filtering && !search && modes.isEmpty && sequence.isEmpty
+      && block?.onboarding == true,
+      let direction = SetupPage.direction(key)
+    {
+      if !event.isARepeat { setupKeys.send(direction) }
+      return true
+    }
     if copyBuffer != nil && copyKey(key, characters: event.characters ?? "") { return true }
     if key == "escape" {
+      if !sequence.isEmpty {
+        endSequence()
+        return true
+      }
       if isQuick && !search && !filtering && modes.isEmpty {
         window?.orderOut(nil)
         return true
@@ -156,90 +209,93 @@ extension Workspace {
         focus()
         return true
       }
-      if !sequence.isEmpty {
-        sequence = ""
-        return true
-      }
-      if !modes.isEmpty {
-        modes.removeLast()
-        return true
-      }
     }
     if (filtering || search) && !event.modifierFlags.contains(.command) { return false }
-    let table = local.config.object("bindings")
-    let chord = sequence.isEmpty ? key : sequence + ">" + key
-    let mode = modes.last?.0
-    let inMode = mode.map { $0 + "/" + chord } ?? chord
-    for name in Set([inMode, chord]).sorted(by: { $0.count > $1.count }) {
-      if table.keys.contains(where: { $0.hasPrefix(name + ">") }) {
-        performSequence(chord)
+    let resolved = shortcuts.resolve(key, physical: physical, modes: modes, sequence: sequence)
+    switch resolved {
+    case .leave:
+      modes.removeLast()
+      return true
+    case .cancel, .blocked:
+      endSequence()
+      return true
+    case .unbound:
+      return event.modifierFlags.contains(.command)
+    case .pass:
+      if search && key == "shift+cmd+g" {
+        perform("client.find.previous")
         return true
       }
-      if let binding = table[name] as? Object {
-        sequence = ""
-        let action = binding.text("action")
-        if action.isEmpty {
-          if let target = binding.text("target").nonempty,
-            commands.first(where: { $0.key == key })?.id != target
-          {
-            continue
-          }
-          if name == inMode && mode != nil { return true }
-          return event.modifierFlags.contains(.command)
-        }
-        if modes.last?.1 == true { modes.removeLast() }
-        if action.hasPrefix("__key_") {
-          let prefix = chord.components(separatedBy: ">").dropLast()
-          var params: Object = [
-            "origin": "key", "action": action,
-            "args": ["keybinding": key, "prefix": Array(prefix)] as Object,
-          ]
-          if host === local {
-            params["session_id"] = host.session?.id
-            params["block_id"] = block?.id
-          }
-          let view = surface?.attachedPlatformView
-          local.call("client.action", params) { [weak self, weak view] response in
-            guard let self, response["result"] as? Bool != true, self.window?.isKeyWindow == true,
-              let view, self.surface?.attachedPlatformView === view
-            else { return }
+      return defaultKey(key, event)
+    case .prefix(let path):
+      performSequence(path)
+      return true
+    case .run(let binding, let path):
+      let action = binding.action
+      if action == "client.key_hints.show" && !sequence.isEmpty {
+        performSequence(sequence, hints: true)
+        return true
+      }
+      endSequence()
+      if event.isARepeat && local.config.object("actions")[action] != nil
+        && local.config.object("actions").object(action)["repeats"] as? Bool != true
+      {
+        return true
+      }
+      if modes.last?.1 == true && action != "client.mode.exit" && action != "client.mode.exit_all" {
+        modes.removeLast()
+      }
+      let prefix = Array(path.keys.dropLast())
+      if action.hasPrefix("__key_") {
+        let args: Object = [
+          "payload": ForwardedKey.payload(event), "prefix": prefix, "keybinding": key,
+        ]
+        var params: Object = ["origin": "key", "action": action, "args": args]
+        actionContext(&params, session: host.session?.id, block: block?.id)
+        let view = surface?.attachedPlatformView
+        local.call("client.action", params) { [weak self, weak view] response in
+          guard let self, response["result"] as? Bool != true, self.window?.isKeyWindow == true,
+            let view, self.surface?.attachedPlatformView === view
+          else { return }
+          if prefix.isEmpty {
             if self.defaultKey(key, event) { return }
             if event.modifierFlags.contains(.command) {
               _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
-            } else {
-              view.keyDown(with: event)
+              return
             }
           }
-        } else {
-          if event.isARepeat && local.config.object("actions")[action] != nil
-            && local.config.object("actions").object(action)["repeats"] as? Bool != true
-          {
-            return true
-          }
-          perform(action, binding.object("args"))
+          view.keyDown(with: event)
         }
-        return true
+      } else if action == "client.key.forward" {
+        forwardKey(event, prefix: prefix)
+      } else {
+        perform(action, binding.args, origin: "key")
       }
-      if let mode, local.config.object("modes").object(mode)["exclusive"] as? Bool == true {
-        return true
-      }
+      return true
     }
-    sequence = ""
-    return defaultKey(key, event)
   }
   private func defaultKey(_ key: String, _ event: NSEvent) -> Bool {
+    if let original = commands.first(where: { $0.key == key }),
+      shortcutOverrides[original.id] != nil
+    {
+      return event.modifierFlags.contains(.command)
+    }
+    // An embedded terminal can consume the standalone application's Quit
+    // key equivalent. Give explicit Lua bindings priority, then quit the Mac
+    // client through AppKit while its independent server keeps running.
+    if key == "cmd+q" {
+      if !event.isARepeat { DispatchQueue.main.async { NSApp.terminate(nil) } }
+      return true
+    }
     if key.hasPrefix("cmd+"), let n = Int(key.dropFirst(4)), n > 0 {
-      perform("client.tab.goto", ["index": n])
+      perform("client.tab.goto", ["index": n == 9 ? -1 : n])
       return true
     }
     if let command = commands.first(where: { $0.key == key }) {
       perform(command.id)
       return true
     }
-    if let alias = [
-      "cmd+d": "pane.split.right", "shift+cmd+d": "pane.split.down", "ctrl+tab": "client.tab.next",
-      "ctrl+shift+tab": "client.tab.previous", "shift+cmd+=": "client.font.increase",
-    ][key] {
+    if let alias = ShortcutBindings.aliases[key] {
       perform(alias)
       return true
     }
@@ -247,30 +303,56 @@ extension Workspace {
     return false
   }
   func choices() -> [Choice] {
+    let bindings = shortcuts.shortcuts
     var items = commands.map { c in
       Choice(
         id: c.id, title: c.title,
         detail: c.id.components(separatedBy: ".").first?.capitalized ?? "", icon: c.icon,
-        keywords: c.id, shortcut: pretty(c.key), run: { [weak self] in self?.perform(c.id) })
+        keywords: c.id, shortcut: pretty(bindings[c.id] ?? ""),
+        run: { [weak self] in self?.perform(c.id) })
     }
+    items.append(
+      Choice(
+        id: "plugin.open", title: "Open Block…", detail: "Pane", icon: "puzzlepiece.extension",
+        keywords: "plugin creator flavor"
+      ) { [weak self] in self?.openPlugin() })
     items += preferences.map { p in
       Choice(
         id: p.action, title: p.title, detail: p.group, icon: "slider.horizontal.3",
-        keywords: p.action, run: { [weak self] in self?.change(p, [:]) })
+        keywords: p.action, shortcut: pretty(bindings[p.action] ?? ""),
+        run: { [weak self] in self?.change(p, [:]) })
     }
-    let bindings = local.config.object("bindings").values.compactMap { $0 as? Object }
     for (key, v) in local.config.object("actions") {
       guard let a = v as? Object else { continue }
-      let shortcut = bindings.first { $0.text("action") == key }?.text("key") ?? ""
       items.insert(
         Choice(
           id: key, title: a.text("title"), detail: a.text("category"), icon: "curlybraces",
-          keywords: a.text("keywords") + " " + a.text("description"), shortcut: pretty(shortcut),
+          keywords: a.text("keywords") + " " + a.text("description"),
+          shortcut: pretty(bindings[key] ?? ""),
           run: { [weak self] in self?.perform(key) }), at: 0)
+    }
+    if host !== local {
+      let remote = host
+      for (key, v) in remote.config.object("actions") {
+        guard let a = v as? Object else { continue }
+        items.insert(
+          Choice(
+            id: "host:\(remote.id):\(key)", title: a.text("title").nonempty ?? key,
+            detail: remote.label, icon: "server.rack",
+            keywords: key + " " + a.text("keywords") + " " + a.text("description"),
+            run: { [weak remote] in
+              guard let remote else { return }
+              var params: Object = ["origin": "palette", "action": key]
+              params["session_id"] = remote.session?.id
+              params["block_id"] = remote.tab?.focused?.id
+              remote.call("client.action", params)
+            }), at: 0)
+      }
     }
     return items
   }
   func navigation(_ kind: String) {
+    let unified = kind != "hosts" && enabled("developer.experimental.new_quick_switcher")
     var items = [Choice]()
     for h in hosts {
       if kind == "hosts" {
@@ -284,30 +366,92 @@ extension Workspace {
         continue
       }
       for s in h.sessions {
-        if kind == "session" {
+        if kind == "session" || unified {
           items.append(
             Choice(
               id: s.id, title: s.label, detail: h.label, icon: "rectangle.stack",
               run: {
                 if let t = s.tab { self.select(h, t) } else { self.newTab(h, s) }
               }))
-        } else {
+        }
+        if kind != "session" || unified {
           for t in s.tabs {
             for b in t.blocks {
               items.append(
                 Choice(
                   id: b.id, title: b.name + " " + b.path, detail: s.label,
-                  keywords: h.label + " " + t.name, run: { self.select(h, t, block: b.id) }))
+                  keywords: h.label + " " + t.name + " " + b.program,
+                  run: { self.select(h, t, block: b.id) }))
             }
           }
         }
       }
     }
     palette = Palette(
-      title: kind == "session" ? "Switch Session" : kind == "hosts" ? "Switch Host" : "Go to Pane",
+      title: unified
+        ? "Go to Anything"
+        : kind == "session" ? "Switch Session" : kind == "hosts" ? "Switch Host" : "Go to Pane",
       choices: items)
+    if unified, let id = palette?.id { appendPrograms(to: id) }
   }
-  func perform(_ name: String, _ a: Object = [:]) {
+  static var offeredActions: [[String: String]] {
+    commands.map { ["name": $0.id, "title": $0.title] }
+      + preferences.map { ["name": $0.action, "title": $0.title] }
+      + ClientActions.contextual.sorted { $0.key < $1.key }.map {
+        ["name": $0.key, "title": $0.value]
+      }
+  }
+  func performRequest(_ payload: Object, _ source: Host) {
+    let id = payload.text("call_id")
+    guard !id.isEmpty else { return }
+    func decline(_ code: String, _ message: String) {
+      source.call("client.reply", ["call_id": id, "error": ["code": code, "message": message]])
+    }
+    let action = payload.text("action")
+    guard source === local || action == "client.url.open", enabled("general.client.remote_control")
+    else {
+      return decline("refused", "Remote control is disabled for this connection.")
+    }
+    guard Self.offeredActions.contains(where: { $0["name"] == action }) else {
+      return decline("not_supported", "This version of Saurus does not offer that action.")
+    }
+    var args = payload.object("args")
+    for field in ["block_id", "session_id"] {
+      if let value = payload.text(field).nonempty { args[field] = value }
+    }
+    guard ClientActions.accepts(action, args) else {
+      return decline("bad_request", "Invalid or missing arguments for \(action).")
+    }
+    if action == "client.url.open" {
+      let network = payload.object("requester").object("principal").text("transport") == "https"
+      guard receiveOpen(args.text("url"), from: source, fromNetwork: network) else {
+        return decline("refused", "The URL was not opened.")
+      }
+      source.call("client.reply", ["call_id": id, "result": NSNull()])
+      return
+    }
+    if action.hasPrefix("client.update.") {
+      if action == "client.update.set_channel", !Updates.shared.phase.canChangeChannel {
+        return decline("refused", "An update is in progress.")
+      }
+      updateAction(action, args) { [weak source] status in
+        source?.call("client.reply", ["call_id": id, "result": status])
+      }
+      return
+    }
+    if let setting = preferences.first(where: { $0.action == action }) {
+      change(setting, args)
+    } else {
+      perform(action, args, origin: payload.text("origin").nonempty ?? "api", fromAPI: true)
+    }
+    source.call("client.reply", ["call_id": id, "result": NSNull()])
+  }
+  func perform(_ name: String, _ a: Object = [:], origin: String = "palette", fromAPI: Bool = false)
+  {
+    if name.hasPrefix("client.update.") {
+      updateAction(name, a)
+      return
+    }
     if name.hasPrefix("client.setting.notifications.activity.status_") {
       setActivity(String(name.split(separator: "_").last ?? ""), a)
       return
@@ -366,29 +510,26 @@ extension Workspace {
       }
     case "session.rename":
       rename("Rename Session", s?.label ?? "", "session.set_label", ["session_id": sid])
-    case "session.close": h.call("session.destroy", ["session_id": sid, "undo": true])
+    case "session.close":
+      closeItem(h, session: sid)
     case "session.collapse": collapsed.insert(sid)
     case "session.expand": collapsed.remove(sid)
     case "session.collapse_others":
       collapsed = Set(hosts.flatMap(\.sessions).map(\.id).filter { $0 != sid })
-    case "session.undo_close": h.call("client.undo_close")
-    case "session.refresh": h.call("saurus.state") { self.receive($0, h) }
+    case "session.undo_close": reopen()
+    case "session.refresh":
+      for connected in hosts where connected.connected {
+        connected.call("saurus.state") { self.receive($0, connected) }
+      }
     case "client.tab.new":
       if let s { newTab(h, s, cwd: a.text("cwd").nonempty) } else { newSession(h) }
-    case "client.tab.close":
-      h.call(
-        "session.close_window", ["window_id": wid, "undo": true, "keep_session": keepsEmptySession])
+    case "client.tab.close": closeItem(h, tab: wid)
     case "client.tab.rename":
       rename("Rename Tab", w?.label ?? "", "session.set_window_label", ["window_id": wid])
     case "client.tab.next", "client.tab.previous":
-      h.call(
-        "session.focus_" + dir + "_window", ["session_id": sid, "window_id": wid, "wrap": true])
+      switchTab(step: name == "client.tab.next" ? 1 : -1)
     case "client.tab.goto":
-      if let n = a["index"] as? Int, let tabs = s?.tabs, !tabs.isEmpty, n >= 1,
-        n <= tabs.count || n == 9
-      {
-        select(h, tabs[n == 9 ? tabs.count - 1 : n - 1])
-      }
+      if let n = a["index"] as? Int { switchTab(index: n) }
     case "client.tab.move.backward", "client.tab.move.forward":
       if let i = s?.tabs.firstIndex(where: { $0.id == wid }) {
         h.call("session.move_window", ["window_id": wid, "index": i + (dir == "forward" ? 1 : -1)])
@@ -402,10 +543,10 @@ extension Workspace {
       }
     case "pane.split.auto":
       let frame = surface?.attachedPlatformView?.bounds ?? .zero
-      perform(frame.width > frame.height ? "pane.split.right" : "pane.split.down")
+      perform(frame.width > frame.height ? "pane.split.right" : "pane.split.down", a)
     case "pane.split", "pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down":
       if dir == "auto" {
-        perform("pane.split.auto")
+        perform("pane.split.auto", a.filter { $0.key != "direction" })
         return
       }
       h.call(
@@ -422,7 +563,7 @@ extension Workspace {
       }
     case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down":
       h.call(
-        "session.focus_direction", ["block_id": key, "direction": dir, "wrap": a["wrap"] ?? false])
+        "session.focus_direction", ["block_id": key, "direction": dir, "wrap": a["wrap"] ?? true])
     case "pane.focus_next", "pane.focus_previous":
       h.call(
         name.contains("next") ? "session.focus_next_pane" : "session.focus_previous_pane",
@@ -452,7 +593,9 @@ extension Workspace {
     case "pane.zoom": h.call("session.zoom_block", ["block_id": key])
     case "pane.close", "client.close":
       if !key.isEmpty {
-        h.call("block.close", ["block_id": key, "undo": true, "keep_session": keepsEmptySession])
+        closeItem(h, pane: key)
+      } else if !wid.isEmpty {
+        closeItem(h, tab: wid)
       } else {
         window?.performClose(nil)
       }
@@ -461,23 +604,36 @@ extension Workspace {
     case "pane.copy_id":
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(key, forType: .string)
-    case "pane.paste": binding("paste_from_clipboard")
-    case "pane.copy": binding("copy_to_clipboard")
-    case "pane.select_all": binding("select_all")
+    case "pane.paste":
+      if !fromAPI, let view = surface?.attachedPlatformView as? AccessibleTerminal {
+        view.paste(nil)
+      } else {
+        binding("paste_from_clipboard")
+      }
+    case "pane.copy":
+      (surface?.attachedPlatformView as? AccessibleTerminal)?.shine()
+      binding("copy_to_clipboard")
+    case "pane.select_all":
+      binding("select_all")
+      if let view = surface?.attachedPlatformView as? AccessibleTerminal {
+        view.selectionCorners.update(view)
+      }
     case "pane.go_to": navigation("pane")
     case "pane.go_to_directory", "pane.insert_path":
-      let chooser = NSOpenPanel()
-      chooser.canChooseDirectories = true
-      chooser.canChooseFiles = name == "pane.insert_path"
-      if chooser.runModal() == .OK, let path = chooser.url?.path {
-        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        h.terminal(
-          "write", ["data": name == "pane.insert_path" ? quoted : "cd -- " + quoted + "\r"])
-      }
-    case "client.mode.enter": modes.append((a.text("name"), a["once"] as? Bool ?? false))
-    case "client.mode.exit": if !modes.isEmpty { modes.removeLast() }
-    case "client.mode.exit_all": modes = []
-    case "client.navigate.back": h.call("focus_history.reverse")
+      guard !key.isEmpty else { return }
+      palette = Palette(
+        title: "Paths",
+        pathPicker: PathPicker(self, inserting: name == "pane.insert_path", block: key))
+    case "client.mode.enter":
+      endSequence()
+      modes.append((a.text("name"), a["once"] as? Bool ?? false))
+    case "client.mode.exit":
+      endSequence()
+      if !modes.isEmpty { modes.removeLast() }
+    case "client.mode.exit_all":
+      endSequence()
+      modes = []
+    case "client.navigate.back": stepThroughPanes(forward: false)
     case "client.find.open": search = true
     case "client.find.next", "client.find.previous": binding("navigate_search:" + dir)
     case "client.prompt.previous", "client.prompt.next":
@@ -487,7 +643,7 @@ extension Workspace {
     case "client.scroll.lines": binding("scroll_page_lines:" + String(a["count"] as? Int ?? 1))
     case "client.font.increase", "client.font.decrease", "client.font.reset":
       size = dir == "reset" ? 22 : min(72, max(7, size + (dir == "increase" ? 1 : -1)))
-      updateAppearance()
+      commitAppearance()
     case "client.sidebar.toggle": showSidebar(!sidebar)
     case "client.list.next": paletteStep += 1
     case "client.list.previous": paletteStep -= 1
@@ -498,26 +654,16 @@ extension Workspace {
       sidebar = true
       filtering = true
     case "client.tab_style.toggle":
-      horizontal.toggle()
-      UserDefaults.standard.set(horizontal, forKey: "horizontal")
+      perform("client.setting.interface.toolbar.layout", ["value": horizontal ? "left" : "above"])
     case "client.host.add":
-      input("SSH host, user@host, or https://host", confirm: "Connect") { address in
-        self.local.call("hosts.put", ["label": address, "address": address])
-      }
+      hostEditor = HostDraft()
     case "client.host.switch": navigation("hosts")
     case "client.window.fullscreen.toggle": window?.toggleFullScreen(nil)
-    case "client.settings": SettingsPanel.show(self)
-    case "client.diagnostics":
-      h.call("server.status") { data in
-        let alert = NSAlert()
-        alert.messageText = "Saurus Server • " + h.label
-        alert.informativeText = data.keys.sorted().map { "\($0)    \(data[$0]!)" }.joined(
-          separator: "\n")
-        alert.runModal()
-      }
+    case "client.settings":
+      SettingsPanel.show(self, section: a.text("section").nonempty ?? "General")
+    case "client.diagnostics": openDiagnostics?()
     case "config.edit":
-      let url = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(
-        ".config/saurus/init.lua")
+      let url = configurationURL
       try? FileManager.default.createDirectory(
         at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
       if !FileManager.default.fileExists(atPath: url.path) {
@@ -527,16 +673,13 @@ extension Workspace {
         [url], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
         configuration: NSWorkspace.OpenConfiguration())
     case "config.reload":
-      local.call("server.config_reload") { _ in self.show("Configuration reloaded") }
+      ConfigurationReload.start(self)
     case "canvas.toggle":
       canvas.toggle()
       if !canvas { focus() }
     default:
-      var params: Object = ["action": name, "args": a]
-      if host === local {
-        params["session_id"] = sid
-        params["block_id"] = key
-      }
+      var params: Object = ["action": name, "args": a, "origin": origin]
+      actionContext(&params, session: sid, block: key)
       local.call("client.action", params)
     }
   }

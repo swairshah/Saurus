@@ -1,0 +1,268 @@
+import AppKit
+import GhosttyTerminal
+import SwiftUI
+
+enum CursorTiming {
+  static func delay(_ speed: String, _ interval: Double) -> Double {
+    switch speed {
+    case "slow": return 0.75
+    case "normal": return 0.5
+    case "fast": return 0.28
+    case "custom": return min(2, max(0.1, interval / 1000))
+    default: return 0
+    }
+  }
+}
+
+@MainActor
+final class TerminalDisplay {
+  private var stream = DisplayStream()
+  private var hidden = false
+  private var tick: DispatchWorkItem?
+  private var delay = 0.0
+  private weak var surface: Surface?
+  private var pendingStyle = false
+  private var style = ""
+  private var previous: CGRect?
+  private var sampling = false
+  private var rounded = false
+  private var smooth = false
+  private var thickness: CGFloat = 1
+  private var defaultShape = 2
+  private let cursor = CALayer()
+  private var custom: Bool { rounded || smooth }
+  private var active: AppTerminalView? {
+    guard let view = surface?.state.attachedPlatformView,
+      let window = view.window, window.isKeyWindow, window.firstResponder === view,
+      !view.isHiddenOrHasHiddenAncestor
+    else { return nil }
+    return view
+  }
+
+  func configure(_ ws: Workspace, _ target: Surface) {
+    surface = target
+    rounded = ws.enabled("terminal.cursor.corners")
+    smooth = ws.enabled("terminal.cursor.smooth")
+    thickness = 1 + ws.metric("terminal.cursor.thickness")
+    let shape = DisplayStream.shape(ws.style)
+    if defaultShape != shape {
+      defaultShape = shape
+      pendingStyle = true
+    }
+    let colors = ws.colors(ws.theme)
+    cursor.backgroundColor =
+      NSColor(Color(terminalHex: colors.cursorColor ?? colors.foreground, wide: ws.wideGamut))
+      .cgColor
+    if !custom { cursor.removeFromSuperlayer() }
+    stream.palette =
+      ws.enabled("terminal.colors.palette")
+      ? TextPalette(ws.definition(dark: ws.dark).palette) : nil
+    let newDelay = CursorTiming.delay(
+      ws.option("terminal.cursor.blink"), ws.metric("terminal.cursor.interval"))
+    let force = ws.enabled("terminal.cursor.force") ? DisplayStream.shape(ws.style) : nil
+    if newDelay != delay || stream.forcedStyle != force {
+      tick?.cancel()
+      tick = nil
+      reveal()
+      delay = newDelay
+      stream.forcedStyle = force
+      stream.customBlink = delay > 0
+      pendingStyle = true
+      applyStyle()
+      scheduleBlink()
+    }
+    style = ws.enabled("terminal.cursor.shaders") ? ws.option("terminal.cursor.shader") : ""
+    applyStyle()
+    if style.isEmpty && !custom { previous = nil } else { sampleAfterOutput() }
+  }
+  func receive(_ data: Data, replay: Bool) {
+    guard let session = surface?.session else { return }
+    reveal()
+    let output = stream.render(data)
+    if replay { session.receiveReplay(output) } else if !output.isEmpty { session.receive(output) }
+    applyStyle()
+    if delay > 0 { scheduleBlink(reset: true) }
+    if !style.isEmpty || custom { sampleAfterOutput() }
+  }
+  // The PTY never receives these display-only control sequences. Insert only at
+  // a full character boundary outside control strings. Respect hidden cursors.
+  private func reveal() {
+    if hidden {
+      surface?.session.receiveReplay(Data("\u{1b}[?25h".utf8))
+      hidden = false
+    }
+  }
+  private func applyStyle() {
+    if pendingStyle && stream.atBoundary {
+      let sequence =
+        stream.effectiveStyle == 0 ? Data("\u{1b}[\(defaultShape) q".utf8) : stream.styleSequence
+      surface?.session.receiveReplay(sequence)
+      pendingStyle = false
+    }
+  }
+  private func scheduleBlink(reset: Bool = false) {
+    if reset {
+      tick?.cancel()
+      tick = nil
+    }
+    guard delay > 0, tick == nil, stream.visible, stream.atBoundary else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.tick = nil
+      guard self.stream.visible, self.stream.atBoundary else { return }
+      if self.hidden {
+        self.reveal()
+      } else if self.active != nil {
+        self.surface?.session.receiveReplay(Data("\u{1b}[?25l".utf8))
+        self.hidden = true
+      }
+      if self.custom { self.sampleAfterOutput() }
+      self.scheduleBlink()
+    }
+    tick = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+  func sampleAfterOutput() {
+    guard custom || !style.isEmpty, !sampling else { return }
+    sampling = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+      guard let self else { return }
+      self.sampling = false
+      let scroll = self.surface?.state.scrollbar
+      let scrolled = scroll.map { $0.offset + $0.len < $0.total } ?? false
+      guard let view = self.surface?.state.attachedPlatformView, let window = view.window,
+        let layer = view.layer, self.stream.visible, !self.hidden, !scrolled,
+        !view.isHiddenOrHasHiddenAncestor
+      else {
+        self.cursor.isHidden = true
+        self.previous = nil
+        return
+      }
+      let screen = view.firstRect(
+        forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+      var cell = view.convert(window.convertFromScreen(screen), from: nil)
+      if let grid = self.surface?.state.surfaceSize {
+        cell.size = CGSize(
+          width: CGFloat(grid.cellWidthPixels) / window.backingScaleFactor,
+          height: CGFloat(grid.cellHeightPixels) / window.backingScaleFactor)
+      }
+      if layer.isGeometryFlipped { cell.origin.y = view.bounds.height - cell.maxY }
+      guard
+        cell.width > 0 && cell.height > 0
+          && view.bounds.contains(CGPoint(x: cell.midX, y: cell.midY))
+      else {
+        self.cursor.isHidden = true
+        self.previous = nil
+        return
+      }
+      let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      if self.custom {
+        let shape = self.stream.effectiveStyle == 0 ? self.defaultShape : self.stream.effectiveStyle
+        let width = self.thickness / window.backingScaleFactor
+        let frame = Self.cursorFrame(
+          cell, shape: shape, width: width, flipped: layer.isGeometryFlipped)
+        let cursor = self.cursor
+        let glide =
+          motion && self.smooth && self.previous != nil && !cursor.isHidden && self.active != nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if cursor.superlayer !== layer {
+          cursor.removeFromSuperlayer()
+          layer.addSublayer(cursor)
+        }
+        cursor.isHidden = false
+        cursor.zPosition = 5
+        cursor.opacity = shape <= 2 ? 0.65 : 1
+        cursor.cornerRadius = self.rounded ? min(frame.width / 2, frame.height / 2, 3) : 0
+        let from = cursor.presentation()?.position ?? cursor.position
+        cursor.frame = frame
+        if glide && self.previous?.origin != cell.origin {
+          let movement = CABasicAnimation(keyPath: "position")
+          movement.fromValue = from
+          movement.toValue = cursor.position
+          movement.duration = 0.088
+          movement.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          cursor.add(movement, forKey: "cursorGlide")
+        }
+        CATransaction.commit()
+      }
+      defer { self.previous = cell }
+      guard motion, self.active != nil, !self.style.isEmpty else { return }
+      guard let start = self.previous, start.origin != cell.origin else { return }
+      Self.trail(from: start, to: cell, on: layer, style: self.style)
+    }
+  }
+  static func cursorFrame(_ cell: CGRect, shape: Int, width: CGFloat, flipped: Bool) -> CGRect {
+    var result = cell
+    if shape == 5 || shape == 6 { result.size.width = min(width, cell.width) }
+    if shape == 3 || shape == 4 {
+      result.size.height = min(width, cell.height)
+      if flipped { result.origin.y = cell.maxY - result.height }
+    }
+    return result
+  }
+  // Geometry in the platform view's backing layer. No per-frame work when idle.
+  static func trail(from: CGRect, to: CGRect, on parent: CALayer, style: String) {
+    let dx = to.midX - from.midX
+    let dy = to.midY - from.midY
+    let d = hypot(dx, dy)
+    guard d > 0 else { return }
+    let hot: [NSColor] = [.systemRed, .systemOrange, .systemYellow]
+    let colors: [NSColor]
+    switch style {
+    case "rainbow":
+      colors = [
+        .systemPink, .systemPurple, .systemBlue, .systemTeal, .systemGreen, .systemYellow,
+        .systemOrange,
+      ]
+    case "blaze", "blaze_tapered", "blaze_no_trail": colors = hot
+    case "frozen": colors = [.systemBlue, .systemTeal, .white]
+    case "comet": colors = [.systemPurple, .systemIndigo, .white]
+    case "gradient": colors = [.systemPink, .systemCyan]
+    case "sweep": colors = [.systemMint, .systemGreen]
+    default: colors = [.controlAccentColor, .white]
+    }
+    let length = style == "blaze_no_trail" ? to.width : min(d, to.height * 18)
+    let height = style == "sweep" ? max(2, to.height * 0.14) : to.height * 0.83
+    let shape = CAGradientLayer()
+    shape.bounds = CGRect(x: 0, y: 0, width: length, height: height)
+    shape.anchorPoint = CGPoint(x: 1, y: 0.5)
+    shape.position = CGPoint(x: to.midX, y: to.midY)
+    shape.setAffineTransform(CGAffineTransform(rotationAngle: atan2(dy, dx)))
+    shape.startPoint = CGPoint(x: 0, y: 0.5)
+    shape.endPoint = CGPoint(x: 1, y: 0.5)
+    shape.colors = [colors[0].withAlphaComponent(0).cgColor] + colors.map { $0.cgColor }
+    shape.cornerRadius = min(length / 2, height / 2)
+    if ["comet", "blaze_tapered", "warp"].contains(style) {
+      let mask = CAShapeLayer()
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: 0, y: height / 2))
+      path.addLine(to: CGPoint(x: length, y: height))
+      path.addLine(to: CGPoint(x: length, y: 0))
+      path.closeSubpath()
+      mask.frame = shape.bounds
+      mask.path = path
+      shape.mask = mask
+    }
+    let duration = style == "frozen" ? 0.50 : style == "warp" ? 0.14 : 0.24
+    let decay = CABasicAnimation(keyPath: "opacity")
+    decay.fromValue = 0.63
+    decay.toValue = 0
+    decay.duration = duration
+    let taper = CABasicAnimation(keyPath: "bounds.size.width")
+    taper.fromValue = length
+    taper.toValue = style == "frozen" ? length : 0
+    taper.duration = duration
+    taper.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shape.opacity = 0
+    parent.addSublayer(shape)
+    shape.add(decay, forKey: "fade")
+    shape.add(taper, forKey: "collapse")
+    CATransaction.commit()
+    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) {
+      shape.removeFromSuperlayer()
+    }
+  }
+}

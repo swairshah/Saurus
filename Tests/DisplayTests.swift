@@ -1,0 +1,82 @@
+import Foundation
+import Testing
+
+@testable import Saurus
+
+private let esc = "\u{1b}"
+private let sgr = "\u{1b}["
+
+private func fragments(_ text: String, into stream: inout DisplayStream, size: Int = 1) -> String {
+  var body = Data()
+  var remaining = Data(text.utf8)
+  while !remaining.isEmpty {
+    let piece = remaining.prefix(size)
+    body.append(stream.render(piece))
+    remaining.removeFirst(piece.count)
+  }
+  return String(decoding: body, as: UTF8.self)
+}
+@Test func fragmentedVT() {
+  var stream = DisplayStream()
+  let text =
+    "x界" + sgr + "38;5;196mabc" + sgr + "?25l" + sgr + "4 q" + esc + "]0;title\u{7}hello" + esc
+    + "Ppayload" + esc + "\\»"
+  for n in 1...text.utf8.count {
+    #expect(fragments(text, into: &stream, size: n) == text)
+    #expect(stream.atBoundary)
+    #expect(!stream.visible)
+    #expect(stream.requestedStyle == 4)
+    _ = fragments(sgr + "?25h", into: &stream)
+    #expect(stream.visible)
+  }
+  let bytes = Data("界".utf8)
+  #expect(stream.render(bytes.prefix(1)) == bytes.prefix(1))
+  #expect(!stream.atBoundary)
+  #expect(stream.render(bytes.dropFirst()) == bytes.dropFirst())
+  #expect(stream.atBoundary)
+  let overlong = sgr + String(repeating: "1", count: 1024) + "m"
+  #expect(fragments(overlong, into: &stream) == overlong)
+  #expect(stream.atBoundary)
+}
+
+@Test func foregroundOnly() {
+  var stream = DisplayStream()
+  stream.palette = TextPalette([1: "ff0000", 2: "#00ff00", 12: "0000ff", 7: "cccccc"])
+  let samples = [
+    "1;38;2;255;0;0;48;2;38;5;196;4": "1;31;48;2;38;5;196;4",
+    "38;5;196": "31", "38:2::0:252:0": "32", "38:2:0:0:255": "94",
+    "38:5:252;58;2;38;2;5": "37;58;2;38;2;5",
+    "38;5;2": "38;5;2", "48;5;38;2;5": "48;5;38;2;5",
+    "38;2;777;0;0": "38;2;777;0;0", "38;2;0": "38;2;0",
+    "48:2::38:0:4": "48:2::38:0:4",
+  ]
+  for (sequence, replacement) in samples {
+    let original = sgr + sequence + "m"
+    #expect(fragments(original, into: &stream) == sgr + replacement + "m")
+    let title = esc + "]0;" + original + "\u{7}"
+    #expect(fragments(title, into: &stream) == title)
+    let dcs = esc + "P" + original + esc + "\\"
+    #expect(fragments(dcs, into: &stream) == dcs)
+  }
+}
+
+@Test func cursorControl() {
+  var stream = DisplayStream()
+  stream.forcedStyle = DisplayStream.shape("bar")
+  for shape in 0...6 {
+    #expect(fragments(sgr + "\(shape) q", into: &stream) == sgr + "6 q")
+  }
+  stream.forcedStyle = nil
+  stream.customBlink = true
+  #expect(fragments(sgr + "1 q", into: &stream) == sgr + "2 q")
+  #expect(fragments(sgr + "3 q", into: &stream) == sgr + "4 q")
+  #expect(fragments(sgr + "5 q", into: &stream) == sgr + "6 q")
+  #expect(fragments(sgr + "?1;25l", into: &stream) == sgr + "?1;25l")
+  #expect(!stream.visible)
+  _ = fragments(esc + "c", into: &stream)
+  #expect(stream.visible)
+  #expect(CursorTiming.delay("custom", 150) == 0.15)
+  #expect(CursorTiming.delay("custom", 0) == 0.1)
+  #expect(CursorTiming.delay("off", 500) == 0)
+  #expect(CursorTiming.delay("fast", 500) < CursorTiming.delay("slow", 500))
+}

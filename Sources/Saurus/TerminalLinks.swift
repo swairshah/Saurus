@@ -1,0 +1,168 @@
+import AppKit
+import GhosttyTerminal
+
+extension Workspace {
+  func quickLook() {
+    if preview.panel?.isKeyWindow == true {
+      preview.close()
+      return
+    }
+    guard let pane = block, let surface = host.surfaces[pane.id],
+      let text = surface.session.readViewportText()
+    else { return }
+    let source = PreviewSource(self, host, pane)
+    let view = surface.state.attachedPlatformView as? AccessibleTerminal
+    let pointer = view?.linkOffset(in: text)
+    let hover = pointer == nil ? nil : surface.hoveredLink
+    let token = UUID()
+    preview.request = token
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let list = VisibleLinks.scan(text)
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.preview.request == token else { return }
+        source.resolve(list, pointer: pointer, hovered: hover) { [weak self] selection in
+          guard let self, self.preview.request == token, self.host === source.host,
+            self.block?.id == pane.id
+          else { return }
+          if selection.links.isEmpty {
+            self.show("No files or web links in this pane.")
+            return
+          }
+          self.preview.show(selection, source: source, parent: self.window)
+        }
+      }
+    }
+  }
+}
+
+extension PreviewSource {
+  func preview(_ link: PreviewLink) {
+    guard let workspace, connected else { return }
+    workspace.preview.show(LinkSelection(links: [link]), source: self, parent: workspace.window)
+  }
+
+  static func needsConfirmation(_ path: String) -> Bool {
+    let ext = (path as NSString).pathExtension.lowercased()
+    return ![
+      "jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "heic", "pdf", "txt", "md", "log",
+      "csv", "json", "wav", "mp3", "m4a", "mov", "mp4",
+    ].contains(ext)
+  }
+
+  func open(_ link: PreviewLink) {
+    guard connected, let workspace, let h = host else { return }
+    switch link {
+    case .web(let url):
+      switch OpenDestination.parse(url.absoluteString, remote: !local, policy: "never") {
+      case .forward(let target, let port):
+        PortForwards.shared.open(target, host: h, port: port, ws: workspace)
+      case .web: workspace.activateLink(url.absoluteString)
+      default: workspace.show("Link blocked")
+      }
+    case .file(let path):
+      guard VisibleLinks.safeFile(path) else { return }
+      if Self.needsConfirmation(path)
+        || (local && FileManager.default.isExecutableFile(atPath: path))
+      {
+        let alert = NSAlert()
+        alert.messageText =
+          local ? "Open \(link.title)?" : "Download and open \(link.title) from \(label)?"
+        alert.informativeText = path + "\n\nOnly open files you trust. This file type may run code."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: local ? "Open" : "Download and Open")
+        guard alert.runModal() == .alertSecondButtonReturn, connected else { return }
+      }
+      if local {
+        if !NSWorkspace.shared.open(link.localURL) {
+          workspace.show("Couldn’t open \(link.title).")
+        }
+      } else {
+        workspace.preview.show(
+          LinkSelection(links: [link]), source: self, parent: workspace.window, download: true)
+      }
+    }
+  }
+}
+
+extension AccessibleTerminal {
+  func linkOffset(in text: String, event: NSEvent? = nil) -> Int? {
+    guard let window, let grid = terminalState?.surfaceSize, grid.cellWidthPixels > 0,
+      grid.cellHeightPixels > 0
+    else { return nil }
+    let p = convert(event?.locationInWindow ?? window.mouseLocationOutsideOfEventStream, from: nil)
+    guard bounds.contains(p) else { return nil }
+    let scale = window.backingScaleFactor
+    let x = Int(p.x * scale / CGFloat(grid.cellWidthPixels))
+    let y = Int((bounds.height - p.y) * scale / CGFloat(grid.cellHeightPixels))
+    return VisibleLinks.location(in: text, row: y, column: x, columns: Int(grid.columns))
+  }
+
+  func handleLink(_ event: NSEvent, menu: Bool) -> Bool {
+    let mods = event.modifierFlags.intersection([.command, .shift, .control, .option])
+    guard
+      menu
+        ? (mods.isEmpty && terminalState?.selectionRegion == nil
+          && terminalState?.isMouseCaptured != true)
+        : (mods == .command || mods == [.command, .shift]),
+      let source = linkSurface?.linkSource?(), let workspace = source.workspace,
+      let text = session?.readViewportText(), let pointer = linkOffset(in: text, event: event)
+    else { return false }
+    let hovered = linkSurface?.hoveredLink
+    if let hovered, PreviewLink.explicit(hovered) == nil { return false }
+    let matches = VisibleLinks.scan(text).filter { NSLocationInRange(pointer, $0.range) }
+    guard !matches.isEmpty || hovered != nil else { return false }
+    let token = UUID()
+    workspace.preview.request = token
+    source.resolve(matches, pointer: pointer, hovered: hovered) {
+      [weak self, weak workspace] selection in
+      guard let self, let workspace, workspace.preview.request == token,
+        self.window != nil, workspace.host === source.host, source.connected
+      else { return }
+      guard let link = selection.underPointer else {
+        if !menu { workspace.show("No file found at this location.") }
+        return
+      }
+      if menu {
+        let actions = LinkMenu(link, source: source, clipboard: self.clipboard())
+        let popup = actions.build()
+        _ = withExtendedLifetime(actions) {
+          popup.popUp(
+            positioning: nil, at: self.convert(event.locationInWindow, from: nil), in: self)
+        }
+      } else if mods.contains(.shift) {
+        source.preview(link)
+      } else {
+        source.open(link)
+      }
+    }
+    return true
+  }
+}
+
+@MainActor final class LinkMenu: NSObject {
+  let source: PreviewSource
+  let link: PreviewLink
+  let clipboard: NSPasteboard
+  init(_ link: PreviewLink, source: PreviewSource, clipboard: NSPasteboard) {
+    self.link = link
+    self.source = source
+    self.clipboard = clipboard
+  }
+  func build() -> NSMenu {
+    let menu = NSMenu()
+    for (label, action) in [
+      ("Open Link", #selector(open)), ("Quick Look", #selector(preview)),
+      ("Copy Link", #selector(copyLink)),
+    ] {
+      let item = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
+      item.target = self
+    }
+    return menu
+  }
+  @objc private func copyLink() {
+    clipboard.clearContents()
+    clipboard.setString(link.value, forType: .string)
+  }
+  @objc private func preview() { source.preview(link) }
+  @objc private func open() { source.open(link) }
+}

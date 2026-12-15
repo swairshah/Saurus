@@ -1,0 +1,78 @@
+import Foundation
+import Testing
+
+@testable import Saurus
+
+@Test func settingsNavigation() {
+  var h = PageHistory("General")
+  h.back()
+  #expect(h.page == "General")
+  h.show("Interface")
+  h.show("Tabs")
+  #expect(h.category == "Interface")
+  h.back()
+  #expect(h.page == "Interface")
+  h.forward()
+  #expect(h.page == "Tabs")
+  h.back()
+  h.show("Terminal")
+  h.show("Advanced Fonts")
+  #expect(h.category == "Terminal")
+  #expect(h.next.isEmpty)
+  h.back()
+  h.back()
+  #expect(h.page == "Interface")
+}
+
+@Test func shortcutCollisions() {
+  let map = ShortcutMap(saved: ["session.new": "ctrl+cmd+n"], lua: ["ctrl+g", "ctrl+space>x"])
+  #expect(map.problem("ctrl+cmd+n", for: "pane.zoom") != nil)
+  #expect(map.shadowsLua("ctrl+space"))
+  #expect(map.shadowsLua("ctrl+g"))
+  #expect(map.problem("ctrl+g", for: "pane.zoom") == nil)
+  #expect(map.export.contains("rex.bind(\"ctrl+cmd+n\", \"session.new\")"))
+  #expect(map.problem("cmd+t", for: "pane.zoom") != nil)
+  #expect(map.problem("a", for: "pane.zoom") != nil)
+  #expect(map.problem("shift+cmd+n", for: "pane.zoom") == nil)
+  #expect(map.problem("ctrl+cmd+n", for: "session.new") == nil)
+}
+
+@Test func agentSkillStateProtectsUserManagedFiles() throws {
+  let decoder = JSONDecoder()
+  decoder.keyDecodingStrategy = .convertFromSnakeCase
+  let sample = Data(
+    #"[{"id":"claude","detected":true,"items":[{"kind":"skill","state":"foreign"}]},{"id":"codex","detected":true,"items":[{"kind":"skill","state":"current","session_naming":true},{"kind":"hook","state":"missing"}]}]"#
+      .utf8)
+  let entries = try decoder.decode([AgentSkill].self, from: sample)
+  #expect(!entries[0].editable && !entries[0].installed)
+  #expect(entries[1].editable && entries[1].installed && !entries[1].complete)
+  #expect(entries[1].names)
+}
+@Test func uniquePreferences() {
+  #expect(Set(preferences.map(\.id)).count == preferences.count)
+  #expect(Set(commands.map(\.id)).count == commands.count)
+  for p in preferences {
+    if !p.options.isEmpty { #expect(p.options.contains(p.initial)) }
+    if let range = p.limits { #expect(range.contains(Int(p.initial) ?? Int.min)) }
+  }
+}
+
+@Test func minimizedPanePlacement() {
+  let size = CGSize(width: 700, height: 400)
+  #expect(PaneCorner.nearest(to: CGPoint(x: -10, y: 180), size: size) == .topLeft)
+  #expect(PaneCorner.nearest(to: CGPoint(x: 740, y: 150), size: size) == .topRight)
+  #expect(PaneCorner.nearest(to: CGPoint(x: 200, y: 430), size: size) == .bottomLeft)
+  #expect(PaneCorner.nearest(to: CGPoint(x: 450, y: 205), size: size) == .bottomRight)
+}
+
+@Test func customAppearanceLimits() {
+  let all = BackdropStyle(
+    transparency: 120, blur: 220, saturation: -1, brightness: -310, followsFocus: true,
+    highlights: false)
+  #expect(all.opacity == 0 && all.blur == 2 && all.saturation == 0 && all.brightness == -1)
+  let half = BackdropStyle(
+    transparency: 50, blur: 0, saturation: 130, brightness: 80, followsFocus: true,
+    highlights: false)
+  #expect(half.opacity == 0.5 && half.blur == 0 && half.saturation == 1.3 && half.brightness == 0.8)
+  #expect(PageHistory("Advanced Customization").category == "Interface")
+}

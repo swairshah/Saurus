@@ -1,0 +1,98 @@
+"""Run native NSEvent handlers, a local Lua VM and a PTY together."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from check_input import COLLECT
+
+from compare import ROOT, SAURUS, endpoint
+
+CONFIG = """local function mark(ctx,label)
+  assert(rex.session.set_block_label{block_id=ctx.block_id,label=label})
+end
+local seen=""
+rex.bind("ctrl+[KeyK]>b",function(ctx,e)
+  assert(seen=="first" and e.key=="key_b" and e.text=="b" and e.keybinding=="b")
+  assert(e.physical_keybinding=="[KeyB]" and e.type=="key" and e.source=="input")
+  assert(e.prefix[1]=="ctrl+[KeyK]" and #e.prefix==1)
+  assert(e.action=="press" and e.payload.text==e.text and e.unshifted_codepoint==98)
+  assert(ctx.block_id==e.block_id and ctx.session_id==e.session_id and ctx.origin=="key")
+  mark(ctx,"Sequence received")
+  seen=""
+  return true
+end)
+rex.bind("Control+[keyK]>B",function(ctx,e) seen="first";return false end)
+rex.bind("ctrl+[KeyK]>h","client.key_hints.show")
+rex.bind("ctrl+[KeyK]>n","client.tab.next")
+rex.bind("ctrl+[KeyK]>p","client.tab.previous")
+rex.bind("ctrl+[KeyK]>g>g","client.sidebar.toggle")
+rex.bind("Control + J",function(ctx,e)
+  assert(e.keybinding=="ctrl+j" and e.mods=="ctrl" and e.prefix==nil)
+  mark(ctx,"Single received")
+  return true
+end)
+rex.bind("ctrl+W>z","client.key.forward")
+rex.bind("ctrl+R","client.mode.enter",{name="outer"})
+rex.bind("outer/i","client.mode.enter",{name="inner"})
+rex.bind("outer/s","client.sidebar.toggle")
+rex.bind("inner/escape","client.sidebar.activity.toggle")
+rex.bind("inner/x","client.mode.exit")
+rex.unbind("inner/s")
+rex.mode("guard",{exclusive=true})
+rex.bind("guard/z","client.mode.exit")
+rex.bind("ctrl+U","client.mode.enter",{name="guard"})
+rex.bind("ctrl+o","client.mode.enter",{name="outer",once=true})
+rex.bind("outer/a>b","client.sidebar.toggle")
+rex.bind("ctrl+E>g","client.tab.new")
+rex.bind("ctrl+e","client.sidebar.toggle")
+rex.bind("cmd+K>j","client.sidebar.toggle")
+rex.bind("F4","client.sidebar.toggle")"""
+
+
+def check():
+    with endpoint(SAURUS) as lab:
+        (lab.home / "init.lua").write_text(CONFIG)
+        lab("config", "reload")
+        out = lab.home / "keys.raw"
+        lab(
+            "new",
+            "keys",
+            "--shell=none",
+            "--",
+            sys.executable,
+            "-c",
+            COLLECT,
+            str(out),
+            "kitty",
+        )
+        for _ in range(200):
+            if out.exists():
+                break
+            time.sleep(0.01)
+        assert out.exists()
+        env = dict(
+            lab.env,
+            SAURUS_KEY_LAB="1",
+            SAURUS_TEST_HELPER=os.fspath(Path(SAURUS).resolve()),
+        )
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopKeyCallbacks"],
+            env=env,
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=60,
+        )
+        print(run.stdout)
+        assert run.returncode == 0 and "desktopKeyCallbacks() passed" in run.stdout
+        actual = out.read_bytes()
+        assert actual == b"\x1b[122;;122u\x1b[122;1:2;122u\x1b[122;1:3u", actual
+        print("One forwarded press, repeat and release reached the terminal.")
+
+
+if __name__ == "__main__":
+    check()

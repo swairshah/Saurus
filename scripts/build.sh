@@ -1,31 +1,67 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p .build dist
+mkdir -p .build
+products="$PWD/.build/release"
+destination="$PWD/dist"
+running=0
+mkdir -p "$destination"
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Saurus.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-swift build -c release
+if [[ "$running" == 0 ]]; then
+    swift build -c release
+fi
 ./scripts/ghostty-vt.sh
-(cd server && go build -tags ghostty -trimpath -o "$app/Contents/Helpers/saurus" .)
-cp .build/release/Saurus "$app/Contents/MacOS/Saurus"
-ditto .build/release/GhosttyKit_GhosttyTerminal.bundle "$app/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle"
-cp scripts/Info.plist "$app/Contents/Info.plist"
+audio="$app/Contents/Resources/SaurusAudio.driver"
+scripts/audio-driver.sh "$audio"
+digest="$(cd "$audio" && shasum -a 256 Contents/Info.plist Contents/MacOS/SaurusAudio Contents/_CodeSignature/CodeResources | awk '{print $1}' | shasum -a 256 | cut -d' ' -f1)"
+(cd server && go build -tags ghostty -trimpath -ldflags "-X main.driverDigest=$digest" -o "$app/Contents/Helpers/saurus" .)
+cp "$products/Saurus" "$app/Contents/MacOS/Saurus"
+ditto "$products/GhosttyKit_GhosttyTerminal.bundle" "$app/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle"
+ditto "$products/Saurus_Saurus.bundle" "$app/Contents/Resources/Saurus_Saurus.bundle"
+info="$app/Contents/Info.plist"
+cp scripts/Info.plist "$info"
+framework=$(echo .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-*/Sparkle.framework)
+test -d "$framework"
+mkdir -p "$app/Contents/Frameworks"
+ditto "$framework" "$app/Contents/Frameworks/Sparkle.framework"
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE"
+if [[ -n "${SAURUS_UPDATE_SEED_FILE:-}" ]]; then
+    update_key=$(swift scripts/update-key.swift "$SAURUS_UPDATE_SEED_FILE")
+else
+    update_key=$(swift scripts/update-key.swift .build/updates/ed25519 --generate)
+fi
+build="${SAURUS_BUILD_NUMBER:-$(date +%s)}"
+track="${SAURUS_RELEASE_CHANNEL:-stable}"
+[[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo 'Expected a positive numeric build number' >&2; exit 1; }
+case "$track" in stable|preview|snapshot) ;; *) echo 'Unknown release channel' >&2;exit 1;; esac
+plutil -replace CFBundleVersion -string "$build" "$info"
+plutil -insert SUPublicEDKey -string "$update_key" "$info"
+plutil -insert SaurusReleaseChannel -string "$track" "$info"
+if [[ "$running" == 0 && -n "${SAURUS_UPDATE_FEED:-}" ]]; then
+    [[ "$SAURUS_UPDATE_FEED" == https://* ]] || { echo 'Use an HTTPS appcast URL' >&2;exit 1; }
+    plutil -insert SUFeedURL -string "$SAURUS_UPDATE_FEED" "$info"
+fi
 if [ ! -e .build/Saurus.icns ] || [ scripts/icon.swift -nt .build/Saurus.icns ]; then
     swift scripts/icon.swift
     iconutil -c icns .build/Saurus.iconset
 fi
 cp .build/Saurus.icns "$app/Contents/Resources/"
+install -m 0644 docs/Ghostty-LICENSE docs/QR-LICENSE "$app/Contents/Resources/"
 cp -f .build/checkouts/libghostty-spm/LICENSE "$app/Contents/Resources/GhosttyKit-LICENSE"
 cp -f .build/checkouts/libghostty-spm/Sources/GhosttyTheme/LICENSE "$app/Contents/Resources/Themes-LICENSE"
 codesign --force --sign - "$app/Contents/Helpers/saurus"
+ln -s saurus "$app/Contents/Helpers/saurus-open"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-if [ -e dist/Saurus.app ]; then mv dist/Saurus.app "$stage/previous.app"; fi
-if ! mv "$app" dist/Saurus.app; then
-    if [ -e "$stage/previous.app" ]; then mv "$stage/previous.app" dist/Saurus.app; fi
+target="$destination/Saurus.app"
+if [ -e "$target" ]; then mv "$target" "$stage/previous.app"; fi
+if ! mv "$app" "$target"; then
+    if [ -e "$stage/previous.app" ]; then mv "$stage/previous.app" "$target"; fi
     exit 1
 fi
 ln -sfn Saurus.app/Contents/Helpers/saurus dist/saurus
-echo "$PWD/dist/Saurus.app"
+ln -sfn Saurus.app/Contents/Helpers/saurus-open dist/saurus-open
+echo "$target"

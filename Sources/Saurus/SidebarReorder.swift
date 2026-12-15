@@ -1,0 +1,202 @@
+import SwiftUI
+
+// The sidebar and its hit testing share one grid, including session headings.
+enum SidebarGrid {
+  static let row: CGFloat = 30
+  static let gap: CGFloat = 2
+  static let pitch = row + gap
+  static let host: CGFloat = 28
+  static let top: CGFloat = 45
+  static let footer: CGFloat = 49
+}
+
+// Hold the original geometry fixed while the pointer moves. Changing the
+// actual list during a drag would invalidate the gesture's source view.
+struct SidebarReorder {
+  struct Row: Equatable {
+    let id, session: String
+    let height: CGFloat
+  }
+  struct Move: Equatable {
+    let id, session, destination: String
+    let before: String?
+    var isGroup: Bool { id == session }
+    var method: String {
+      if isGroup { return "session.move" }
+      return destination == session ? "session.move_window" : "session.transfer_window"
+    }
+    func parameters(selected: String?) -> Object {
+      var args: Object = ["session_id": session]
+      if !isGroup {
+        args["window_id"] = id
+        if destination != session {
+          args["to_session_id"] = destination
+          args["focus"] = id == selected
+        }
+      }
+      if let before { args[isGroup ? "before_session_id" : "before_window_id"] = before }
+      return args
+    }
+  }
+
+  let host: String
+  let generation: UInt64
+  let rows: [Row]
+  private let positions: [String: Int]
+  let source: Int
+  var index: Int
+  var distance: CGFloat = 0
+  var scrollStart: CGFloat = 0
+  var pointer: CGPoint = .zero
+  var origin: Row { rows[source] }
+  var group: Bool { origin.id == origin.session }
+
+  init?(
+    host: String, generation: UInt64, sessions: [Session], collapsed: Set<String>,
+    id: String, group: Bool, horizontal: Bool
+  ) {
+    self.host = host
+    self.generation = generation
+    var list = [Row]()
+    for s in sessions {
+      let visible = !horizontal && !collapsed.contains(s.id)
+      let rowCount = 1 + (group && visible ? s.tabs.count : 0)
+      let height = SidebarGrid.pitch * CGFloat(rowCount)
+      list.append(Row(id: s.id, session: s.id, height: height))
+      if !group && visible {
+        list += s.tabs.map { Row(id: $0.id, session: s.id, height: SidebarGrid.pitch) }
+      }
+    }
+    var positions = [String: Int]()
+    for (index, row) in list.enumerated() { positions[row.id] = index }
+    guard let start = positions[id] else { return nil }
+    self.positions = positions
+    self.rows = list
+    source = start
+    index = start
+  }
+
+  mutating func move(by delta: CGFloat) {
+    distance = delta
+    index = source
+    let direction = delta < 0 ? -1 : 1
+    var remaining = abs(delta)
+    while rows.indices.contains(index + direction) {
+      let next = index + direction
+      if !group && next == 0 { break }
+      let height = rows[next].height
+      if remaining < height / 2 { break }
+      remaining -= height
+      index = next
+    }
+  }
+  func displacement(_ id: String) -> CGFloat {
+    if origin.id == id { return distance }
+    guard let row = positions[id] else { return 0 }
+    if source < row && row <= index { return -origin.height }
+    if index <= row && row < source { return origin.height }
+    return 0
+  }
+  var result: Move? {
+    guard index != source else { return nil }
+    var rest = rows
+    rest.remove(at: source)
+    let next = index < rest.count ? rest[index] : nil
+    let target = group ? origin.session : rest[index - 1].session
+    let anchor = group || next?.session == target ? next?.id : nil
+    return Move(id: origin.id, session: origin.session, destination: target, before: anchor)
+  }
+}
+
+extension Workspace {
+  @discardableResult
+  func commitSidebarMove(_ drag: SidebarReorder) -> Bool {
+    guard let h = hosts.first(where: { $0.id == drag.host }), h.connected,
+      h.connectionGeneration == drag.generation, let change = drag.result,
+      let current = SidebarReorder(
+        host: h.id, generation: h.connectionGeneration, sessions: sidebarSessions(on: h),
+        collapsed: collapsed, id: change.id, group: change.isGroup, horizontal: horizontal),
+      current.rows == drag.rows, let bridge = h.bridge
+    else { return false }
+    let selected = host === h ? tab?.id : nil
+    let token = UUID().uuidString
+    h.routes[token] = { [weak self, weak h] response in
+      guard let self, let h, let error = response.object("error").text("message").nonempty else {
+        return
+      }
+      self.show(error)
+      h.call("saurus.state") { [weak self, weak h] state in
+        if let self, let h { self.receive(state, h) }
+      }
+    }
+    bridge.send(change.method, change.parameters(selected: selected), id: token)
+    // Keep the gap closed until the server's snapshot comes back. A transfer
+    // also changes block ownership, so let the server supply that new view.
+    if change.isGroup, let i = h.sessions.firstIndex(where: { $0.id == change.id }) {
+      let item = h.sessions.remove(at: i)
+      let j = h.sessions.firstIndex { $0.id == change.before } ?? h.sessions.count
+      h.sessions.insert(item, at: j)
+    } else if change.session == change.destination,
+      let s = h.sessions.firstIndex(where: { $0.id == change.session }),
+      let i = h.sessions[s].tabs.firstIndex(where: { $0.id == change.id })
+    {
+      let item = h.sessions[s].tabs.remove(at: i)
+      let j = h.sessions[s].tabs.firstIndex { $0.id == change.before } ?? h.sessions[s].tabs.count
+      h.sessions[s].tabs.insert(item, at: j)
+    }
+    objectWillChange.send()
+    return true
+  }
+}
+
+struct SidebarShift: ViewModifier {
+  let offset: CGFloat
+  let lifted: Bool
+  let animation: Animation?
+  func body(content: Content) -> some View {
+    content
+      .offset(y: offset)
+      .animation(lifted ? nil : animation, value: offset)
+      .zIndex(lifted ? 2 : 0)
+  }
+}
+
+struct SystemTabDrag: ViewModifier {
+  let enabled: Bool
+  let id: String
+  @ViewBuilder func body(content: Content) -> some View {
+    if enabled { content.draggable(id) } else { content }
+  }
+}
+
+struct SidebarViewport: Equatable {
+  var visible: CGRect = .zero
+  var height: CGFloat = 0
+  var maximum: CGFloat { max(0, height - visible.height) }
+
+  func speed(at pointer: CGPoint) -> CGFloat {
+    guard visible.height > 0, (-10...visible.width + 10).contains(pointer.x) else { return 0 }
+    let zone: CGFloat = 26
+    let sign: CGFloat = pointer.y < visible.height / 2 ? -1 : 1
+    guard sign < 0 ? visible.minY > 0 : visible.minY < maximum else { return 0 }
+    let inset = sign < 0 ? pointer.y : visible.height - pointer.y
+    guard inset < zone else { return 0 }
+    // Points per second. Slow down on the inside of the edge band so a
+    // single row can be nudged into view, then accelerate toward the edge.
+    return sign * (90 + 450 * min(1, 1 - inset / zone))
+  }
+}
+
+extension Sidebar {
+  var canReorder: Bool { !ws.activity && ws.filter.isEmpty && !ws.filtering }
+  func shift(_ h: Host, _ id: String, group: Bool) -> SidebarShift {
+    guard let drag, drag.host == h.id, drag.group == group else {
+      return SidebarShift(offset: 0, lifted: false, animation: nil)
+    }
+    return SidebarShift(
+      offset: drag.displacement(id), lifted: drag.origin.id == id, animation: ws.layoutAnimation)
+  }
+  func dragging(_ h: Host, _ id: String) -> Bool {
+    drag?.host == h.id && drag?.origin.id == id
+  }
+}

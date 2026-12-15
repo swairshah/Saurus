@@ -1,0 +1,185 @@
+import AppKit
+import SwiftUI
+
+extension Workspace {
+  var configurationURL: URL {
+    let env = ProcessInfo.processInfo.environment
+    let path =
+      env["SAURUS_CONFIG"]?.nonempty
+      ?? ((env["XDG_CONFIG_HOME"]?.nonempty ?? "~/.config") + "/saurus/init.lua")
+    return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+  }
+}
+
+@MainActor
+final class AppPresence: NSObject {
+  static let shared = AppPresence()
+  private var item: NSStatusItem?
+  private var firstLaunch = true
+  private(set) var serverPaused = false
+  func stopLocalServer(from ws: Workspace) {
+    serverPaused = true
+    ws.local.call("server.stop")
+  }
+  func startLocalServer() {
+    serverPaused = false
+    for ws in windows.allObjects + [QuickTerminal.workspace].compactMap({ $0 })
+    where ws.local.bridge == nil {
+      ws.connect(ws.local)
+    }
+  }
+  private var windows = NSHashTable<Workspace>.weakObjects()
+  func relatedWindows(_ source: Workspace) -> [Workspace] {
+    var result = [source]
+    for ws in windows.allObjects + [QuickTerminal.workspace].compactMap({ $0 })
+    where !result.contains(where: { $0 === ws }) && ws.isRunning {
+      result.append(ws)
+    }
+    return result
+  }
+  private var current: Workspace? {
+    windows.allObjects.first(where: { $0.window?.isKeyWindow == true })
+      ?? windows.allObjects.first(where: { $0.window?.isVisible == true })
+      ?? windows.allObjects.first
+  }
+  private var saved: [String: String] {
+    UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
+  }
+  func updateNotice(_ text: String) { current?.show(text) }
+  func start() {
+    Updates.shared.launch()
+    GlobalShortcuts.shared.load(
+      UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(windowEvent(_:)),
+      name: NSWindow.willCloseNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(windowEvent(_:)),
+      name: NSWindow.didBecomeKeyNotification, object: nil)
+    apply()
+  }
+  func register(_ ws: Workspace) {
+    windows.add(ws)
+    guard firstLaunch else { return }
+    firstLaunch = false
+    if saved["interface.launch.show_window"] == "false" {
+      DispatchQueue.main.async { [weak ws] in
+        ws?.window?.orderOut(nil)
+        self.policy()
+      }
+    }
+  }
+  func syncShortcuts(_ ws: Workspace) {
+    UserDefaults.standard.set(ws.shortcutOverrides, forKey: "shortcuts")
+    if !ws.isQuick { QuickTerminal.workspace?.shortcutOverrides = ws.shortcutOverrides }
+    for other in windows.allObjects where other !== ws {
+      other.shortcutOverrides = ws.shortcutOverrides
+    }
+  }
+  func sync(_ ws: Workspace, key: String) {
+    QuickTerminal.sync(ws, key: key)
+    for other in windows.allObjects where other !== ws {
+      other.prefs = ws.prefs
+      if key == "interface.appearance.scheme" { other.applyScheme(ws.option(key)) }
+      if key == "interface.toolbar.layout" {
+        other.horizontal = ws.horizontal
+        other.sidebar = ws.sidebar
+      }
+      if key == "interface.panes.headers" { other.headers = ws.headers }
+      if key == "general.client.remote_control" {
+        other.local.call("saurus.control", ["enabled": ws.enabled(key)])
+      }
+      if key == "general.client.label" {
+        for host in other.hosts where host.connected {
+          host.call("client.set_label", ["label": ws.option(key).nonempty ?? Host.currentName])
+        }
+      }
+      if key.hasPrefix("terminal.") || key.hasPrefix("themes.") || Workspace.affectsBackdrop(key) {
+        other.updateAppearance()
+      }
+    }
+  }
+  @objc private func windowEvent(_ notification: Notification) {
+    if saved["interface.app_icon.show_app_icon"] == "menu_bar_only" {
+      DispatchQueue.main.async { self.policy() }
+    }
+  }
+  private func policy() {
+    let hide =
+      item != nil && saved["interface.app_icon.show_app_icon"] == "menu_bar_only"
+      && !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain })
+    let desired: NSApplication.ActivationPolicy = hide ? .accessory : .regular
+    if NSApp.activationPolicy() != desired { NSApp.setActivationPolicy(desired) }
+  }
+  func apply() {
+    let choice = saved["interface.app_icon.selection"] ?? "default"
+    NSApp.applicationIconImage = Self.icon(choice)
+    if (saved["interface.app_icon.show_app_icon"] ?? "dock_only") != "dock_only" {
+      if item == nil {
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status.button?.image = NSImage(
+          systemSymbolName: "terminal", accessibilityDescription: "Saurus")
+        let menu = NSMenu()
+        for (label, action) in [
+          ("Open Saurus", #selector(reveal)), ("Toggle Quick Terminal", #selector(quick)),
+          ("Settings…", #selector(settings)), ("Quit Saurus", #selector(quit)),
+        ] {
+          if label == "Quit Saurus" { menu.addItem(.separator()) }
+          menu.addItem(withTitle: label, action: action, keyEquivalent: "").target = self
+        }
+        status.menu = menu
+        item = status
+      }
+    } else if let item {
+      NSStatusBar.system.removeStatusItem(item)
+      self.item = nil
+    }
+    policy()
+  }
+  func toggle() {
+    if NSApp.isActive && current?.window?.isVisible == true { NSApp.hide(nil) } else { reveal() }
+  }
+  @objc func reveal() {
+    NSApp.setActivationPolicy(.regular)
+    NSApp.activate()
+    if let w = current?.window {
+      if w.isMiniaturized { w.deminiaturize(nil) }
+      w.makeKeyAndOrderFront(nil)
+    } else {
+      NSApp.sendAction(#selector(NSDocumentController.newDocument(_:)), to: nil, from: nil)
+    }
+  }
+  @objc func quick() { if let ws = current { QuickTerminal.toggle(ws) } else { reveal() } }
+  @objc func settings() {
+    reveal()
+    if let ws = current { SettingsPanel.show(ws) }
+  }
+  @objc func quit() { NSApp.terminate(nil) }
+
+  static func icon(_ name: String) -> NSImage {
+    if name == "default" { return NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
+    let choices: [String: ([NSColor], String)] = [
+      "bright": ([.systemPink, .systemOrange], "chevron.right"),
+      "twilight": ([.systemIndigo, .systemPurple], "moon.stars.fill"),
+      "vibe": ([.systemPink, .systemOrange, .systemTeal], "chevron.right.2"),
+      "shell": ([.systemBlue, .systemCyan], "terminal.fill"),
+      "spook": ([.systemPurple, .black], "sparkles"),
+    ]
+    let (colors, symbol) = choices[name] ?? ([.darkGray, .black], "terminal")
+    return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { rect in
+      let path = NSBezierPath(roundedRect: rect.insetBy(dx: 50, dy: 50), xRadius: 92, yRadius: 92)
+      NSGradient(colors: colors)?.draw(in: path, angle: 42)
+      let mark = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+          .init(pointSize: 210, weight: .bold).applying(.init(paletteColors: [.white])))
+      if let mark {
+        let size = mark.size
+        let scale = 238 / max(size.width, size.height)
+        let w = size.width * scale
+        let h = size.height * scale
+        mark.draw(in: NSRect(x: 256 - w / 2, y: 256 - h / 2, width: w, height: h))
+      }
+      return true
+    }
+  }
+}

@@ -5,12 +5,20 @@ import SwiftUI
   static let shared = PortForwards()
   struct Entry: Identifiable {
     let id = UUID()
-    let host: String
+    let host, hostID: String
     let local, remote: Int
     let task: Process
     var mapping: String { "localhost:\(local) → \(host):\(remote)" }
   }
   @Published private(set) var items = [Entry]()
+  func restore(_ host: Host, ws: Workspace) {
+    guard host.connected, host.session != nil else { return }
+    for port in ws.hostPreferences.ports(host.record) {
+      if !items.contains(where: { $0.hostID == host.id && $0.local == port && $0.remote == port }) {
+        start(host, local: port, remote: port, ws: ws)
+      }
+    }
+  }
   func start(_ host: Host, local: Int, remote: Int, ws: Workspace) {
     guard let sid = host.session?.id, host.connected else {
       ws.show("Select a connected session first.")
@@ -25,11 +33,12 @@ import SwiftUI
       return
     }
     let task = Process()
-    let entry = Entry(host: host.label, local: local, remote: remote, task: task)
-    task.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
+    let entry = Entry(host: host.label, hostID: host.id, local: local, remote: remote, task: task)
+    task.executableURL =
+      ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     var args = [String]()
     if !host.address.isEmpty {
-      args = ["-S", host.address.hasPrefix("https://") ? host.address : "ssh://" + host.address]
+      args = ["-S", host.address.contains("://") ? host.address : "ssh://" + host.address]
     }
     task.arguments =
       args + ["forward", "new", "-s", sid, "-L", "127.0.0.1:\(local):127.0.0.1:\(remote)"]
@@ -49,6 +58,12 @@ import SwiftUI
       }
     }
     do {
+      if !host.address.isEmpty
+        && (host.address.hasPrefix("ssh://") || !host.address.contains("://"))
+      {
+        task.environment = try SSHAgent(ws.prefs).environment(
+          for: host.address, base: ProcessInfo.processInfo.environment)
+      }
       try task.run()
       items.append(entry)
       ws.show("Starting forward  \(entry.mapping)")
@@ -57,6 +72,9 @@ import SwiftUI
   func stop(_ entry: Entry) {
     items.removeAll { $0.id == entry.id }
     if entry.task.isRunning { entry.task.terminate() }
+  }
+  func stop(hostID: String) {
+    for item in items where item.hostID == hostID { stop(item) }
   }
   func stopAll() { for entry in items { stop(entry) } }
 }

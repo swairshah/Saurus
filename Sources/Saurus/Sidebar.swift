@@ -1,30 +1,81 @@
 import SwiftUI
 
+enum TabProgram: Equatable {
+  case shell, python, node, pi, claude, codex, antigravity, editor, git, remote
+
+  init(_ name: String) {
+    let words = name.lowercased().split(whereSeparator: \.isWhitespace)
+    let command = words.first?.split(separator: "/").last.map(String.init) ?? ""
+    switch command {
+    case "claude", "claude-code": self = .claude
+    case "codex", "chatgpt": self = .codex
+    case "pi", "π": self = .pi
+    case "antigravity", "agy": self = .antigravity
+    case "node", "npm", "pnpm", "yarn", "bun", "deno", "npx": self = .node
+    case "vim", "vi", "nvim", "emacs", "nano", "hx": self = .editor
+    case "git", "gh", "lazygit": self = .git
+    case "ssh", "mosh": self = .remote
+    case "uv", "uvicorn", "ipython": self = .python
+    default: self = command.hasPrefix("python") ? .python : .shell
+    }
+  }
+}
+
 struct AppTile: View {
   let program: String
   var shellTint = Color(red: 0.48, green: 0.86, blue: 0.53)
-  var body: some View {
-    let name = program.lowercased()
-    let python = name.contains("python") || name.contains("uvicorn")
-    let node = ["node", "npm", "bun"].contains(name)
-    let tint: Color =
-      python ? .blue : node ? .green : name.contains("claude") ? .orange : Color(white: 0.24)
-    Group {
-      if python || node {
-        Image(systemName: python ? "chevron.left.forwardslash.chevron.right" : "hexagon.fill")
-      } else {
-        Text(">_").font(.system(size: 10, weight: .bold, design: .monospaced)).kerning(-1)
-      }
+  var kind: TabProgram { TabProgram(program) }
+  var colors: [Color] {
+    switch kind {
+    case .pi, .codex, .antigravity: [.white, Color(white: 0.92)]
+    case .claude:
+      [Color(red: 1, green: 0.59, blue: 0.37), Color(red: 0.83, green: 0.34, blue: 0.23)]
+    case .node, .editor:
+      [Color(red: 0.4, green: 0.71, blue: 0.38), Color(red: 0.14, green: 0.40, blue: 0.19)]
+    case .remote, .python: [.blue, .indigo]
+    case .git: [.orange, .red]
+    case .shell: [Color(white: 0.30), Color(white: 0.105)]
     }
-    .font(.system(size: 9, weight: .bold)).foregroundStyle(
-      python || node ? .white : shellTint
-    )
-    .frame(width: 19, height: 16)
-    .background(
-      LinearGradient(colors: [tint, tint.opacity(0.38)], startPoint: .top, endPoint: .bottom),
-      in: RoundedRectangle(cornerRadius: 4)
-    )
-    .overlay(RoundedRectangle(cornerRadius: 4).stroke(.primary.opacity(0.17), lineWidth: 0.6))
+  }
+  @ViewBuilder var glyph: some View {
+    switch kind {
+    case .shell:
+      Path { path in
+        path.move(to: .init(x: 4.5, y: 4))
+        path.addLine(to: .init(x: 7.5, y: 7.5))
+        path.addLine(to: .init(x: 4.5, y: 11))
+        path.move(to: .init(x: 8, y: 11))
+        path.addLine(to: .init(x: 13, y: 11))
+      }.stroke(shellTint, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)).frame(width:18,height:15)
+    case .pi:
+      Text("Pi").font(.system(size: 10, weight: .black, design: .monospaced)).foregroundStyle(
+        .black)
+    case .codex: Image(systemName: "hexagon").foregroundStyle(.black)
+    case .antigravity:
+      Image(systemName: "chevron.up").font(.system(size: 11, weight: .heavy))
+        .foregroundStyle(
+          LinearGradient(
+            colors: [.orange, .green, .blue, .indigo], startPoint: .top, endPoint: .bottom))
+    case .python: Image(systemName: "chevron.left.forwardslash.chevron.right")
+    case .claude: Image(systemName: "sun.max.fill")
+    case .node: Image(systemName: "hexagon.fill")
+    case .editor: Image(systemName: "square.and.pencil")
+    case .git: Image(systemName: "arrow.triangle.branch")
+    case .remote: Image(systemName: "network")
+    }
+  }
+
+  var body: some View {
+    glyph.font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+      .frame(width: 18, height: 14)
+      .background(
+        LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom),
+        in: RoundedRectangle(cornerRadius: 3.6)
+      )
+      .padding(1).background(.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 4.5))
+      .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.55))
+      .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
+      .accessibilityHidden(true)
   }
 }
 struct ProgramIcon: View {
@@ -41,6 +92,8 @@ struct ProgramIcon: View {
       ? Color.accentColor : theme == "theme" ? ws.ink : Color(red: 0.48, green: 0.86, blue: 0.53)
     if block.onboarding {
       Image(systemName: "hand.wave").frame(width: 19)
+    } else if block.plugin {
+      Image(systemName: "puzzlepiece.extension").frame(width: 19)
     } else {
       AppTile(program: block.program, shellTint: tint).saturation(color ? 1 : 0)
     }
@@ -70,29 +123,52 @@ struct Status: View {
     }.help(block.message.nonempty ?? block.state.capitalized)
   }
 }
+struct TabIconStack<Icon: View>: View {
+  let count: Int
+  @ViewBuilder var icon: (Int) -> Icon
+  var body: some View {
+    let total = min(max(count, 0), 3)
+    if total > 0 {
+      ZStack {
+        ForEach((0..<total).reversed(), id: \.self) { index in
+          icon(index).offset(y: CGFloat(total - 1) * 1.25 - CGFloat(index) * 2.5)
+        }
+      }.frame(width: 20, height: 22)
+    }
+  }
+}
 struct TabRow: View {
   @ObservedObject var ws: Workspace
   let h: Host
   let tab: Tab
-  @State private var hover = false
+  var reordering = false
+  var lifted = false
+  var suppressHover = false
+  @State private var hovering = false
+  var hover: Bool { hovering && !lifted && !suppressHover }
   var selected: Bool { ws.host === h && ws.tab?.id == tab.id }
   var body: some View {
     HStack(spacing: 7) {
       let icons = [tab.focused].compactMap { $0 } + tab.blocks.filter { $0.id != tab.focus }
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
-      if maximum > 0 {
-        HStack(spacing: -4) {
-          ForEach(icons.prefix(maximum)) { icon in
-            ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus)
-          }
+      TabIconStack(count: min(maximum, icons.count)) { index in
+        let icon = icons[index]
+        ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus)
+      }.overlay(alignment: .topTrailing) {
+        if ws.unread.contains(tab.id) && !selected {
+          Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+            .overlay(Circle().stroke(ws.chrome, lineWidth: 1)).offset(x: 1, y: -1)
         }
       }
-      Text(
-        ws.enabled("terminal.titles.prefer_generated")
-          ? tab.label.nonempty ?? tab.focused?.label.nonempty ?? tab.focused?.program ?? tab.name
-          : tab.name
-      ).foregroundColor(ws.ink.opacity(selected ? 1 : 0.78))
-        + Text(tab.path.isEmpty ? "" : " " + tab.path).foregroundColor(ws.ink.opacity(0.42))
+      Color.clear.frame(height: 22).overlay(alignment: .leading) {
+        (Text(
+          ws.enabled("terminal.titles.prefer_generated")
+            ? tab.label.nonempty ?? tab.focused?.label.nonempty ?? tab.focused?.program ?? tab.name
+            : tab.name
+        ).foregroundColor(ws.ink.opacity(selected ? 1 : 0.72))
+          + Text(tab.path.isEmpty ? "" : " " + tab.path).foregroundColor(ws.ink.opacity(selected ? 0.60 : 0.42)))
+          .fixedSize(horizontal: true, vertical: false)
+      }.clipped()
     }
     .font(.system(size: ws.metric("interface.window.sidebar_text_size"), weight: .medium))
     .lineLimit(1)
@@ -102,13 +178,11 @@ struct TabRow: View {
         stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
         startPoint: .leading, endPoint: .trailing)
     )
-    .padding(.trailing, hover || selected || tab.alert != nil ? 17 : 0)
+    .padding(.trailing, hover || ws.muted.contains(tab.id) || tab.alert != nil ? 17 : 0)
     .overlay(alignment: .trailing) {
       if hover {
         Button {
-          h.call(
-            "session.close_window",
-            ["window_id": tab.id, "undo": true, "keep_session": ws.keepsEmptySession])
+          ws.closeItem(h, tab: tab.id)
         } label: {
           Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(
             width: 16, height: 20)
@@ -119,28 +193,22 @@ struct TabRow: View {
         ws.statusEnabled(alert.state, "tabs")
       {
         Status(block: alert)
-      } else if ws.unread.contains(tab.id) {
-        Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-      } else if selected {
-        Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold)).foregroundStyle(
-          .secondary)
       }
     }
-    .padding(.horizontal, 10).frame(height: 30)
+    .padding(.horizontal, 10).frame(height: SidebarGrid.row)
     .background {
-      if selected {
-        Capsule().fill(
-          LinearGradient(
-            colors: [.primary.opacity(0.17), .primary.opacity(0.065)], startPoint: .top,
-            endPoint: .bottom)
-        )
-        .overlay(Capsule().stroke(.primary.opacity(0.12), lineWidth: 0.5))
+      if selected || lifted {
+        Capsule().fill(ws.selectedTab)
+          .shadow(color: .black.opacity(ws.dark ? 0.23 : 0.078), radius: 6, y: 2)
+          .overlay(Capsule().stroke(ws.tabStroke.opacity(0.72), lineWidth: 0.6))
+          .overlay(Capsule().strokeBorder(.white.opacity(ws.dark ? 0.10 : 0.68), lineWidth: 0.9))
+        .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 15) } }
       } else if hover {
-        Capsule().fill(.primary.opacity(0.065))
+        Capsule().fill(ws.ink.opacity(0.05))
       }
     }
-    .contentShape(Rectangle()).onHover { hover = $0 }
-    .onTapGesture { ws.select(h, tab) }
+    .contentShape(Rectangle()).onHover { hovering = $0 }
+    .onTapGesture { if !lifted { ws.select(h, tab) } }
     .help(tab.name + " " + tab.path)
     .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -157,7 +225,7 @@ struct TabRow: View {
       }
       Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
       Menu("Move to Session") {
-        ForEach(h.sessions) { s in
+        ForEach(ws.sidebarSessions(on: h)) { s in
           Button(s.label) {
             h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
           }
@@ -171,12 +239,10 @@ struct TabRow: View {
         ws.perform("client.tab.unread", ["window_id": tab.id])
       }
       Button("Close Tab") {
-        h.call(
-          "session.close_window",
-          ["window_id": tab.id, "undo": true, "keep_session": ws.keepsEmptySession])
+        ws.closeItem(h, tab: tab.id)
       }
     }
-    .draggable(tab.id)
+    .modifier(SystemTabDrag(enabled: !reordering, id: tab.id))
     .dropDestination(for: String.self) { ids, _ in
       guard let id = ids.first, let session = tab.focused?.session, id != tab.id else {
         return false
@@ -197,7 +263,9 @@ struct GroupLine: View {
   let label, icon, plusTitle: String
   let collapsed: Bool
   let toggle, add: () -> Void
-  @State private var hover = false
+  var suppressHover = false
+  @State private var hovering = false
+  var hover: Bool { hovering && !suppressHover }
   var body: some View {
     HStack(spacing: 6) {
       if !icon.isEmpty {
@@ -205,25 +273,45 @@ struct GroupLine: View {
       }
       Text(label).font(.system(size: icon.isEmpty ? 11.5 : 12.5, weight: .semibold)).lineLimit(1)
       Spacer(minLength: 0)
-      if hover { IconButton("plus", plusTitle, add) }
+      if hover { IconButton("plus.circle", plusTitle, add) }
       if hover || collapsed {
         Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(
           .system(size: 9, weight: .bold))
       }
     }
-    .padding(.horizontal, 10).frame(height: icon.isEmpty ? 26 : 28)
-    .foregroundStyle(.primary.opacity(icon.isEmpty ? 0.47 : 0.67))
-    .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hover = $0 }
-    .accessibilityElement(children: .contain)
+    .padding(.horizontal, 10).frame(height: icon.isEmpty ? SidebarGrid.row : SidebarGrid.host)
+    .foregroundStyle(.primary.opacity(icon.isEmpty ? 0.5 : 0.74))
+    .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hovering = $0 }
+    .accessibilityElement(children: .contain).accessibilityLabel(label)
+    .accessibilityAction(named: Text(plusTitle), add)
+    .accessibilityAction(
+      named: Text((collapsed ? "Expand " : "Collapse ") + (icon.isEmpty ? "Session" : "Host")),
+      toggle)
   }
 }
+struct SidebarUnreadIndicator: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    if !ws.unread.isSubset(of: ws.muted) {
+      Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+        .overlay(Circle().stroke(ws.chrome, lineWidth: 1))
+        .offset(x: -1, y: 1).allowsHitTesting(false)
+    }
+  }
+}
+
 struct Sidebar: View {
   @ObservedObject var ws: Workspace
   @FocusState private var filterFocus: Bool
+  @GestureState var tracking = false
+  @State var drag: SidebarReorder?
+  @State var viewport = SidebarViewport()
+  @State var scrollPosition = ScrollPosition(edge: .top)
+  @State var dragCancelled = false
   func toggle(_ id: String) { if !ws.collapsed.insert(id).inserted { ws.collapsed.remove(id) } }
   var body: some View {
     VStack(spacing: 0) {
-      HStack(spacing: 9) {
+      HStack(spacing: 14) {
         Spacer()
         IconButton("sidebar.left", "Hide Sidebar (⌘/)") { ws.showSidebar(false) }
         Menu {
@@ -241,7 +329,9 @@ struct Sidebar: View {
             width: 24, height: 24)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More")
-      }.padding(.trailing, 14).padding(.top, 5).frame(height: 45).background(WindowDragArea())
+        .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+      }.padding(.trailing, 14).padding(.top, 2 * WorkspaceChrome.centerY - SidebarGrid.top).frame(height: SidebarGrid.top).background(
+        WindowDragArea())
       if ws.filtering {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass")
@@ -269,7 +359,9 @@ struct Sidebar: View {
       }
       ScrollViewReader { proxy in
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 2) {
+          // A lazy stack can evict the source session while its row is being
+          // dragged. Keep a stable scroll height and gesture owner across groups.
+          VStack(alignment: .leading, spacing: SidebarGrid.gap) {
             ForEach(ws.hosts) { h in
               if !ws.hiddenHosts.contains(h.id) {
                 if ws.activity && ws.activityPriority { priorities(h) } else { hostSection(h) }
@@ -277,6 +369,41 @@ struct Sidebar: View {
             }
           }.padding(.horizontal, 10)
         }
+        .mask {
+          VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(
+              height: 6)
+            Rectangle()
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(
+              height: 12)
+          }
+        }
+        .coordinateSpace(name: "sidebarList")
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: SidebarViewport.self) {
+          SidebarViewport(visible: $0.visibleRect, height: $0.contentSize.height)
+        } action: { old, rect in
+          viewport = rect
+          if var current = drag {
+            current.move(by: current.distance + rect.visible.minY - old.visible.minY)
+            drag = current
+          }
+        }
+        .onChange(of: tracking) { _, active in
+          if !active {
+            ws.cancelSidebarDrag = nil
+            drag = nil
+            dragCancelled = false
+          }
+        }
+        .onDisappear { ws.cancelSidebarDrag = nil }
+        .onChange(of: canReorder) { _, allowed in if !allowed { ws.cancelSidebarDrag?() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
+          if let window = $0.object as? NSWindow, window === ws.window, drag != nil {
+            ws.cancelSidebarDrag?()
+          }
+        }
+        .accessibilityLabel(ws.activity ? "Activity" : "Tabs")
         .scrollIndicators(.hidden)
         .onChange(of: ws.tab?.id) { _, key in if let key { proxy.scrollTo(key) } }
       }
@@ -297,14 +424,20 @@ struct Sidebar: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter Hosts")
         Spacer()
-        IconButton("rectangle.stack.badge.plus", "New Session (⌘N)") { ws.newSession(ws.host) }
+        IconButton("rectangle.stack.badge.plus", "New Session (⇧⌘N)") { ws.newSession(ws.host) }
         IconButton("globe", "Add Remote Host") { ws.perform("client.host.add") }
-      }.padding(.horizontal, 13).frame(height: 49)
-    }
+          .overlay(alignment: .bottomLeading) {
+            Image(systemName: "plus.circle.fill").font(.system(size: 8))
+              .background(ws.chrome, in: Circle()).offset(x: 4, y: -4).allowsHitTesting(false)
+          }
+      }.padding(.horizontal, 13).frame(height: SidebarGrid.footer)
+    }.foregroundStyle(ws.ink)
+      .background { if ws.customBackdrop == nil && ws.option("interface.appearance.style") != "glass" { ws.tabStrip } }
+      .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
   @ViewBuilder func priorities(_ h: Host) -> some View {
     ForEach(["blocked", "error", "working", "done", "idle"], id: \.self) { state in
-      let tabs = h.sessions.flatMap(\.tabs).filter {
+      let tabs = ws.sidebarSessions(on: h).flatMap(\.tabs).filter {
         $0.alert?.state == state
           && (ws.filter.isEmpty || $0.name.localizedCaseInsensitiveContains(ws.filter))
       }
@@ -324,15 +457,19 @@ struct Sidebar: View {
   }
   @ViewBuilder func hostSection(_ h: Host) -> some View {
     GroupLine(
-      label: h.label, icon: h === ws.local ? "laptopcomputer" : "desktopcomputer",
+      label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
       plusTitle: "New Session", collapsed: ws.collapsed.contains(h.id), toggle: { toggle(h.id) },
-      add: { ws.newSession(h) }
+      add: { ws.newSession(h) }, suppressHover: drag != nil
     )
     .contextMenu {
-      Button("New Session") { ws.newSession(h) }
-      Button("Reconnect") { ws.connect(h) }
+      Button("New Session") { ws.newSession(h) }.disabled(!h.connected)
       if h !== ws.local {
-        Button("Remove Host") { ws.local.call("hosts.remove", ["host_id": h.id]) }
+        HostMenuItems(ws: ws, host: h) {
+          ws.hostEditor = HostDraft(
+            h.record, sourceHome: h.homeToken.isEmpty ? "" : ws.homeList.endpoint)
+        }
+      } else if !h.connected && h.bridge == nil {
+        Button("Reconnect") { ws.reconnectHost(h) }
       }
     }
     if !ws.collapsed.contains(h.id) {
@@ -340,7 +477,7 @@ struct Sidebar: View {
         Text(h.status).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10)
           .lineLimit(3)
       }
-      ForEach(h.sessions) { s in
+      ForEach(ws.sidebarSessions(on: h)) { s in
         let matches = s.tabs.filter { t in
           (ws.filter.isEmpty
             || (s.label + " " + t.name + " " + t.path).localizedCaseInsensitiveContains(ws.filter))
@@ -350,42 +487,74 @@ struct Sidebar: View {
                   || ws.enabled("notifications.activity.idle_in_activity"))))
         }
         if !matches.isEmpty || (!ws.activity && ws.filter.isEmpty) {
-          GroupLine(
-            label: s.label, icon: "", plusTitle: "New Tab", collapsed: ws.collapsed.contains(s.id),
-            toggle: {
-              if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
-            }, add: { ws.newTab(h, s) }
-          )
-          .contextMenu {
-            Button("New Tab") { ws.newTab(h, s) }
-            Button("Rename Session…") {
-              ws.input("Rename Session", value: s.label, confirm: "Rename") {
-                h.call("session.set_label", ["session_id": s.id, "label": $0])
+          VStack(alignment: .leading, spacing: SidebarGrid.gap) {
+            GroupLine(
+              label: s.label, icon: "", plusTitle: "New Tab",
+              collapsed: ws.collapsed.contains(s.id),
+              toggle: {
+                if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
+              }, add: { ws.newTab(h, s) }, suppressHover: drag != nil
+            )
+            
+            .modifier(shift(h, s.id, group: false))
+            .contextMenu {
+              Button("New Tab") { ws.newTab(h, s) }
+              Button("Rename Session…") {
+                ws.input("Rename Session", value: s.label, confirm: "Rename") {
+                  h.call("session.set_label", ["session_id": s.id, "label": $0])
+                }
+              }
+              Button("Collapse Others") {
+                ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))
+              }
+              Divider()
+              Button("Close Session") {
+                ws.closeItem(h, session: s.id)
               }
             }
-            Button("Collapse Others") {
-              ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))
+            .dropDestination(for: String.self) { v, _ in
+              guard let id = v.first, id.hasPrefix("window:"),
+                h.sessions.contains(where: {
+                  $0.id != s.id && $0.tabs.contains(where: { $0.id == id })
+                })
+              else { return false }
+              h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
+              return true
             }
-            Divider()
-            Button("Close Session") {
-              h.call("session.destroy", ["session_id": s.id, "undo": true])
-            }
-          }
-          .dropDestination(for: String.self) { v, _ in
-            guard let id = v.first else { return false }
-            h.call("session.transfer_window", ["window_id": id, "to_session_id": s.id])
-            return true
-          }
-          if (!ws.horizontal || ws.activity) && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
-          {
-            ForEach(matches) { tab in
-              TabRow(ws: ws, h: h, tab: tab).id(tab.id)
-              if ws.activity, let a = tab.alert {
-                Text(a.message.nonempty ?? a.state.capitalized).lineLimit(3).font(.caption)
-                  .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 5)
+            if (!ws.horizontal || ws.activity)
+              && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
+            {
+              ForEach(matches) { tab in
+                TabRow(
+                  ws: ws, h: h, tab: tab, reordering: false, lifted: dragging(h, tab.id),
+                  suppressHover: drag != nil
+                )
+                
+                .modifier(shift(h, tab.id, group: false))
+                .id(tab.id)
+                if ws.activity, let a = tab.alert {
+                  Text(a.message.nonempty ?? a.state.capitalized).lineLimit(3).font(.caption)
+                    .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 5)
+                }
               }
             }
           }
+          .background {
+            if dragging(h, s.id) {
+              RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.regularMaterial).overlay(
+                  ws.chrome.opacity(0.45), in: RoundedRectangle(cornerRadius: 18)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.35), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.21), radius: 11, y: 4)
+                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                .padding(-4)
+            }
+          }
+          .modifier(shift(h, s.id, group: true))
+          .zIndex(drag?.host == h.id && drag?.origin.session == s.id ? 1 : 0)
         }
       }
     }

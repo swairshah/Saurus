@@ -17,7 +17,10 @@ extension Workspace {
     }
   }
   func showSidebar(_ show: Bool) {
-    guard sidebar != show else { return }
+    if !show { cancelSidebarDrag?() }
+    guard sidebar != show else {
+      return
+    }
     if !enabled("interface.window.window_width"), let window,
       let bounds = window.screen?.visibleFrame, !window.styleMask.contains(.fullScreen)
     {
@@ -31,7 +34,10 @@ extension Workspace {
         bounds.maxX - frame.width, max(bounds.minX, frame.minX - (sidebarOnRight ? 0 : delta)))
       window.setFrame(frame, display: true, animate: layoutAnimation != nil)
     }
-    withAnimation(layoutAnimation) { sidebar = show }
+    withAnimation(layoutAnimation) {
+      sidebarPreview = nil
+      sidebar = show
+    }
   }
   func statusOption(_ state: String, _ key: String) -> String {
     if let saved = prefs["status.\(state).\(key)"] { return saved }

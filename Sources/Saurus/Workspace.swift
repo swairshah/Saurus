@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GhosttyTerminal
 import GhosttyTheme
 import SwiftUI
@@ -10,6 +11,7 @@ struct Choice: Identifiable {
   var icon = "terminal"
   var keywords = ""
   var shortcut = ""
+  var subtitle = ""
   var run: () -> Void
 }
 struct Palette: Identifiable {
@@ -21,8 +23,12 @@ struct Palette: Identifiable {
   var accept: ((String) -> Void)?
   var cancel: (() -> Void)?
   var placeholder = ""
+  var pathPicker: PathPicker?
   var checked = Set<String>()
   var multiple: (([String]) -> Void)?
+  var requestID = ""
+  var promptHostID = ""
+  var allowsOther = false
 }
 
 struct WindowTarget: Hashable, Codable {
@@ -36,21 +42,39 @@ final class Workspace: ObservableObject {
   let preview = TerminalPreview()
   let local = Host("local", "This Mac", "")
   var hosts: [Host] = []
+  @Published var homeList = HomeDirectory()
+  @Published var homeBusy = false
+  @Published var homeError = ""
+  var homeRequest = 0
+  var lastLocalHosts = [Object]()
+  let hostPreferences: HostPreferences
+  let helperURL: URL?
+  let hostDragPrefix = UUID().uuidString + ":"
+  var isRunning: Bool { monitor != nil }
+  @Published var hostEditor: HostDraft?
   var host: Host
-  var tab: Tab? { host.tab }
+  var tab: Tab? {
+    // An absent or closed quick session must never display another session's shell.
+    if isQuick { return host.sessions.first(where: { $0.id == host.active })?.tab }
+    return host.tab
+  }
   var block: Block? { tab?.focused }
   var surface: TerminalViewState? { host.surfaces[block?.id ?? ""]?.state }
   weak var window: NSWindow?
   @Published var prefs =
     UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
+  @Published var shortcutOverrides =
+    UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
   @Published var activityPriority = false
   @Published var paletteStep = 0
+  @Published var paletteConfirm = 0
   @Published var revealHeaders = false
   @Published var revealToolbar = false
   var isQuick = false
   var newWindow: (() -> Void)?
+  var openDiagnostics: (() -> Void)?
   var openTabWindow: ((WindowTarget) -> Void)?
   private var pendingTarget: WindowTarget?
   @Published var collapsed = Set<String>()
@@ -64,46 +88,83 @@ final class Workspace: ObservableObject {
   @Published var palette: Palette?
   @Published var search = false
   @Published var notice = ""
+  @Published var reloadingConfiguration: ConfigurationReload?
+  @Published var configurationIssues = [ConfigurationIssue]()
   @Published var modes: [(String, Bool)] = []
-  @Published var sequence = ""
+  @Published var sequence = ShortcutSequence()
+  @Published var explicitHints = false
   @Published var canvas = false
+  let canvasKeys = PassthroughSubject<String, Never>()
+  let setupKeys = PassthroughSubject<Int, Never>()
   @Published var size: Double = UserDefaults.standard.double(forKey: "fontSize")
-  @Published var font = UserDefaults.standard.string(forKey: "font") ?? "Iosevka Slab"
+  @Published var font =
+    UserDefaults.standard.string(forKey: "font") ?? Workspace.preferredTerminalFont
   @Published var customThemes = ThemeFile.load()
   @Published var nightTheme =
     UserDefaults.standard.string(forKey: "nightTheme") ?? UserDefaults.standard.string(
       forKey: "theme") ?? "Charcoal Atelier"
   @Published var dayTheme = UserDefaults.standard.string(forKey: "dayTheme") ?? "Coastal Linen"
   @Published var headers = !UserDefaults.standard.bool(forKey: "hideHeaders")
-  @Published var blinking = UserDefaults.standard.bool(forKey: "blink")
-  @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "block"
+  var blinking: Bool { option("terminal.cursor.blink") != "off" }
+  @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "bar"
   @Published var width = UserDefaults.standard.double(forKey: "sidebarWidth")
   @Published var dark = true
   private var initial = true
   private var monitor: Any?
   private var pendingSequence: DispatchWorkItem?
+  var forwardedPresses = [UInt16: ForwardedPress]()
   private var retries = [String: Int]()
+  var paneNavigation = PaneNavigation()
+  var cancelSidebarDrag: (() -> Void)?
+  @Published var sidebarPreview: CGFloat?
+  var sidebarExtent: CGFloat { sidebarPreview ?? (sidebar ? width : 0) }
+  var inlineSidebarToggle: Bool {
+    !isQuick && !horizontal && !sidebarOnRight && headers && !revealToolbar
+      && tab?.blocks.count == 1 && tab?.layers.first?.floating == false
+      && option("interface.toolbar.auto_hide_toolbar") == "always_show"
+  }
   private var selectedBefore = ""
-  init(target: WindowTarget? = nil) {
+  init(
+    target: WindowTarget? = nil, hostPreferences: HostPreferences = HostPreferences(),
+    helperURL: URL? = nil
+  ) {
+    self.helperURL = helperURL
+    self.hostPreferences = hostPreferences
     pendingTarget = target
     host = local
     hosts = [local]
     if size == 0 { size = 22 }
     if width < 140 { width = 167 }
     if horizontal { sidebar = false }
+    let scheme = option("interface.appearance.scheme")
+    dark =
+      scheme == "dark"
+      || (scheme == "auto"
+        && NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     updateAppearance()
   }
   func updateAppearance() {
+    controller.setColorScheme(dark ? .dark : .light)
     let selected = TerminalTheme(
       light: definition(dark: false).toTerminalConfiguration(),
       dark: definition(dark: true).toTerminalConfiguration())
     _ = controller.setTheme(selected)
     var config = TerminalConfiguration().fontFamily(font).fontSize(Float(size))
-      .cursorStyle(TerminalCursorStyle(rawValue: style) ?? .block).cursorStyleBlink(blinking)
+      .cursorStyle(TerminalCursorStyle(rawValue: style) ?? .block).cursorStyleBlink(false)
       .windowPaddingX(0).windowPaddingY(0).custom("window-padding-balance", "false")
-    config = config.minimumContrast(metric("terminal.colors.contrast"))
-      .custom("adjust-cell-height", option("terminal.typography.line_height"))
-      .custom("adjust-cell-width", option("terminal.advanced_fonts.character_spacing"))
+    applyWindowOpacity()
+    // The enclosing pane draws the translucent program background. Keeping
+    // the default Ghostty background clear avoids doubling its opacity.
+    if customBackdrop != nil {
+      config = config.backgroundOpacity(surfaceOpacity < 1 ? 0 : 1)
+    } else if isQuick {
+      config = config.backgroundOpacity(quickOpacity)
+    }
+    config = config.minimumContrast(textContrast)
+      .custom("adjust-cursor-thickness", option("terminal.cursor.thickness"))
+      .cursorOpacity(customCursor ? 0 : 1)
+      .custom("adjust-cell-height", option("terminal.typography.line_height") + "%")
+      .custom("adjust-cell-width", characterSpacing)
       .custom(
         "copy-on-select", enabled("terminal.selection.copy_on_select") ? "clipboard" : "false"
       )
@@ -120,15 +181,20 @@ final class Workspace: ObservableObject {
     }
     if let chosen = option("terminal.typography.style").nonempty {
       config = config.custom("font-style", chosen)
-    } else if font == "Iosevka Slab" {
+    } else if font.hasPrefix("Iosevka") {
       config = config.custom("font-style", "Medium")
     }
     for face in option("terminal.advanced_fonts.fallback_fonts").split(separator: ",") {
       let family = face.trimmingCharacters(in: .whitespacesAndNewlines)
       if !family.isEmpty { config = config.fontFamily(family) }
     }
-    config = config.fontThicken(enabled("terminal.advanced_fonts.thicken"))
+    config = config.fontThicken(enabled("terminal.advanced_fonts.smoothing"))
     let render = option("terminal.advanced_fonts.bold_italic")
+    for (suffix, role) in [("bold", "bold"), ("italic", "italic"), ("bold-italic", "bold_italic")] {
+      if let face = option("terminal.advanced_fonts." + role + "_face").nonempty {
+        config = config.custom("font-style-" + suffix, face)
+      }
+    }
     if render != "both" {
       let bold = render == "bold_only"
       let italic = render == "italic_only"
@@ -149,63 +215,73 @@ final class Workspace: ObservableObject {
       }
     }
     _ = controller.setTerminalConfiguration(config)
-    for h in hosts where h.connected { sendTheme(h, to: h.watching) }
+    for h in hosts where h.connected {
+      for surface in h.surfaces.values { surface.preferences(self) }
+      sendTheme(h, to: h.watching)
+    }
     let defaults = UserDefaults.standard
     for (key, val) in [
       "fontSize": size, "font": font, "nightTheme": nightTheme, "dayTheme": dayTheme,
       "blink": blinking, "cursor": style,
-      "hideHeaders": !headers,
+      "hideHeaders": isQuick ? defaults.bool(forKey: "hideHeaders") : !headers,
     ] as Object {
       defaults.set(val, forKey: key)
     }
   }
-  var background: Color {
-    if theme == "Charcoal Atelier" && dark || theme == "Coastal Linen" && !dark {
-      return dark
-        ? Color(white: 22 / 255) : Color(red: 249 / 255, green: 246 / 255, blue: 240 / 255)
-    }
-    return Color(controller.backgroundColor)
-  }
-  var chrome: Color {
-    enabled("interface.appearance.tint")
-      ? background : (dark ? Color(white: 0.071) : Color(white: 0.935))
-  }
-  var ink: Color { dark ? Color(red: 0.835, green: 0.824, blue: 0.8) : Color(white: 0.15) }
   func start() {
     guard monitor == nil else { return }
     signal(SIGPIPE, SIG_IGN)
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .swipe]) { [weak self] event in
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [
+      .keyDown, .keyUp,
+    ]) {
+      [weak self] event in
       guard let self, event.window == self.window else { return event }
-      if event.type == .swipe {
-        let gesture = self.option("interface.window.sidebar_swipe")
-        guard
-          gesture == "swipe" || gesture == "option_swipe" && event.modifierFlags.contains(.option),
-          abs(event.deltaX) > abs(event.deltaY)
-        else { return event }
-        self.showSidebar((event.deltaX < 0) != self.sidebarOnRight)
-        return nil
-      }
+      if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
       guard self.handle(event) else { return event }
       return nil
     }
     connect(local)
+    if isQuick && host !== local { connect(host) }
   }
   func stop() {
+    cancelSidebarDrag = nil
+    endSequence()
+    forwardedPresses.removeAll()
+    reloadingConfiguration = nil
     preview.close()
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
-    for h in hosts {
-      h.bridge?.close()
-      h.bridge = nil
-      h.watching = []
-      h.surfaces = [:]
+    homeRequest += 1
+    homeBusy = false
+    for h in hosts { h.detach("Disconnected") }
+    if !isQuick {
+      hosts = [local]
+      lastLocalHosts = []
+      homeList = HomeDirectory()
+      host = local
     }
   }
+  func retryFromStart(_ h: Host) {
+    retries[h.id] = 0
+    connect(h)
+  }
   func connect(_ h: Host) {
-    h.bridge?.close()
-    let pipe = Bridge(h.address)
+    guard h.bridge == nil else { return }
+    if (h === local && AppPresence.shared.serverPaused)
+      || (h !== local && hostPreferences.paused.contains(h.id))
+    {
+      h.status = h === local ? "Stopped" : "Disconnected"
+      return
+    }
+    if !hostPreferences.accepted(h.homeToken) {
+      h.status = "Ready to connect"
+      return
+    }
+    h.connectionGeneration &+= 1
+    let pipe = Bridge(h.address, helperURL: helperURL, agent: SSHAgent(prefs))
     h.bridge = pipe
     h.status = "Connecting…"
+    objectWillChange.send()
     do {
       try pipe.start(
         receive: { [weak self, weak h, weak pipe] msg in
@@ -214,24 +290,36 @@ final class Workspace: ObservableObject {
         ended: { [weak self, weak h, weak pipe] problem in
           if let self, let h, let pipe, h.bridge === pipe { self.disconnected(h, problem) }
         })
-      h.call("saurus.subscribe", ["label": Host.currentName])
+      h.call(
+        "saurus.subscribe",
+        [
+          "label": option("general.client.label").nonempty ?? Host.currentName,
+          "remote_control": enabled("general.client.remote_control"),
+          "actions": h === local
+            ? Self.offeredActions : Self.offeredActions.filter { $0["name"] == "client.url.open" },
+        ])
     } catch { disconnected(h, error.localizedDescription) }
   }
   func disconnected(_ h: Host, _ issue: String) {
-    h.connected = false
-    h.status = issue.nonempty ?? "Disconnected"
-    h.watching = []
-    h.surfaces = [:]
-    h.replies = [:]
-    h.bridge = nil
+    if palette?.promptHostID == h.id { dismiss(cancel: false) }
+    h.detach(issue.nonempty ?? "Disconnected")
+    let failedGeneration = h.connectionGeneration
     objectWillChange.send()
+    if h === local && AppPresence.shared.serverPaused {
+      h.status = "Stopped"
+      return
+    }
     let n = (retries[h.id] ?? 0) + 1
     retries[h.id] = n
-    if h === local || n <= 4 {
-      DispatchQueue.main.asyncAfter(deadline: .now() + Double(min(10, n))) { [weak self, weak h] in
+    let count = h.endpoints.count
+    if h === local || n <= max(4, count - 1) {
+      let delay = n < count ? 0.12 : Double(min(10, n))
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak h] in
         guard let self, let h, self.monitor != nil, h.bridge == nil,
+          h.connectionGeneration == failedGeneration,
           self.hosts.contains(where: { $0 === h })
         else { return }
+        if count > 1 { h.nextEndpoint() }
         self.connect(h)
       }
     }
@@ -239,11 +327,15 @@ final class Workspace: ObservableObject {
   func receive(_ msg: Object, _ h: Host) {
     switch msg.text("type") {
     case "output", "replay":
-      guard let s = h.surfaces[msg.text("block_id")]?.session,
+      guard let s = h.surfaces[msg.text("block_id")]?.display,
         let bytes = Data(base64Encoded: msg.text("data"))
       else { return }
-      if msg.text("type") == "replay" { s.receiveReplay(bytes) } else { s.receive(bytes) }
+      s.receive(bytes, replay: msg.text("type") == "replay")
     case "response":
+      if let reply = h.routes.removeValue(forKey: msg.text("id")) {
+        reply(msg)
+        return
+      }
       let handler = h.replies.removeValue(forKey: msg.text("id"))
       if let error = msg.object("error").text("message").nonempty {
         show(error)
@@ -251,21 +343,40 @@ final class Workspace: ObservableObject {
         handler?(msg.object("payload"))
       }
     case "perform":
-      if h === local { perform(msg.text("action"), msg.object("args")) }
+      if h === local, msg["external"] as? Bool != true || enabled("general.client.remote_control") {
+        perform(msg.text("action"), msg.object("args"), fromAPI: true)
+      }
     case "prompt": prompt(msg, h)
+    case "event":
+      let event = msg.object("payload")
+      let data = event.object("payload")
+      switch event.text("type") {
+      case "client_perform_requested": performRequest(data, h)
+      case "client_call_requested": routeRequest(data, from: h)
+      case "client_prompt_requested": prompt(data, h)
+      case "client_prompt_ended":
+        if palette?.promptHostID == h.id && palette?.requestID == data.text("call_id") {
+          dismiss(cancel: false)
+        }
+      default: break
+      }
     case "state":
       let s = msg.object("state")
       let previous = h.sessions
       h.sessions = s.rows("sessions").map(Session.init)
       let selected = s.text("active_session_id")
-      if window?.isKeyWindow == false && h.connected {
+      // Ordered focus replies can trail several key presses. Avoid briefly
+      // reviving an old selection and sending theme/resize calls to a closed tab.
+      let preserveSelection =
+        window?.isKeyWindow == false || h.pendingTabFocus != nil
+      if preserveSelection && h.connected {
         for i in h.sessions.indices {
           let prev = previous.first(where: { $0.id == h.sessions[i].id })
           h.sessions[i].keepSelection(prev)
         }
       }
       if !isQuick
-        && (!h.connected || window?.isKeyWindow != false
+        && (!h.connected || !preserveSelection
           || !h.sessions.contains(where: { $0.id == h.active }))
       {
         let selectedSession = h.sessions.first(where: { $0.id == selected })
@@ -292,27 +403,39 @@ final class Workspace: ObservableObject {
         }
       }
       activityChanges(previous, h)
+      h.statusMethod = msg["extended_status"] as? Bool == true ? "saurus.status" : "server.status"
+      if h === local && !sequence.isEmpty
+        && h.config.text("key_revision") != msg.object("config").text("key_revision")
+      {
+        endSequence()
+      }
       h.config = msg.object("config")
       h.configError = msg.text("config_error")
+      let justConnected = !h.connected
       h.connected = true
       h.status = ""
       retries[h.id] = 0
-      if h === local {
-        if !isQuick {
-          reconcileHosts(
-            s.rows("hosts") + h.config.object("hosts").values.compactMap { $0 as? Object })
-        }
-        if initial {
-          initial = false
-          if isQuick {
-            if let quick = h.sessions.first(where: { $0.label == "Quick Terminal" }) {
-              h.active = quick.id
-            } else {
-              newSession(h, "Quick Terminal")
-            }
-          } else if h.sessions.isEmpty {
-            newSession(h, "home")
-          }
+      if h === local && !isQuick {
+        reconcileHosts(
+          s.rows("hosts") + h.config.object("hosts").values.compactMap { $0 as? Object })
+        if justConnected && (HomeDirectory.configured || homeList.remote) { requestHome() }
+      }
+      if !isQuick && h !== local && (justConnected || previous.isEmpty) && !h.sessions.isEmpty {
+        PortForwards.shared.restore(h, ws: self)
+      }
+      if isQuick && h === host && !h.active.isEmpty
+        && previous.contains(where: { $0.id == h.active })
+        && !h.sessions.contains(where: { $0.id == h.active })
+      {
+        h.active = ""
+        window?.orderOut(nil)
+      }
+      if initial && (isQuick ? h === host : h === local) {
+        initial = false
+        if isQuick {
+          openQuickSession()
+        } else if h.sessions.isEmpty {
+          newSession(h, "home")
         }
       }
       refresh()
@@ -321,39 +444,59 @@ final class Workspace: ObservableObject {
   }
   func reconcileHosts(_ saved: [Object]) {
     var next = [local]
-    for spec in saved {
+    lastLocalHosts = saved
+    for spec in homeList.merged(saved + hostPreferences.macRows) {
+      let token = spec.text("home_token")
       let id = spec.text("host_id")
-      let address = spec.text("address")
+      let address = HostEndpoint.normalized(spec.text("address"))
       guard !id.isEmpty, !address.isEmpty, !next.contains(where: { $0.id == id }) else { continue }
-      if let existing = hosts.first(where: { $0.id == id && $0.address == address }) {
+      let endpoints = (spec["endpoints"] as? [String] ?? [address]).map(HostEndpoint.normalized)
+      var record =
+        spec["record"] as? Object ?? [
+          "id": id, "label": spec.text("label"), "endpoints": endpoints,
+        ]
+      record["endpoints"] = endpoints
+      if let existing = hosts.first(where: {
+        $0.id == id && token == $0.homeToken && endpoints.contains($0.address)
+      }) {
+        existing.label = spec.text("label")
+        existing.record = record
         next.append(existing)
       } else {
         let h = Host(id, spec.text("label"), address)
+        h.record = record
+        h.homeToken = token
+        retries[id] = 0
+        if host.id == id { host = h }
         next.append(h)
         connect(h)
       }
     }
     for old in hosts where !next.contains(where: { $0 === old }) {
-      old.bridge?.close()
-      old.bridge = nil
+      old.detach("Disconnected")
+      PortForwards.shared.stop(hostID: old.id)
+      QuickTerminal.forget(old)
       if old === host { host = local }
     }
-    hosts = next
+    hosts = hostPreferences.sorted(next)
   }
   func refresh() {
     let active = tab
     var ids = Set(
-      active?.layers.filter { !$0.minimized }.flatMap(\.blocks).filter { !$0.onboarding }.map(\.id)
+      active?.layers.filter { !$0.minimized }.flatMap(\.blocks).filter {
+        !$0.onboarding && !$0.plugin
+      }.map(\.id)
         ?? [])
     if let zoom = active?.zoom.nonempty { ids.formIntersection([zoom]) }
     for h in hosts where h.connected {
       let next: Set<String> = h === host ? ids : []
       let added = next.subtracting(h.watching)
-      h.watch(next, controller: controller)
+      h.watch(next, controller: controller, workspace: self)
       sendTheme(h, to: added)
     }
     objectWillChange.send()
     let key = block?.id ?? ""
+    paneNavigation.visit(PaneAddress(host: host.id, block: key))
     if selectedBefore != key {
       selectedBefore = key
       if let id = active?.id {
@@ -399,6 +542,7 @@ final class Workspace: ObservableObject {
     openTabWindow(WindowTarget(id: UUID(), host: h.id, tab: id))
   }
   func select(_ h: Host, _ tab: Tab, block: String? = nil) {
+    let target = block ?? tab.focused?.id ?? tab.focus
     host = h
     canvas = false
     h.active = tab.focused?.session ?? h.active
@@ -407,7 +551,18 @@ final class Workspace: ObservableObject {
     }
     unread.remove(tab.id)
     updateBadge()
-    h.call("session.focus_block", ["block_id": block ?? tab.focus])
+    if let bridge = h.bridge {
+      let token = UUID().uuidString
+      h.pendingTabFocus = token
+      h.routes[token] = { [weak self, weak h] message in
+        guard let h, h.pendingTabFocus == token else { return }
+        h.pendingTabFocus = nil
+        if h.hasPane(target), let error = message.object("error").text("message").nonempty {
+          self?.show(error)
+        }
+      }
+      bridge.send("session.focus_block", ["block_id": target], id: token)
+    }
     refresh()
     focus()
   }
@@ -417,7 +572,22 @@ final class Workspace: ObservableObject {
       if self?.notice == text { self?.notice = "" }
     }
   }
+  func openQuickSession() {
+    let h = host
+    if let quick = h.sessions.first(where: { $0.label == "Quick Terminal" }) {
+      h.active = quick.id
+      if let id = quick.tab?.focus, window?.isKeyWindow == true {
+        h.call("session.focus_block", ["block_id": id])
+      }
+    } else {
+      newSession(h, "Quick Terminal")
+    }
+  }
   func newSession(_ h: Host, _ label: String = "") {
+    guard h.connected else {
+      show("Connect to \(h.label) before creating a session.")
+      return
+    }
     host = h
     hiddenHosts.remove(h.id)
     collapsed.remove(h.id)
@@ -460,57 +630,75 @@ final class Workspace: ObservableObject {
     focus()
   }
   func prompt(_ msg: Object, _ h: Host) {
-    let opts = msg.object("options")
-    let id = msg.text("request_id")
-    let answer: (Any?) -> Void = { value in
-      h.call("client.reply", ["request_id": id, "value": value ?? NSNull()])
-    }
-    guard palette == nil else {
-      h.call("client.reply", ["request_id": id, "error": "busy"])
+    let legacy = msg.text("call_id").isEmpty
+    let id = msg.text(legacy ? "request_id" : "call_id")
+    guard !id.isEmpty else { return }
+    let opts = msg.object(legacy ? "options" : "prompt")
+    let kind = legacy ? msg.text("kind") : opts.text("kind")
+    guard palette == nil, !isQuick || window?.isVisible == true,
+      h === local || enabled("general.client.remote_control"),
+      let p = Palette.question(
+        kind: kind, options: opts, requestID: id, hostID: h.id,
+        sender: h === local ? "" : h.label,
+        reply: { [weak h] result in
+          if legacy {
+            var value: Any = NSNull()
+            if let text = result["text"] as? String {
+              value = kind == "input" ? text as Any : ["text": text]
+            } else if let ids = result["ids"] as? [String] {
+              value = opts["multiple"] as? Bool == true ? ids as Any : ids.first ?? ""
+            }
+            h?.call("client.reply", ["request_id": id, "value": value])
+          } else {
+            h?.call("client.reply", ["call_id": id, "result": result])
+          }
+        })
+    else {
+      if legacy {
+        h.call("client.reply", ["request_id": id, "error": "busy"])
+      } else {
+        h.call(
+          "client.reply",
+          [
+            "call_id": id,
+            "error": [
+              "code": "not_supported", "message": "Cannot present the prompt in this window",
+            ],
+          ])
+      }
       return
-    }
-    var p = Palette(
-      title: opts.text("title"), text: opts.text("value"),
-      confirm: opts.text("confirm").nonempty ?? "Continue", cancel: { answer(nil) })
-    p.placeholder = opts.text("placeholder")
-    if msg.text("kind") == "input" {
-      p.accept = { answer($0) }
-    } else {
-      p.choices = (opts["items"] as? [Any] ?? []).map { item in
-        let o = item as? Object ?? [:]
-        let key = item as? String ?? o.text("id")
-        let symbol = o.text("icon").nonempty ?? "circle"
-        return Choice(
-          id: key, title: o.text("title").nonempty ?? key, detail: o.text("subtitle"),
-          icon: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) == nil
-            ? "circle" : symbol, shortcut: o.text("detail"), run: { answer(key) })
-      }
-      if opts["multiple"] as? Bool == true {
-        p.multiple = { answer($0) }
-        p.checked = Set(
-          (opts["items"] as? [Any] ?? []).compactMap { item in
-            guard let o = item as? Object, o["selected"] as? Bool == true else { return nil }
-            return o.text("id")
-          })
-      }
-      if opts["allow_other"] as? Bool == true { p.accept = { answer(["text": $0]) } }
     }
     palette = p
     let token = p.id
-    DispatchQueue.main.asyncAfter(
-      deadline: .now() + min(3600, max(1, opts["timeout"] as? Double ?? 300))
-    ) { [weak self] in
+    let timeout =
+      legacy ? opts["timeout"] as? Double ?? 300 : (msg["timeout_ms"] as? Double ?? 300000) / 1000
+    DispatchQueue.main.asyncAfter(deadline: .now() + min(3600, max(1, timeout))) { [weak self] in
       if self?.palette?.id == token { self?.dismiss(cancel: false) }
     }
   }
-  func performSequence(_ keys: String) {
+  func endSequence() {
+    pendingSequence?.cancel()
+    pendingSequence = nil
+    if !sequence.isEmpty { sequence = ShortcutSequence() }
+    if explicitHints { explicitHints = false }
+  }
+  func performSequence(_ keys: ShortcutSequence, hints: Bool = false) {
     pendingSequence?.cancel()
     sequence = keys
-    let end = DispatchWorkItem { [weak self] in self?.sequence = "" }
+    explicitHints = hints
+    let end = DispatchWorkItem { [weak self] in self?.endSequence() }
     pendingSequence = end
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: end)
+    DispatchQueue.main.asyncAfter(deadline: .now() + (hints ? 8 : 1.5), execute: end)
   }
 }
 extension Host {
-  static var currentName: String { ProcessInfo.processInfo.hostName }
+  // Foundation may wait for DNS when reading hostName. The kernel already
+  // has a usable client label, even when the network is unavailable.
+  static var currentName: String {
+    var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+    guard gethostname(&buffer, buffer.count - 1) == 0 else { return "This Mac" }
+    return buffer.withUnsafeBufferPointer { pointer in
+      String(validatingCString: pointer.baseAddress!)?.nonempty ?? "This Mac"
+    }
+  }
 }

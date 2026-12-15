@@ -1,0 +1,82 @@
+import Foundation
+import GhosttyTerminal
+import Testing
+
+@testable import Saurus
+
+@Test func linkDecisions() throws {
+  let app = try #require(URL(string: "test-saurus://example.local/file"))
+  let web = try #require(URL(string: "https://example.local/file"))
+  #expect(TerminalLink.decision(web.absoluteString, policy: "never") == .open(web))
+  #expect(TerminalLink.decision(app.absoluteString, policy: "ask") == .confirm(app))
+  #expect(TerminalLink.decision(app.absoluteString, policy: "always") == .open(app))
+  #expect(TerminalLink.decision(app.absoluteString, policy: "never") == .ignore)
+  for link in [
+    "file:///tmp/foo", "https://user:pass@example.local", "missing scheme",
+    "javascript:void(0)", "data:text/plain,hello", "foo:bar\r",
+  ] {
+    #expect(TerminalLink.decision(link, policy: "always") == .ignore)
+  }
+}
+
+@Test func selectionCornersFollowOuterEdges() {
+  let cell = CGSize(width: 10, height: 20)
+  func selection(
+    _ first: Int, _ last: Int, rows: Int = 3, box: Bool = false,
+    top: Bool = false, bottom: Bool = false
+  ) -> TerminalSelectionRegion {
+    TerminalSelectionRegion(
+      topLeft: .init(column: first, row: 0), bottomRight: .init(column: last, row: rows - 1),
+      columns: 10, rows: rows, isRectangle: box, isClippedAtTop: top, isClippedAtBottom: bottom)
+  }
+  func corners(_ s: TerminalSelectionRegion) -> [HighlightGeometry.Corner] {
+    HighlightGeometry.corners(s, cell: cell)
+  }
+  #expect(corners(selection(2, 5, rows: 1)).count == 4)
+  #expect(corners(selection(2, 5, box: true)).count == 4)
+  #expect(corners(selection(2, 5)).count == 6)
+  #expect(corners(selection(8, 2, rows: 2)).count == 8)
+  #expect(corners(selection(0, 9)).count == 4)
+  #expect(corners(selection(0, 9, top: true)).count == 2)
+  #expect(corners(selection(0, 9, top: true, bottom: true)).isEmpty)
+  let path = HighlightGeometry.cutouts(selection(1, 4, rows: 1), cell: cell)
+  #expect(path.contains(CGPoint(x: 10.1, y: 0.1)))
+  #expect(!path.contains(CGPoint(x: 11, y: 8)))
+  #expect(!path.contains(CGPoint(x: 42, y: 10)))
+}
+
+@Test func selectionRects() {
+  let cell = CGSize(width: 10, height: 20)
+  func rects(_ rectangle: Bool) -> [CGRect] {
+    let selection = TerminalSelectionRegion(
+      topLeft: .init(column: 2, row: 1), bottomRight: .init(column: 5, row: 4), columns: 10,
+      rows: 6, isRectangle: rectangle)
+    return HighlightGeometry.rects(selection, cell: cell)
+  }
+  #expect(rects(true) == [CGRect(x: 20, y: 20, width: 40, height: 80)])
+  #expect(
+    rects(false) == [
+      CGRect(x: 20, y: 20, width: 80, height: 20), CGRect(x: 0, y: 40, width: 100, height: 40),
+      CGRect(x: 0, y: 80, width: 60, height: 20),
+    ])
+}
+
+@Test func openDestinationPolicy() throws {
+  func parse(_ raw: String, _ remote: Bool = true) -> OpenDestination? {
+    OpenDestination.parse(raw, remote: remote, policy: "ask")
+  }
+  let local = try #require(URL(string: "http://localhost:8080/example?q=ab"))
+  #expect(parse(local.absoluteString) == .forward(local, 8080))
+  #expect(parse(local.absoluteString, false) == .web(local))
+  let file = URL(fileURLWithPath: "/tmp/notes #1.txt")
+  #expect(parse(file.absoluteString) == .file(file))
+  let web = try #require(URL(string: "https://example.invalid/"))
+  #expect(parse(web.absoluteString) == .web(web))
+  for str in [
+    "file://server/path", "file:///tmp/n%00ame", "file:///tmp/notes?redirect=true",
+    "http://localhost:65536/", "https://name:p@example.invalid/", "javascript:alert(1)",
+    "data:text/plain,x",
+  ] {
+    #expect(parse(str) == nil)
+  }
+}

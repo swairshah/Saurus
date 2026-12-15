@@ -2,6 +2,7 @@ import GhosttyTheme
 import SwiftUI
 
 let workspaceCommands: [Command] = [
+  Command("client.agents.setup", "Set Up Coding Agents…", "", "puzzlepiece.extension"),
   Command("client.quick_look", "Quick Look", "cmd+y", "eye"),
   Command("client.permissions", "Grant System Permissions…", "", "lock.shield"),
   Command("client.server.restart", "Restart Server…", "", "arrow.clockwise"),
@@ -12,7 +13,7 @@ let workspaceCommands: [Command] = [
   Command("client.setting.themes.dark.palette", "Dark Theme…", "", "moon"),
   Command("client.onboarding", "Open Onboarding Session…", "", "hand.wave"),
   Command("client.tab.move_to_new_window", "Move Tab to New Window", "", "macwindow.on.rectangle"),
-  Command("client.window.new", "New Window", "shift+cmd+n", "macwindow.badge.plus"),
+  Command("client.window.new", "New Window", "cmd+n", "macwindow.badge.plus"),
   Command("client.window.close", "Close Window", "shift+cmd+w", "xmark"),
   Command("client.visibility.toggle", "Toggle Visibility", "", "eye"),
   Command("client.quick_terminal.toggle", "Toggle Quick Terminal", "", "terminal"),
@@ -34,6 +35,7 @@ let workspaceCommands: [Command] = [
   Command("pane.move_to_tab", "Move Pane to Tab…", "", "rectangle.on.rectangle"),
   Command("pane.close_others", "Close Other Panes", "", "xmark"),
   Command("pane.view_activity", "View Pane Activity…", "", "waveform.path.ecg"),
+  Command("pane.insert_photo", "Insert Photo…", "", "photo"),
   Command("pane.insert_file", "Insert File…", "", "doc"),
   Command("pane.copy", "Copy", "", "doc.on.doc"),
   Command("pane.paste", "Paste", "", "doc.on.clipboard"),
@@ -57,19 +59,12 @@ extension Workspace {
     let list = hosts.filter { name == "session.new.on_host" || $0 !== local }
     func apply(_ h: Host) {
       switch name {
-      case "client.host.disconnect":
-        h.bridge?.close()
-        h.bridge = nil
-        h.watching = []
-        h.surfaces = [:]
-        h.connected = false
-        h.status = "Disconnected"
-        refresh()
+      case "client.host.disconnect": disconnectHost(h)
       case "client.host.connect":
-        connect(h)
+        reconnectHost(h)
         host = h
         refresh()
-      case "client.host.remove": local.call("hosts.remove", ["host_id": h.id])
+      case "client.host.remove": confirmRemoveHost(h)
       default: newSession(h)
       }
     }
@@ -101,6 +96,9 @@ extension Workspace {
       NSPasteboard.general.setString(text, forType: .string)
     }
     switch name {
+    case "client.setting.terminal.advanced_fonts.thicken":
+      perform("client.setting.terminal.advanced_fonts.smoothing", a)
+    case "client.agents.setup": SettingsPanel.show(self, section: "Integrations")
     case "client.quick_look": quickLook()
     case "client.server.restart": restartLocal()
     case "client.permissions": showPermissions()
@@ -117,7 +115,7 @@ extension Workspace {
       h.call("server.version") { v in
         var value =
           "Saurus " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-          + "\nServer " + v.text("version")
+          + "\nServer " + (v.text("rex_version").nonempty ?? v.text("version"))
         if name == "client.debug.copy" {
           value +=
             "\n" + ProcessInfo.processInfo.operatingSystemVersionString
@@ -127,22 +125,17 @@ extension Workspace {
         self.show("Copied to clipboard")
       }
     case "client.notice.dismiss": notice = ""
-    case "client.shortcuts.edit": perform("config.edit")
+    case "client.shortcuts.edit": SettingsPanel.show(self, section: "Shortcuts")
     case "client.config.reload": perform("config.reload")
     case "client.config.copy_path":
-      local.call("server.status") { data in copy(data.object("config").text("path")) }
-    case "client.url.open":
-      if let url = URL(string: a.text("url")), let scheme = url.scheme,
-        ["https", "http"].contains(scheme)
-      {
-        NSWorkspace.shared.open(url)
-      }
+      local.call(local.statusMethod) { data in copy(data.object("config").text("path")) }
+    case "client.url.open": activateLink(a.text("url"))
     case "session.new.on_host", "client.host.connect", "client.host.disconnect",
       "client.host.remove":
       chooseHost(name, a.text("host"))
     case "client.tab.close_others":
       for t in h.session?.tabs ?? [] where t.id != wid {
-        h.call("session.close_window", ["window_id": t.id, "undoable": true])
+        closeItem(h, tab: t.id)
       }
     case "client.tab.mute":
       if a["muted"] as? Bool ?? !muted.contains(wid) {
@@ -176,7 +169,7 @@ extension Workspace {
       palette = Palette(title: "Move Pane to Tab", choices: choices)
     case "pane.close_others":
       for b in tab?.blocks ?? [] where b.id != key {
-        h.call("block.close", ["block_id": b.id, "undoable": true])
+        closeItem(h, pane: b.id)
       }
     case "pane.view_activity":
       h.terminal("program_status", block: key) { data in
@@ -189,14 +182,15 @@ extension Workspace {
         }
         self.palette = Palette(title: "Pane Activity", choices: entries)
       }
-    case "pane.insert_file", "pane.insert_photo": perform("pane.insert_path")
-    case "pane.send_key", "client.key.forward":
+    case "pane.insert_file", "pane.insert_photo":
+      chooseFiles(key, photos: name == "pane.insert_photo")
+    case "pane.send_key":
       h.terminal("input", ["parts": [["key": a.text("key")]]], block: key)
-    case "client.navigate.forward": h.call("saurus.forward")
+    case "client.navigate.forward": stepThroughPanes(forward: true)
     case "client.scroll.pages":
-      let count = a["count"] as? Int ?? 1
-      for _ in 0..<min(200, abs(max(-200, count))) {
-        _ = surface?.performBindingAction(count > 0 ? "scroll_page_down" : "scroll_page_up")
+      if let count = ClientActions.number(a, "count"), let rows = surface?.surfaceSize?.rows {
+        let lines = ClientActions.pageLines(count, rows: Int(rows))
+        if lines != 0 { _ = surface?.performBindingAction("scroll_page_lines:\(lines)") }
       }
     case "client.key_hints.show":
       palette = Palette(
@@ -224,67 +218,27 @@ extension Workspace {
     case "client.setting.terminal.typography.font":
       if let font = a.text("value").nonempty {
         self.font = font
-        updateAppearance()
+        commitAppearance()
       } else {
-        SettingsPanel.show(self)
+        SettingsPanel.show(self, section: "Terminal")
       }
     case "client.setting.terminal.typography.size":
-      if let n = a["value"] as? Double {
-        size = min(72, max(7, n))
-        updateAppearance()
+      if let n = ClientActions.fontSize(size, a) {
+        size = n
+        commitAppearance()
       } else {
-        perform(
-          a["reset"] as? Bool == true
-            ? "client.font.reset"
-            : a["decrease"] as? Bool == true ? "client.font.decrease" : "client.font.increase")
+        SettingsPanel.show(self, section: "Terminal")
       }
     case "client.setting.terminal.cursor.style":
-      if ["bar", "block", "underline"].contains(a.text("value")) {
+      let choices = ["block", "bar", "underline"]
+      if choices.contains(a.text("value")) {
         style = a.text("value")
-        updateAppearance()
+      } else {
+        style = choices[((choices.firstIndex(of: style) ?? 0) + 1) % choices.count]
       }
-    case "client.setting.terminal.cursor.blink":
-      blinking = a.text("value") != "off"
-      updateAppearance()
+      commitAppearance()
     default: return false
     }
     return true
-  }
-}
-
-@MainActor enum QuickTerminal {
-  static var panel: NSPanel?
-  static var workspace: Workspace?
-  static func toggle(_ owner: Workspace) {
-    if let panel, panel.isVisible {
-      panel.orderOut(nil)
-      return
-    }
-    guard let frame = (owner.window?.screen ?? NSScreen.main)?.visibleFrame else { return }
-    let size = NSSize(width: min(frame.width, 1320), height: frame.height * 0.45)
-    let rect = NSRect(
-      origin: NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height), size: size)
-    if panel == nil {
-      let w = NSPanel(
-        contentRect: rect,
-        styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel],
-        backing: .buffered, defer: false)
-      w.isReleasedWhenClosed = false
-      w.hidesOnDeactivate = true
-      w.level = .floating
-      w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-      w.titleVisibility = .hidden
-      w.titlebarAppearsTransparent = true
-      let model = Workspace()
-      model.sidebar = false
-      model.horizontal = false
-      model.isQuick = true
-      w.contentView = NSHostingView(rootView: RootView(ws: model))
-      workspace = model
-      panel = w
-    }
-    panel?.setFrame(rect, display: true)
-    panel?.makeKeyAndOrderFront(nil)
-    workspace?.focus()
   }
 }

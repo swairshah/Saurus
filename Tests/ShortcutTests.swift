@@ -1,0 +1,227 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+private func bind(_ keys: [String], _ action: String, mode: String = "", remove: Bool = false)
+  -> Object
+{
+  ["op": remove ? "remove" : "bind", "keys": keys, "action": action, "mode": mode]
+}
+
+@Test func shortcutLayersAndPrefixes() {
+  let root = ShortcutSequence()
+  let steps = [
+    bind(["cmd+k"], "a"), bind(["cmd+k", "x"], "b"), bind(["cmd+k", "x", "y"], "c"),
+    bind(["ctrl+e", "p"], "d"), bind(["ctrl+e"], "e"),
+    bind(["ctrl+f", "p"], "f"), bind(["ctrl+f"], "g"), bind(["ctrl+f"], "", remove: true),
+    bind(["cmd+w"], "pane.close", remove: true), bind(["ctrl+tab"], "bogus", remove: true),
+    bind(["f1"], "old"), bind(["f1"], "new"), bind(["f1"], "new", remove: true),
+  ]
+  let map = ShortcutBindings(config: ["key_steps": steps], overrides: [:])
+  #expect(map.shortcuts["a"] == nil)
+  #expect(map.shortcuts["session.switch"] == "")
+  #expect(map.shortcuts["b"] == nil)
+  #expect(map.shortcuts["c"] == "cmd+k>x>y")
+  #expect(map.shortcuts["d"] == nil)
+  #expect(map.shortcuts["e"] == "ctrl+e")
+  #expect(map.shortcuts["f"] == "ctrl+f>p")
+  #expect(map.shortcuts["old"] == "f1")
+  #expect(map.shortcuts["pane.close"] == "")
+  func check(_ key: String, _ prefix: [String] = []) -> ShortcutBindings.Match {
+    map.resolve(key, physical: "", modes: [], sequence: ShortcutSequence(keys: prefix))
+  }
+  guard case .prefix(let path) = check("cmd+k"),
+    case .prefix = check("x", ["cmd+k"]),
+    case .run(let winner, _) = check("y", ["cmd+k", "x"]),
+    case .run = check("ctrl+e"), case .prefix = check("ctrl+f"),
+    case .pass = check("ctrl+tab"), case .unbound = check("cmd+w"),
+    case .cancel = check("escape", ["cmd+k"]), case .cancel = check("q", ["cmd+k"])
+  else {
+    Issue.record("Incorrect path or removal")
+    return
+  }
+  #expect(winner.action == "c")
+  #expect(path.keys == ["cmd+k"])
+  let custom = ShortcutBindings(
+    config: ["key_steps": steps], overrides: ["client.tab.new": "cmd+k"])
+  guard case .run(let result, _) = custom.resolve("cmd+k", physical: "", modes: [], sequence: root)
+  else {
+    Issue.record("In-app assignment failed to mask the prefix")
+    return
+  }
+  #expect(result.action == "client.tab.new")
+  #expect(custom.shortcuts["client.tab.new"] == "cmd+k")
+  #expect(custom.shortcuts["c"] == nil)
+}
+
+@Test func shortcutModesAndHardware() {
+  let root = ShortcutSequence()
+  let steps = [
+    bind(["a"], "root"), bind(["a"], "lower", mode: "lower"), bind(["x"], "nested", mode: "upper"),
+    bind(["esc"], "custom", mode: "upper"), bind(["b"], "", mode: "upper", remove: true),
+    bind(["ctrl+[KeyY]"], "position"), bind(["ctrl+x"], "character"),
+    bind(["shift+5"], "percent"), bind(["shift+[Digit5]"], "number"),
+  ]
+  let config: Object = ["key_steps": steps, "modes": ["closed": ["exclusive": true]]]
+  let map = ShortcutBindings(config: config, overrides: [:])
+  func check(_ key: String, _ stack: [String], _ hardware: String = "") -> ShortcutBindings.Match {
+    map.resolve(key, physical: hardware, modes: stack.map { ($0, false) }, sequence: root)
+  }
+  let stack = ["lower", "upper"]
+  let position = ForwardedKey.physical(16, flags: .control)
+  let character = ForwardedKey.logical(16, base: "x", flags: .control)
+  #expect(position == "ctrl+[KeyY]")
+  #expect(character == "ctrl+x")
+  #expect(ForwardedKey.physical(123, flags: .option) == "alt+[ArrowLeft]")
+  #expect(ForwardedKey.logical(23, base: "5", flags: .shift) == "shift+5")
+  #expect(ForwardedKey.logical(111, base: "", flags: []) == "f12")
+  guard case .run(let nested, _) = check("a", stack), case .blocked = check("b", stack),
+    case .run(let escape, _) = check("escape", stack), case .leave = check("escape", ["lower"]),
+    case .blocked = check("a", stack + ["closed"]),
+    case .run(let layout, _) = check(character, stack, position),
+    case .run(let hardware, _) = check("shift+5", [], "shift+[Digit5]")
+  else {
+    Issue.record("Mode fallback or physical key resolution failed")
+    return
+  }
+  #expect(
+    [nested.action, escape.action, layout.action, hardware.action] == [
+      "lower", "custom", "character", "number",
+    ])
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_KEY_LAB"] == "1"))
+@MainActor func desktopKeyCallbacks() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  ws.shortcutOverrides = [:]
+  ws.sidebar = true
+  ws.start()
+  defer { ws.stop() }
+  let h = ws.local
+  func waitFor(_ description: String, _ test: () -> Bool) async throws {
+    for _ in 0..<150 {
+      if test() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(
+      domain: "\(description) \(ws.notice) \(h.status) \(h.configError) \(ws.block?.label ?? "-")",
+      code: 1)
+  }
+  func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 2, windowNumber: 0,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: code))
+    #expect(ws.handle(event))
+  }
+  try await waitFor("load") {
+    h.connected && ws.block != nil && !h.config.rows("key_steps").isEmpty
+  }
+  #expect(h.configError == "")
+  try press("k", 40, .control)
+  #expect(ws.sequence.keys == ["ctrl+[KeyK]"])
+  let hints = ws.shortcuts.hints(in: ws.sequence, actions: [:])
+  #expect(hints.map { $0.0 } == ["b", "g", "n", "p"])
+  try press("h", 4)
+  #expect(ws.explicitHints && ws.palette == nil)
+  try press("b", 11)
+  #expect(ws.sequence.isEmpty && !ws.explicitHints)
+  try await waitFor("callback") { ws.block?.label == "Sequence received" }
+  try press("j", 38, .control)
+  try await waitFor("single") { ws.block?.label == "Single received" }
+  try press("w", 13, .control)
+  try press("z", 6)
+  let repeated = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 3, windowNumber: 0,
+      context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: true, keyCode: 6))
+  let released = try #require(
+    NSEvent.keyEvent(
+      with: .keyUp, location: .zero, modifierFlags: [], timestamp: 4, windowNumber: 0, context: nil,
+      characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6))
+  #expect(ws.handle(repeated))
+  #expect(ws.releaseForwardedKey(released))
+  #expect(!ws.releaseForwardedKey(released))
+  try press("r", 15, .control)
+  try press("i", 34)
+  #expect(ws.modes.map { $0.0 } == ["outer", "inner"])
+  try press("s", 1)
+  #expect(ws.sidebar)
+  try press("\u{1b}", 53)
+  #expect(ws.modes.count == 2 && ws.activity)
+  try press("a", 0)
+  #expect(ws.sequence.mode == "outer")
+  try press("b", 11)
+  #expect(!ws.sidebar)
+  try press("x", 7)
+  try press("\u{1b}", 53)
+  #expect(ws.modes.isEmpty)
+  try press("u", 32, .control)
+  try press("e", 14, .control)
+  #expect(!ws.sidebar)
+  try press("z", 6)
+  try press("o", 31, .control)
+  try press("a", 0)
+  try press("b", 11)
+  #expect(ws.modes.isEmpty && ws.sidebar)
+  try press("e", 14, .control)
+  #expect(!ws.sidebar && ws.sequence.isEmpty)
+  try press("\u{f707}", 118)
+  #expect(ws.sidebar)
+  try press("k", 40, .command)
+  try press("\u{1b}", 53)
+  #expect(ws.sequence.isEmpty && ws.palette == nil)
+  let config = URL(fileURLWithPath: try #require(env["SAURUS_CONFIG"]))
+  try press("k", 40, .control)
+  try "rex.bind('ctrl+[KeyK]','client.sidebar.toggle')".write(
+    to: config, atomically: true, encoding: .utf8)
+  ws.perform("config.reload")
+  try await waitFor("reload") { h.config.rows("key_steps").count == 1 && ws.sequence.isEmpty }
+  try press("k", 40, .control)
+  #expect(!ws.sidebar)
+}
+
+@Test @MainActor func keyHintAppearance() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.shortcutOverrides = [:]
+  ws.local.config = [
+    "key_steps": [
+      bind(["ctrl+b", "n"], "client.tab.next"),
+      bind(["ctrl+b", "p"], "client.tab.previous"),
+      bind(["ctrl+b", "s"], "pane.split"),
+      bind(["ctrl+b", "g", "g"], "client.scroll.top"),
+      bind(["ctrl+b", "h"], "client.key_hints.show"),
+      bind(["ctrl+b", "shift+5"], "pane.split.right"),
+    ]
+  ]
+  ws.sequence = ShortcutSequence(keys: ["ctrl+b"])
+  ws.explicitHints = true
+  let choices = ws.shortcuts.hints(in: ws.sequence, actions: [:])
+  #expect(
+    choices.map { $0.1 } == [
+      "More…", "Show Next Tab", "Show Previous Tab", "Split Pane", "Split Pane Right",
+    ])
+  let layout = HStack(spacing: 0) {
+    ShortcutOverlay(ws: ws).frame(width: 296, height: 240)
+      .background(Color(white: 0.95)).environment(\.colorScheme, .light)
+    ShortcutOverlay(ws: ws).frame(width: 296, height: 240)
+      .background(Color(white: 0.09)).environment(\.colorScheme, .dark)
+  }
+  let view = NSHostingView(rootView: layout)
+  view.frame = CGRect(x: 0, y: 0, width: 592, height: 240)
+  view.layoutSubtreeIfNeeded()
+  #expect(view.fittingSize == CGSize(width: 592, height: 240))
+  let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+  view.cacheDisplay(in: view.bounds, to: image)
+  if let path = ProcessInfo.processInfo.environment["SAURUS_SHORTCUT_RENDER"] {
+    let data = try #require(image.representation(using: .png, properties: [:]))
+    try data.write(to: URL(fileURLWithPath: path))
+  }
+}
