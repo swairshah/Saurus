@@ -34,6 +34,13 @@ def delayed(lab, rtt):
                 if select.select([src], [], [], wait)[0]:
                     data = src.recv(65536)
                     if not data:
+                        # A graceful EOF follows the final frame. Preserve
+                        # its delivery time unless the test cuts the link.
+                        while queued:
+                            due, chunk = queued.popleft()
+                            if stop.wait(max(0, due - time.monotonic())):
+                                return
+                            dst.sendall(chunk)
                         break
                     queued.append((time.monotonic() + rtt / 2, data))
             dst.shutdown(socket.SHUT_WR)
