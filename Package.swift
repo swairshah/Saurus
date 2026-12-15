@@ -1,5 +1,13 @@
 // swift-tools-version: 6.2
+import Foundation
 import PackageDescription
+
+// Pass SwiftPM’s selected SDK through to clang on the final link. Without
+// it, some drivers record the deployment target as the SDK and AppKit
+// uses legacy window geometry in `swift run`.
+let appKitLinkerFlags: [String] = ProcessInfo.processInfo.environment["SDKROOT"].map {
+  ["-Xclang-linker", "-isysroot", "-Xclang-linker", $0]
+} ?? []
 
 let package = Package(
   name: "Saurus",
@@ -18,7 +26,7 @@ let package = Package(
         .product(name: "GhosttyTerminal", package: "libghostty-spm"),
         .product(name: "GhosttyTheme", package: "libghostty-spm"),
       ], resources: [.copy("ColorSchemes.json")], swiftSettings: [.swiftLanguageMode(.v5)],
-      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"] + appKitLinkerFlags)]),
     .testTarget(name: "SaurusTests", dependencies: ["Saurus"], path: "Tests"),
   ]
 )

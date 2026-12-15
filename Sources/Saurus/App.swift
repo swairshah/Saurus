@@ -105,7 +105,17 @@ enum WorkspaceChrome {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false
+    window.toolbarStyle = .unified
     window.tabbingMode = .disallowed
+    guard !quick else { return }
+    window.titlebarSeparatorStyle = .none
+    window.showsToolbarButton = false
+    if window.toolbar == nil {
+      let toolbar = NSToolbar(identifier: toolbarID)
+      toolbar.displayMode = .iconOnly
+      toolbar.allowsUserCustomization = false
+      window.toolbar = toolbar
+    }
   }
 }
 

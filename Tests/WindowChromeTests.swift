@@ -1,0 +1,105 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+// Load the real title bar and pane header in a private window. The position
+// of each native control is measured in window coordinates, not local frames.
+@Test @MainActor func windowControlAlignment() async throws {
+  _ = NSApplication.shared
+  let frame = CGRect(x: 0, y: 0, width: 840, height: 480)
+  let window = NSWindow(
+    contentRect: frame,
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.appearance = NSAppearance(named: .aqua)
+  defer {
+    window.orderOut(nil)
+    window.close()
+  }
+
+  let ws = Workspace()
+  ws.prefs = [:]
+  ws.width = 167
+  ws.horizontal = false
+  ws.headers = true
+  ws.dayTheme = "Coastal Linen"
+  ws.dark = false
+  let block: Object = [
+    "block_id": "shell", "window_id": "run", "session_id": "work",
+    "creator_name": "com.superlogical.terminal", "program": "bash",
+    "cwd": "~/Documents/ChatGPT/Saurus",
+  ]
+  let layer: Object = ["layer_id": "l", "blocks": [block]]
+  let tab: Object = ["window_id": "run", "focused_block_id": "shell", "layers": [layer]]
+  ws.local.sessions = [Session(["session_id": "work", "label": "work", "windows": [tab]])]
+  ws.local.connected = true
+  let pane = Pane(
+    ws: ws, block: Block(block), surface: nil, focused: true, layer: Layer(layer), move: { _ in },
+    finish: {})
+  let host = NSHostingView(
+    rootView: WindowChromeFixture(ws: ws, pane: pane).environment(\.colorScheme, .light))
+  window.contentView = host
+  window.orderBack(nil)
+  // WindowProbe installs the toolbar on the next main queue turn. A busy
+  // render pass can keep that turn queued after a fixed sleep has elapsed.
+  for _ in 0..<150 {
+    if ws.window === window && window.toolbar?.isVisible == true { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  let root = try #require(host.superview)
+  try #require(ws.window === window)
+  let bar = try #require(window.toolbar)
+  #expect(bar.isVisible)
+  for (stage, open) in [("open", true), ("closed", false), ("compact", false), ("resized", true)] {
+    ws.sidebar = open
+    ws.prefs["interface.panes.density"] = stage == "compact" ? "compact" : "comfortable"
+    if stage == "resized" { window.setContentSize(NSSize(width: 710, height: 400)) }
+    try await Task.sleep(for: .milliseconds(100))
+    root.layoutSubtreeIfNeeded()
+    #expect(bar === window.toolbar)
+    let center = window.frame.height - WorkspaceChrome.centerY
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      let button = try #require(window.standardWindowButton(kind))
+      let rect = button.convert(button.bounds, to: nil)
+      #expect(!button.isHiddenOrHasHiddenAncestor)
+      #expect(abs(rect.midY - center) <= 1)
+      #expect(rect.maxX < WorkspaceChrome.toggleX - 12)
+      let point = CGPoint(x: rect.midX, y: center)
+      #expect(root.hitTest(point) === button)
+    }
+    let toggle = NSPoint(x: WorkspaceChrome.toggleX, y: center)
+    let hit = try #require(root.hitTest(toggle))
+    #expect(hit === host || hit.isDescendant(of: host))
+    if let path = ProcessInfo.processInfo.environment["SAURUS_WINDOW_RENDER"] {
+      let bounds = NSRect(
+        x: 0, y: root.bounds.height - 90, width: min(654, root.bounds.width), height: 90)
+      let pixels = try #require(root.bitmapImageRepForCachingDisplay(in: bounds))
+      root.cacheDisplay(in: bounds, to: pixels)
+      let data = try #require(pixels.representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("bar-" + stage + ".png"))
+    }
+  }
+}
+private struct WindowChromeFixture: View {
+  @ObservedObject var ws: Workspace
+  let pane: Pane
+  var body: some View {
+    HStack(spacing: 0) {
+      if ws.sidebar { Sidebar(ws: ws).frame(width: ws.width) }
+      VStack(spacing: 0) {
+        pane.header
+        Spacer()
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ws.background, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+          RoundedRectangle(cornerRadius: 10).strokeBorder(ws.ink.opacity(0.19), lineWidth: 0.85)
+        )
+        .padding(.leading, ws.sidebar ? 0 : 8).padding([.top, .bottom, .trailing], 8)
+    }.background(ws.chrome).background(WindowRef(ws: ws)).ignoresSafeArea(.container, edges: .top)
+  }
+}
