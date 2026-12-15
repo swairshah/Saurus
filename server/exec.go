@@ -214,6 +214,9 @@ func commandFor(argv []string, options M) (*exec.Cmd, error) {
 			k, v, _ := strings.Cut(kv, "=")
 			env[k] = v
 		}
+		for k, v := range rexdContext(argv[0]) {
+			env[k] = v
+		}
 		if cwd != "" {
 			env["PWD"] = cwd
 		}

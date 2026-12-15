@@ -418,6 +418,14 @@ func (d *Server) spawn(b *Block, o M) error {
 		env = append(env, v)
 	}
 	env = append(env, "TERM="+terminalType(), "COLORTERM=truecolor", "TERM_PROGRAM=Saurus", "SAURUS_BLOCK="+b.ID, "PATH="+bin+":"+os.Getenv("PATH"))
+	if ctx := rexdContext(args[0]); ctx != nil {
+		ctx["REX_BLOCK"], ctx["REX_SESSION"] = b.ID, b.Session
+		for k, v := range ctx {
+			if obj(o, "env")[k] != false {
+				env = append(env, k+"="+v)
+			}
+		}
+	}
 	if _, specified := obj(o, "env")["BROWSER"]; !specified && os.Getenv("BROWSER") == "" && os.Getenv("SAURUS_BROWSER") != "off" {
 		if st, e := os.Stat(filepath.Join(bin, "saurus-open")); e == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
 			env = append(env, "BROWSER=saurus-open")

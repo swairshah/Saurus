@@ -47,6 +47,7 @@ const usage = `Saurus • persistent terminals
   saurus terminfo host install DESTINATION [-- SSH_OPTIONS...] | host forget HOST | host ls
   saurus skill status|setup|remove|show [--project] [--agent AGENT] [--dry-run] [--session-naming]
   saurus actions | keymap | config path | config check [PATH] | config reload | events
+  saurus rexd setup | rexd install PLUGIN | rexd daemon | rexd status
   saurus client ls | client inspect [client]
   saurus home [set ENDPOINT [--label NAME] | unset] [--json]
   saurus hosts check [LABEL...] [--timeout 10s] [--json]
@@ -89,6 +90,9 @@ func main() {
 	}
 }
 func run(argv []string) error {
+	if len(argv) > 0 && argv[0] == "rexd" {
+		return rexdCLI(argv[1:])
+	}
 	if len(argv) == 1 && argv[0] == "__resume" {
 		return execResumeProgram()
 	}

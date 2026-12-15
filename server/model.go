@@ -376,7 +376,7 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 		return d.newPluginBlock(spec, sid, owner)
 	}
 	options := obj(spec, "options")
-	b := &Block{ID: id("block"), Label: str(spec, "label"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
+	b := &Block{ID: id("block"), Session: sid, Label: str(spec, "label"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}
@@ -624,6 +624,7 @@ func (d *Server) load() error {
 			b.Title = ""
 			b.Exited = false
 			b.Owner = ""
+			b.Session = s.ID
 			if _, e := os.Stat(b.Cwd); e != nil {
 				b.Cwd = home()
 			}
