@@ -128,9 +128,44 @@ import Testing
       }
       #expect(h.block?.app == "codex")
     }
+    if exe == "nvim" && env["SAURUS_LEGACY_LAB"] != "1" {
+      for _ in 0..<80 {
+        if h.block?.app == "codex" && h.block?.title == "Editing notes" { break }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      #expect(h.block?.app == "codex")
+      #expect(h.block?.state == "working")
+      #expect(h.block?.name == "Editing notes")
+      #expect(h.block?.iconName == "neovim")
+    }
     #expect(h.block?.id == id)
     h.terminal("write", ["data": "\r"])
     try await wait("shell")
   }
+  if env["SAURUS_LEGACY_LAB"] != "1" {
+    let python = try #require(env["SAURUS_PYTHON"])
+    h.terminal("write", ["data": "'\(python)' -u '\(root)/workbench.py'\r"])
+    try await wait("python")
+    #expect(h.block?.program == "workbench.py")
+    h.terminal("write", ["data": "\r"])
+    try await wait("shell")
+  }
   #expect(h.block?.id == id)
+}
+
+@Test func nestedReportsAndScriptNames() {
+  for (name, icon) in [("nvim", "neovim"), ("tmux: client", "shell"), ("emacs", "emacs")] {
+    let pane = Block([
+      "program": name, "app": "claude", "title": "Editing notes", "status_title": "Review",
+      "message": "Approve", "state": "blocked",
+    ])
+    #expect(pane.program == name && pane.iconName == icon)
+    #expect(pane.name == "Editing notes" && pane.message == "Approve" && pane.state == "blocked")
+  }
+  for runtime in ["python3.10", "node", "bun", "ruby3.1", "php8.2"] {
+    let fg = ["name": runtime, "script": "/tmp/work/runner"]
+    #expect(Block(["foreground": fg]).name == "runner")
+    let agent = Block(["foreground": fg, "app": "codex", "status_title": "Review"])
+    #expect(agent.program == "codex" && agent.iconName == "codex" && agent.name == "Review")
+  }
 }

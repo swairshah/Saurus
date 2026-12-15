@@ -24,8 +24,8 @@ func resumeProcessArgs(pid int, keep map[string]bool) ([]string, map[string]stri
 		return nil, nil
 	}
 	raw = bytes.TrimLeft(raw, "\x00")
-	if len(keep) == 0 && n > 2 {
-		n = 2
+	if len(keep) == 0 {
+		n = min(n, displayArgLimit)
 	}
 	argv := make([]string, 0, n)
 	for range n {

@@ -44,10 +44,10 @@ struct Block: Identifiable {
     progress = o["progress"] as? Int
     statusCount = o["status_count"] as? Int ?? 0
     app = o.text("app")
-    let fg = o.object("foreground")
-    program = app.nonempty ?? fg.text("name").nonempty ?? o.text("program")
-    iconName = ProgramArtwork.slug(program: o.text("program"), app: app, foreground: fg)
-    title = o.text("status_title").nonempty ?? o.text("title")
+    let identity = ProgramArtwork.identity(o)
+    program = identity.program
+    iconName = identity.icon
+    title = identity.title
     let rawLabel = o.text("label")
     let isShell = creator == "com.superlogical.terminal" && rawLabel == "shell"
     label = isShell || rawLabel == "Block \(id.suffix(8))" ? "" : rawLabel

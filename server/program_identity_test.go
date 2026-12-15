@@ -81,3 +81,31 @@ func TestExpireStatusWithoutDesktop(t *testing.T) {
 		t.Fatal("stale report survived a disconnected client")
 	}
 }
+
+func TestInterpreterDisplayIsNotAResumeCommand(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "workbench.py")
+	if err := os.WriteFile(file, []byte("input()"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"python3.10", "-I", "-u", "workbench.py"}, {"python", "--", file},
+		{"node", file}, {"bun", "run", file}, {"ruby3.1", file}, {"php8.3", "-f", file},
+	} {
+		if got := displayScript(args[0], args, dir); got != file {
+			t.Errorf("missing script for %q: %q", args, got)
+		}
+		if got := scriptProgram(args[0], args, dir); got != "" {
+			t.Errorf("display-only script used for resume: %q", got)
+		}
+	}
+	for _, args := range [][]string{
+		{"python3", "-m", file}, {"python", "-c", file}, {"node", "-e", file},
+		{"php", "-r", file}, {"python", "-X", file}, {"pythonish", file},
+		{"python", dir}, {"python3"}, {"ruby", "absent.rb", file},
+	} {
+		if got := displayScript(args[0], args, dir); got != "" {
+			t.Errorf("misidentified %q as %q", args, got)
+		}
+	}
+}

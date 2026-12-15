@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -36,6 +37,55 @@ func programIdentity(process M) foregroundIdentity {
 	return foregroundIdentity{PID: pid, Name: str(info, "name"), Script: str(info, "script"), Executable: path}
 }
 
+// Read a short prefix for interpreter flags without retaining the command
+// line or reading the process environment for display.
+const displayArgLimit = 8
+
+var displayRuntime = regexp.MustCompile(`^(python|nodejs|node|bun|ruby|php)([0-9]+(\.[0-9]+)*)?$`)
+
+// Interpreters can run ordinary non-executable source files. This hint is
+// display-only. Resume rules independently require an executable program.
+func displayScript(path string, argv []string, cwd string) string {
+	runtime := displayRuntime.FindStringSubmatch(filepath.Base(path))
+	if len(runtime) == 0 {
+		return scriptProgram(path, argv, cwd)
+	}
+	if len(argv) < 2 {
+		return ""
+	}
+	args := argv[1:]
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" || (runtime[1] == "bun" && arg == "run") || (runtime[1] == "php" && arg == "-f") {
+			args = args[1:]
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			break
+		}
+		// Skip known switches without values. Never treat inline code,
+		// module names, option values or trailing arguments as a script.
+		if runtime[1] != "python" || len(arg) < 2 || strings.Trim(arg[1:], "bBdEhiIOPqRsSuvVx") != "" {
+			return ""
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 || !validResumeText(args[0]) || !executableName(filepath.Base(args[0])) {
+		return ""
+	}
+	script := args[0]
+	if !filepath.IsAbs(script) {
+		if !filepath.IsAbs(cwd) {
+			return ""
+		}
+		script = filepath.Join(cwd, script)
+	}
+	if info, err := os.Stat(script); err == nil && info.Mode().IsRegular() {
+		return script
+	}
+	return ""
+}
+
 // Resolve the name of a symlink such as ~/.local/bin/claude as well as
 // the binary it currently targets. Ignore flags, inline code and prompts.
 func describeInvocation(info M, pid int) {
@@ -50,7 +100,7 @@ func describeInvocation(info M, pid int) {
 	if filepath.IsAbs(argv[0]) && argv[0] != path && sameProgram(argv[0], path) {
 		info["invoked_path"] = argv[0]
 	}
-	if script := scriptProgram(path, argv, str(info, "cwd")); script != "" {
+	if script := displayScript(path, argv, str(info, "cwd")); script != "" {
 		info["script"] = script
 	}
 }

@@ -2,6 +2,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from compare import ROOT, SAURUS, REX, endpoint
@@ -21,6 +22,10 @@ int main(int n, char **argv) {
         printf("\033]7501;state=working:app=codex\007");
         fflush(stdout);
     }
+    if (strstr(argv[0], "/nvim")) {
+        printf("\033]2;Editing notes\007\033]7501;state=working:app=codex:title=TmVzdGVk\007");
+        fflush(stdout);
+    }
     char c;
     return read(0, &c, 1) != 1;
 }
@@ -36,7 +41,8 @@ int main(int n, char **argv) {
             script.chmod(0o755)
             binary.unlink()
             binary.symlink_to(script)
-        env = dict(lab.env, SAURUS_PROGRAM_LAB=str(lab.home),
+        (lab.home / "workbench.py").write_text("input()\n")
+        env = dict(lab.env, SAURUS_PROGRAM_LAB=str(lab.home), SAURUS_PYTHON=sys.executable,
                    SAURUS_LEGACY_LAB="1" if legacy else "0",
                    SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
         result = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopProgramTransitions"],
@@ -44,7 +50,7 @@ int main(int n, char **argv) {
                                 stderr=subprocess.STDOUT, timeout=65)
         if result.returncode or "desktopProgramTransitions() passed" not in result.stdout:
             raise AssertionError(label + "\n" + result.stdout[-1600:])
-        print(f"{label} switched through Pi, Codex, Claude Code, Antigravity and Neovim, "
+        print(f"{label} switched through Pi, Codex, Claude Code, Antigravity, Neovim with a nested status and a Python script, "
               "returning to the shell tile each time.", flush=True)
 
 

@@ -69,13 +69,41 @@ enum ProgramArtwork {
     }
     if catalog.contains(command) { return command }
     if let name = aliases[command] { return name }
-    for prefix in ["python", "ipython", "pip", "ruby", "node"] where command.hasPrefix(prefix) {
+    for prefix in ["python", "ipython", "pip", "ruby", "node", "php", "bun"] where command.hasPrefix(prefix) {
       let version = command.dropFirst(prefix.count)
       if version.allSatisfy({ $0.isNumber || $0 == "." }) { return aliases[prefix] ?? prefix }
     }
     if command.hasPrefix("codex-aarch64-") || command.hasPrefix("codex-x86-64-") { return "codex" }
     if command.hasPrefix("kubectl-") { return "kubernetes" }
     return nil
+  }
+
+  // Reports from a nested agent still count for progress and unread state.
+  // Keep the terminal owner's program and OSC title for the tab itself.
+  static func identity(_ data: Object) -> (program: String, icon: String, title: String) {
+    let foreground = data.object("foreground")
+    let process = foreground.text("name").nonempty ?? data.text("program")
+    let command = (process as NSString).lastPathComponent.lowercased()
+    let owner = ["neovim", "vim", "emacs"].contains(key(command) ?? "")
+      || ["tmux", "screen", "zellij"].contains(
+        String(command.prefix { $0 != ":" && !$0.isWhitespace }))
+    if owner {
+      return (process, key(command) ?? "shell", data.text("title"))
+    }
+    let app = data.text("app")
+    let icon = slug(program: process, app: app, foreground: foreground)
+    let title = data.text("status_title").nonempty ?? data.text("title")
+    let script = (foreground.text("script") as NSString).lastPathComponent
+    if app.isEmpty, !script.isEmpty,
+      ["python", "node", "bun", "ruby", "php"].contains(key(command) ?? "")
+    {
+      // Packaged CLIs share names such as cli.js. Prefer the package
+      // identity in that case, and the actual filename for ordinary scripts.
+      let name = ["pi", "codex", "claude-code", "gemini", "copilot", "opencode"].contains(icon)
+        ? (icon == "claude-code" ? "claude" : icon) : script
+      return (name, icon, title)
+    }
+    return (app.nonempty ?? process, icon, title)
   }
 
   static func slug(program: String, app: String = "", foreground: Object = [:]) -> String {
@@ -126,7 +154,7 @@ extension Host {
     // Older servers can retain an agent's last report after its process exits.
     // Prefer the current executable, except when the report identifies a runtime.
     guard let slug = legacyIcons[block.id] else { return block.iconName }
-    if ["node", "bun", "python", "ruby"].contains(slug), !block.app.isEmpty,
+    if ["node", "bun", "python", "ruby", "php"].contains(slug), !block.app.isEmpty,
       block.iconName != "shell"
     {
       return block.iconName

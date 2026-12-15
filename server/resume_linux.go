@@ -14,8 +14,8 @@ func resumeProcessArgs(pid int, keep map[string]bool) ([]string, map[string]stri
 	}
 	defer clear(data)
 	if len(keep) == 0 {
-		args := strings.SplitN(strings.TrimSuffix(string(data), "\x00"), "\x00", 3)
-		return args[:min(2, len(args))], nil
+		args := strings.SplitN(strings.TrimSuffix(string(data), "\x00"), "\x00", displayArgLimit+1)
+		return args[:min(displayArgLimit, len(args))], nil
 	}
 	argv := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
 	raw, _ := os.ReadFile(root + "environ")
