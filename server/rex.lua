@@ -293,6 +293,9 @@ local function blocks(server)
     local label=server or ctx.server
     local sid=not server and ctx.session_id or nil
     local bid=target or (not server and ctx.block_id or nil)
+    if _script_notice and not bid then
+      error('rex.block: there is no current block, so pass a block ID or label, such as rex.block("tests")',3)
+    end
     local b,err=_rpc("session.describe_block",{block_id=bid,session_id=not target and sid or nil},label)
     if not b then return nil,err end
     local handle={id=b.block.block_id,session_id=b.session_id or sid,_handle=true}

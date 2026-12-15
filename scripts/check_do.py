@@ -87,7 +87,15 @@ def check(lab, client):
     run("-s", "missing", "-e", read, status=3, error='session target "missing" not found')
     run("-e", "error('fail')", status=1, error="-e:1: fail")
 
+    run("-s", "study", "-e", "local pane=rex.block()", status=1,
+        error="-e:1: rex.block: there is no current block")
     timer = "running: 1 timer; Ctrl-C to stop\n"
+    # rex.wait must not re-enter the script to run timers before it returns.
+    waiting = '''rex.after(.01,function()print("tick")end)
+local ev,why=rex.wait("window_label_changed",.05)
+assert(ev==nil and why=="timeout")
+return 42'''
+    assert run("-s", "study", "-e", waiting, stderr=timer) == "42\ntick\n"
     assert run("-e", 'rex.after(.01,function()print("tick")end);rex.sleep(.04);return 3',
                stderr=timer) == "3\ntick\n"
     assert run("-e", 'rex.after(2,function()print("late")end);return 7',
