@@ -367,7 +367,16 @@ final class Workspace: ObservableObject {
     case "state":
       let s = msg.object("state")
       let previous = h.sessions
-      h.sessions = s.rows("sessions").map(Session.init)
+      let priorTabs = Dictionary(previous.flatMap(\.tabs).map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+      h.sessions = s.rows("sessions").map { row in
+        var session = Session(row)
+        for i in session.tabs.indices {
+          let prior = priorTabs[session.tabs[i].id]
+          session.tabs[i].inheritPaneOrder(from: prior)
+        }
+        return session
+      }
       if !h.closingBlocks.isEmpty {
         let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
         h.closingBlocks.formIntersection(live)
@@ -422,6 +431,7 @@ final class Workspace: ObservableObject {
       h.configError = msg.text("config_error")
       let justConnected = !h.connected
       h.connected = true
+      if justConnected && msg["live_programs"] as? Bool != true { followLegacyPrograms(h) }
       h.status = ""
       retries[h.id] = 0
       if h === local && !isQuick {

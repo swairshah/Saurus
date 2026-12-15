@@ -64,7 +64,10 @@ struct MinimizedPanes: View {
           restore(layer)
         } label: {
           HStack(spacing: 6) {
-            AppTile(program: block?.program ?? "zsh").frame(width: 16, height: 16)
+            if let block {
+              ProgramIcon(ws: ws, block: block, selected: true, focused: false)
+                .frame(width: 16, height: 16)
+            }
             if width >= 78 {
               Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 .truncationMode(.middle)

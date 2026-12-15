@@ -326,18 +326,8 @@ struct Pane: View {
           .clipped().contentShape(Rectangle())
           .allowsHitTesting(!ws.sidebar).accessibilityHidden(ws.sidebar)
       }
-      if TabProgram(block.program) == .shell && !block.onboarding && !block.plugin {
-        Path { path in
-          path.move(to: CGPoint(x: 1, y: 2))
-          path.addLine(to: CGPoint(x: 5.5, y: 6))
-          path.addLine(to: CGPoint(x: 1, y: 10))
-          path.move(to: CGPoint(x: 7, y: 10))
-          path.addLine(to: CGPoint(x: 13, y: 10))
-        }.stroke(ws.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-          .frame(width: 14, height: 12).frame(width: ws.sidebar ? 14 : 20)
-      } else {
-        ProgramIcon(ws: ws, block: block, selected: true, focused: focused).scaleEffect(0.84)
-      }
+      ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
+        .frame(width: ws.sidebar ? 15 : 20)
       Text(
         ws.enabled("terminal.titles.prefer_generated")
           ? block.label.nonempty ?? block.program : block.name

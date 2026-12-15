@@ -50,6 +50,9 @@ extension Host {
     let activeBridge = bridge
     bridge = nil
     connected = false
+    legacyProbe?.cancel()
+    legacyProbe = nil
+    legacyIcons.removeAll()
     status = reason
     watching.removeAll()
     closingBlocks.removeAll()

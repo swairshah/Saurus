@@ -1,0 +1,44 @@
+"""Check foreground program changes with live PTYs and the actual desktop bridge."""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+from compare import ROOT, SAURUS, REX, endpoint
+
+
+def check(server, label, legacy=False):
+    with endpoint(server) as lab:
+        lab("new", "icons", "--shell=none", "--", "/bin/zsh", "-f")
+        # Named test programs stay in the foreground until the test sends Return.
+        binary = lab.home / "pi"
+        subprocess.run(["/usr/bin/cc", "-x", "c", "-", "-o", binary], check=True,
+                       input=b"#include <unistd.h>\nint main(){char c; return read(0,&c,1)!=1;}\n")
+        for name in ("codex", "2.1.347", "agy", "nvim"):
+            shutil.copy(binary, lab.home / name)
+        (lab.home / "claude").symlink_to(lab.home / "2.1.347")
+        # Match Pi's launcher, which execs a Node script under node_modules/.bin.
+        if shutil.which("node"):
+            script = lab.home / "node_modules/@earendil-works/pi-coding-agent/dist/cli.js"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env node\nprocess.stdin.once('data',()=>process.exit(0))\n")
+            script.chmod(0o755)
+            binary.unlink()
+            binary.symlink_to(script)
+        env = dict(lab.env, SAURUS_PROGRAM_LAB=str(lab.home),
+                   SAURUS_LEGACY_LAB="1" if legacy else "0",
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        result = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopProgramTransitions"],
+                                env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=65)
+        if result.returncode or "desktopProgramTransitions() passed" not in result.stdout:
+            raise AssertionError(label + "\n" + result.stdout[-1600:])
+        print(f"{label} switched through Pi, Codex, Claude Code, Antigravity and Neovim, "
+              "returning to the shell tile each time.", flush=True)
+
+
+if __name__ == "__main__":
+    check(SAURUS, "Saurus")
+    check(REX, "Rex")
+    if legacy := os.environ.get("SAURUS_PREVIOUS_CLI"):
+        check(legacy, "Older Saurus", legacy=True)

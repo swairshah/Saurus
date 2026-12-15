@@ -24,6 +24,8 @@ enum TabProgram: Equatable {
 struct AppTile: View {
   let program: String
   var shellTint = Color(red: 0.48, green: 0.86, blue: 0.53)
+  var slug: String?
+  var customShell = false
   var kind: TabProgram { TabProgram(program) }
   var colors: [Color] {
     switch kind {
@@ -46,7 +48,8 @@ struct AppTile: View {
         path.addLine(to: .init(x: 4.5, y: 11))
         path.move(to: .init(x: 8, y: 11))
         path.addLine(to: .init(x: 13, y: 11))
-      }.stroke(shellTint, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)).frame(width:18,height:15)
+      }.stroke(shellTint, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+        .frame(width: 18, height: 15)
     case .pi:
       Text("Pi").font(.system(size: 10, weight: .black, design: .monospaced)).foregroundStyle(
         .black)
@@ -65,24 +68,39 @@ struct AppTile: View {
     }
   }
 
-  var body: some View {
+  @ViewBuilder var body: some View {
+    let name = slug ?? ProgramArtwork.slug(program: program)
+    Group {
+      if !(customShell && name == "shell"), let image = ProgramArtwork.image(name) {
+        Image(nsImage: image).resizable().interpolation(.high).frame(width: 18, height: 18)
+          .frame(width: 18, height: 14)
+      } else {
+        fallback
+      }
+    }
+    .padding(1).background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 4.5))
+    .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.6))
+    .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
+    .accessibilityHidden(true)
+  }
+
+  private var fallback: some View {
     glyph.font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
       .frame(width: 18, height: 14)
       .background(
         LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom),
         in: RoundedRectangle(cornerRadius: 3.6)
       )
-      .padding(1).background(.white.opacity(0.78), in: RoundedRectangle(cornerRadius: 4.5))
-      .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.55))
-      .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
-      .accessibilityHidden(true)
   }
 }
 struct ProgramIcon: View {
   @ObservedObject var ws: Workspace
   let block: Block
   let selected, focused: Bool
+  var host: Host?
+  var header = false
   var body: some View {
+    let slug = (host ?? ws.host).icon(for: block)
     let mode = ws.option("interface.tabs.color")
     let color =
       mode == "always" || selected && (mode == "active_tabs" || mode == "active_panes" && focused)
@@ -95,7 +113,25 @@ struct ProgramIcon: View {
     } else if block.plugin {
       Image(systemName: "puzzlepiece.extension").frame(width: 19)
     } else {
-      AppTile(program: block.program, shellTint: tint).saturation(color ? 1 : 0)
+      if header, let glyph = ProgramArtwork.image(slug, glyph: true) {
+        Image(nsImage: glyph).renderingMode(.template).resizable().interpolation(.high)
+          .scaledToFit().frame(width: 15, height: 15).foregroundStyle(ws.ink)
+      } else if header && slug == "shell" {
+        Path { path in
+          path.move(to: CGPoint(x: 1, y: 2))
+          path.addLine(to: CGPoint(x: 5.5, y: 6))
+          path.addLine(to: CGPoint(x: 1, y: 10))
+          path.move(to: CGPoint(x: 7, y: 10))
+          path.addLine(to: CGPoint(x: 13, y: 10))
+        }.stroke(ws.ink, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+          .frame(width: 14, height: 12)
+      } else {
+        AppTile(
+          program: block.program, shellTint: tint, slug: slug,
+          customShell: theme == "theme_accent" || theme == "theme"
+        )
+        .saturation(color ? 1 : 0).scaleEffect(header ? 0.84 : 1)
+      }
     }
   }
 }
@@ -147,13 +183,13 @@ struct TabRow: View {
   @State private var hovering = false
   var hover: Bool { hovering && !lifted && !suppressHover }
   var selected: Bool { ws.host === h && ws.tab?.id == tab.id }
-  var body: some View {
+  var appearance: some View {
     HStack(spacing: 7) {
-      let icons = [tab.focused].compactMap { $0 } + tab.blocks.filter { $0.id != tab.focus }
+      let icons = tab.iconBlocks
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
       TabIconStack(count: min(maximum, icons.count)) { index in
         let icon = icons[index]
-        ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus)
+        ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
       }.overlay(alignment: .topTrailing) {
         if ws.unread.contains(tab.id) && !selected {
           Circle().fill(Color.accentColor).frame(width: 7, height: 7)
@@ -166,7 +202,8 @@ struct TabRow: View {
             ? tab.label.nonempty ?? tab.focused?.label.nonempty ?? tab.focused?.program ?? tab.name
             : tab.name
         ).foregroundColor(ws.ink.opacity(selected ? 1 : 0.72))
-          + Text(tab.path.isEmpty ? "" : " " + tab.path).foregroundColor(ws.ink.opacity(selected ? 0.60 : 0.42)))
+          + Text(tab.path.isEmpty ? "" : " " + tab.path).foregroundColor(
+            ws.ink.opacity(selected ? 0.60 : 0.42)))
           .fixedSize(horizontal: true, vertical: false)
       }.clipped()
     }
@@ -202,61 +239,63 @@ struct TabRow: View {
           .shadow(color: .black.opacity(ws.dark ? 0.23 : 0.078), radius: 6, y: 2)
           .overlay(Capsule().stroke(ws.tabStroke.opacity(0.72), lineWidth: 0.6))
           .overlay(Capsule().strokeBorder(.white.opacity(ws.dark ? 0.10 : 0.68), lineWidth: 0.9))
-        .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 15) } }
+          .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 15) } }
       } else if hover {
         Capsule().fill(ws.ink.opacity(0.05))
       }
     }
-    .contentShape(Rectangle()).onHover { hovering = $0 }
-    .onTapGesture { if !lifted { ws.select(h, tab) } }
-    .help(tab.name + " " + tab.path)
-    .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
-    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    .contextMenu {
-      Button("Rename Tab…") {
-        ws.input("Rename Tab", value: tab.label, confirm: "Rename") {
-          h.call("session.set_window_label", ["window_id": tab.id, "label": $0])
-        }
-      }
-      Button("New Tab") {
-        if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
-          ws.newTab(h, s)
-        }
-      }
-      Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
-      Menu("Move to Session") {
-        ForEach(ws.sidebarSessions(on: h)) { s in
-          Button(s.label) {
-            h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
+  }
+  var body: some View {
+    appearance.contentShape(Rectangle()).onHover { hovering = $0 }
+      .onTapGesture { if !lifted { ws.select(h, tab) } }
+      .help(tab.name + " " + tab.path)
+      .accessibilityElement(children: .combine).accessibilityLabel(tab.name + " " + tab.path)
+      .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+      .contextMenu {
+        Button("Rename Tab…") {
+          ws.input("Rename Tab", value: tab.label, confirm: "Rename") {
+            h.call("session.set_window_label", ["window_id": tab.id, "label": $0])
           }
         }
+        Button("New Tab") {
+          if let s = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == tab.id }) }) {
+            ws.newTab(h, s)
+          }
+        }
+        Button("Move Tab to New Window") { ws.moveToNewWindow(h, tab.id) }
+        Menu("Move to Session") {
+          ForEach(ws.sidebarSessions(on: h)) { s in
+            Button(s.label) {
+              h.call("session.transfer_window", ["window_id": tab.id, "to_session_id": s.id])
+            }
+          }
+        }
+        Divider()
+        Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
+          ws.perform("client.tab.mute", ["window_id": tab.id])
+        }
+        Button(ws.unread.contains(tab.id) ? "Mark as Read" : "Mark as Unread") {
+          ws.perform("client.tab.unread", ["window_id": tab.id])
+        }
+        Button("Close Tab") {
+          ws.closeItem(h, tab: tab.id)
+        }
       }
-      Divider()
-      Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
-        ws.perform("client.tab.mute", ["window_id": tab.id])
-      }
-      Button(ws.unread.contains(tab.id) ? "Mark as Read" : "Mark as Unread") {
-        ws.perform("client.tab.unread", ["window_id": tab.id])
-      }
-      Button("Close Tab") {
-        ws.closeItem(h, tab: tab.id)
-      }
-    }
-    .modifier(SystemTabDrag(enabled: !reordering, id: tab.id))
-    .dropDestination(for: String.self) { ids, _ in
-      guard let id = ids.first, let session = tab.focused?.session, id != tab.id else {
-        return false
-      }
-      if id.hasPrefix("block:") {
-        h.call("saurus.move_to_tab", ["block_id": id, "destination": tab.id])
+      .modifier(SystemTabDrag(enabled: !reordering, id: tab.id))
+      .dropDestination(for: String.self) { ids, _ in
+        guard let id = ids.first, let session = tab.focused?.session, id != tab.id else {
+          return false
+        }
+        if id.hasPrefix("block:") {
+          h.call("saurus.move_to_tab", ["block_id": id, "destination": tab.id])
+          return true
+        }
+        guard id.hasPrefix("window:") else { return false }
+        h.call(
+          "session.transfer_window",
+          ["window_id": id, "to_session_id": session, "before_window_id": tab.id, "focus": true])
         return true
       }
-      guard id.hasPrefix("window:") else { return false }
-      h.call(
-        "session.transfer_window",
-        ["window_id": id, "to_session_id": session, "before_window_id": tab.id, "focus": true])
-      return true
-    }
   }
 }
 struct GroupLine: View {
@@ -330,7 +369,9 @@ struct Sidebar: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More")
         .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
-      }.padding(.trailing, 14).padding(.top, 2 * WorkspaceChrome.centerY - SidebarGrid.top).frame(height: SidebarGrid.top).background(
+      }.padding(.trailing, 14).padding(.top, 2 * WorkspaceChrome.centerY - SidebarGrid.top).frame(
+        height: SidebarGrid.top
+      ).background(
         WindowDragArea())
       if ws.filtering {
         HStack(spacing: 5) {
@@ -433,7 +474,11 @@ struct Sidebar: View {
           }
       }.padding(.horizontal, 13).frame(height: SidebarGrid.footer)
     }.foregroundStyle(ws.ink)
-      .background { if ws.customBackdrop == nil && ws.option("interface.appearance.style") != "glass" { ws.tabStrip } }
+      .background {
+        if ws.customBackdrop == nil && ws.option("interface.appearance.style") != "glass" {
+          ws.tabStrip
+        }
+      }
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
   @ViewBuilder func priorities(_ h: Host) -> some View {

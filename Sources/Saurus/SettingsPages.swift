@@ -319,7 +319,8 @@ extension Preferences {
                 let theme = ws.option("interface.tabs.shell_icon_theme")
                 AppTile(
                   program: ["zsh", "python", "node"][index],
-                  shellTint: theme == "default" ? .green : theme == "theme" ? ws.ink : .accentColor
+                  shellTint: theme == "default" ? .green : theme == "theme" ? ws.ink : .accentColor,
+                  customShell: theme != "default"
                 )
                 .saturation(
                   ws.option("interface.tabs.color") == "always"

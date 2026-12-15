@@ -1,0 +1,129 @@
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+@Test func programIdentities() {
+  #expect(ProgramArtwork.catalog.count == 156)
+  for name in ProgramArtwork.catalog {
+    #expect(ProgramArtwork.slug(program: name) == name)
+  }
+  for (name, slug) in [
+    "/usr/local/bin/Claude": "claude-code", "Claude Code": "claude-code", "π": "pi",
+    "codex-aarch64-apple-darwin": "codex", "agy": "antigravity",
+    "nvim": "neovim", "python3.12": "python", "pine": "shell", "zsh": "shell",
+    "kubectl": "kubernetes", "lazygit": "git-changes", "cargo": "rust",
+  ] {
+    #expect(ProgramArtwork.slug(program: name) == slug)
+  }
+  for (folder, name) in [
+    "@earendil-works/pi-coding-agent": "pi", "@openai/codex": "codex",
+    "@anthropic-ai/claude-code": "claude-code", "@google/gemini-cli": "gemini",
+  ] {
+    let fg: Object = ["name": "node", "script": "/tools/node_modules/\(folder)/dist/cli.js"]
+    let pane = Block(["foreground": fg, "label": "Fix auth", "title": "nvim", "program": "zsh"])
+    #expect(pane.iconName == name)
+    #expect(pane.name == "Fix auth")
+  }
+  #expect(Block(["program": "zsh", "title": "Pi", "label": "Codex"]).iconName == "shell")
+  #expect(Block(["app": "Claude Code", "program": "node"]).iconName == "claude-code")
+  #expect(Block(["app": "project", "foreground": ["name": "pi"]]).iconName == "pi")
+}
+
+@Test func iconOrderTracksPaneFocus() {
+  func tab(_ focus: String, _ panes: [String], _ prior: Saurus.Tab? = nil) -> Saurus.Tab {
+    var result = Tab([
+      "focused_block_id": focus, "layers": [["blocks": panes.map { ["block_id": $0] }]],
+    ])
+    result.inheritPaneOrder(from: prior)
+    return result
+  }
+  let ids = ["a", "b", "c", "d"]
+  let first = tab("c", ids)
+  let second = tab("b", ids, first)
+  let third = tab("d", ids, second)
+  #expect(third.iconBlocks.map(\.id) == ["d", "b", "c", "a"])
+  #expect(tab("a", ["a", "c", "d"], third).iconBlocks.map(\.id) == ["a", "d", "c"])
+}
+
+@Test @MainActor func programIconPreview() throws {
+  _ = NSApplication.shared
+  #expect(ProgramArtwork.image("../../app") == nil)
+  guard let path = ProcessInfo.processInfo.environment["SAURUS_ICON_PROOF"] else { return }
+  for name in ProgramArtwork.catalog {
+    for glyph in [true, false] {
+      let art = try #require(ProgramArtwork.image(name, glyph: glyph))
+      #expect(art.size.width == art.size.height)
+    }
+  }
+  let ws = Workspace()
+  ws.prefs = [:]
+  ws.dayTheme = "Buttercream Diner"
+  ws.dark = false
+  ws.horizontal = false
+  ws.local.connected = true
+  let examples = [
+    ("pi", "Pi - planning"), ("codex", "Fix agent tests"), ("zsh", "zsh ~/projects"),
+    ("zsh", "Repair layout"), ("claude", "Build dashboard"), ("agy", "Antigravity"),
+    ("nvim", "nvim main.swift"), ("git", "git log"), ("python3", "python3 ~/work"),
+  ]
+  let rows: [Object] = examples.enumerated().map { i, example in
+    let blocks: [Object] = (0..<(i == 3 ? 3 : 1)).map { j in
+      [
+        "block_id": "b\(i)-\(j)", "program": "zsh", "foreground": ["name": example.0],
+        "session_id": "work", "window_id": "\(i)", "creator_name": "com.superlogical.terminal",
+      ]
+    }
+    return [
+      "window_id": "\(i)", "focused_block_id": "b\(i)-0", "label": example.1,
+      "layers": [["layer_id": "l\(i)", "blocks": blocks]],
+    ]
+  }
+  ws.local.sessions = [Session(["session_id": "work", "windows": rows, "active_window_id": "1"])]
+  ws.local.active = "work"
+  let view = ImageRenderer(
+    content: VStack(spacing: 2) {
+      ForEach(ws.local.sessions[0].tabs) { tab in TabRow(ws: ws, h: ws.local, tab: tab).appearance }
+    }.padding(10).frame(width: 167).background(ws.tabStrip).environment(\.colorScheme, .light))
+  view.scale = 2
+  let image = try #require(view.cgImage)
+  let rep = NSBitmapImageRep(cgImage: image)
+  let data = try #require(rep.representation(using: .png, properties: [:]))
+  try data.write(to: URL(fileURLWithPath: path))
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PROGRAM_LAB"] != nil))
+@MainActor func desktopProgramTransitions() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let root = try #require(env["SAURUS_PROGRAM_LAB"])
+  let ws = Workspace(helperURL: helper)
+  ws.start()
+  defer { ws.stop() }
+  let h = ws.local
+  func wait(_ expected: String) async throws {
+    for _ in 0..<240 {
+      if h.connected, let block = h.block, h.icon(for: block) == expected { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(
+      domain:
+        "Expected \(expected), got \(h.block.map { h.icon(for: $0) } ?? "-") \(ws.notice) \(h.status)",
+      code: 1)
+  }
+  try await wait("shell")
+  let id = try #require(h.block?.id)
+  #expect((h.legacyProbe != nil) == (env["SAURUS_LEGACY_LAB"] == "1"))
+  for (exe, slug) in [
+    ("pi", "pi"), ("codex", "codex"), ("claude", "claude-code"),
+    ("agy", "antigravity"), ("nvim", "neovim"),
+  ] {
+    h.terminal("write", ["data": "\(root)/\(exe)\r"])
+    try await wait(slug)
+    #expect(h.block?.id == id)
+    h.terminal("write", ["data": "\r"])
+    try await wait("shell")
+  }
+  #expect(h.block?.id == id)
+}

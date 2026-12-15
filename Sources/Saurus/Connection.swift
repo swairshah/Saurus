@@ -14,6 +14,7 @@ extension String {
 }
 struct Block: Identifiable {
   let id, session, window, program, title, label, cwd, state, message: String
+  let app, iconName: String
   let progress: Int?
   let statusCount: Int
   let onboarding, plugin: Bool
@@ -42,7 +43,10 @@ struct Block: Identifiable {
     window = o.text("window_id")
     progress = o["progress"] as? Int
     statusCount = o["status_count"] as? Int ?? 0
-    program = o.text("app").nonempty ?? o.text("program")
+    app = o.text("app")
+    let fg = o.object("foreground")
+    program = app.nonempty ?? fg.text("name").nonempty ?? o.text("program")
+    iconName = ProgramArtwork.slug(program: o.text("program"), app: app, foreground: fg)
     title = o.text("status_title").nonempty ?? o.text("title")
     label = o.text("label")
     cwd = o.text("cwd")
@@ -72,6 +76,18 @@ struct Tab: Identifiable {
   var focus: String
   let layers: [Layer]
   var blocks: [Block] { layers.flatMap(\.blocks) }
+  private(set) var recentPanes: [String] = []
+  mutating func inheritPaneOrder(from prior: Tab?) {
+    let live = Set(blocks.map(\.id))
+    recentPanes = (prior?.recentPanes ?? []).filter { live.contains($0) && $0 != focus }
+    if live.contains(focus) { recentPanes.insert(focus, at: 0) }
+  }
+  var iconBlocks: [Block] {
+    let all = blocks
+    var byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let ordered = ([focus] + recentPanes).compactMap { byID.removeValue(forKey: $0) }
+    return ordered + all.filter { byID[$0.id] != nil }
+  }
   var focused: Block? { blocks.first { $0.id == focus } ?? blocks.first }
   var name: String { label.nonempty ?? focused?.name ?? "Terminal" }
   var path: String { label.isEmpty ? focused?.path ?? "" : "" }
@@ -224,6 +240,8 @@ final class Host: Identifiable {
   var connected = false
   var connectionGeneration: UInt64 = 0
   var bridge: Bridge?
+  var legacyProbe: Task<Void, Never>?
+  var legacyIcons = [String: String]()
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
