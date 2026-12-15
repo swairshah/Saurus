@@ -5,6 +5,7 @@ import subprocess
 import select
 
 from compare import endpoint, REX, SAURUS
+from reverse import bridge
 
 
 CONFIG = '''rex.action{
@@ -144,6 +145,51 @@ return "ready"'''
         assert out == expected, (out, expected)
 
 
+def check_catalog(lab):
+    flags = ["-S", lab.address, "--autostart=false"]
+
+    def actions(client, *args):
+        return subprocess.check_output([client, *flags, "actions", *args], cwd=lab.home,
+                                       env=lab.env, timeout=5, text=True)
+
+    def compare(*args):
+        native = actions(SAURUS, *args)
+        reference = actions(REX, *args)
+        assert native == reference, (native[:400], reference[:400])
+        data = json.loads(actions(SAURUS, *args, "--json"))
+        assert data == json.loads(actions(REX, *args, "--json"))
+        return data["actions"]
+
+    server_actions = compare()
+    assert [a["name"] for a in server_actions[:2]] == ["show", "quiet"]
+    assert any(a["name"] == "com.superlogical.terminal.clear" for a in server_actions)
+    offered = [{"name": "client.sample", "title": "Sample",
+                "args": {"type": "object", "required": ["word"],
+                         "properties": {"word": {"type": "string"}, "flag": {"type": "boolean"}}}},
+               {"name": "client.none"}]
+    with bridge([SAURUS, *flags], lab.env) as (send, wait):
+        send("saurus.subscribe", label="Sample", actions=offered)
+        wait(lambda msg: msg["type"] == "state")
+        app = send("client.list", kinds=["app"])["clients"][0]["client_id"]
+        assert compare("-C", "Sample") == offered
+        for client in (SAURUS, REX):
+            args = [client, *flags, "do", "-C", app, "client.sample", "word=123", "flag=yes"]
+            with subprocess.Popen(args, env=lab.env, cwd=lab.home, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                try:
+                    request = wait(lambda m: m["type"] == "event" and
+                                   m["payload"]["type"] == "client_perform_requested")
+                    data = request["payload"]["payload"]
+                    assert data["action"] == "client.sample" and data["origin"] == "cli"
+                    assert data["args"] == {"word": "123", "flag": True}
+                    send("client.reply", call_id=data["call_id"], result={"ok": 7})
+                    out, err = proc.communicate(timeout=4)
+                    assert proc.returncode == 0 and json.loads(out) == {"ok": 7}, err
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+
 def main():
     for server in (SAURUS, REX):
         with endpoint(server) as lab:
@@ -151,6 +197,7 @@ def main():
             (lab.home / "init.lua").write_text(CONFIG)
             (lab.home / "args.json").write_text('{"word":7}')
             lab("config", "reload")
+            check_catalog(lab)
             for client in (SAURUS, REX):
                 check(lab, client)
                 print(f"Lua arguments, actions, timers, listeners and status passed with {Path(client).name} on {Path(server).name}.")

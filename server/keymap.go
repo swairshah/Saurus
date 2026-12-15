@@ -281,7 +281,7 @@ var blockActions = func() []M {
 			if name == terminal+".clear" || name == terminal+".reset" {
 				delete(action, "args")
 				if name == terminal+".clear" {
-					action["title"] = "Clear Screen"
+					action["title"] = "Clear Terminal"
 				} else {
 					action["title"] = "Reset Terminal"
 				}

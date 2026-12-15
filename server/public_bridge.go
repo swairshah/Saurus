@@ -189,8 +189,12 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 	}
 	return M{"type": "state", "live_programs": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
 }
-func (d *publicDesktop) readActions() {
-	v, e := d.call("client.keymap", M{"server_actions": "configured"})
+func (d *publicDesktop) readActions(offered []any) {
+	params := M{"server_actions": "configured"}
+	if offered != nil {
+		params["actions"] = offered
+	}
+	v, e := d.call("client.keymap", params)
 	if e != nil {
 		return
 	}
@@ -377,7 +381,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if _, err = d.call("session.attach_all", M{"event_scope": "all"}); err != nil {
 					return err
 				}
-				d.readActions()
+				d.readActions(list(p, "actions"))
 				state, e := d.snapshot(true)
 				if e != nil {
 					return e
@@ -388,7 +392,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			case "server.config_reload":
 				answer, err = d.call(method, M{})
 				if err == nil {
-					d.readActions()
+					d.readActions(nil)
 					d.refreshSoon()
 				}
 			case "saurus.watch":

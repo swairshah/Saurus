@@ -194,12 +194,19 @@ func run(argv []string) error {
 			return fmt.Errorf("unexpected arguments, see saurus server tailscale --help")
 		}
 	}
-	if verb == "do" && (options["--help"] != "" || options["-h"] != "") || verb == "help" && sub == "do" {
-		fmt.Println(doHelp)
-		return nil
-	}
 	if verb == "" || verb == "help" || options["--help"] != "" || options["-h"] != "" {
-		fmt.Println(usage)
+		topic := verb
+		if topic == "help" {
+			topic = sub
+		}
+		switch topic {
+		case "do":
+			fmt.Println(doHelp)
+		case "actions":
+			fmt.Println(actionsHelp)
+		default:
+			fmt.Println(usage)
+		}
 		return nil
 	}
 	if verb == "completion" {
@@ -394,6 +401,16 @@ func run(argv []string) error {
 		return bridge(c, host == "" && options["--raw"] != "true")
 	}
 	sid := first(options["-s"], options["--session"])
+	if verb == "actions" {
+		if len(args) > 1 || len(cmd) > 0 {
+			return fmt.Errorf("actions takes no arguments")
+		}
+		client := first(options["-C"], options["--client"])
+		if host == "" {
+			client = first(client, os.Getenv("SAURUS_CLIENT"))
+		}
+		return doError(publicConnection(c, host).listActions(client, options["--json"] == "true"))
+	}
 	if verb == "preview-stream" {
 		return previewStream(c, host, sid, first(options["-b"], options["--block"]), cmd, os.Stdout)
 	}
@@ -840,15 +857,12 @@ func run(argv []string) error {
 		}
 	case "config":
 		method = "server.config_reload"
-	case "actions", "keymap":
+	case "keymap":
 		method = "client.keymap"
 		if !public {
 			method = "saurus.keymap"
 		}
-		outKey = "actions"
-		if verb == "keymap" {
-			outKey = "bindings"
-		}
+		outKey = "bindings"
 	case "do":
 		return doError(invocation.run(publicConnection(c, host), p, options))
 	case "events":

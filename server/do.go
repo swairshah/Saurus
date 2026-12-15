@@ -243,7 +243,7 @@ func (cmd *doInvocation) run(r *publicClient, p M, options map[string]string) er
 // Server actions are advertised by the keymap. A desktop instead advertises
 // its own catalog via client.inspect and receives an explicit client.perform.
 func (cmd *doInvocation) named(r *publicClient, p M) error {
-	catalog, err := r.call("client.keymap", M{})
+	catalog, err := r.actionCatalog("")
 	if err != nil {
 		return err
 	}
@@ -252,25 +252,26 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 	if spec == nil {
 		id := str(p, "client_id")
 		if id == "" {
-			clients, err := r.call("client.list", M{"kinds": []string{"app"}})
+			target, err := r.target("", "client", "", "")
 			if err != nil {
-				return err
-			}
-			for _, client := range asMaps(clients, "clients") {
-				if kind := str(obj(client, "info"), "kind"); kind == "gui" || kind == "app" {
-					id = str(client, "client_id")
-					break
+				var missing *targetError
+				if !errors.As(err, &missing) || missing.status != "not_found" {
+					return err
 				}
 			}
+			id = str(target, "client_id")
 		}
 		if id == "" {
 			return fmt.Errorf(`no action named %q. Run "saurus actions" to list them.`, cmd.action)
 		}
-		info, err := r.call("client.inspect", M{"client_id": id})
+		info, err := r.actionCatalog(id)
 		if err != nil {
 			return err
 		}
 		spec = findRow(info, "actions", "name", cmd.action)
+		if spec == nil {
+			return fmt.Errorf(`no action named %q. Run "saurus actions" to list them.`, cmd.action)
+		}
 		p["client_id"] = id
 		method = "client.perform"
 	}
@@ -293,8 +294,8 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 	if err != nil {
 		return err
 	}
-	if id := str(p, "client_id"); id != "" {
-		params["client_id"] = id
+	if method == "client.perform" {
+		params["client_id"] = p["client_id"]
 	}
 	out, err := r.call(method, params)
 	if err != nil {
