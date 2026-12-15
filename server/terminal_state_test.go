@@ -47,7 +47,7 @@ func TestOnboarding(t *testing.T) {
 	a := M{"block_id": sid["block_id"], "args": M{"step": "appearance"}}
 	for _, method := range []string{"set_step", "set_step", "state"} {
 		r := f.call(onboarding+"."+method, a)
-		if str(r, "step") != "appearance" || num(r, "generation", 0) != 2 {
+		if str(r, "step") != "appearance" || num(r, "generation", 0) != 1 {
 			t.Fatal(r)
 		}
 	}

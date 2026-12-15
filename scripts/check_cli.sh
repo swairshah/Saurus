@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 s="${SAURUS_CLI:-$PWD/dist/saurus}"
 lab=$(mktemp -d /tmp/saurus-cli.XXXXXX)
 unset SAURUS_BLOCK REX_CLIENT REX_SESSION REX_BLOCK REX_SERVER
+export HOME="$lab" ZDOTDIR="$lab" XDG_CONFIG_HOME="$lab/config" SHELL=/bin/zsh
 export SAURUS_HOME="$lab" SAURUS_CONFIG="$PWD/examples/init.lua" SAURUS_SOCKET="$lab/server.sock"
 "$s" server run --state-dir "$lab/state" --listen "unix://$SAURUS_SOCKET" --config "$SAURUS_CONFIG" --max-sessions 1 --max-windows 4 --max-panes 2 --no-fs --restore=false --exit-empty >"$lab/log" 2>&1 &
 pid=$!
@@ -28,6 +29,9 @@ grep -q "maximum number of panes" "$lab/result"
 "$s" swap target "$first" >"$lab/result"
 "$s" session inspect work --json |jq -e --arg id "$first" '.windows[0].layers[0].layout.split | .ratio==0.45 and .before.block_id==$id' >/dev/null
 "$s" do -e 'return rex.exec({"/bin/echo","ready"}).stdout' |grep -q ready
+"$s" do -s work examples/jobs.lua |jq -e '.echo == "Saurus\n" and (.folder | length > 0)' >/dev/null
+"$s" do -s work -w 1 -b target -e 'return rex.block_id' |jq -e --arg b "$second" '.==$b' >/dev/null
+if "$s" do -s absent -e 'return 1' >"$lab/result" 2>&1; then exit 1; fi
 "$s" keymap --json |jq -e '.actions.work_pair.title=="New Editor and Shell Tab"' >/dev/null
 code=0
 "$s" run --shell=none --wait --json -- /bin/sh -c 'exit 9' >"$lab/created" || code=$?
@@ -43,6 +47,11 @@ waiter=$!
 sleep .15
 "$s" kill work >/dev/null
 wait "$waiter"
+sleep 1
+test -S "$SAURUS_SOCKET"
+"$s" api call server.version >/dev/null
+sleep 9.3
+test -S "$SAURUS_SOCKET"
 for i in {1..60}; do [[ ! -S "$SAURUS_SOCKET" ]] && break; sleep .05; done
 [[ ! -S "$SAURUS_SOCKET" && ! -e "$lab/state/state.json" && -f "$lab/state/lock" ]]
 echo "Native CLI layout, sample Lua configuration, server flags and exit-status tests passed."

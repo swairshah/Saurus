@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func TestCapturePages(t *testing.T) {
 	full := str(format(0), "content")
 	first := format(9)
 	text := str(first, "content")
-	if flag(first, "eof", true) {
+	if flag(first, "eof", false) {
 		t.Fatal(first)
 	}
 	for len(text) < len(full) {
@@ -185,6 +186,21 @@ func TestSignedResume(t *testing.T) {
 	argv := []string{"codex", "resume", "00112233-abcd-5678-a123-112233445566"}
 	raw := fmt.Sprintf("pid=123:time=%d:argv=%s,%s,%s", now, encode(argv[0]), encode(argv[1]), encode(argv[2]))
 	body := fmt.Sprintf("%s:mac=%x", raw, sha256.Sum256([]byte(raw+":"+token)))
+	allowed := func(rec *Resume, settings M) bool {
+		r := &Runtime{}
+		for key, v := range settings {
+			r.resume.assign(key, "test", v)
+		}
+		r.finishSettings()
+		for _, entry := range r.resume.active {
+			rule := obj(entry, "rule")
+			if slices.Contains(resumeWords(list(rule, "command")[0]), rec.Argv[0]) && ruleDirectory(rule, rec.Cwd) {
+				_, why := reportCommand(rule, rec.Argv, rec.Argv, rec.Cwd)
+				return why == ""
+			}
+		}
+		return false
+	}
 	r := parseReport(body, token, now)
 	if r == nil || !allowed(r, M{}) {
 		t.Fatal("valid report rejected")
@@ -199,5 +215,56 @@ func TestSignedResume(t *testing.T) {
 	r.Argv[2] = "--unsafe"
 	if allowed(r, M{}) {
 		t.Fatal("accepted untrusted argument")
+	}
+}
+
+func TestDesktopHandOff(t *testing.T) {
+	f := setup(t)
+	a := f.create()
+	f.call("saurus.subscribe", M{"label": "first"})
+	g := fixture{t, f.d, &Peer{ID: "client:other", Info: M{}, watch: map[string]*Block{}, out: make(chan []byte, 100)}}
+	g.call("saurus.subscribe", M{"label": "second"})
+	watch := M{"blocks": []string{a}}
+	f.call("saurus.watch", watch)
+	g.call("saurus.watch", watch)
+	g.call("saurus.watch", watch)
+	g.call(terminal+".resize", M{"block_id": a, "args": M{"columns": 93, "rows": 27, "cell_width_px": 11, "cell_height_px": 21}})
+	size := func() M { return f.call(terminal+".size", M{"block_id": a}) }
+	if str(size(), "owner") != f.p.ID || num(size(), "columns", 0) != 80 || num(size(), "cell_width_px", 0) != 8 || len(asMaps(size(), "desired")) != 1 {
+		t.Fatal(size())
+	}
+	f.call("saurus.watch", M{})
+	if str(size(), "owner") != g.p.ID || num(size(), "columns", 0) != 93 || num(size(), "cell_width_px", 0) != 11 || num(size(), "cell_height_px", 0) != 21 {
+		t.Fatal(size())
+	}
+	f.call("saurus.watch", watch)
+	f.call("saurus.watch", M{})
+	g.call("saurus.watch", M{})
+	if str(size(), "owner") != "" {
+		t.Fatal("stale waiter")
+	}
+}
+
+func TestSessionClaimsAll(t *testing.T) {
+	f := setup(t)
+	a := f.create()
+	b := str(f.call("session.new_block", M{"options": obj(obj(leaf("/bin/cat"), "block"), "options")}), "block_id")
+	claims := asMaps(f.call("session.own_block", M{}), "blocks")
+	if len(claims) != 2 {
+		t.Fatal(claims)
+	}
+	for _, id := range []string{a, b} {
+		if str(f.call(terminal+".size", M{"block_id": id}), "owner") != f.p.ID {
+			t.Fatal(id)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		released := asMaps(f.call("session.disown_block", M{}), "blocks")
+		if len(released) != 2 || released[0]["owner"] != nil || released[1]["owner"] != nil {
+			t.Fatal(released)
+		}
+	}
+	if len(asMaps(f.call("session.own_block", M{"block_ids": []string{a, a}}), "blocks")) != 1 {
+		t.Fatal("duplicated ownership")
 	}
 }

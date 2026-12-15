@@ -49,6 +49,9 @@ def endpoint(exe):
                     raise ValueError(result.stderr.decode().strip()[:350])
                 return result.stdout.decode()
 
+            request.address = address
+            request.env = env
+            request.home = home
             yield request
         finally:
             proc.terminate()

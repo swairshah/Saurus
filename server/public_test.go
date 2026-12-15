@@ -1,0 +1,111 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSnapshotFraming(t *testing.T) {
+	// Use a synthetic boundary here. Ghostty still has to validate real payloads.
+	header := []byte("GHOSTSNP\x01\x00")
+	record := func(tag uint16, payload string) []byte {
+		h := make([]byte, 10)
+		binary.LittleEndian.PutUint16(h, tag)
+		binary.LittleEndian.PutUint32(h[2:], uint32(len(payload)))
+		return append(h, []byte(payload)...)
+	}
+	want := append(append(header, record(1, "encoded")...), record(6, "end")...)
+	wire := append(bytes.Clone(want), []byte("live")...)
+	for split := 0; split < len(want); split++ {
+		var f snapshotFrame
+		p, _, e := f.feed(wire[:split])
+		if p != nil || e != nil {
+			t.Fatal(split, e)
+		}
+		p, rest, e := f.feed(wire[split:])
+		if e != nil || !bytes.Equal(p, want) || string(rest) != "live" {
+			t.Fatal(split, e, rest)
+		}
+	}
+	for _, data := range [][]byte{[]byte("GHOSTSNP\x02\x00"), append(header, []byte("\x01\x00\xff\xff\xff\xff\x00\x00\x00\x00")...)} {
+		if _, _, e := new(snapshotFrame).feed(data); e == nil {
+			t.Fatal("accepted invalid header")
+		}
+	}
+}
+func TestNativeSnapshotReplay(t *testing.T) {
+	term := newScreen(99, 23)
+	defer term.free()
+	term.write([]byte("scrollback-界\r\n\x1b[31mred\x1b[0m"))
+	snap := term.render(3)
+	if snap == nil {
+		t.Skip("requires libghostty")
+	}
+	var frame snapshotFrame
+	var replay []byte
+	for _, b := range snap {
+		msg, _, e := frame.feed([]byte{b})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if msg != nil {
+			replay = replaySnapshot(msg)
+		}
+	}
+	if !bytes.Contains(replay, []byte("scrollback-界")) || !bytes.Contains(replay, []byte("red")) {
+		t.Fatal("empty or damaged replay")
+	}
+	if replaySnapshot(snap[:len(snap)-4]) != nil {
+		t.Fatal("truncated snapshot decoded")
+	}
+}
+func TestMetadataBoundaries(t *testing.T) {
+	prefix := "\x1b_rex1;27;"
+	a := "start\x1b[31m\x1b_rex1;28;untouched\x1b\\"
+	b := "\x1b_Gunknown\x1b\\end"
+	wire := []byte(a + prefix + `{"type":"resize","rows":42}` + "\x1b\\" + b)
+	for split := 0; split <= len(wire); split++ {
+		f := metadataFilter{prefix: []byte(prefix)}
+		got := append(bytes.Clone(f.feed(wire[:split])), f.feed(wire[split:])...)
+		if string(got) != a+b {
+			t.Fatalf("frame boundary %d: %q", split, got)
+		}
+	}
+}
+func TestQuickFailurePolicy(t *testing.T) {
+	f := setup(t)
+	sid := str(f.call("session.create", M{"label": "commands"}), "session_id")
+	for _, step := range []struct {
+		code, ms int
+		kept     bool
+	}{{5, 10000, true}, {7, 0, false}, {0, 10000, false}} {
+		spec := leaf("/bin/sh", "-c", "exit "+string(rune('0'+step.code)))
+		obj(obj(spec, "block"), "options")["exit"] = M{"on_completion": true, "quick_exit_threshold_ms": step.ms}
+		k := str(f.call("session.new_window", M{"session_id": sid, "layout": spec}), "block_id")
+		result := f.call("saurus.wait", M{"target": k, "created": true, "seconds": float64(2)})
+		if int(num(result, "exit_code", -1)) != step.code {
+			t.Fatal(result)
+		}
+		f.d.Lock()
+		exists := f.d.session(k) != nil
+		f.d.Unlock()
+		if exists != step.kept {
+			t.Fatal(step, exists)
+		}
+	}
+}
+func TestPublicEventDelivery(t *testing.T) {
+	c := &publicClient{changed: make(chan struct{}, 1), exits: map[string]M{}, metadata: map[string]bool{}, revisions: map[string]bool{}}
+	c.event(wireEvent("terminal.child_exited", M{"session_id": "s", "block_id": "b", "exit_code": float64(7)}))
+	exit, err := c.waitExit("b", time.Second)
+	if err != nil || num(exit, "exit_code", 0) != 7 {
+		t.Fatal(exit, err)
+	}
+	_, err = c.waitExit("unknown", time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatal(err)
+	}
+}

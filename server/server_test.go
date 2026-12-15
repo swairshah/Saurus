@@ -86,7 +86,7 @@ func TestPTYAndCapture(t *testing.T) {
 	f.waitFor(k, "hello 界")
 	f.call(terminal+".resize", M{"block_id": k, "args": M{"rows": 23, "columns": 83}})
 	v := f.call(terminal+".size", M{"block_id": k})
-	if num(v, "cols", 0) != 83 || num(v, "rows", 0) != 23 {
+	if num(v, "columns", 0) != 83 || num(v, "rows", 0) != 23 {
 		t.Fatal(v)
 	}
 	f.call("saurus.watch", M{"blocks": []string{k}})
@@ -183,7 +183,7 @@ func TestLuaBindingsEventsAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call("server.config_reload", M{})
-	if len(obj(f.call("client.keymap", M{}), "bindings")) != 3 {
+	if len(list(f.call("client.keymap", M{}), "bindings")) != 3 {
 		t.Fatal("bindings not loaded")
 	}
 	result := obj(f.call("client.action", M{"action": "write_marker", "args": M{"name": "-test"}, "block_id": k}), "result")
@@ -203,7 +203,7 @@ func TestLuaBindingsEventsAndReload(t *testing.T) {
 	if _, err := f.d.call(f.p, "server.config_reload", M{}); err == nil {
 		t.Fatal("accepted broken config")
 	}
-	if len(obj(f.call("client.keymap", M{}), "actions")) != 1 {
+	if len(list(f.call("client.keymap", M{"server_actions": "configured"}), "actions")) != 1 {
 		t.Fatal("reload lost known-good config")
 	}
 }
@@ -305,5 +305,29 @@ func TestBinaryChannel(t *testing.T) {
 	all := ""
 	for !strings.Contains(all, "live-output") {
 		all += string(read(stream))
+	}
+}
+
+func TestRemoteControlPreference(t *testing.T) {
+	f := setup(t)
+	f.call("saurus.subscribe", M{"label": "desk", "remote_control": false})
+	<-f.p.out
+	guest := &Peer{ID: "client:control"}
+	args := M{"client_id": "desk", "action": "client.quick_terminal.toggle"}
+	if _, err := f.d.call(guest, "client.perform", args); err == nil {
+		t.Fatal("desktop did not reject the external action")
+	}
+	if len(f.p.out) != 0 {
+		t.Fatal("rejected action was queued")
+	}
+	f.call("client.perform", args)
+	<-f.p.out
+	f.call("saurus.control", M{"enabled": true})
+	if _, err := f.d.call(guest, "client.perform", args); err != nil {
+		t.Fatal(err)
+	}
+	var action M
+	if err := json.Unmarshal(<-f.p.out, &action); err != nil || !flag(action, "external", false) {
+		t.Fatalf("missing origin %v", action)
 	}
 }

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Check delivered PTY bytes from Rex and Saurus, including control sequences."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from compare import endpoint, REX, SAURUS
+from reverse import bridge
+
+# Nothing typed in this fixture runs in a shell. The child captures raw bytes
+# and sends one terminal-mode sequence before signalling readiness.
+COLLECT = r"""
+import os, sys, tty
+tty.setraw(0)
+if sys.argv[2] == "kitty":
+    os.write(1, b"\x1b[>31u")
+if sys.argv[2] == "bracketed":
+    os.write(1, b"\x1b[?2004h\x1b[?1h")
+with open(sys.argv[1], "ab", buffering=0) as out:
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        out.write(data)
+"""
+
+
+def exercise(exe, server):
+    with endpoint(server) as test:
+
+        def run(*args, bad=False):
+            p = subprocess.run(
+                [exe, "-S", test.address, "--autostart=false", *args],
+                cwd=test.home,
+                env=test.env,
+                capture_output=True,
+                timeout=8,
+            )
+            assert bool(p.returncode) == bad, (args[:4], p.stderr[:200])
+            return p.stdout
+
+        for mode in ["plain", "bracketed"]:
+            out = test.home / mode
+            session = json.loads(
+                run(
+                    "new",
+                    mode,
+                    "--json",
+                    "--shell=none",
+                    "--",
+                    sys.executable,
+                    "-c",
+                    COLLECT,
+                    str(out),
+                    mode,
+                )
+            )
+            key = session["initial_windows"][0]["block_ids"][0]
+            for _ in range(300):
+                if out.exists():
+                    break
+                time.sleep(0.01)
+            assert out.exists()
+            expected = bytearray()
+
+            def check(data):
+                expected.extend(data)
+                for _ in range(150):
+                    if out.stat().st_size >= len(expected):
+                        break
+                    time.sleep(0.01)
+                assert out.read_bytes() == expected, (
+                    mode,
+                    out.read_bytes()[-80:],
+                    expected[-80:],
+                )
+
+            def pasted(data):
+                if mode == "bracketed":
+                    return b"\x1b[200~" + data + b"\x1b[201~"
+                return data.replace(b"\n", b"\r")
+
+            time.sleep(0.05)
+            run("send", "-b", key, "--submit", "one\ntwo\n")
+            check(pasted(b"one\ntwo") + b"\r")
+            run(
+                "send-key",
+                "-b",
+                key,
+                "up",
+                "ctrl+up",
+                "shift+enter",
+                "alt+x",
+                "F1",
+                "ctrl+c",
+            )
+            check(
+                (b"\x1bOA" if mode == "bracketed" else b"\x1b[A")
+                + b"\x1b[1;5A\x1b[27;2;13~\x1bx\x1bOP\x03"
+            )
+            call = ("block", "call", "-b", key, "input")
+            parts = [
+                {"text": "\x1bRAW"},
+                {"paste": "α\nβ\x03\t\x1b\x7f\u0000"},
+                {"key": "enter"},
+            ]
+            result = json.loads(run(*call, json.dumps({"parts": parts})))
+            payload = b"\x1bRAW" + pasted("α\nβ \t   ".encode()) + b"\r"
+            assert result["bytes_written"] == len(payload)
+            check(payload)
+            for wrong in [{"key": "unknown-thing"}, {"text": "x", "paste": "y"}, {}]:
+                run(
+                    *call,
+                    json.dumps({"parts": [{"text": "should not leak"}, wrong]}),
+                    bad=True,
+                )
+            run("send", "-b", key, "done")
+            check(b"done")
+        print(
+            Path(exe).name,
+            "→",
+            Path(server).name,
+            "plain and bracketed input, modified keys and rejected batches passed.",
+        )
+
+
+def forwarded_keys(server):
+    """Record individual wire events with the PTY in legacy and CSI-u mode."""
+    events = [
+        ("key_b", "", "b", 98),
+        ("key_b", "", "", 98),
+        ("key_b", "ctrl", "", 98),
+        ("key_b", "ctrl+caps_lock", "", 98),
+        ("key_b", "alt", "∫", 98, "alt"),
+        ("key_b", "alt", "b", 98),
+        ("key_b", "shift", "B", 98, "shift"),
+        ("digit_5", "shift", "%", 53, "shift"),
+        ("key_y", "ctrl", "", 120),
+        ("arrow_up", "shift", "", 0),
+        ("arrow_up", "", "", 0, "", "repeat"),
+        ("arrow_up", "", "", 0, "", "release"),
+        ("key_a", "", "a", 97, "", "release"),
+        ("enter", "", "", 0),
+        ("key_c", "super", "", 99),
+        ("key_a", "caps_lock", "A", 97),
+        ("key_a", "", "a", 97, "", "press", True),
+        ("numpad_enter", "", "", 0),
+        ("key_c", "ctrl", "", 0),
+        ("key_a", "", "", 0),
+        ("key_z", "super", "z", 122),
+        ("space", "", " ", 32),
+        ("key_b", "alt", "b", 98, "alt"),
+        ("key_b", "alt", "", 98, "alt"),
+        ("key_b", "alt", "∫", 98, ""),
+        ("key_b", "alt+shift", "ı", 98, "alt+shift"),
+        ("key_b", "alt+shift", "ı", 98, "shift"),
+        ("key_y", "alt", "x", 120, "alt"),
+        ("key_e", "alt", "", 101, "alt", "press", True),
+        ("arrow_up", "alt", "", 0, "alt"),
+        ("key_b", "shift+alt", "B", 98, "shift"),
+        ("key_a", "alt", "å", 97, "alt", "release"),
+    ]
+    recorded = []
+    with endpoint(server) as lab:
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        for mode in ("plain", "kitty"):
+            out = lab.home / mode
+            lab(
+                "new",
+                mode,
+                "--shell=none",
+                "--",
+                sys.executable,
+                "-c",
+                COLLECT,
+                str(out),
+                mode,
+            )
+            sid = next(
+                s["session_id"]
+                for s in json.loads(lab("ls", "--json"))["sessions"]
+                if s.get("label") == mode
+            )
+            for _ in range(200):
+                if out.exists():
+                    break
+                time.sleep(0.01)
+            assert out.exists()
+            time.sleep(0.05)
+            with bridge(cli, lab.env, raw=True) as (send, _):
+                send("session.attach", session_id=sid)
+                for args in events:
+                    key, mods, text, base = args[:4]
+                    payload = dict(
+                        key=key,
+                        mods=mods,
+                        text=text,
+                        unshifted_codepoint=base,
+                        consumed_mods=args[4] if len(args) > 4 else "",
+                        action=args[5] if len(args) > 5 else "press",
+                        composing=len(args) > 6,
+                    )
+                    result = send("client.key", session_id=sid, key=payload)
+                    assert result["handled"] is False, (args, result)
+                    # Escape and F2 are not otherwise present as a pair. A
+                    # per-event boundary catches extra output even for key-up.
+                    for name in ("escape", "f2"):
+                        send(
+                            "client.key",
+                            session_id=sid,
+                            key=dict(key=name, action="press"),
+                        )
+                marker = b"\x1b\x1bOQ" if mode == "plain" else b"\x1b[27u\x1b[1;1:1Q"
+                for _ in range(160):
+                    data = out.read_bytes()
+                    if data.count(marker) >= len(events):
+                        break
+                    time.sleep(0.01)
+                rows = data.split(marker)
+                assert len(rows) == len(events) + 1 and not rows[-1], (
+                    mode,
+                    data[:100],
+                    data[-60:],
+                )
+                recorded.extend(zip([mode] * len(events), events, rows[:-1]))
+    return recorded
+
+
+if __name__ == "__main__":
+    for cli, server in [(REX, REX), (SAURUS, SAURUS), (SAURUS, REX), (REX, SAURUS)]:
+        exercise(cli, server)
+    reference, local = forwarded_keys(REX), forwarded_keys(SAURUS)
+    differences = [(a, b[-1]) for a, b in zip(reference, local) if a != b]
+    assert reference == local, differences
+    print(len(local), "individual client.key events matched Rex on a raw PTY.")
+    if os.environ.get("SAURUS_PORTABLE"):
+        exercise(SAURUS, os.environ["SAURUS_PORTABLE"])

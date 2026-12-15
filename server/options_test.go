@@ -5,7 +5,33 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestIdleGrace(t *testing.T) {
+	d := newServer()
+	start := time.Unix(10, 0)
+	d.updateIdleDeadline(start)
+	d.updateIdleDeadline(start.Add(3 * time.Second))
+	if !d.idleDeadline.Equal(start.Add(10 * time.Second)) {
+		t.Fatal("empty notifications extended idle time")
+	}
+	d.peers["client"] = &Peer{}
+	d.updateIdleDeadline(start.Add(4 * time.Second))
+	if !d.idleDeadline.IsZero() {
+		t.Fatal("client did not cancel shutdown")
+	}
+	delete(d.peers, "client")
+	d.updateIdleDeadline(start.Add(6 * time.Second))
+	if !d.idleDeadline.Equal(start.Add(16 * time.Second)) {
+		t.Fatal("grace was not reset")
+	}
+	d.Sessions = append(d.Sessions, &Session{})
+	d.updateIdleDeadline(start.Add(8 * time.Second))
+	if !d.idleDeadline.IsZero() {
+		t.Fatal("active session did not cancel shutdown")
+	}
+}
 
 func TestServerRunOptions(t *testing.T) {
 	dir := t.TempDir()
