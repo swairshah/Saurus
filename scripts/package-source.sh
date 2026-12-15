@@ -9,7 +9,7 @@ from pathlib import Path
 
 base = Path("dist")
 items = [Path(name) for name in (".gitignore", "README.md", "Package.swift", "Package.resolved")]
-for pattern in ("Sources/Saurus/*.swift", "Sources/Saurus/*.json", "Tests/*.swift", "docs/*.md", "docs/*-LICENSE", "examples/*.lua", "examples/*.go",
+for pattern in ("Sources/Saurus/*.swift", "Sources/Saurus/*.json", "Tests/*.swift", "docs/*.md", "docs/*-LICENSE", "examples/*.lua", "examples/plugins/*.lua", "examples/*.go",
                 "audio/*.c", "audio/*.h", "audio/*.plist", "server/*.go", "server/*.m", "server/*.lua", "server/*.terminfo", "server/go.mod", "server/go.sum", "scripts/*.sh",
                 "scripts/*.py", "scripts/fixtures/*.go", "scripts/*.swift", "scripts/Info.plist"):
     items.extend(sorted(Path(".").glob(pattern)))

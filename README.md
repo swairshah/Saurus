@@ -190,6 +190,18 @@ Use `rex.exec.start` to stream output and keep a process handle. `rex.exec.sessi
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
 
+### Three Lua plugins to try
+
+Copy the [plugins folder](examples/plugins) beside the server’s `init.lua`. Add the `require` and optional `rex.bind` lines for the plugins you want from [examples/plugins.lua](examples/plugins.lua) to that file. Check the configuration and reload it. These actions use the built-in Lua API and work without rexd. Existing app shortcuts take priority.
+
+| Shortcut | Action | What it does |
+| --- | --- | --- |
+| ⌃⌥G | [git_title](examples/plugins/git_title.lua) | Names the current tab after the focused pane’s Git checkout and branch. A detached checkout shows the short commit ID. Run again after switching branches. |
+| ⌃⌥S | [scratch_shell](examples/plugins/scratch_shell.lua) | Opens a floating shell in the current directory. Run again to hide it or return to it. The shell and its history stay alive. Reserve the label `Scratch shell` for this pane. |
+| ⌃⌥I | [agent_inbox](examples/plugins/agent_inbox.lua) | Lists placed terminals in the current session reporting a blocked or error state. Pick one to focus it. With no reports the action leaves focus alone. |
+
+For a disposable test with no changes to your configuration, run `python3 scripts/check_lua_plugins.py` after building the Mac app with Rex installed.
+
 ### rexd and rex-stack
 
 The local Mac server can load [rex-stack](https://github.com/swairshah/rex-stack) through [rexd](https://github.com/swairshah/rexd). Use the updated server and CLI together. A running older server keeps its original code when you rebuild the app. Save work before stopping a live server, since stopping it ends its processes.
