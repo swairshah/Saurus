@@ -39,15 +39,23 @@ struct SidebarHeader: View {
       let layout = SidebarHeaderLayout(width: geometry.size.width)
       let inset = ws.sidebarOnRight ? 13 : WorkspaceChrome.toggleX - 12
       HStack(spacing: 0) {
-        IconButton("sidebar.left", "Hide Sidebar (⌘/)") { ws.showSidebar(false) }
+        IconButton("sidebar.left", ws.shortcutHelp("Hide Sidebar", "client.sidebar.toggle")) {
+          ws.showSidebar(false)
+        }
         Spacer(minLength: 0)
         HStack(spacing: 5) {
           if layout == .full {
-            IconButton("eye", ws.showsActivity ? "Show Tabs" : "Show Activity (⌘.)") {
+            IconButton(
+              "eye",
+              ws.shortcutHelp(
+                ws.showsActivity ? "Show Tabs" : "Show Activity", "client.sidebar.activity.toggle")
+            ) {
               ws.toggleActivity()
             }
             .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
-            IconButton("command", "Command Palette") { ws.perform("client.palette.toggle") }
+            IconButton("command", ws.shortcutHelp("Command Palette", "client.palette.toggle")) {
+              ws.perform("client.palette.toggle")
+            }
               .contextMenu { commands }
           } else {
             Menu { commands } label: {
@@ -59,7 +67,9 @@ struct SidebarHeader: View {
             .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
           }
           if layout != .compact {
-            IconButton("plus", "New Tab (⌘T)") { ws.perform("client.tab.new") }
+            IconButton("plus", ws.shortcutHelp("New Tab", "client.tab.new")) {
+              ws.perform("client.tab.new")
+            }
           }
         }.frame(width: layout.trailingWidth, alignment: .leading)
       }

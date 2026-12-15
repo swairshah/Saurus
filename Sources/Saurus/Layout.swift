@@ -319,7 +319,9 @@ struct Pane: View {
   var header: some View {
     HStack(spacing: 5) {
       if ws.inlineSidebarToggle {
-        IconButton("sidebar.left", "Show Sidebar (⌘/)") { ws.showSidebar(true) }
+        IconButton("sidebar.left", ws.shortcutHelp("Show Sidebar", "client.sidebar.toggle")) {
+          ws.showSidebar(true)
+        }
           .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
           .padding(.trailing, 9)
           .frame(
@@ -345,27 +347,29 @@ struct Pane: View {
       Status(block: block)
       Spacer(minLength: 0)
       HStack(spacing: 0) {
-        IconButton("rectangle.split.2x1", "Split Right (⌘D)") {
+        IconButton("rectangle.split.2x1", ws.shortcutHelp("Split Right", "pane.split.right")) {
           ws.perform("pane.split.right", ["block_id": block.id])
         }
-        IconButton("rectangle.split.1x2", "Split Down (⇧⌘D)") {
+        IconButton("rectangle.split.1x2", ws.shortcutHelp("Split Down", "pane.split.down")) {
           ws.perform("pane.split.down", ["block_id": block.id])
         }
         if layer.floating {
-          IconButton("minus", "Minimize Floating Pane") {
+          IconButton("minus", ws.shortcutHelp("Minimize Floating Pane", "pane.minimize_floating")) {
             ws.perform("pane.minimize_floating", ["block_id": block.id])
           }
         } else {
-          IconButton("rectangle.on.rectangle", "Float Pane (⌥⌘↩)") {
+          IconButton("rectangle.on.rectangle", ws.shortcutHelp("Float Pane", "pane.float")) {
             ws.perform("pane.float", ["block_id": block.id])
           }.disabled(ws.tab?.blocks.count == 1)
         }
         IconButton(
           ws.tab?.zoom.isEmpty == false
             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-          "Zoom Pane (⇧⌘↩)"
+          ws.shortcutHelp("Zoom Pane", "pane.zoom")
         ) { ws.perform("pane.zoom", ["block_id": block.id]) }.disabled(ws.tab?.blocks.count == 1)
-        IconButton("xmark", "Close Pane (⌘W)") { ws.perform("pane.close", ["block_id": block.id]) }
+        IconButton("xmark", ws.shortcutHelp("Close Pane", "pane.close")) {
+          ws.perform("pane.close", ["block_id": block.id])
+        }
           .disabled(ws.tab?.blocks.count == 1)
       }.opacity(hover ? 1 : 0.89)
     }

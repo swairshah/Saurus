@@ -334,7 +334,9 @@ struct TopBar: View {
         Spacer()
       }
       if ws.horizontal {
-        IconButton("waveform.path.ecg", "Show Activity (⌘.)") { ws.toggleActivity() }
+        IconButton("waveform.path.ecg", ws.shortcutHelp("Show Activity", "client.sidebar.activity.toggle")) {
+          ws.toggleActivity()
+        }
           .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
       }
       IconButton("plus", "New Tab") { ws.perform("client.tab.new") }

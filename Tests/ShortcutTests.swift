@@ -445,3 +445,17 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   let hidden = ShortcutBindings(config: ["key_steps": [bind(["cmd+d"], "other")]], overrides: [:])
   #expect(hidden.matchingKey(ShortcutFilter("cmd+d"), for: item) == nil)
 }
+
+@Test @MainActor func shortcutHelpFollowsWorkspace() {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  let action = "client.tab.new"
+  ws.shortcutOverrides = [:]
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌘T)")
+  ws.local.config = ["key_steps": [bind(["cmd+t"], action, remove: true)]]
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab")
+  ws.local.config = ["key_steps": [bind(["ctrl+b", "c"], action)]]
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃B  C)")
+  ws.shortcutOverrides = [action: "ctrl+cmd+l"]
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃⌘L)")
+}

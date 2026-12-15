@@ -261,6 +261,11 @@ extension Workspace {
     return local.keyboard(overrides: visible)
   }
 
+  func shortcutHelp(_ title: String, _ action: String) -> String {
+    guard let key = shortcuts.shortcuts[action]?.nonempty else { return title }
+    return title + " (" + pretty(key) + ")"
+  }
+
   func remoteAction(_ id: String) -> String? {
     guard host !== local, host.connected else { return nil }
     let prefix = "host:\(host.id):"

@@ -480,7 +480,9 @@ struct Sidebar: View {
         SidebarFilterButton(ws: ws)
         if history { HistoryButtons(ws: ws) }
         Spacer(minLength: 0)
-        IconButton("rectangle.stack.badge.plus", "New Session (⇧⌘N)") { ws.newSession(ws.host) }
+        IconButton("rectangle.stack.badge.plus", ws.shortcutHelp("New Session", "session.new")) {
+          ws.newSession(ws.host)
+        }
         IconButton("globe", "Add Remote Host") { ws.perform("client.host.add") }
           .overlay(alignment: .bottomLeading) {
             Image(systemName: "plus.circle.fill").font(.system(size: 8))
