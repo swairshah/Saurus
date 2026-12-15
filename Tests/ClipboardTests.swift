@@ -63,14 +63,19 @@ import Testing
   ws.host = h
   ws.connect(h)
   defer { ws.stop() }
-  func waitFor(_ predicate: () -> Bool) async throws {
+  func waitFor(_ step: String, _ predicate: () -> Bool) async throws {
+    var messages = [String]()
     for _ in 0..<300 {
+      if !ws.notice.isEmpty, messages.last != ws.notice { messages.append(ws.notice) }
       if predicate() { return }
       try await Task.sleep(for: .milliseconds(20))
     }
-    throw NSError(domain: "\(ws.notice) \(h.status) \(h.configError)", code: 1)
+    throw NSError(
+      domain:
+        "\(step) \(messages) (connected \(h.connected), sessions \(h.sessions.count)) \(ws.notice) \(h.status) \(h.configError)",
+      code: 1)
   }
-  try await waitFor { h.connected && h.sessions.contains { $0.label == "image-paste" } }
+  try await waitFor("connect") { h.connected && h.sessions.contains { $0.label == "image-paste" } }
   let tab = try #require(h.sessions.first(where: { $0.label == "image-paste" })?.tab)
   ws.select(h, tab)
   let view = try #require(ws.surface?.makePlatformView?() as? AccessibleTerminal)
@@ -92,12 +97,12 @@ import Testing
       charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
   #expect(view.performKeyEquivalent(with: event))
   board.clearContents()
-  try await waitFor { ws.notice == "Inserted 1 file on Lab" }
+  try await waitFor("PNG insert") { ws.notice == "Inserted 1 file on Lab" }
   ws.notice = ""
   board.setData(try testImage(.tiff), forType: .tiff)
   view.paste(nil)
   board.clearContents()
-  try await waitFor { ws.notice == "Inserted 1 file on Lab" }
+  try await waitFor("TIFF insert") { ws.notice == "Inserted 1 file on Lab" }
   board.setString("keep text handling", forType: .string)
   #expect(view.pasteAttachment?(board, false) == false)
   let pending = Insertion(ws, host: h, session: try #require(h.session?.id), block: tab.focus)
