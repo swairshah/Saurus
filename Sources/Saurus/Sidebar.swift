@@ -417,10 +417,16 @@ struct Sidebar: View {
           // A lazy stack can evict the source session while its row is being
           // dragged. Keep a stable scroll height and gesture owner across groups.
           VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
-            ForEach(ws.hosts) { h in
-              if !ws.hiddenHosts.contains(h.id) {
-                if ws.activity && ws.activityPriority { priorities(h) } else { hostSection(h) }
-              }
+            let hosts = ws.sidebarHosts
+            if hosts.isEmpty {
+              VStack(spacing: 8) {
+                Text(ws.hostFilter == .online ? "No online hosts" : "No matching hosts")
+                  .font(.callout).foregroundStyle(ws.ink.opacity(0.65))
+                Button("Show All Hosts") { ws.chooseHosts(.all) }
+              }.frame(maxWidth: .infinity).padding(.top, 15)
+            }
+            ForEach(hosts) { h in
+              if ws.activity && ws.activityPriority { priorities(h) } else { hostSection(h) }
             }
           }.padding(.horizontal, 10)
         }
@@ -453,6 +459,7 @@ struct Sidebar: View {
           }
         }
         .onDisappear { ws.cancelSidebarDrag = nil }
+        .onChange(of: ws.hostFilter) { ws.cancelSidebarDrag?() }
         .onChange(of: ws.sidebarGrid) { ws.cancelSidebarDrag?() }
         .onReceive(
           NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
@@ -471,21 +478,7 @@ struct Sidebar: View {
         .onChange(of: ws.tab?.id) { _, key in if let key { proxy.scrollTo(key) } }
       }
       HStack(spacing: 5) {
-        Menu {
-          Button("Filter Tabs…") { ws.perform("client.sidebar.filter.focus") }
-          Divider()
-          ForEach(ws.hosts) { h in
-            Button {
-              if !ws.hiddenHosts.insert(h.id).inserted { ws.hiddenHosts.remove(h.id) }
-            } label: {
-              Label(h.label, systemImage: ws.hiddenHosts.contains(h.id) ? "circle" : "checkmark")
-            }
-          }
-          Button("Show All Hosts") { ws.hiddenHosts = [] }
-        } label: {
-          Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 15))
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Filter Hosts")
+        SidebarFilterButton(ws: ws)
         Spacer()
         IconButton("rectangle.stack.badge.plus", "New Session (⇧⌘N)") { ws.newSession(ws.host) }
         IconButton("globe", "Add Remote Host") { ws.perform("client.host.add") }

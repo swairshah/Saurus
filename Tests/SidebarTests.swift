@@ -12,6 +12,7 @@ import Testing
     ws.nightTheme = "Charcoal Atelier"
     ws.dark = dark
     ws.horizontal = false
+    ws.hostFilter = .all
     ws.local.connected = true
     let studio = Host("studio", "Studio", "ssh://studio.example.test")
     studio.connected = true
@@ -106,7 +107,7 @@ import Testing
   #expect(zip(strip, [243, 237, 218]).allSatisfy { abs($0 - $1) <= 2 }, "strip \(strip)")
   #expect(zip(fill, [252, 248, 234]).allSatisfy { abs($0 - $1) <= 2 }, "selected \(fill)")
   #expect(try pixel(86, 35) == fill)
-  light.hiddenHosts.insert("studio")
+  light.hostFilter = .only(["local"])
   #expect(light.tabOrder.count == 6)
   light.isQuick = true
   light.local.active = "Quick Terminal"
@@ -160,4 +161,97 @@ import Testing
   ws.prefs[setting.id] = nil
   ws.systemSidebarSize = 14
   #expect(ws.sidebarGrid == SidebarGrid(14))
+}
+
+@Test @MainActor func sidebarHostFiltersFollowConnectionsAndPersist() throws {
+  let suite = "saurus.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  func make() -> Workspace {
+    let ws = Workspace(hostPreferences: HostPreferences(defaults))
+    let a = Host("alpha", "Same label", "unix:///tmp/a")
+    let b = Host("beta", "Same label", "unix:///tmp/b")
+    ws.hosts = [ws.local, a, b]
+    for h in ws.hosts {
+      h.connected = h !== b
+      h.sessions = [
+        Session(["session_id": h.id, "label": "work", "windows": [["window_id": h.id + "-tab"]]])
+      ]
+    }
+    return ws
+  }
+  let ws = make()
+  let a = ws.hosts[1], b = ws.hosts[2]
+  #expect(ws.hostFilter == .all)
+  #expect(ws.sidebarHosts.map(\.id) == ["local", "alpha", "beta"])
+  ws.chooseHosts(.online)
+  #expect(ws.sidebarHosts.map(\.id) == ["local", "alpha"])
+  b.connected = true
+  a.connected = false
+  #expect(ws.sidebarHosts.map(\.id) == ["local", "beta"])
+  #expect(make().hostFilter == .online)
+  ws.toggleHostVisibility(ws.local)
+  #expect(ws.hostFilter == .only(["beta"]))
+  #expect(ws.tabOrder.map { $0.1.id } == ["beta-tab"])
+  ws.toggleHostVisibility(a)
+  #expect(ws.sidebarHosts.map(\.id) == ["alpha", "beta"])
+  let second = make()
+  #expect(second.hostFilter == .only(["alpha", "beta"]))
+  #expect(second.tabOrder.map { $0.1.id } == ["alpha-tab"])
+  second.revealHost(second.local)
+  #expect(second.sidebarHosts.count == 3)
+  #expect(make().hostFilter == .only(["alpha", "beta"]))
+  ws.chooseHosts(.only(["removed"]))
+  #expect(ws.sidebarHosts.isEmpty)
+  ws.chooseHosts(.only(["alpha"]))
+  ws.toggleHostVisibility(a)
+  #expect(make().hostFilter == .all)
+  ws.chooseHosts(.only(["beta"]))
+  ws.isQuick = true
+  #expect(ws.sidebarHosts.map(\.id) == ["local"])
+  defaults.set(Data("broken".utf8), forKey: "sidebarHostFilter")
+  #expect(make().hostFilter == .all)
+}
+
+@Test @MainActor func sidebarFilterPickerClicks() async throws {
+  _ = NSApplication.shared
+  let suite = "saurus.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let ws = Workspace(hostPreferences: HostPreferences(defaults))
+  ws.hosts += [Host("a", "Alpha", "unix:///tmp/a"), Host("b", "Beta", "unix:///tmp/b")]
+  ws.local.connected = true
+  let view = NSHostingView(rootView: SidebarHostPicker(ws: ws, open: .constant(true)))
+  let size = view.fittingSize
+  let window = NSWindow(
+    contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.alphaValue = 0
+  window.contentView = view
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  try await Task.sleep(for: .milliseconds(80))
+  view.layoutSubtreeIfNeeded()
+  func click(_ x: CGFloat, _ y: CGFloat) async throws {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try #require(
+        NSEvent.mouseEvent(
+          with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      window.sendEvent(event)
+    }
+    try await Task.sleep(for: .milliseconds(35))
+    view.layoutSubtreeIfNeeded()
+  }
+  try await click(80, 52)
+  #expect(ws.hostFilter == .only(["a"]))
+  try await click(20, 26)
+  #expect(ws.hostFilter == .only(["a", "b"]))
+  try await click(80, 108)
+  #expect(ws.hostFilter == .online)
+  try await click(80, 135)
+  #expect(ws.hostFilter == .all)
 }

@@ -78,7 +78,7 @@ final class Workspace: ObservableObject {
   var openTabWindow: ((WindowTarget) -> Void)?
   private var pendingTarget: WindowTarget?
   @Published var collapsed = Set<String>()
-  @Published var hiddenHosts = Set<String>()
+  @Published var hostFilter: SidebarHostFilter
   @Published var systemSidebarSize = SidebarGrid.systemSize()
   @Published var sidebar = true
   @Published var activity = false
@@ -133,6 +133,7 @@ final class Workspace: ObservableObject {
   ) {
     self.helperURL = helperURL
     self.hostPreferences = hostPreferences
+    hostFilter = hostPreferences.sidebarFilter
     pendingTarget = target
     host = local
     hosts = [local]
@@ -610,7 +611,7 @@ final class Workspace: ObservableObject {
       return
     }
     host = h
-    hiddenHosts.remove(h.id)
+    revealHost(h)
     collapsed.remove(h.id)
     let opts = [
       "cwd": option("terminal.new_sessions.default_folder"),

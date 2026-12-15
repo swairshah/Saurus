@@ -7,6 +7,18 @@ struct HostPreferences {
   init(_ defaults: UserDefaults = .standard) {
     self.defaults = defaults
   }
+  var sidebarFilter: SidebarHostFilter {
+    guard let data = defaults.data(forKey: "sidebarHostFilter"),
+      let choice = try? JSONDecoder().decode(SidebarHostFilter.self, from: data)
+    else { return .all }
+    if case .only(let ids) = choice, ids.isEmpty { return .all }
+    return choice
+  }
+
+  func setSidebarFilter(_ filter: SidebarHostFilter) {
+    defaults.set(try? JSONEncoder().encode(filter), forKey: "sidebarHostFilter")
+  }
+
   var order: [String] { defaults.stringArray(forKey: "remoteHostOrder") ?? [] }
   var paused: Set<String> { Set(defaults.stringArray(forKey: "pausedHosts") ?? []) }
 

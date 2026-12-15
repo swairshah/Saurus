@@ -33,9 +33,7 @@ extension Workspace {
 
   // All tab shortcuts use the same order as the sidebar, even when it is hidden.
   var tabOrder: [(Host, Tab)] {
-    hosts.filter { h in
-      h.connected && (!hiddenHosts.contains(h.id) || h === host) && (!isQuick || h === host)
-    }.flatMap { h in
+    sidebarHosts.filter(\.connected).flatMap { h in
       sidebarSessions(on: h).flatMap { session in session.tabs.map { (h, $0) } }
     }
   }
@@ -174,7 +172,7 @@ extension Workspace {
     h.markClosing(item.paneIDs, pending: false)
     recentCloses.removeAll { $0 === item }
     host = h
-    hiddenHosts.remove(h.id)
+    revealHost(h)
     collapsed.remove(h.id)
     let sid = payload.text("session_id").nonempty ?? item.sessionID
     collapsed.remove(sid)
