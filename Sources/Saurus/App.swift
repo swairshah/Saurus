@@ -159,7 +159,6 @@ struct RootView: View {
   }
   @Environment(\.colorScheme) var scheme
   @Environment(\.openWindow) var openWindow
-  @State private var startWidth: CGFloat?
   @State private var hoverToolbar = false
   var topBar: Bool {
     !ws.isQuick
@@ -181,7 +180,7 @@ struct RootView: View {
         ws.chrome.ignoresSafeArea()
       }
       HStack(spacing: 0) {
-        if !ws.isQuick && !ws.sidebarOnRight { slidingSidebar }
+        if !ws.isQuick && !ws.sidebarOnRight { SlidingSidebar(ws: ws) }
         VStack(spacing: 0) {
           if topBar && !ws.bottomToolbar {
             TopBar(ws: ws)
@@ -217,7 +216,7 @@ struct RootView: View {
             }.contentShape(Rectangle()).onHover { hoverToolbar = $0 }
           }
         }
-        if !ws.isQuick && ws.sidebarOnRight { slidingSidebar }
+        if !ws.isQuick && ws.sidebarOnRight { SlidingSidebar(ws: ws) }
       }
       if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 16).ignoresSafeArea() }
       if ws.canvas { TerminalCanvas(ws: ws) }
@@ -277,32 +276,6 @@ struct RootView: View {
       ws.objectWillChange.send()
     }
     .onDisappear { if !ws.isQuick { ws.stop() } }
-  }
-  var slidingSidebar: some View {
-    // Keep the scroll view mounted at its full width. Only the visible
-    // portion changes as the terminal resizes under the user's fingers.
-    Sidebar(ws: ws)
-      .frame(width: ws.width)
-      .frame(width: ws.sidebarExtent, alignment: ws.sidebarOnRight ? .trailing : .leading)
-      .clipped()
-      .contentShape(Rectangle())
-      .overlay(alignment: ws.sidebarOnRight ? .leading : .trailing) { sidebarDivider }
-      .allowsHitTesting(ws.sidebar && ws.sidebarPreview == nil)
-      .accessibilityHidden(!ws.sidebar)
-  }
-  var sidebarDivider: some View {
-    Color.clear.frame(width: 5).contentShape(Rectangle())
-      .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-      .gesture(
-        DragGesture(minimumDistance: 1).onChanged { v in
-          if startWidth == nil { startWidth = ws.width }
-          ws.width = min(
-            460,
-            max(150, (startWidth ?? ws.width) + (ws.sidebarOnRight ? -1 : 1) * v.translation.width))
-        }.onEnded { _ in
-          startWidth = nil
-          UserDefaults.standard.set(ws.width, forKey: "sidebarWidth")
-        })
   }
   var empty: some View {
     VStack(spacing: 14) {

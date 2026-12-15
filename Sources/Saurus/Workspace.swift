@@ -130,7 +130,7 @@ final class Workspace: ObservableObject {
   @Published var headers = !UserDefaults.standard.bool(forKey: "hideHeaders")
   var blinking: Bool { option("terminal.cursor.blink") != "off" }
   @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "bar"
-  @Published var width = UserDefaults.standard.double(forKey: "sidebarWidth")
+  @Published var width = SidebarWidth.clamp(UserDefaults.standard.double(forKey: "sidebarWidth"))
   @Published var dark = true
   private var initial = true
   private var monitor: Any?
@@ -161,7 +161,6 @@ final class Workspace: ObservableObject {
     host = local
     hosts = [local]
     if size == 0 { size = 22 }
-    if width < 140 { width = 167 }
     if horizontal { sidebar = false }
     let scheme = option("interface.appearance.scheme")
     dark =
