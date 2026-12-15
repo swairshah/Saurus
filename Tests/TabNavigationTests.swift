@@ -123,7 +123,36 @@ import Testing
     try press("1", 18, .command)
     #expect(ws.tab?.id == first.id)
   }
-
+  // No wait between close and reopen. The server reply can arrive after both keystrokes.
+  try press("w", 13, .command)
+  try press("T", 17, [.command, .shift])
+  try await waitFor("first undo") { ws.recentCloses.isEmpty && ws.block?.id == originalID }
+  #expect(ws.notice.isEmpty)
+  try press("w", 13, [.command, .option])
+  try await waitFor("tab closed") {
+    ws.tab?.id == second.id && ws.recentCloses.last?.pending == false
+  }
+  #expect(ws.recentCloses.last?.directory == folder)
+  try press("T", 17, [.command, .shift])
+  try await waitFor("tab restored") { ws.block?.id == originalID && ws.recentCloses.isEmpty }
+  var directory = ""
+  h.terminal("process") { p in directory = p.object("child").text("cwd") }
+  try await waitFor("preserved shell directory") { directory == folder }
+  ws.prefs["interface.undo_close.time_limit"] = "1"
+  ws.closeItem(h, tab: first.id)
+  try await waitFor("sidebar close") {
+    ws.tab?.id == second.id && ws.recentCloses.last?.pending == false
+  }
+  try await Task.sleep(for: .milliseconds(1300))
+  try press("T", 17, [.command, .shift])
+  try await waitFor("directory fallback") {
+    h.sessions.count == 2 && ws.block?.id != originalID && ws.block?.cwd == folder
+  }
+  #expect(ws.recentCloses.isEmpty)
+  #expect(ws.host.session?.label == "one")
+  directory = ""
+  h.terminal("process") { p in directory = p.object("child").text("cwd") }
+  try await waitFor("actual shell directory after fallback") { directory == folder }
 }
 
 private final class SidebarScroll: NSEvent {

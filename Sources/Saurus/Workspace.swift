@@ -124,6 +124,7 @@ final class Workspace: ObservableObject {
       && tab?.blocks.count == 1 && tab?.layers.first?.floating == false
       && option("interface.toolbar.auto_hide_toolbar") == "always_show"
   }
+  var recentCloses = [ClosedTab]()
   private var selectedBefore = ""
   init(
     target: WindowTarget? = nil, hostPreferences: HostPreferences = HostPreferences(),
@@ -371,6 +372,7 @@ final class Workspace: ObservableObject {
       // reviving an old selection and sending theme/resize calls to a closed tab.
       let preserveSelection =
         window?.isKeyWindow == false || h.pendingTabFocus != nil
+        || recentCloses.contains { $0.host === h && $0.pending }
       if preserveSelection && h.connected {
         for i in h.sessions.indices {
           let prev = previous.first(where: { $0.id == h.sessions[i].id })
