@@ -78,6 +78,34 @@ import Testing
     let data = try #require(image.representation(using: .png, properties: [:]))
     try data.write(to: URL(fileURLWithPath: path))
   }
+  let butter = make(false)
+  butter.dayTheme = "Buttercream Diner"
+  butter.local.active = "work"
+  let row = try #require(butter.tab)
+  let preview = NSHostingView(
+    rootView: VStack(spacing: 2) {
+      TabRow(ws: butter, h: butter.local, tab: row)
+      TabRow(ws: butter, h: butter.local, tab: butter.local.sessions[0].tabs[1])
+    }.padding(10).frame(width: 167).background(butter.tabStrip).environment(\.colorScheme, .light))
+  preview.frame = CGRect(origin: .zero, size: preview.fittingSize)
+  preview.layoutSubtreeIfNeeded()
+  let rep = try #require(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
+  preview.cacheDisplay(in: preview.bounds, to: rep)
+  if let path = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] {
+    try rep.representation(using: .png, properties: [:])?.write(
+      to: URL(fileURLWithPath: path).appendingPathComponent("buttercream-tabs.png"))
+  }
+  func pixel(_ x: Int, _ y: Int) throws -> [Int] {
+    let c = try #require(
+      rep.colorAt(x: x * rep.pixelsWide / 167, y: y * rep.pixelsHigh / 82)?.usingColorSpace(
+        .displayP3))
+    return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+  }
+  let strip = try pixel(3, 69)
+  let fill = try pixel(86, 15)
+  #expect(zip(strip, [243, 237, 218]).allSatisfy { abs($0 - $1) <= 2 }, "strip \(strip)")
+  #expect(zip(fill, [252, 248, 234]).allSatisfy { abs($0 - $1) <= 2 }, "selected \(fill)")
+  #expect(try pixel(86, 35) == fill)
   light.hiddenHosts.insert("studio")
   #expect(light.tabOrder.count == 6)
   light.isQuick = true

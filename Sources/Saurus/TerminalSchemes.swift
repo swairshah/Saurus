@@ -62,13 +62,24 @@ extension Workspace {
     if tinted { return background }
     return Color(white: dark ? 0.071 : 0.935)
   }
+  // AppKit chrome stays in the display color space independently of the
+  // terminal's sRGB / P3 switch. Use a solid surface for the active tab.
   var tabStrip: Color {
+    if tinted, let scheme = TerminalSchemes.byName[theme] {
+      return Color(terminalHex: scheme.sidebar, wide: true)
+    }
     return chrome.mix(with: ink, by: dark ? 0.02 : 0.04)
   }
   var selectedTab: Color {
+    if tinted, let scheme = TerminalSchemes.byName[theme] {
+      return Color(terminalHex: scheme.raised, wide: true)
+    }
     return chrome.mix(with: .white, by: dark ? 0.09 : 0.43)
   }
   var tabStroke: Color {
+    if tinted, let scheme = TerminalSchemes.byName[theme] {
+      return Color(terminalHex: scheme.stroke, wide: true)
+    }
     return ink.opacity(0.20)
   }
   var settingsBackground: Color {
