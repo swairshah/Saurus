@@ -225,3 +225,44 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     try data.write(to: URL(fileURLWithPath: path))
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REXD_LAB"] == "1"))
+@MainActor func desktopRexStack() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  ws.shortcutOverrides = [:]
+  ws.prefs = [:]
+  ws.start()
+  defer { ws.stop() }
+  let host = ws.local
+  func waitFor(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "\(label) \(host.status) \(host.configError) \(ws.notice)", code: 1)
+  }
+  try await waitFor("load plugin") {
+    ws.block != nil && host.config.object("actions")["rexstack_files"] != nil
+  }
+  let choices = ws.choices().filter { $0.detail == "rex-stack" }
+  #expect(choices.count == 7)
+  let files = try #require(choices.first { $0.id == "rexstack_files" })
+  #expect(!files.shortcut.isEmpty)
+  let original = try #require(ws.block?.id)
+  let event = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.control, .option, .shift],
+      timestamp: 1, windowNumber: 0, context: nil, characters: "E", charactersIgnoringModifiers: "E",
+      isARepeat: false, keyCode: 14))
+  try #require(ws.handle(event))
+  try await waitFor("open Files with shortcut") {
+    ws.block?.label == "files" && host.tab?.blocks.count == 2
+  }
+  files.run()
+  try await waitFor("close Files from palette") {
+    ws.block?.id == original && host.tab?.blocks.count == 1
+  }
+}

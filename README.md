@@ -204,7 +204,7 @@ The wrapper defaults to the current local Saurus socket and skips login service 
 
 The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./dist/saurus rexd logs tornikegomareli.rex-stack` or `./dist/saurus rexd remove tornikegomareli.rex-stack`. To disconnect the manager as well, stop the foreground daemon and run `./dist/saurus rexd teardown`. Claude Code hook and MCP setup are separate operations that can affect other projects.
 
-To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. See the [test coverage and limits](docs/PARITY.md).
+To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to exercise the native shortcut and command palette too. See the [test coverage and limits](docs/PARITY.md).
 
 ### Executable block plugins
 

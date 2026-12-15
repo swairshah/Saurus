@@ -10,7 +10,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from compare import endpoint, SAURUS
+from compare import endpoint, ROOT, SAURUS
 
 PLUGIN = "tornikegomareli.rex-stack"
 ACTIONS = {"rexstack_" + part for part in (
@@ -79,6 +79,13 @@ def exercise(lab, stack, rexd):
     manager("set", PLUGIN, "snapshot_copy=false", f"snapshot_dir={home}")
     assert not (home / "rexd" / "state.json").exists()
     print("Loaded seven rex-stack actions in a separate rexd profile.", flush=True)
+    if os.getenv("SAURUS_TEST_REXD_DESKTOP") == "1":
+        mac = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopRexStack"],
+            cwd=ROOT, env=dict(env, SAURUS_REXD_LAB="1", SAURUS_TEST_HELPER=SAURUS),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        assert mac.returncode == 0 and "desktopRexStack() passed" in mac.stdout, mac.stdout[-1800:]
+        print("The Mac keyboard shortcut opened Files and the palette closed it.", flush=True)
 
     # Seed one record from a previous server. A shell function records what
     # was typed without starting Claude Code or installing user hooks.
