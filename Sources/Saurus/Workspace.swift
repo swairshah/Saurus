@@ -69,7 +69,9 @@ final class Workspace: ObservableObject {
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
   @Published var unreadPanes = [PaneAddress: UnreadReason]()
-  @Published var activityPriority = true
+  @Published var activityPriority = true {
+    didSet { if activity && oldValue != activityPriority { recordLocation() } }
+  }
   @Published var paletteStep = 0
   @Published var paletteConfirm = 0
   @Published var revealHeaders = false
@@ -83,7 +85,14 @@ final class Workspace: ObservableObject {
   @Published var hostFilter: SidebarHostFilter
   @Published var systemSidebarSize = SidebarGrid.systemSize()
   @Published var sidebar = true
-  @Published var activity = false { didSet { if oldValue != activity { tabSelection = nil } } }
+  @Published var activity = false {
+    didSet {
+      if oldValue != activity {
+        tabSelection = nil
+        recordLocation()
+      }
+    }
+  }
   @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal") {
     didSet {
       if oldValue != horizontal {
@@ -128,6 +137,7 @@ final class Workspace: ObservableObject {
   var forwardedPresses = [UInt16: ForwardedPress]()
   private var retries = [String: Int]()
   var paneNavigation = PaneNavigation()
+  var restoringNavigation = false
   var sidebarGesture = SidebarGesture()
   var cancelSidebarDrag: (() -> Void)?
   @Published var sidebarPreview: CGFloat?
@@ -387,6 +397,12 @@ final class Workspace: ObservableObject {
         var session = Session(row)
         for i in session.tabs.indices {
           let prior = priorTabs[session.tabs[i].id]
+          if h.pendingTabFocus != nil, let prior,
+            prior.id == h.tab?.id, session.tabs[i].blocks.contains(where: { $0.id == prior.focus })
+          {
+            session.tabs[i].focus = prior.focus
+            session.tabs[i].zoom = prior.zoom
+          }
           session.tabs[i].inheritPaneOrder(from: prior)
         }
         return session
@@ -531,7 +547,7 @@ final class Workspace: ObservableObject {
     objectWillChange.send()
     let key = block?.id ?? ""
     let address = PaneAddress(host: host.id, block: key)
-    paneNavigation.visit(address)
+    recordLocation()
     if selectedBefore != address {
       selectedBefore = address
       unreadPanes.removeValue(forKey: address)
@@ -577,19 +593,21 @@ final class Workspace: ObservableObject {
     }
     openTabWindow(WindowTarget(id: UUID(), host: h.id, tab: id))
   }
-  func select(_ h: Host, _ tab: Tab, block: String? = nil) {
+  func select(_ h: Host, _ tab: Tab, block: String? = nil, restoringZoom: Bool? = nil) {
     let target = block ?? tab.focused?.id ?? tab.focus
-    guard h.hasPane(target) else { return }
+    guard h.hasPane(target),
+      let i = h.sessions.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
+      let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }),
+      h.sessions[i].tabs[j].blocks.contains(where: { $0.id == target }) else { return }
     tabSelection = nil
     host = h
     canvas = false
-    h.active = tab.focused?.session ?? h.active
-    if let i = h.sessions.firstIndex(where: { $0.id == h.active }) {
-      h.sessions[i].active = tab.id
-      if let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }) {
-        h.sessions[i].tabs[j].focus = target
-      }
-    }
+    h.active = h.sessions[i].id
+    h.sessions[i].active = tab.id
+    let wasZoomed = !h.sessions[i].tabs[j].zoom.isEmpty
+    let zoomed = restoringZoom ?? wasZoomed
+    h.sessions[i].tabs[j].focus = target
+    h.sessions[i].tabs[j].zoom = zoomed ? target : ""
     unreadPanes.removeValue(forKey: PaneAddress(host: h.id, block: target))
     unread.remove(tab.id)
     updateBadge()
@@ -601,9 +619,16 @@ final class Workspace: ObservableObject {
         h.pendingTabFocus = nil
         if h.hasPane(target), let error = message.object("error").text("message").nonempty {
           self?.show(error)
+          h.call("saurus.state") { [weak self, weak h] state in
+            if let h { self?.receive(state, h) }
+          }
         }
       }
-      bridge.send("session.focus_block", ["block_id": target], id: token)
+      if zoomed != wasZoomed {
+        bridge.send("session.zoom_block", ["block_id": target, "zoom": zoomed], id: token)
+      } else {
+        bridge.send("session.focus_block", ["block_id": target], id: token)
+      }
     }
     refresh()
     focus()

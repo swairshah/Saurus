@@ -31,6 +31,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_history.py
   python3 scripts/check_audio.py
   python3 scripts/check_tabs.py
+  python3 scripts/check_activity.py
   python3 scripts/check_program_icons.py
   python3 scripts/check_reorder.py
   python3 scripts/check_swift_run.py

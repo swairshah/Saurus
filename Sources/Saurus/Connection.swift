@@ -72,8 +72,8 @@ struct Layer: Identifiable {
   }
 }
 struct Tab: Identifiable {
-  let id, label, zoom: String
-  var focus: String
+  let id, label: String
+  var focus, zoom: String
   let layers: [Layer]
   var blocks: [Block] { layers.flatMap(\.blocks) }
   private(set) var recentPanes: [String] = []

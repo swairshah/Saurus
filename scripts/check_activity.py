@@ -1,0 +1,38 @@
+"""Exercise the Mac Activity list and history with two live panes on each server."""
+import json
+import subprocess
+from pathlib import Path
+
+from compare import REX, ROOT, SAURUS, endpoint
+
+
+def check(server):
+    with endpoint(server) as lab:
+        def program(status):
+            return ("--shell=none", "--", "/bin/sh", "-c",
+                    r"printf '\033]7501;" + status + r"\007'; read -r done")
+
+        lab("new", "activity", *program("state=working:progress=36:app=codex"))
+        first = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        lab("split", "-b", first, "--split", "right",
+            *program("state=blocked:app=claude:msg=QXBwcm92ZQ"))
+        lab("focus", first)
+        env = dict(lab.env, SAURUS_ACTIVITY_LAB="1",
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_ACTIVITY_ADDRESS=lab.address)
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopActivityHistory"],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=55)
+        assert result.returncode == 0 and "desktopActivityHistory() passed" in result.stdout, (
+            result.stdout[-2400:])
+        tab = json.loads(lab("session", "inspect", "activity", "--json"))["windows"][0]
+        assert tab["focused_block_id"] == first and not tab.get("zoomed_block_id"), tab
+        assert len(json.loads(lab("block", "ls", "--json"))["blocks"]) == 2
+        print(f"{Path(server).name} restored both reporting panes, their focus and zoom.")
+
+
+if __name__ == "__main__":
+    for executable in (SAURUS, REX):
+        check(executable)
+
