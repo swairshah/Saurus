@@ -13,6 +13,8 @@ import Testing
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
   let ws = Workspace(helperURL: helper)
   let h = Host("reflow", "Lab", try #require(env["SAURUS_REFLOW_ADDRESS"]))
+  ws.size = 16
+  ws.updateAppearance()
   ws.hosts.append(h)
   ws.host = h
   ws.connect(h)
@@ -54,5 +56,20 @@ import Testing
   try await waitFor("echo") { screen().contains("ls") }
   let rows = screen().components(separatedBy: "\n")
   #expect(rows.firstIndex { $0.contains("user@server:~/play$ ls") } == 7)
+  // Resize the local grid while a different client retains control of the
+  // PTY. Keys and the next prompt must land on consecutive rendered rows.
+  ws.size = 18
+  ws.updateAppearance()
+  try await waitFor("grid resize") {
+    guard let resized = surface.state.surfaceSize else { return false }
+    return resized.columns != grid.columns && resized.columns > 100
+  }
+  #expect(surface.state.sendKey(.enter))
+  try await waitFor("second prompt") { screen().contains("next$") }
+  #expect(surface.state.paste(text: "ls"))
+  try await waitFor("second echo") { screen().contains("next$ ls") }
+  let after = screen().components(separatedBy: "\n")
+  let first = try #require(after.firstIndex { $0.contains("user@server:~/play$ ls") })
+  #expect(after.firstIndex { $0.contains("next$ ls") } == first + 1)
   #expect(!ws.notice.contains("cell pixel metrics"))
 }
