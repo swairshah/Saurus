@@ -9,27 +9,34 @@ import (
 
 // A do script is supplied by the CLI caller and runs in the CLI's VM.
 // Server actions are requested by name. No remote script source is loaded.
-func (r *publicClient) runLua(p M) (M, error) {
+func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 	ctx := M{"origin": "script"}
-	if flag(p, "all", false) {
+	if cmd != nil {
+		ctx["origin"] = cmd.origin
+		if cmd.origin == "cli" {
+			ctx["origin"] = "api"
+		}
+	}
+	scoped := str(p, "block_id") != "" || str(p, "session_id") != ""
+	if flag(p, "all", false) || (cmd != nil && !scoped) {
 		if _, err := r.call("session.attach_all", M{"event_scope": "all"}); err != nil {
 			return nil, err
 		}
-	}
-	if !flag(p, "all", false) || str(p, "block_id") != "" || str(p, "session_id") != "" {
-		sid, _, bid, e := r.scope(p)
-		if e != nil {
-			if str(p, "session_id") != "" || str(p, "block_id") != "" {
-				return nil, e
-			}
-		} else {
+	} else {
+		sid, _, bid, err := r.scope(p)
+		if err != nil && scoped {
+			return nil, err
+		}
+		if err == nil {
 			ctx["session_id"] = sid
-			if bid != "" {
+			if bid != "" && (cmd == nil || str(p, "block_id") != "") {
 				ctx["block_id"] = bid
 			}
 		}
 	}
-	if key := str(p, "client_id"); key != "" {
+	if cmd != nil && str(p, "client_id") != "" {
+		ctx["client_id"] = p["client_id"]
+	} else if key := str(p, "client_id"); key != "" {
 		t, e := r.target(key, "client", "", "")
 		if e != nil {
 			return nil, e
@@ -44,7 +51,7 @@ func (r *publicClient) runLua(p M) (M, error) {
 	if _, err := vm.invoke("_context", ctx, obj(p, "args")); err != nil {
 		return nil, err
 	}
-	result, err := vm.script(vm.peer, p, ctx)
+	result, err := vm.script(vm.peer, p, ctx, cmd)
 	if err != nil {
 		return nil, err
 	}

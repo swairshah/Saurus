@@ -34,6 +34,7 @@ var completionWords = map[string]string{
 var completionValues = map[string]string{
 	"--agent":      "claude codex opencode pi",
 	"--format":     "text html vt",
+	"--origin":     "cli api key palette",
 	"--split":      "left right above below",
 	"--direction":  "left right up down",
 	"--log-format": "text json",
@@ -71,6 +72,7 @@ var completionFlags = map[string]string{
 	"cp":                    "--recursive",
 	"forward new":           "--local --remote",
 	"wait":                  "--for",
+	"do":                    "--eval --action --args --origin --all --json --verbose",
 }
 
 func suggestions(previous []string) []string {
@@ -85,7 +87,7 @@ func suggestions(previous []string) []string {
 				continue
 			}
 			values, known := completionValues[word]
-			if known || slices.Contains(strings.Fields("-S --server -C --client -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e"), word) {
+			if known || slices.Contains(strings.Fields("-S --server -C --client -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args"), word) {
 				i++
 				if i == len(previous) {
 					return strings.Fields(values)

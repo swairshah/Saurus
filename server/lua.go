@@ -372,11 +372,11 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 		r.frame.release = release
 		r.frame.routes = routes
 	}
-	r.invoke("_context", ctx, args)
+	r.invoke("_context", ctx, args, method == "client.action" && str(peer.Info, "kind") == "cli")
 	var result any
 	var err error
 	if method == "lua.run" {
-		return r.script(peer, p, ctx)
+		return r.script(peer, p, ctx, nil)
 	}
 	result, err = r.invoke("_perform", str(p, "action"), args)
 	select {

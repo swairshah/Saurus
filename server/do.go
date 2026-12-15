@@ -1,0 +1,310 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	lua "github.com/yuin/gopher-lua"
+	"github.com/yuin/gopher-lua/parse"
+)
+
+const doSynopsis = "saurus do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...] [flags]"
+const doHelp = doSynopsis + `
+
+Run a configured action, a Lua file, or an inline Lua script.
+Use - as the script name to read Lua from stdin.
+
+  -e, --eval CODE       Evaluate Lua in the calling process
+  -a, --action NAME     Run an action declared by SCRIPT
+      --args JSON       Pass an object, @file or - for stdin
+      --origin SOURCE   Set the action origin (cli, api, key, palette)
+  -s, --session NAME    Select a session
+  -b, --block NAME      Select a block
+  -C, --client NAME     Select a connected client
+      --all             Listen to every session
+  -v, --verbose         Include debug logs
+      --json            Pretty-print the return value, including null`
+
+type doFailure struct {
+	status  int
+	message string
+}
+
+func (f *doFailure) Error() string { return f.message }
+
+func doUsage(format string, args ...any) error {
+	return &doFailure{2, fmt.Sprintf(format, args...)}
+}
+
+type doInvocation struct {
+	args       doArguments
+	action     string
+	scriptName string
+	code       string
+	origin     string
+	json       bool
+}
+
+func parseDo(args []string, options map[string]string, stdin io.Reader) (*doInvocation, error) {
+	cmd := &doInvocation{
+		action: first(options["-a"], options["--action"]),
+		origin: first(options["--origin"], "cli"),
+		json:   options["--json"] == "true",
+	}
+	inline, hasCode := options["-e"]
+	if !hasCode {
+		inline, hasCode = options["--eval"]
+	}
+	if len(args) == 0 && !hasCode {
+		return nil, doUsage("requires an ACTION or a SCRIPT")
+	}
+	var target string
+	if len(args) > 0 {
+		target = args[0]
+	}
+	file := target == "-" || strings.HasSuffix(target, ".lua") || strings.Contains(target, "/")
+	if hasCode && file {
+		return nil, doUsage("use -e or a script file, not both")
+	}
+	if cmd.action != "" && !file {
+		return nil, doUsage("--action needs a SCRIPT file")
+	}
+	if target == "-" && options["--args"] == "-" {
+		return nil, doUsage("read the script or --args from stdin, not both")
+	}
+	switch cmd.origin {
+	case "cli", "api", "key", "palette":
+	default:
+		return nil, doUsage("--origin must be key, palette, api, or cli, not %q", cmd.origin)
+	}
+	if !hasCode {
+		args = args[1:]
+	}
+	if options["--all"] == "true" {
+		if !file && !hasCode {
+			return nil, doUsage("--all needs a SCRIPT")
+		}
+		if cmd.action != "" {
+			return nil, doUsage("use --all or --action, not both")
+		}
+		if first(options["-s"], options["--session"]) != "" {
+			return nil, doUsage("use --all or --session, not both")
+		}
+		if first(options["-b"], options["--block"]) != "" {
+			return nil, doUsage("use --all or --block, not both")
+		}
+		if first(options["-w"], options["--window"]) != "" {
+			return nil, doUsage("use --all or --window, not both")
+		}
+	}
+	values, err := readDoArguments(args, options, stdin)
+	if err != nil {
+		return nil, doUsage("%v", err)
+	}
+	cmd.args = values
+	switch {
+	case hasCode:
+		cmd.code, cmd.scriptName = inline, "-e"
+	case file:
+		var body []byte
+		cmd.scriptName = target
+		if target == "-" {
+			cmd.scriptName = "stdin"
+			body, err = io.ReadAll(stdin)
+		} else {
+			body, err = os.ReadFile(target)
+		}
+		if err != nil {
+			return nil, doUsage("reading script: %v", err)
+		}
+		cmd.code = string(body)
+	default:
+		cmd.action = target
+	}
+	return cmd, nil
+}
+
+func (cmd *doInvocation) printResult(value any) error {
+	if value == true {
+		value = nil
+	}
+	if value == nil && !cmd.json {
+		return nil
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	if cmd.json {
+		encoder.SetIndent("", "  ")
+	}
+	return encoder.Encode(value)
+}
+
+func doError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := err.(exitStatus); ok {
+		return err
+	}
+	status := 1
+	var failure *doFailure
+	if errors.As(err, &failure) {
+		status = failure.status
+	}
+	message, _, _ := strings.Cut(err.Error(), "\nstack traceback:")
+	var target *targetError
+	if errors.As(err, &target) {
+		message = fmt.Sprintf("%s target %q %s", target.kind, target.query, strings.ReplaceAll(target.status, "_", " "))
+		status = 3
+	}
+	var api *lua.ApiError
+	if errors.As(err, &api) {
+		if issue, ok := api.Cause.(*parse.Error); ok && issue.Pos.Line > 0 {
+			message = fmt.Sprintf("%s:%d: %s near '%s'", issue.Pos.Source, issue.Pos.Line, issue.Message, issue.Token)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "Error:", strings.TrimSpace(message))
+	if status == 2 {
+		fmt.Fprintf(os.Stderr, "\nUsage:\n  %s\n\nRun \"saurus do --help\" for more information.\n", doSynopsis)
+	}
+	return exitStatus(status)
+}
+
+func (cmd *doInvocation) run(r *publicClient, p M, options map[string]string) error {
+	p["origin"] = cmd.origin
+	if client := first(options["-C"], options["--client"]); client != "" {
+		t, err := r.target(client, "client", "", "")
+		if err != nil {
+			return err
+		}
+		p["client_id"] = t["client_id"]
+	}
+	if wid := str(p, "window_id"); wid != "" {
+		window, err := r.target(wid, "window", str(p, "session_id"), "")
+		if err != nil {
+			return err
+		}
+		block, err := r.target(str(p, "block_id"), "block", str(window, "session_id"), str(window, "window_id"))
+		if err != nil {
+			return err
+		}
+		p["session_id"], p["block_id"] = block["session_id"], block["block_id"]
+		delete(p, "window_id")
+	}
+	if cmd.scriptName == "" {
+		return cmd.named(r, p)
+	}
+	args, err := cmd.args.resolve(nil)
+	if err != nil {
+		return doUsage("%v", err)
+	}
+	p["script"], p["script_name"], p["args"] = cmd.code, cmd.scriptName, args
+	p["verbose"] = options["-v"] == "true" || options["--verbose"] == "true"
+	p["all"] = options["--all"] == "true"
+	out, err := r.runLua(p, cmd)
+	if err != nil {
+		return err
+	}
+	if code, _ := out["exit_code"].(int); code != 0 {
+		return exitStatus(code)
+	}
+	return nil
+}
+
+// Server actions are advertised by the keymap. A desktop instead advertises
+// its own catalog via client.inspect and receives an explicit client.perform.
+func (cmd *doInvocation) named(r *publicClient, p M) error {
+	catalog, err := r.call("client.keymap", M{})
+	if err != nil {
+		return err
+	}
+	spec := findRow(catalog, "actions", "name", cmd.action)
+	method := "client.action"
+	if spec == nil {
+		id := str(p, "client_id")
+		if id == "" {
+			clients, err := r.call("client.list", M{"kinds": []string{"app"}})
+			if err != nil {
+				return err
+			}
+			for _, client := range asMaps(clients, "clients") {
+				if kind := str(obj(client, "info"), "kind"); kind == "gui" || kind == "app" {
+					id = str(client, "client_id")
+					break
+				}
+			}
+		}
+		if id == "" {
+			return fmt.Errorf(`no action named %q. Run "saurus actions" to list them.`, cmd.action)
+		}
+		info, err := r.call("client.inspect", M{"client_id": id})
+		if err != nil {
+			return err
+		}
+		spec = findRow(info, "actions", "name", cmd.action)
+		p["client_id"] = id
+		method = "client.perform"
+	}
+	args, err := cmd.args.resolve(obj(spec, "args"))
+	if err != nil {
+		return doUsage("%v", err)
+	}
+	p["action"] = cmd.action
+	if len(args) > 0 {
+		p["args"] = args
+	}
+	if str(spec, "kind") == "block" && str(p, "session_id") == "" && str(p, "block_id") == "" && str(p, "window_id") == "" {
+		sid, _, bid, err := r.scope(p)
+		if err != nil {
+			return err
+		}
+		p["session_id"], p["block_id"] = sid, bid
+	}
+	params, err := r.actionParameters(p)
+	if err != nil {
+		return err
+	}
+	if id := str(p, "client_id"); id != "" {
+		params["client_id"] = id
+	}
+	out, err := r.call(method, params)
+	if err != nil {
+		return err
+	}
+	return cmd.printResult(out["result"])
+}
+
+func (cmd *doInvocation) scriptAction(vm *Runtime) (any, error) {
+	meta, err := vm.invoke("_metadata")
+	if err != nil {
+		return nil, err
+	}
+	metadata, _ := meta.(M)
+	spec, exists := obj(metadata, "actions")[cmd.action].(M)
+	if !exists {
+		keys, err := vm.invoke("_keys")
+		if err != nil {
+			return nil, err
+		}
+		entries, _ := keys.(M)
+		var names []string
+		for _, a := range asMaps(entries, "actions") {
+			names = append(names, str(a, "name"))
+		}
+		message := fmt.Sprintf("%s defines no action named %q. It defines", cmd.scriptName, cmd.action)
+		if len(names) == 0 {
+			message += " no actions."
+		} else {
+			message += ": " + strings.Join(names, ", ") + "."
+		}
+		return nil, &doFailure{3, message}
+	}
+	args, err := cmd.args.resolve(obj(spec, "args"))
+	if err != nil {
+		return nil, doUsage("%v", err)
+	}
+	return vm.invoke("_script_action", cmd.action, args)
+}

@@ -229,7 +229,7 @@ func (r *publicClient) request(method string, params M) (M, error) {
 		case "server.config_reload", "server.status", "server.version", "server.whoami":
 			p = M{}
 		case "lua.run":
-			return r.runLua(p)
+			return r.runLua(p, nil)
 		case "client.action":
 			return r.namedAction(p)
 		}

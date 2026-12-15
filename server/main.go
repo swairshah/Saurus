@@ -124,7 +124,7 @@ func run(argv []string) error {
 		pos := i
 		k, val, has := strings.Cut(v, "=")
 		switch k {
-		case originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--env", "--shell", "--label", "--direction", "--to":
+		case originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
 			if !has {
 				i++
 				if i == len(argv) {
@@ -193,6 +193,10 @@ func run(argv []string) error {
 		if len(cmd) > 0 || (arg(2) == "rename" && len(args) != 4) || (arg(2) != "rename" && len(args) != 3) {
 			return fmt.Errorf("unexpected arguments, see saurus server tailscale --help")
 		}
+	}
+	if verb == "do" && (options["--help"] != "" || options["-h"] != "") || verb == "help" && sub == "do" {
+		fmt.Println(doHelp)
+		return nil
 	}
 	if verb == "" || verb == "help" || options["--help"] != "" || options["-h"] != "" {
 		fmt.Println(usage)
@@ -340,6 +344,14 @@ func run(argv []string) error {
 	if host != "" && !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "unix://") {
 		return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
 	}
+	var invocation *doInvocation
+	if verb == "do" {
+		var err error
+		invocation, err = parseDo(append(args[1:], cmd...), options, os.Stdin)
+		if err != nil {
+			return doError(err)
+		}
+	}
 	var c *websocket.Conn
 	var hello M
 	if verb == "bridge" && options["--raw"] != "true" {
@@ -429,7 +441,7 @@ func run(argv []string) error {
 	}
 	wid := first(options["-w"], options["--window"])
 	bid := first(options["-b"], options["--block"])
-	if host == "" && sid == "" && wid == "" && bid == "" {
+	if host == "" && sid == "" && wid == "" && bid == "" && !(verb == "do" && options["--all"] == "true") {
 		bid = os.Getenv("SAURUS_BLOCK")
 	}
 	if sid != "" {
@@ -451,7 +463,7 @@ func run(argv []string) error {
 			return err
 		}
 		p = M{"client_id": id}
-	} else if v := first(options["-C"], options["--client"]); v != "" {
+	} else if v := first(options["-C"], options["--client"]); v != "" && verb != "do" {
 		id, err := clientTarget(c, v)
 		if err != nil {
 			return err
@@ -838,39 +850,7 @@ func run(argv []string) error {
 			outKey = "bindings"
 		}
 	case "do":
-		p["all"] = options["--all"] == "true"
-		method = "client.action"
-		p["action"] = sub
-		params := M{}
-		if code := options["-e"]; code != "" {
-			method = "lua.run"
-			p["script"] = code
-		} else if strings.HasSuffix(sub, ".lua") || sub == "-" {
-			var buf []byte
-			if sub == "-" {
-				buf, e = io.ReadAll(os.Stdin)
-			} else {
-				buf, e = os.ReadFile(sub)
-			}
-			if e != nil {
-				return e
-			}
-			method = "lua.run"
-			p["script"] = string(buf)
-			p["script_name"] = sub
-		}
-		for i := 2; i < len(args); i++ {
-			k, v, _ := strings.Cut(args[i], "=")
-			var x any
-			if json.Unmarshal([]byte(v), &x) != nil {
-				x = v
-			}
-			params[k] = x
-		}
-		if method == "lua.run" {
-			p["verbose"] = options["-v"] != "" || options["--verbose"] != ""
-		}
-		p["args"] = params
+		return doError(invocation.run(publicConnection(c, host), p, options))
 	case "events":
 		method = "session.attach_all"
 		if options["--all"] == "true" {
@@ -927,37 +907,6 @@ func run(argv []string) error {
 			}
 			p = M{"session_id": t["session_id"]}
 		}
-		if !public && verb == "do" && (method == "client.action" || method == "lua.run") {
-			if sub == terminal+".clear" || sub == terminal+".reset" {
-				if len(obj(p, "args")) == 0 {
-					delete(p, "args")
-				}
-			}
-			if sid != "" {
-				target, err := cliTarget(c, sid, "session", "", "")
-				if err != nil {
-					return err
-				}
-				sid = str(target, "session_id")
-				p["session_id"] = sid
-			}
-			if wid != "" {
-				target, err := cliTarget(c, wid, "window", sid, "")
-				if err != nil {
-					return err
-				}
-				sid, wid = str(target, "session_id"), str(target, "window_id")
-				p["session_id"] = sid
-				delete(p, "window_id")
-			}
-			if bid != "" || wid != "" {
-				target, err := cliTarget(c, bid, "block", sid, wid)
-				if err != nil {
-					return err
-				}
-				p["session_id"], p["block_id"] = target["session_id"], target["block_id"]
-			}
-		}
 		if (public && verb == "api" || !public && (method == "client.action" || method == "client.key")) && method != "session.attach" && str(p, "session_id") != "" {
 			if _, e = rpc(c, "session.attach", M{"session_id": p["session_id"]}); e != nil {
 				return e
@@ -970,25 +919,6 @@ func run(argv []string) error {
 		if arg(2) == "pair" {
 			return printTailAddress(result, options["--json"] == "true")
 		}
-	}
-	if ext == nil && e != nil && method == "client.action" && strings.Contains(e.Error(), "unknown action") {
-		if str(p, "client_id") == "" {
-			clients, err := rpc(c, "client.list", M{"kinds": []string{"app"}})
-			if err != nil {
-				return err
-			}
-			for _, item := range asMaps(clients, "clients") {
-				if kind := str(obj(item, "info"), "kind"); kind == "app" || kind == "gui" {
-					p["client_id"] = item["client_id"]
-					break
-				}
-			}
-			if str(p, "client_id") == "" {
-				return e
-			}
-		}
-		p["origin"] = "cli"
-		result, e = rpc(c, "client.perform", p)
 	}
 	if e != nil {
 		return e
@@ -1047,9 +977,6 @@ func run(argv []string) error {
 		fmt.Println(string(encoded(result)))
 		return nil
 	}
-	if verb == "do" && num(result, "exit_code", 0) > 0 {
-		os.Exit(int(num(result, "exit_code", 1)))
-	}
 	if options["--json"] != "" {
 		fmt.Println(string(encoded(result)))
 		return nil
@@ -1060,12 +987,6 @@ func run(argv []string) error {
 	}
 	if verb == "capture" {
 		fmt.Println(str(result, "content"))
-		return nil
-	}
-	if verb == "do" {
-		if result["result"] != nil {
-			fmt.Println(string(encoded(result["result"])))
-		}
 		return nil
 	}
 	if items := list(result, outKey); items != nil {

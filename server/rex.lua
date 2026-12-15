@@ -12,8 +12,14 @@ rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
 saurus = rex
 function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
 function os.execute() error("os.execute is unavailable, use rex.exec instead",2) end
-function _context(c, args)
+function _context(c, args, contextOnly)
   ctx, queue = c, {}
+  -- Configured actions called from the CLI receive their inputs through
+  -- run(ctx,args). Script globals belong to the script that called them.
+  if contextOnly then
+    rex.session_id, rex.block_id, rex.client_id, rex.args = nil,nil,nil,nil
+    return
+  end
   rex.session_id, rex.block_id, rex.client_id, rex.args = c.session_id, c.block_id, c.client_id, args or {}
 end
 local function source(full)
@@ -229,7 +235,7 @@ function _save_context()
   depth=0
   _context({})
   return function()
-    _context(c,a)
+    _context(c,a,a==nil)
     queue,depth=q,n
   end
 end
@@ -250,8 +256,11 @@ function rex.invoke(name,args) return invoke(name,args,false) end
 function _perform(name,args)
   depth=0
   local result,err=invoke(name,args,true)
-  if result==nil and err then error(err,0) end
+  if result==nil and err and rex.args~=nil then error(err,0) end
   return {result=result,queue=queue}
+end
+function _script_action(name,args)
+  return (invoke(name,args,true))
 end
 function _metadata() return meta end
 function rex.call(method,args) return _rpc(method,args or {},ctx.server) end

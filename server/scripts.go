@@ -15,7 +15,7 @@ import (
 //go:embed scripts.lua
 var scriptLibrary string
 
-func (r *Runtime) script(peer *Peer, p M, ctx M) (any, error) {
+func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error) {
 	d, L := r.d, r.L
 	r.scriptMode = true
 	r.scriptCaller = peer
@@ -108,7 +108,20 @@ func (r *Runtime) script(peer *Peer, p M, ctx M) (any, error) {
 	d.Unlock()
 	defer func() { d.Lock(); delete(d.scripts, r); d.Unlock() }()
 	result, err := r.invoke("__script")
-	if err == nil && !stopped {
+	if cmd != nil {
+		if err == nil && !stopped && cmd.action != "" {
+			result, err = cmd.scriptAction(r)
+		}
+		if stopped && code == 0 {
+			result, err = nil, nil
+		}
+		if err == nil && (!stopped || code == 0) {
+			if err = cmd.printResult(result); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err == nil && !stopped && (cmd == nil || cmd.action == "") {
 		_, err = r.invoke("_drain")
 	}
 	if stopped {
