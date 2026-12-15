@@ -233,6 +233,10 @@ def exercise(exe, worker):
         names = ("writer", "viewer")
         with server(exe, home) as lab:
             ids = {name: start(lab, home, name) for name in names}
+            # Process detection can precede the worker's first write. Wait for
+            # the PID evidence just as we do on each subsequent restart.
+            for name in names:
+                wait_for(name + " first start", lambda: logs(home, name))
             before = [normalized(lab, home, n, ids[n]) for n in names]
             time.sleep(1.7)
         if exe == SAURUS:
