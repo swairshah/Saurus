@@ -91,3 +91,35 @@ rex.action{name="no_run",title="Missing"}`
 		t.Fatal(ds)
 	}
 }
+
+func TestActionArgumentSchemas(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "init.lua")
+	const code = `rex.action{name="valid",title="Valid",args={word="string",count="integer?",enabled="boolean?",data="any"},run=function() end}
+rex.action{name="explicit",title="Full",args={type="object",properties={n={type="number",minimum=1}}},run=function() end}
+rex.action{name="valid",title="Oops",args={x="number??"},run=function() end}
+rex.action{name="bad",title="Bad",args={"string"},run=function() end}
+rex.action{name="empty",title="Empty",args={},run=function() end}`
+	if err := os.WriteFile(file, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(file)
+	diagnostics := report["diagnostics"].([]M)
+	if err == nil || len(diagnostics) != 2 || diagnostics[0]["source"] != "init.lua:3" ||
+		diagnostics[0]["message"] != `rex.action: field "args": unknown shorthand type "number??" for "x"` ||
+		diagnostics[1]["message"] != `rex.action: field "args": shorthand names must be strings, got number` {
+		t.Fatal(err, diagnostics)
+	}
+	actions := report["actions"].([]M)
+	if len(actions) != 3 || actions[0]["title"] != "Valid" {
+		t.Fatal(actions)
+	}
+	for i, want := range []string{
+		`{"additionalProperties":false,"properties":{"count":{"type":"integer"},"data":{},"enabled":{"type":"boolean"},"word":{"type":"string"}},"required":["data","word"],"type":"object"}`,
+		`{"properties":{"n":{"minimum":1,"type":"number"}},"type":"object"}`,
+		`{"additionalProperties":false,"properties":{},"type":"object"}`,
+	} {
+		if got := string(encoded(actions[i]["args"])); got != want {
+			t.Errorf("action %d: %s", i, got)
+		}
+	}
+}

@@ -35,6 +35,38 @@ function rex.set(k,v)
   if _script_log then return end
   _setting(k,v,at)
 end
+-- Shorthand and full JSON schemas share one representation in config check,
+-- client.keymap and the CLI. The schema guides KEY=VALUE parsing at the caller.
+local argumentTypes={string=true,number=true,integer=true,boolean=true,array=true,object=true,any=true}
+local function argumentSchema(args)
+  if type(args)~="table" then
+    return nil,('field "args" must be a table, got %s'):format(type(args))
+  end
+  if args.type~=nil then return args end
+  local names,required={},{}
+  for k in pairs(args) do
+    if type(k)~="string" then
+      return nil,('field "args": shorthand names must be strings, got %s'):format(type(k))
+    end
+    table.insert(names,k)
+  end
+  table.sort(names)
+  local schema={type="object",properties={},additionalProperties=false}
+  for _,k in ipairs(names) do
+    local value=args[k]
+    if type(value)~="string" then
+      return nil,('field "args": shorthand type for %q must be a string, got %s'):format(k,type(value))
+    end
+    local kind=value:gsub("%?$","")
+    if not argumentTypes[kind] then
+      return nil,('field "args": unknown shorthand type %q for %q'):format(value,k)
+    end
+    schema.properties[k]=kind=="any" and {} or {type=kind}
+    if kind==value then table.insert(required,k) end
+  end
+  if #required>0 then schema.required=required end
+  return schema
+end
 local actionOrigins = {}
 function rex.action(a)
   local at = source()
@@ -55,6 +87,11 @@ function rex.action(a)
   if not a.name:match("^[a-z0-9_]+$") then
     return problem(('action name %q must match [a-z0-9_]+'):format(a.name))
   end
+  local schema,err
+  if a.args~=nil then
+    schema,err=argumentSchema(a.args)
+    if err then return problem(err) end
+  end
   local old = actionOrigins[a.name]
   if old then
     _diagnostic("warning",at,('action %q is already defined at %s, so this definition replaces it'):format(a.name,old.file))
@@ -66,7 +103,7 @@ function rex.action(a)
   end
   actionOrigins[a.name].file=source(true)
   actions[a.name]=a.run
-  meta.actions[a.name]={title=a.title, category=a.category or "Actions", description=a.description, keywords=a.keywords, args=a.args,repeats=a.repeats}
+  meta.actions[a.name]={title=a.title, category=a.category or "Actions", description=a.description, keywords=a.keywords, args=schema,repeats=a.repeats}
 end
 local function declareMode(name,opts,at)
   assert(name~="root" and name:match("^[a-z0-9_-]+$"),"invalid mode name")
@@ -200,21 +237,7 @@ function _has_action(name) return actions[name]~=nil end
 local function invoke(name,args,outer)
   if not actions[name] then return nil,"unknown action "..name end
   if depth>=16 then return nil,"action nesting limit" end
-  local spec=meta.actions[name]
   args=args or {}
-  if spec and spec.args and not spec.args.properties then
-    for k,t in pairs(spec.args) do
-      if type(t)=="string" then
-        local v,kind=args[k],t:gsub("%?$","")
-        if v==nil and t==kind then return nil,"missing argument "..k end
-        if v~=nil then
-          local matches=kind=="any" or type(v)==kind or (kind=="integer" and type(v)=="number" and v%1==0)
-            or (kind=="array" or kind=="object") and type(v)=="table"
-          if not matches then return nil,k.." expected "..kind end
-        end
-      end
-    end
-  end
   depth=depth+1
   local ok,value,err=true,nil,nil
   if outer then value,err=actions[name](ctx,args)
