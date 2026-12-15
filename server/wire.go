@@ -74,7 +74,7 @@ func (p *Peer) send(data []byte) {
 func (d *Server) snapshot() M {
 	state := d.State
 	state.Hosts = d.book.desktop
-	return M{"type": "state", "extended_status": true, "state": state, "config": d.config.meta, "config_error": d.configError, "seq": d.seq}
+	return M{"type": "state", "extended_status": true, "live_programs": true, "state": state, "config": d.config.meta, "config_error": d.configError, "seq": d.seq}
 }
 func closedEvent(sid string, b *Block, reason string) M {
 	return M{"session_id": sid, "block_id": b.ID, "reason": reason, "creator_name": b.Creator, "label": b.Label, "flavor": b.Flavor}
@@ -109,7 +109,7 @@ func (d *Server) event(name string, data M) {
 			p.send(packet)
 		}
 	}
-	if !transient {
+	if !transient && name != "terminal.process_changed" {
 		select {
 		case d.changed <- struct{}{}:
 		default:
@@ -416,6 +416,8 @@ func serve(opts serverOptions) error {
 			slog.Error("could not save server state", "error", err)
 		}
 	}()
+	foreground := time.NewTicker(250 * time.Millisecond)
+	defer foreground.Stop()
 	refresh := time.NewTicker(1500 * time.Millisecond)
 	defer refresh.Stop()
 	var tick, idle <-chan time.Time
@@ -442,6 +444,8 @@ func serve(opts serverOptions) error {
 				return nil
 			}
 			scheduled, idle = time.Time{}, nil
+		case now := <-foreground.C:
+			d.scanForeground(now)
 		case <-refresh.C:
 			d.Lock()
 			d.scanPrograms()
@@ -565,7 +569,7 @@ func handshake(dialer websocket.Dialer, address string, conn net.Conn, metadata 
 }
 
 // A stdio bridge lets a native app use the identical transport locally and over SSH.
-func bridge(c *websocket.Conn) error {
+func bridge(c *websocket.Conn, localDesktop bool) error {
 	done := make(chan error, 2)
 	go func() {
 		dec := json.NewDecoder(os.Stdin)
@@ -587,6 +591,9 @@ func bridge(c *websocket.Conn) error {
 			if e != nil {
 				done <- e
 				return
+			}
+			if localDesktop {
+				buf = legacyIconReply(buf)
 			}
 			if _, e = os.Stdout.Write(append(buf, '\n')); e != nil {
 				done <- e

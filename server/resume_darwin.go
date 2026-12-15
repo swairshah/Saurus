@@ -24,6 +24,9 @@ func resumeProcessArgs(pid int, keep map[string]bool) ([]string, map[string]stri
 		return nil, nil
 	}
 	raw = bytes.TrimLeft(raw, "\x00")
+	if len(keep) == 0 && n > 2 {
+		n = 2
+	}
 	argv := make([]string, 0, n)
 	for range n {
 		var arg []byte
@@ -32,6 +35,9 @@ func resumeProcessArgs(pid int, keep map[string]bool) ([]string, map[string]stri
 			return nil, nil
 		}
 		argv = append(argv, string(arg))
+	}
+	if len(keep) == 0 {
+		return argv, nil
 	}
 	return argv, resumeEnvironment(raw, keep)
 }

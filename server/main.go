@@ -379,7 +379,7 @@ func run(argv []string) error {
 		if public && options["--raw"] != "true" {
 			return publicBridge(c, host, os.Stdin, os.Stdout)
 		}
-		return bridge(c)
+		return bridge(c, host == "" && options["--raw"] != "true")
 	}
 	sid := first(options["-s"], options["--session"])
 	if verb == "preview-stream" {

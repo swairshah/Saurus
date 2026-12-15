@@ -48,16 +48,19 @@ type Block struct {
 	Placement                       string `json:"placement"`
 	waiters                         []string
 	desired                         map[string]terminalSizeRequest
-	ID                              string `json:"block_id"`
-	Session                         string `json:"session_id"`
-	Window                          string `json:"window_id,omitempty"`
-	Layer                           string `json:"layer_id,omitempty"`
-	Creator                         string `json:"creator_name"`
-	Flavor                          string `json:"flavor"`
-	Host                            string `json:"host_id"`
-	Label                           string `json:"label"`
-	Cwd                             string `json:"cwd"`
-	Program                         string `json:"program"`
+	ID                              string              `json:"block_id"`
+	Session                         string              `json:"session_id"`
+	Window                          string              `json:"window_id,omitempty"`
+	Layer                           string              `json:"layer_id,omitempty"`
+	Creator                         string              `json:"creator_name"`
+	Flavor                          string              `json:"flavor"`
+	Host                            string              `json:"host_id"`
+	Label                           string              `json:"label"`
+	Cwd                             string              `json:"cwd"`
+	Program                         string              `json:"program"`
+	Foreground                      *foregroundIdentity `json:"foreground,omitempty"`
+	processGeneration               uint64
+	nextProcessCheck                time.Time
 	Title                           string `json:"title"`
 	State                           string `json:"state"`
 	Message                         string `json:"message"`
@@ -410,6 +413,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		return err
 	}
 	b.PID = command.Process.Pid
+	b.Foreground = nil
 	b.argv0 = args[0]
 	b.reportedPWD = ""
 	b.titleProgram, b.pwdProgram = nil, nil

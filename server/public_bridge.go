@@ -52,6 +52,7 @@ func (d *publicDesktop) inspect(sid string, b M) M {
 	if e == nil {
 		child, fg := obj(process, "child"), obj(process, "foreground")
 		result["program"] = first(str(fg, "name"), str(child, "name"), "shell")
+		result["foreground"] = programIdentity(process)
 		result["pid"] = child["pid"]
 		result["cwd"] = first(str(fg, "cwd"), str(child, "cwd"))
 		if exit := obj(process, "last_exit"); len(exit) > 0 && len(child) == 0 {
@@ -73,7 +74,7 @@ func (d *publicDesktop) inspect(sid string, b M) M {
 				result["state"] = state
 				result["message"] = rec["msg"]
 				result["status_title"] = rec["title"]
-				result["app"] = rec["app"]
+				result["app"] = first(str(rec, "effective_app"), str(rec, "app"))
 				result["progress"] = rec["progress"]
 				rank = order
 			}
@@ -186,7 +187,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 			delete(d.details, bid)
 		}
 	}
-	return M{"type": "state", "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
+	return M{"type": "state", "live_programs": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
 }
 func (d *publicDesktop) readActions() {
 	v, e := d.call("client.keymap", M{"server_actions": "configured"})

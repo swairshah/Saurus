@@ -300,6 +300,7 @@ end
 function rex.ui.input(opts) return _prompt("input",opts) end
 function rex.ui.pick(opts) return _prompt("pick",opts) end
 function rex.on(name,fn)
+  if name=="terminal.process_changed" or name=="com.superlogical.terminal.process_changed" or name=="block_event" then meta.process_events=true end
   handlers[name]=handlers[name] or {};table.insert(handlers[name],fn)
 end
 -- The public event has flattened fields as well as a distinct payload.

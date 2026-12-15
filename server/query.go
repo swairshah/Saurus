@@ -199,6 +199,7 @@ func (b *Block) describeProcess(pid int) (int, M) {
 	}
 	if m["user_id"] == os.Geteuid() {
 		m["user"] = accountName()
+		describeInvocation(m, pid)
 	}
 	if pid == b.PID {
 		if b.argv0 != "" {

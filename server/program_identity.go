@@ -1,0 +1,122 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Only the process name and the interpreter's script help the desktop pick
+// artwork. Do not send arbitrary command arguments or persist this hint.
+type foregroundIdentity struct {
+	PID        int    `json:"pid"`
+	Name       string `json:"name"`
+	Script     string `json:"script,omitempty"`
+	Executable string `json:"executable,omitempty"`
+}
+
+func programIdentity(process M) foregroundIdentity {
+	info := obj(process, "foreground")
+	if len(info) == 0 {
+		info = obj(process, "child")
+	}
+	path := first(str(info, "invoked_path"), str(info, "path"))
+	if strings.Contains(path, "/claude/versions/") {
+		path = "claude"
+	} else if path != "" {
+		path = filepath.Base(path)
+	}
+	pid, ok := info["pid"].(int)
+	if !ok {
+		pid = int(num(info, "pid", 0))
+	}
+	return foregroundIdentity{PID: pid, Name: str(info, "name"), Script: str(info, "script"), Executable: path}
+}
+
+// Resolve the name of a symlink such as ~/.local/bin/claude as well as
+// the binary it currently targets. Ignore flags, inline code and prompts.
+func describeInvocation(info M, pid int) {
+	if info["user_id"] != os.Geteuid() {
+		return
+	}
+	path := first(str(info, "path"), str(info, "name"))
+	argv, _ := resumeProcessArgs(pid, nil)
+	if len(argv) == 0 {
+		return
+	}
+	if filepath.IsAbs(argv[0]) && argv[0] != path && sameProgram(argv[0], path) {
+		info["invoked_path"] = argv[0]
+	}
+	if script := scriptProgram(path, argv, str(info, "cwd")); script != "" {
+		info["script"] = script
+	}
+}
+
+// Pre-notification local daemons report the executable but omit interpreter
+// and symlink details. Enrich only the desktop's process replies for a process
+// owned by this account with a matching executable. Never send this upstream.
+func legacyIconReply(buf []byte) []byte {
+	if !bytes.Contains(buf, []byte("icon-probe:")) {
+		return buf
+	}
+	var reply M
+	if json.Unmarshal(buf, &reply) != nil || str(reply, "type") != "response" || !strings.HasPrefix(str(reply, "id"), "icon-probe:") {
+		return buf
+	}
+	fg := obj(obj(reply, "payload"), "foreground")
+	pid := int(num(fg, "pid", 0))
+	if pid <= 1 || str(fg, "path") == "" || str(fg, "script") != "" {
+		return buf
+	}
+	_, info := processDetails(pid)
+	if str(info, "path") != str(fg, "path") || str(info, "name") != str(fg, "name") {
+		return buf
+	}
+	describeInvocation(info, pid)
+	for _, key := range []string{"invoked_path", "script"} {
+		if s := str(info, key); s != "" {
+			fg[key] = s
+		}
+	}
+	return encoded(reply)
+}
+
+// Polling TIOCGPGRP also detects silent programs. Only inspect the full
+// process chain on a transition or occasionally to catch exec in place.
+func (d *Server) scanForeground(now time.Time) {
+	d.Lock()
+	defer d.Unlock()
+	if len(d.peers) == 0 && (d.config == nil || !flag(d.config.meta, "process_events", false)) {
+		return
+	}
+	for _, b := range d.blocks {
+		if b.Creator != terminal || b.pty == nil || b.closed || b.held || b.Exited || b.Placement == "detached" {
+			continue
+		}
+		pid := b.foreground()
+		if pid <= 1 || b.Foreground != nil && pid == b.Foreground.PID && now.Before(b.nextProcessCheck) {
+			continue
+		}
+		b.nextProcessCheck = now.Add(2 * time.Second)
+		process := b.process()
+		if len(obj(process, "foreground")) == 0 || b.foreground() != pid {
+			continue
+		}
+		next := programIdentity(process)
+		if next.PID != pid {
+			continue
+		}
+		if b.Foreground != nil && *b.Foreground == next {
+			continue
+		}
+		b.Foreground = &next
+		b.processGeneration++
+		fields := fields(process, "foreground ancestors")
+		fields["session_id"], fields["block_id"], fields["creator_name"] = b.Session, b.ID, terminal
+		fields["generation"] = b.processGeneration
+		d.event("terminal.process_changed", fields)
+	}
+}

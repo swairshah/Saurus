@@ -575,6 +575,7 @@ func (d *Server) save() error {
 			b.State = ""
 			b.Message = ""
 			b.PID = 0
+			b.Foreground = nil
 			b.Progress = nil
 			b.StatusTitle = ""
 			b.StatusApp = ""
