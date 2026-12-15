@@ -101,7 +101,19 @@ By default ⌘N and ⇧⌘N follow the installed Rex app’s observed shortcut a
 
 Use `saurus skill status`, `saurus skill show` and `saurus skill setup --agent codex --dry-run` to inspect changes. Repeat `--agent` to select several tools. Omit `--dry-run` to apply and add `--session-naming` to include naming instructions. Use `saurus skill remove --agent codex` to remove managed entries. `--project` targets the repository root, skips project Codex hooks and uses Claude's local settings. Edited skills are preserved unless setup explicitly uses `--force`. JSON hook files are reformatted when changes are applied.
 
-In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Style ignores cursor shape requests from terminal programs. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
+### Terminal settings
+
+Use **Settings → Terminal → New Sessions** to choose a default folder or enter a path on the host. Tabs, splits and floating panes inherit their source directory when available. A missing directory falls back to the host’s home folder.
+
+**Shell → Startup command** runs on this Mac. Leave it empty for the login shell. Saurus splits the command into an executable and arguments, respecting quotes and escapes. For example, `/usr/bin/env python3 -i "dev tools/start.py"` passes the script path as one argument. Variables, wildcards and pipes stay literal. Remote terminals use their host’s shell.
+
+Under **Titles**, enable **Prefer generated titles** to replace shell titles with the program and folder. Manually assigned names and titles from foreground programs still take precedence.
+
+**Permissions → Clipboard read access** controls program requests for clipboard data, including requests from remote programs. Choose **Ask** to decide each time, **Allow** to share with the focused terminal, or **Deny** to refuse. Background terminals cannot read your clipboard. This setting is local to the Mac. Pasting with ⌘V and confirming an unsafe paste are separate actions.
+
+**Links that open apps** controls custom URL schemes. Mail links open the mail app. Command-clicking a file in a remote terminal uses the remote host’s files. Saurus asks before opening potentially executable files.
+
+In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Click after the prompt in the preview to move the cursor. To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Style ignores cursor shape requests from terminal programs. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
 **Settings → Themes** has independent light and dark selections. The built-in rows contain 14 light and 27 dark themes. Click a swatch to apply it. Right-click to duplicate a theme or edit a custom one. Each row has its own extended palette switch for colors 16–255. Use **Import** for a Ghostty or iTerm color preset. Imports are assigned to light or dark mode by background luminance. The separate Ghostty menus offer additional schemes. **Settings → Interface → Tint with theme** controls the surrounding interface independently of the terminal. The interface and terminal preferences are separate from the server configuration.
 
