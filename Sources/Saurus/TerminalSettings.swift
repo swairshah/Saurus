@@ -175,11 +175,7 @@ extension Preferences {
       HStack {
         Text("Cursor style")
         Spacer()
-        Picker("Cursor style", selection: $ws.style) {
-          Text("Block").tag("block")
-          Text("Bar").tag("bar")
-          Text("Underline").tag("underline")
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 242)
+        CursorStyles(selection: $ws.style)
       }.frame(height: 40)
       Divider()
       row("terminal.cursor.blink")
@@ -470,54 +466,5 @@ private struct FontSettings: View {
       }.font(.system(size: 12.5)).frame(height: 66)
       preview
     }
-  }
-}
-
-private struct CursorSample: View {
-  @ObservedObject var ws: Workspace
-  @State var index = 8
-  var body: some View {
-    let delay = CursorTiming.delay(
-      ws.option("terminal.cursor.blink"), ws.metric("terminal.cursor.interval"))
-    let theme = ws.definition(dark: ws.dark)
-    let cursor = Color(terminalHex: theme.cursorColor ?? theme.foreground, wide: ws.wideGamut)
-    let text = Color(terminalHex: theme.cursorText ?? theme.background, wide: ws.wideGamut)
-    let foreground = Color(terminalHex: theme.foreground, wide: ws.wideGamut)
-    let radius: CGFloat = ws.enabled("terminal.cursor.corners") ? 3 : 0
-    let thickness =
-      (1 + ws.metric("terminal.cursor.thickness")) / (ws.window?.backingScaleFactor ?? 2)
-    TimelineView(.periodic(from: .now, by: delay > 0 ? delay : 1)) { tick in
-      HStack(spacing: 0) {
-        Text("$ ").foregroundStyle(
-          Color(terminalHex: theme.palette[2] ?? theme.foreground, wide: ws.wideGamut))
-        ForEach(Array("echo hello ".enumerated()), id: \.offset) { i, c in
-          let on =
-            index == i
-            && (delay == 0 || Int(tick.date.timeIntervalSinceReferenceDate / delay) % 2 == 0)
-          Text(String(c)).foregroundStyle(on && ws.style == "block" ? text : foreground)
-            .background(
-              on && ws.style == "block" ? cursor : .clear,
-              in: RoundedRectangle(cornerRadius: radius)
-            )
-            .overlay(alignment: .leading) {
-              if on && ws.style == "bar" {
-                RoundedRectangle(cornerRadius: radius).fill(cursor).frame(width: thickness)
-              }
-            }
-            .overlay(alignment: .bottom) {
-              if on && ws.style == "underline" {
-                RoundedRectangle(cornerRadius: radius).fill(cursor).frame(height: thickness)
-              }
-            }
-            .contentShape(Rectangle()).onTapGesture {
-              withAnimation(ws.enabled("terminal.cursor.smooth") ? .easeOut(duration: 0.09) : nil) {
-                index = i
-              }
-            }
-        }
-        Spacer()
-      }.font(.custom(ws.font, size: min(ws.size, 30))).padding(12)
-        .background(ws.background, in: RoundedRectangle(cornerRadius: 8))
-    }.padding(.top, 7).accessibilityElement(children: .ignore).accessibilityLabel("Cursor preview")
   }
 }

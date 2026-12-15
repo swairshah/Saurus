@@ -198,6 +198,35 @@ import Testing
   #expect(next.state.backgroundColor == surface.state.backgroundColor)
 }
 
+@Test @MainActor func cursorPreviewUsesTheTerminalGrid() throws {
+  #expect(CursorSample.column(at: -4, width: 154, cell: 10) == 0)
+  #expect(CursorSample.column(at: 110, width: 154, cell: 10) == 11)
+  #expect(CursorSample.column(at: 154, width: 154, cell: 10) == 14)
+  #expect(CursorSample.column(at: 33, width: 0, cell: 10) == 0)
+  _ = NSApplication.shared
+  let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 180, height: 42),
+                        styleMask: .borderless, backing: .buffered, defer: false)
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView?.wantsLayer = true
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let layer = try #require(window.contentView?.layer)
+  let caret = CALayer()
+  TerminalDisplay.place(caret, on: layer, frame: CGRect(x: 0, y: 2, width: 8, height: 16),
+                        rounded: true, glide: false, opacity: 0.65, visible: true)
+  CATransaction.flush()
+  let frame = CGRect(x: 20, y: 2, width: 8, height: 16)
+  TerminalDisplay.place(caret, on: layer, frame: frame, rounded: true, glide: true,
+                        opacity: 0.65, visible: true)
+  #expect(caret.superlayer === layer && caret.frame == frame)
+  #expect(caret.cornerRadius == 3 && caret.opacity == 0.65)
+  #expect(caret.animation(forKey: "cursorGlide") != nil)
+  TerminalDisplay.place(caret, on: layer, frame: frame, rounded: false, glide: false,
+                        opacity: 1, visible: false)
+  #expect(caret.isHidden && caret.cornerRadius == 0)
+}
+
 @Test @MainActor func cursorOverlayGeometry() {
   let cell = CGRect(x: 12, y: 30, width: 11, height: 24)
   #expect(TerminalDisplay.cursorFrame(cell, shape: 2, width: 2, flipped: false) == cell)

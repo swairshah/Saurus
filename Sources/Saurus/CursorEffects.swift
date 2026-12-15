@@ -164,33 +164,42 @@ final class TerminalDisplay {
         let cursor = self.cursor
         let glide =
           motion && self.smooth && self.previous != nil && !cursor.isHidden && self.active != nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if cursor.superlayer !== layer {
-          cursor.removeFromSuperlayer()
-          layer.addSublayer(cursor)
-        }
-        cursor.isHidden = false
-        cursor.zPosition = 5
-        cursor.opacity = shape <= 2 ? 0.65 : 1
-        cursor.cornerRadius = self.rounded ? min(frame.width / 2, frame.height / 2, 3) : 0
-        let from = cursor.presentation()?.position ?? cursor.position
-        cursor.frame = frame
-        if glide && self.previous?.origin != cell.origin {
-          let movement = CABasicAnimation(keyPath: "position")
-          movement.fromValue = from
-          movement.toValue = cursor.position
-          movement.duration = 0.088
-          movement.timingFunction = CAMediaTimingFunction(name: .easeOut)
-          cursor.add(movement, forKey: "cursorGlide")
-        }
-        CATransaction.commit()
+        Self.place(
+          cursor, on: layer, frame: frame, rounded: self.rounded,
+          glide: glide && self.previous?.origin != cell.origin,
+          opacity: shape <= 2 ? 0.65 : 1, visible: true)
       }
       defer { self.previous = cell }
       guard motion, self.active != nil, !self.style.isEmpty else { return }
       guard let start = self.previous, start.origin != cell.origin else { return }
       Self.trail(from: start, to: cell, on: layer, style: self.style)
     }
+  }
+  static func place(
+    _ cursor: CALayer, on layer: CALayer, frame: CGRect, rounded: Bool, glide: Bool,
+    opacity: Float, visible: Bool
+  ) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if cursor.superlayer !== layer {
+      cursor.removeFromSuperlayer()
+      layer.addSublayer(cursor)
+    }
+    cursor.isHidden = !visible
+    cursor.zPosition = 5
+    cursor.opacity = opacity
+    cursor.cornerRadius = rounded ? min(frame.width / 2, frame.height / 2, 3) : 0
+    let from = cursor.presentation()?.position ?? cursor.position
+    cursor.frame = frame
+    if glide {
+      let movement = CABasicAnimation(keyPath: "position")
+      movement.fromValue = from
+      movement.toValue = cursor.position
+      movement.duration = 0.088
+      movement.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      cursor.add(movement, forKey: "cursorGlide")
+    }
+    CATransaction.commit()
   }
   static func cursorFrame(_ cell: CGRect, shape: Int, width: CGFloat, flipped: Bool) -> CGRect {
     var result = cell
