@@ -20,7 +20,7 @@ struct SettingsMenu: View {
         Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
           .frame(width: 20, height: 20).background(.primary.opacity(0.06), in: Circle())
       }.contentShape(Rectangle())
-    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(.primary)
+    }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
       .accessibilityLabel(item.title).accessibilityValue(item.choiceTitle(value))
   }
 }
