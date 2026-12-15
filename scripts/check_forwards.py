@@ -8,6 +8,11 @@ import sys
 import time
 
 endpoint = "unix://" + os.environ["SAURUS_SOCKET"]
+clients = sys.argv[1:]
+if clients[:1] == ["--test-ssh"]:
+    endpoint, clients = clients[1], clients[2:]
+    if not endpoint.startswith("ssh://fixture@127.0.0.1:"):
+        raise ValueError("SSH test endpoint must be the loopback fixture")
 
 
 def check(cli, direction):
@@ -52,7 +57,7 @@ def check(cli, direction):
                 raise
 
 
-for cli in sys.argv[1:]:
+for cli in clients:
     for direction in ("-L", "-R"):
         check(cli, direction)
     print(f"{os.path.basename(cli)} passed forward and reverse loopback checks.")

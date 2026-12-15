@@ -52,6 +52,30 @@ func TestNetworkDefaultsAndIdentity(t *testing.T) {
 		t.Fatal("remote admin allowed")
 	}
 }
+func TestLocalMethodAdmission(t *testing.T) {
+	f := setup(t)
+	outside := &Peer{remote: &transportPeer{ctx: context.Background(), principal: "ts:peer"}}
+	methods := f.call("help.all", M{})
+	count := 0
+	for _, entry := range asMaps(methods, "methods") {
+		method := str(entry, "name")
+		if !flag(entry, "local", false) {
+			continue
+		}
+		count++
+		_, e := f.d.call(outside, method, M{})
+		if denial, ok := e.(*requestError); !ok || denial.status != 403 || denial.code != "forbidden" {
+			t.Errorf("remote %s error %v", method, e)
+		}
+	}
+	if count != 14 {
+		t.Errorf("local methods %d", count)
+	}
+	if _, e := f.d.call(outside, "server.version", M{}); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestHTTPSClient(t *testing.T) {
 	f := setup(t)
 	root := httptest.NewTLSServer(f.d.mux())
