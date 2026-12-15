@@ -75,6 +75,10 @@ The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 po
 
 Click the filter button at the foot of the sidebar. Choose **Online Hosts** to follow connection changes, click a host name to show just that host, or tick several checkboxes. New windows inherit your last choice. **All Hosts** restores the full list. Open **Disconnected** at the bottom to connect a paused host. A failed connection stays under its host with a **Retry** button. Press ⌥⌘F to filter by session, title or path and Escape to return to the terminal.
 
+Press ⌘. to see Activity. A split tab can have several reporting panes. Select one to focus that pane. The Dock badge counts a tab once even when two panes have unread updates. With horizontal tabs, Activity and ⌥⌘F open a searchable popup. Use the arrow keys to move, Return to visit a pane and Escape to dismiss it.
+
+Enable **Settings → Interface → Show Back and Forward buttons** to put history controls in the sidebar or toolbar. Click to step through visits or press and hold to pick a destination. History remembers the focused pane and zoom, and skips panes that were closed.
+
 Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
 
 Drag a session heading to move its tabs as a group. Drag an individual tab up or down to change its position or move it into another session on the same host. Neighboring rows make room before you drop. A short drag back to the original position leaves the order unchanged. Click the heading to collapse or expand it. Clear the tab filter and leave Activity to use the full list for reordering.
