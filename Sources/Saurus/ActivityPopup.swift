@@ -94,13 +94,7 @@ extension Workspace {
     case "escape": dismissActivityPopup()
     case "enter": submitActivity()
     default:
-      let action: String?
-      switch shortcuts.resolve(key, physical: physical, modes: [], sequence: ShortcutSequence()) {
-      case .run(let binding, _): action = binding.action
-      case .pass: action = ShortcutBindings.defaultCommand(key)
-      default: action = nil
-      }
-      switch action {
+      switch shortcuts.overlayAction(key, physical: physical) {
       case "client.tab.next", "client.list.next": stepActivity(1)
       case "client.tab.previous", "client.list.previous": stepActivity(-1)
       case "client.sidebar.activity.toggle": dismissActivityPopup()

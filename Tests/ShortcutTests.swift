@@ -325,3 +325,70 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   try press()
   try await waitFor("return to remote") { ws.block?.label == "Remote key 3" }
 }
+
+@Test func shortcutsSharedSearchKey() {
+  let key = ShortcutBindings.directoryKey
+  let directory = "pane.go_to_directory"
+  let previous = "client.find.previous"
+  let root = ShortcutSequence()
+  for (action, searching) in [(directory, false), (previous, true)] {
+    let other = searching ? directory : previous
+    #expect(ShortcutBindings.defaultCommand(key, searching: searching) == action)
+    for map in [
+      ShortcutBindings(config: ["key_steps": [bind([key], action, remove: true)]], overrides: [:]),
+      ShortcutBindings(config: [:], overrides: [action: "ctrl+g"]),
+    ] {
+      guard
+        case .unbound = map.resolve(
+          key, physical: "", modes: [], sequence: root, searching: searching),
+        case .pass = map.resolve(
+          key, physical: "", modes: [], sequence: root, searching: !searching)
+      else {
+        Issue.record("Removing \(action) should leave \(other) intact")
+        return
+      }
+      #expect(map.shortcuts[other] == key)
+      #expect(map.shortcuts[action] != key)
+      var menu = MenuSnapshot()
+      menu.keys = map.shortcuts
+      menu.searching = !searching
+      #expect(menu.shortcut(other) != nil)
+    }
+  }
+  let removed = ShortcutBindings(
+    config: ["key_steps": [bind([key], "", remove: true)]], overrides: [:])
+  #expect(removed.shortcuts[directory] == "")
+  #expect(removed.shortcuts[previous] == "")
+}
+
+@Test @MainActor func shortcutsInOverlays() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.shortcutOverrides = [
+    "client.palette.toggle": "ctrl+p", "client.find.previous": "ctrl+g",
+    "pane.copy_mode.enter": "ctrl+u",
+  ]
+  func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1, windowNumber: 0,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: code))
+    return ws.handle(event)
+  }
+  ws.palette = Palette(title: "Commands")
+  _ = try press("p", 35, [.shift, .command])
+  #expect(ws.palette != nil)
+  #expect(try press("p", 35, .control))
+  #expect(ws.palette == nil)
+  ws.search = true
+  #expect(try press("g", 5, .control))
+  #expect(try !press("g", 5, [.shift, .command]))
+  #expect(try !press("g", 5, []))
+  ws.search = false
+  ws.copyBuffer = CopyBuffer("Sample")
+  _ = try press("c", 8, [.shift, .command])
+  #expect(ws.copyBuffer != nil)
+  #expect(try press("u", 32, .control))
+  #expect(ws.copyBuffer == nil)
+}

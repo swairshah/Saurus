@@ -20,7 +20,7 @@ struct MenuSnapshot: Equatable {
   }
   func shortcut(_ name: String) -> KeyboardShortcut? {
     let spec = keys[name] ?? commands.first(where: { $0.id == name })?.key ?? ""
-    if spec == "shift+cmd+g",
+    if spec == ShortcutBindings.directoryKey,
       (searching && name == "pane.go_to_directory")
         || (!searching && name == "client.find.previous")
     {

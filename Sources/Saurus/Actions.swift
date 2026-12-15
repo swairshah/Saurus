@@ -140,28 +140,21 @@ extension Workspace {
       return true
     }
     if palette != nil {
+      let action = shortcuts.overlayAction(key, physical: physical)
+      if key == "escape" || action == "client.palette.toggle" {
+        dismiss()
+        return true
+      }
+      if let action, ["client.list.next", "client.list.previous"].contains(action) {
+        perform(action)
+        return true
+      }
       if ["ctrl+n", "ctrl+p", "ctrl+k", "ctrl+j"].contains(key) {
         paletteStep += key == "ctrl+j" || key == "ctrl+n" ? 1 : -1
         return true
       }
       if palette?.multiple != nil && key == "cmd+enter" {
         paletteConfirm += 1
-        return true
-      }
-      let action: String
-      if case .run(let item, _) = shortcuts.resolve(
-        key, physical: physical, modes: [], sequence: ShortcutSequence())
-      {
-        action = item.action
-      } else {
-        action = ""
-      }
-      if ["client.list.next", "client.list.previous"].contains(action) {
-        perform(action)
-        return true
-      }
-      if key == "escape" || key == "shift+cmd+p" {
-        dismiss()
         return true
       }
       return false
@@ -182,7 +175,13 @@ extension Workspace {
       if !event.isARepeat { setupKeys.send(direction) }
       return true
     }
-    if copyBuffer != nil && copyKey(key, characters: event.characters ?? "") { return true }
+    if copyBuffer != nil {
+      if shortcuts.overlayAction(key, physical: physical) == "pane.copy_mode.enter" {
+        copyCommand("exit")
+        return true
+      }
+      if copyKey(key, characters: event.characters ?? "") { return true }
+    }
     if key == "escape" {
       if !sequence.isEmpty {
         endSequence()
@@ -211,8 +210,19 @@ extension Workspace {
         return true
       }
     }
-    if (filtering || search) && !event.modifierFlags.contains(.command) { return false }
-    let resolved = shortcuts.resolve(key, physical: physical, modes: modes, sequence: sequence)
+    if (filtering || search) && !event.modifierFlags.contains(.command) {
+      // Keep text editing local to the field, including unmodified letters.
+      if search, !event.modifierFlags.intersection([.control, .option]).isEmpty,
+        let action = shortcuts.overlayAction(key, physical: physical),
+        ["client.find.previous", "client.find.next"].contains(action)
+      {
+        perform(action)
+        return true
+      }
+      return false
+    }
+    let resolved = shortcuts.resolve(
+      key, physical: physical, modes: modes, sequence: sequence, searching: search)
     switch resolved {
     case .leave:
       modes.removeLast()
@@ -231,10 +241,6 @@ extension Workspace {
       forwardKey(event, prefix: [])
       return true
     case .pass:
-      if search && key == "shift+cmd+g" {
-        perform("client.find.previous")
-        return true
-      }
       return defaultKey(key, event)
     case .prefix(let path):
       performSequence(path)
@@ -287,8 +293,11 @@ extension Workspace {
     }
   }
   private func defaultKey(_ key: String, _ event: NSEvent) -> Bool {
-    if let original = commands.first(where: { $0.key == key }),
-      shortcutOverrides[original.id] != nil
+    if key == ShortcutBindings.directoryKey, shortcuts.hidesDefault(key, searching: search) {
+      return event.modifierFlags.contains(.command)
+    }
+    if key != ShortcutBindings.directoryKey,
+      let original = commands.first(where: { $0.key == key }), shortcutOverrides[original.id] != nil
     {
       return event.modifierFlags.contains(.command)
     }
@@ -303,12 +312,8 @@ extension Workspace {
       perform("client.tab.goto", ["index": n == 9 ? -1 : n])
       return true
     }
-    if let command = commands.first(where: { $0.key == key }) {
-      perform(command.id)
-      return true
-    }
-    if let alias = ShortcutBindings.aliases[key] {
-      perform(alias)
+    if let action = ShortcutBindings.defaultCommand(key, searching: search) {
+      perform(action)
       return true
     }
     if canvas { return !event.modifierFlags.contains(.command) }

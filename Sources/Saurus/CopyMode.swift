@@ -267,7 +267,7 @@ extension Workspace {
       return true
     }
     switch key {
-    case "q", "shift+cmd+c": copyCommand("exit")
+    case "q": copyCommand("exit")
     case "v", "shift+v", "ctrl+v":
       copyCommand("select", ["mode": key == "v" ? "char" : key == "shift+v" ? "line" : "block"])
     case "o": copyCommand("swap_ends")

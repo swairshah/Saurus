@@ -31,11 +31,17 @@ struct ShortcutBindings {
   private var exclusive = Set<String>()
   private(set) var shortcuts = [String: String]()
   private(set) var luaKeys = Set<String>()
+  static let directoryKey = "shift+cmd+g"
+  // Find Previous and Go to Directory share a key in different contexts.
+  // A targeted removal only hides one of them. An unconditional removal
+  // or replacement still affects both through the normal graph.
+  private var hiddenDefaults = Set<String>()
   static let aliases = [
     "cmd+d": "pane.split.right", "shift+cmd+d": "pane.split.down", "ctrl+tab": "client.tab.next",
     "ctrl+shift+tab": "client.tab.previous", "shift+cmd+=": "client.font.increase",
   ]
-  static func defaultCommand(_ key: String) -> String? {
+  static func defaultCommand(_ key: String, searching: Bool = false) -> String? {
+    if key == directoryKey { return searching ? "client.find.previous" : "pane.go_to_directory" }
     if key.hasPrefix("cmd+"), let n = Int(key.dropFirst(4)), (1...9).contains(n) {
       return "client.tab.goto"
     }
@@ -85,7 +91,9 @@ struct ShortcutBindings {
       let action = row.text("action")
       if op == "remove" {
         definitions[path]?.removeAll { $0.action == action || action.isEmpty }
-        if action.isEmpty
+        if mode.isEmpty, keys == [Self.directoryKey], !action.isEmpty {
+          hiddenDefaults.insert(action)
+        } else if action.isEmpty
           || (mode.isEmpty && keys.count == 1 && Self.defaultCommand(keys[0]) == action)
         {
           blocked.insert(path)
@@ -110,7 +118,11 @@ struct ShortcutBindings {
       if let old = commands.first(where: { $0.id == id })?.key.nonempty {
         let path = ShortcutSequence(keys: [old])
         definitions[path]?.removeAll { $0.action == id }
-        definitions[path, default: []].insert(Binding(action: "", args: [:], order: 0), at: 0)
+        if old == Self.directoryKey {
+          hiddenDefaults.insert(id)
+        } else {
+          definitions[path, default: []].insert(Binding(action: "", args: [:], order: 0), at: 0)
+        }
       }
       if let key = overrides[id]?.nonempty {
         order += 1
@@ -138,7 +150,10 @@ struct ShortcutBindings {
       }
     }
     for command in commands where !command.key.isEmpty {
-      shortcuts[command.id] = graph[ShortcutSequence()]?[command.key] == nil ? command.key : ""
+      let visible =
+        graph[ShortcutSequence()]?[command.key] == nil
+        && (command.key != Self.directoryKey || !hiddenDefaults.contains(command.id))
+      shortcuts[command.id] = visible ? command.key : ""
     }
     for (path, binding) in winners where path.mode.isEmpty && !binding.action.isEmpty {
       var parent = ShortcutSequence()
@@ -164,7 +179,10 @@ struct ShortcutBindings {
     }
     return character?.match
   }
-  func resolve(_ key: String, physical: String, modes: [(String, Bool)], sequence: ShortcutSequence)
+  func resolve(
+    _ key: String, physical: String, modes: [(String, Bool)], sequence: ShortcutSequence,
+    searching: Bool = false
+  )
     -> Match
   {
     let logical =
@@ -178,7 +196,23 @@ struct ShortcutBindings {
       if logical == "esc" { return .leave }
       if exclusive.contains(mode) { return .blocked }
     }
-    return find(logical, physical, in: ShortcutSequence()) ?? .pass
+    if let match = find(logical, physical, in: ShortcutSequence()) { return match }
+    if hidesDefault(logical, searching: searching) { return .unbound }
+    return .pass
+  }
+
+  func hidesDefault(_ key: String, searching: Bool) -> Bool {
+    guard key == Self.directoryKey, let id = Self.defaultCommand(key, searching: searching)
+    else { return false }
+    return hiddenDefaults.contains(id)
+  }
+
+  func overlayAction(_ key: String, physical: String) -> String? {
+    switch resolve(key, physical: physical, modes: [], sequence: ShortcutSequence()) {
+    case .run(let binding, _): return binding.action
+    case .pass: return Self.defaultCommand(key)
+    default: return nil
+    }
   }
   func hints(in scope: ShortcutSequence, actions: Object) -> [(String, String)] {
     guard let edges = graph[scope] else { return [] }
