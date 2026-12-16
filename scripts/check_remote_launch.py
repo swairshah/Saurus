@@ -2,6 +2,7 @@
 
 import argparse
 from base64 import b64decode
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -155,9 +156,10 @@ def fullscreen(server):
 
 
 def packaged_restore():
-    """Open the Mac app directly on a saved session, with other sessions available."""
+    """Restore a saved session, then reconnect after another tab took focus."""
     connections = []
-    with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120, connections=connections) as address:
+    with endpoint(SAURUS) as local, endpoint(REX) as lab, ExitStack() as link:
+        address = link.enter_context(delayed(lab, .120, connections=connections))
         local("new", "Local", "--shell=none", "--", "/bin/cat")
         spec = json.dumps({"host": {"label": "Delay", "endpoints": [address]}})
         host = json.loads(local("api", "call", "hosts.put", spec))["host"]["id"]
@@ -167,7 +169,7 @@ def packaged_restore():
                                     "stty raw -echo; printf 'ready>'; exec /bin/cat"))
             return result["session_id"], result["initial_windows"][0]["block_ids"][0]
 
-        others = [shell(f"other-{i}")[1] for i in range(3)]
+        others = [shell(f"other-{i}")[1] for i in range(11)]
         sid, bid = shell("saved")
         wid = json.loads(lab("session", "inspect", sid, "--json"))["windows"][0]["window_id"]
 
@@ -178,12 +180,32 @@ def packaged_restore():
             return lab("capture", "-b", pane, "--trim").strip()
 
         with desktop(local, False, last_window=(host, sid, wid)) as client:
-            wait_for("saved window grid", lambda: owner(bid))
+            original = wait_for("saved window grid", lambda: owner(bid))
             local("-C", client, "do", "pane.send_key", "key=x")
             wait_for("input on the saved tab", lambda: screen(bid) == "ready>x")
             assert all(not owner(pane) and screen(pane) == "ready>" for pane in others)
             assert len(connections) == 2, "expected one control and one terminal connection"
             print("Packaged Saurus restored the saved remote tab and typed only in that pane.")
+            # Cut only the test relay. The desktop must keep its own selection
+            # even if the server's active window has changed in the meantime.
+            link.close()
+            (lab.home / "delayed.sock").unlink()
+            lab("window", "new", "latest", "-s", sid, "--shell=none", "--", "/bin/sh", "-c",
+                "stty raw -echo; printf 'latest>'; exec /bin/cat")
+            view = json.loads(lab("session", "inspect", sid, "--json"))
+            latest = next(w for w in view["windows"] if w["window_id"] == view["active_window_id"])
+            assert latest["window_id"] != wid
+            new_pane = latest["focused_block_id"]
+            connections.clear()
+            assert link.enter_context(delayed(lab, .120, connections=connections)) == address
+            # One control, the saved display, then read-ahead for its sibling.
+            wait_for("reconnected desktop", lambda: len(connections) >= 3 and owner(bid) == original)
+            local("-C", client, "do", "pane.send_key", "key=y")
+            wait_for("input after reconnect", lambda: screen(bid) == "ready>xy")
+            assert not owner(new_pane) and screen(new_pane) == "latest>"
+            assert all(not owner(pane) and screen(pane) == "ready>" for pane in others)
+            assert len(connections) == 3, "unrelated or duplicate display after reconnect"
+            print("Packaged Saurus recovered its own tab among 12 sessions after a simulated outage.")
 
 
 def packaged():
