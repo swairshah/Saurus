@@ -7,8 +7,10 @@ struct PaletteView: View {
   @State var text = ""
   @State var selected = 0
   @State var checked = Set<String>()
+  @State private var editing: Choice?
   var body: some View {
     let filtered = model.visibleChoices(text)
+    let keys = model.editsShortcuts ? ws.shortcuts.shortcuts : nil
     ZStack(alignment: .top) {
       Color.black.opacity(0.22).contentShape(Rectangle()).onTapGesture { ws.dismiss() }
       VStack(spacing: 0) {
@@ -33,6 +35,7 @@ struct PaletteView: View {
             ScrollView {
               LazyVStack(spacing: 2) {
                 ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
+                  let shortcut = keys.map { pretty($0[item.id] ?? "") } ?? item.shortcut
                   HStack(spacing: 9) {
                     if model.multiple != nil {
                       Image(
@@ -48,8 +51,8 @@ struct PaletteView: View {
                     }
                     Spacer()
                     Text(item.detail).font(.caption).opacity(0.65).lineLimit(1)
-                    if !item.shortcut.isEmpty {
-                      Text(item.shortcut).font(.system(size: 12)).padding(.horizontal, 5).padding(
+                    if !shortcut.isEmpty {
+                      Text(shortcut).font(.system(size: 12)).padding(.horizontal, 5).padding(
                         .vertical, 2
                       ).background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
                     }
@@ -60,6 +63,14 @@ struct PaletteView: View {
                     in: RoundedRectangle(cornerRadius: 7)
                   )
                   .contentShape(Rectangle()).onTapGesture { choose(index, from: filtered) }
+                  .contextMenu {
+                    if model.editsShortcuts {
+                      Button("Change Shortcut…") {
+                        selected = index
+                        editing = item
+                      }
+                    }
+                  }
                   .id(item.id)
                 }
               }.padding(7)
@@ -89,7 +100,22 @@ struct PaletteView: View {
           Text(model.optionReturn != nil ? "No active forwards" : "No matches")
             .foregroundStyle(.secondary).frame(height: 68)
         }
-        if model.multiple != nil {
+        if model.editsShortcuts, filtered.indices.contains(selected) {
+          Divider()
+          HStack(spacing: 16) {
+            Spacer()
+            Button { editing = filtered[selected] } label: {
+              HStack(spacing: 5) {
+                Text("Change Shortcut…")
+                Text("⌘↩").fontWeight(.medium)
+              }
+            }.accessibilityLabel("Change Shortcut…")
+            Button { choose(selected, from: filtered) } label: {
+              Label("Run", systemImage: "return")
+            }
+          }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+            .padding(.horizontal, 16).frame(height: 35)
+        } else if model.multiple != nil {
           Divider()
           HStack {
             Text("\(checked.count) selected").foregroundStyle(.secondary)
@@ -111,8 +137,12 @@ struct PaletteView: View {
       checked = model.checked
     }
     .onChange(of: text) { _, _ in selected = 0 }
+    .sheet(item: $editing) { choice in ShortcutSheet(ws: ws, choice: choice) }
     .onChange(of: ws.paletteConfirm) { _, _ in
-      if let alternate = model.optionReturn {
+      if model.editsShortcuts {
+        guard ws.palette?.id == model.id, filtered.indices.contains(selected) else { return }
+        editing = filtered[selected]
+      } else if let alternate = model.optionReturn {
         guard ws.palette?.id == model.id, filtered.indices.contains(selected),
           !filtered[selected].id.isEmpty else { return }
         let id = filtered[selected].id

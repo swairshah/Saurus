@@ -161,10 +161,10 @@ extension Workspace {
         paletteStep += key == "ctrl+j" || key == "ctrl+n" ? 1 : -1
         return true
       }
-      if (palette?.multiple != nil && key == "cmd+enter")
+      if (palette?.multiple != nil || palette?.editsShortcuts == true) && key == "cmd+enter"
         || (palette?.optionReturn != nil && key == "alt+enter")
       {
-        paletteConfirm += 1
+        if !event.isARepeat { paletteConfirm += 1 }
         return true
       }
       return false
@@ -571,7 +571,7 @@ extension Workspace {
           default: return true
           }
         }
-        palette = Palette(title: "Search commands…", choices: available)
+        palette = Palette(title: "Search commands…", choices: available, editsShortcuts: true)
       }
     case "session.new", "session.new.on_host": newSession(h, label ?? "")
     case "session.switch": navigation("session")

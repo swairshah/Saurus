@@ -290,6 +290,12 @@ extension Preferences {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
         TextField("Filter Shortcuts…", text: $shortcutQuery).textFieldStyle(.plain)
+          .focused($filteringShortcuts)
+          .accessibilityLabel("Filter Shortcuts")
+          .background(
+            Button("") { filteringShortcuts = true }
+              .keyboardShortcut("f", modifiers: [.command, .shift])
+              .opacity(0).accessibilityHidden(true))
         if !shortcutQuery.isEmpty {
           Button {
             shortcutQuery = ""

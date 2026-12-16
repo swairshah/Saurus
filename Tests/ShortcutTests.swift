@@ -546,6 +546,34 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(ws.copyBuffer == nil)
 }
 
+@Test @MainActor func changeShortcutFromCommandPalette() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.shortcutOverrides = [:]
+  ws.local.config = [
+    "actions": ["rexstack_files": ["title": "Files", "category": "rex-stack"]],
+    "key_steps": [bind(["cmd+p", "e"], "rexstack_files")],
+  ]
+  ws.perform("client.palette.toggle")
+  let palette = try #require(ws.palette)
+  #expect(palette.editsShortcuts)
+  let action = try #require(palette.visibleChoices("rex-stack files").first)
+  #expect(action.id == "rexstack_files" && action.shortcut == "⌘P  E")
+  func press(_ held: Bool) throws -> Bool {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0,
+      context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: held,
+      keyCode: 36))
+    return ws.handle(event)
+  }
+  #expect(try press(false))
+  #expect(try press(true))
+  #expect(ws.paletteConfirm == 1 && ws.palette?.id == palette.id)
+  ws.input("Rename Tab") { _ in Issue.record("Unexpected prompt confirmation") }
+  #expect(try !press(false))
+  #expect(ws.paletteConfirm == 1 && ws.palette?.editsShortcuts == false)
+}
+
 @Test @MainActor func shortcutRecorderAndMenus() throws {
   #expect(ShortcutStroke.normalize("Command + Option + CONTROL + Escape") == "ctrl+alt+cmd+esc")
   #expect(ShortcutStroke.normalize("command+shift+=") == "shift+cmd+=")

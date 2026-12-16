@@ -31,6 +31,7 @@ struct Palette: Identifiable {
   var allowsOther = false
   var renameTarget: RenameTarget?
   var optionReturn: ((String) -> Void)?
+  var editsShortcuts = false
 }
 
 struct WindowTarget: Hashable, Codable {

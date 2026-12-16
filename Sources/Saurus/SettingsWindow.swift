@@ -82,6 +82,7 @@ struct Preferences: View {
   @StateObject var agentSetup = AgentSetup()
   @StateObject var serverSettings = LocalServerSettings()
   @State var shortcutQuery = ""
+  @FocusState var filteringShortcuts: Bool
   @State var confirmShortcutReset = false
   @State var editing: Choice?
   @State var editingHost: HostDraft?
