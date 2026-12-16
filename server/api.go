@@ -7,13 +7,36 @@ import (
 	"maps"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
 )
 
+// Supplied by the packager. The date of the source commit isn't a build date.
+var buildTimestamp string
+
 func versionInfo() M {
-	return M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}
+	info, _ := debug.ReadBuildInfo()
+	return serverBuild(info, buildTimestamp)
+}
+
+func serverBuild(info *debug.BuildInfo, timestamp string) M {
+	result := M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}
+	if _, err := time.Parse(time.RFC3339, timestamp); err == nil {
+		result["built_at"] = timestamp
+	}
+	if info != nil {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				result["commit"] = s.Value
+			case "vcs.modified":
+				result["dirty"] = s.Value == "true"
+			}
+		}
+	}
+	return result
 }
 
 type target struct {

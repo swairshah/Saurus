@@ -34,7 +34,9 @@ fi
 audio="$app/Contents/Resources/SaurusAudio.driver"
 scripts/audio-driver.sh "$audio"
 digest="$(cd "$audio" && shasum -a 256 Contents/Info.plist Contents/MacOS/SaurusAudio Contents/_CodeSignature/CodeResources | awk '{print $1}' | shasum -a 256 | cut -d' ' -f1)"
-(cd server && go build -tags ghostty -trimpath -ldflags "-X main.driverDigest=$digest" -o "$app/Contents/Helpers/saurus" .)
+stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+(cd server && go build -tags ghostty -trimpath -ldflags "-X main.driverDigest=$digest -X main.buildTimestamp=$stamp" -o "$app/Contents/Helpers/saurus" .)
+"$app/Contents/Helpers/saurus" --autostart=false version --json >"$app/Contents/Resources/ServerVersion.json"
 cp "$products/Saurus" "$app/Contents/MacOS/Saurus"
 ditto "$products/GhosttyKit_GhosttyTerminal.bundle" "$app/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle"
 ditto "$products/Saurus_Saurus.bundle" "$app/Contents/Resources/Saurus_Saurus.bundle"

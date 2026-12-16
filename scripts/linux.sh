@@ -56,8 +56,9 @@ for arch in arm64 amd64; do
         export GOOS=linux GOARCH="$arch" CGO_ENABLED=1 CC="\"$zig\" cc -target $target"
         # Include the external archive digest in the link cache key.
         digest=$(shasum -a 256 "$out/lib/libghostty-vt.a" | cut -d' ' -f1)
+        stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         flags=(-tags ghostty,saurus_static,netgo,osusergo -trimpath
-            -ldflags="-s -w -linkmode=external -extldflags=-static -X main.vtArchiveDigest=$digest")
+            -ldflags="-s -w -linkmode=external -extldflags=-static -X main.vtArchiveDigest=$digest -X main.buildTimestamp=$stamp")
         go build "${flags[@]}" -o "$out/saurus" .
         if [[ "${SAURUS_TEST_LINUX:-0}" == 1 ]]; then
             if [[ "$arch" == arm64 ]]; then flags[1]="${flags[1]},saurus_tail_lab,saurus_resume_lab"; fi
