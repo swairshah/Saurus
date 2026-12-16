@@ -57,7 +57,7 @@ def desktop_copy(home, env, reference, reuse=False):
 
 @contextmanager
 def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None,
-            reuse=False):
+            reuse=False, test_actions=False):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -119,9 +119,12 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
     args = ["/usr/bin/open", "-ngj"]
     for key, value in env.items():
         args.extend(["--env", f"{key}={value}"])
-    # Only the disposable Saurus client used for action tests opts in.
-    # This launch argument has no effect on the installed app or Rex.
+    # Only opt in for the lifetime of an isolated, test-owned bundle.
+    # Fresh profile tests still exercise the default refusal.
     options = []
+    if test_actions:
+        assert fresh and reference and app.parent == lab.home and not reuse
+        options = ["-Onboarding.firstRun", "not-needed", "-rex.client.remoteControl", "YES"]
     if not reference and not fresh:
         options = ["-didOpenWorkspace", "YES",
                    "-preferences", '{ "general.client.remote_control" = "true"; }']
