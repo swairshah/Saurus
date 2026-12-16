@@ -9,6 +9,7 @@ import Testing
   let ws = Workspace()
   ws.hostFilter = .all
   ws.prefs = [:]
+  ws.playActivitySound = { _, _ in }
   ws.shortcutOverrides = [:]
   ws.horizontal = false
   ws.local.connected = true

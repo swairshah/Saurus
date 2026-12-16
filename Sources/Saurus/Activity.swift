@@ -6,6 +6,26 @@ enum UnreadReason: Equatable {
   case program(String)
 }
 
+extension Block {
+  private static let agents: Set<String> = [
+    "claude-code", "codex", "pi", "opencode", "gemini", "copilot", "antigravity",
+    "amp", "goose", "cursor", "kiro", "crush", "droid",
+  ]
+  var isAgent: Bool { Self.agents.contains(iconName) }
+
+  func finishes(_ prior: Block) -> Bool {
+    if exited {
+      return !prior.exited && exitCode == 0 && prior.state != "error" && state != "error"
+    }
+    if state == "done" { return prior.state != state }
+    if state == "idle" && prior.state == "working" { return true }
+    // Some agents exit directly to the shell without a final OSC 7501.
+    return prior.isAgent && prior.state != "error" && state.isEmpty
+      && ["bash", "zsh", "sh", "fish", "nu", "ksh", "dash", "tcsh"].contains(
+        (program as NSString).lastPathComponent)
+  }
+}
+
 extension Workspace {
   func paneUnread(_ host: Host, _ block: Block) -> Bool {
     unreadPanes[PaneAddress(host: host.id, block: block.id)] != nil
@@ -13,6 +33,38 @@ extension Workspace {
 
   func tabUnread(_ host: Host, _ tab: Tab) -> Bool {
     unread.contains(tab.id) || tab.blocks.contains { paneUnread(host, $0) }
+  }
+
+  func paneIndicator(_ host: Host, _ block: Block) -> UnreadReason? {
+    let reason = unreadPanes[PaneAddress(host: host.id, block: block.id)]
+    if case .program(let state) = reason,
+      muted.contains(block.window) || !enabled("notifications.activity.tab_activity")
+        || !statusEnabled(state, "tabs")
+    {
+      return nil
+    }
+    return reason
+  }
+
+  func tabIndicator(_ host: Host, _ tab: Tab) -> UnreadReason? {
+    let indicators = tab.blocks.compactMap { paneIndicator(host, $0) }
+    if indicators.contains(.program("done")) { return .program("done") }
+    return unread.contains(tab.id) ? .manual : indicators.first
+  }
+
+  func trailingActivity(_ host: Host, _ tab: Tab) -> Block? {
+    guard enabled("notifications.activity.tab_activity") && !muted.contains(tab.id) else {
+      return nil
+    }
+    let visible = tab.blocks.filter { pane in
+      guard !pane.state.isEmpty, pane.state != "done", statusEnabled(pane.state, "tabs") else {
+        return false
+      }
+      return pane.state != "idle"
+        || !completedPanes.contains(PaneAddress(host: host.id, block: pane.id))
+    }
+    return visible.first { ["blocked", "error"].contains($0.state) }
+      ?? visible.first { $0.state == "working" } ?? visible.first
   }
 
   func markPane(_ h: Host, _ id: String, unread value: Bool? = nil) {
@@ -37,18 +89,19 @@ extension Workspace {
   func attentionCount(forDock: Bool = false) -> Int {
     hosts.reduce(0) { count, h in
       guard h.connected else { return count }
-      return count + sidebarSessions(on: h).flatMap(\.tabs).filter { tab in
-        guard !muted.contains(tab.id) else { return false }
-        if unread.contains(tab.id) { return true }
-        return tab.blocks.contains { block in
-          switch unreadPanes[PaneAddress(host: h.id, block: block.id)] {
-          case .manual: return true
-          case .program(let state): return !forDock || statusEnabled(state, "dock_badge")
-          case nil:
-            return forDock && block.state == "working" && statusEnabled(block.state, "dock_badge")
+      return count
+        + sidebarSessions(on: h).flatMap(\.tabs).filter { tab in
+          guard !muted.contains(tab.id) else { return false }
+          if unread.contains(tab.id) { return true }
+          return tab.blocks.contains { block in
+            switch unreadPanes[PaneAddress(host: h.id, block: block.id)] {
+            case .manual: return true
+            case .program(let state): return !forDock || statusEnabled(state, "dock_badge")
+            case nil:
+              return forDock && block.state == "working" && statusEnabled(block.state, "dock_badge")
+            }
           }
-        }
-      }.count
+        }.count
     }
   }
 
@@ -74,44 +127,94 @@ extension Workspace {
     UNUserNotificationCenter.current().add(
       UNNotificationRequest(identifier: block, content: content, trigger: nil))
   }
-  func activityChanges(_ old: [Session], _ host: Host) {
-    guard !old.isEmpty else { return }
-    let previous = Dictionary(
-      uniqueKeysWithValues: old.flatMap(\.tabs).flatMap(\.blocks).map { ($0.id, $0) })
+  func acknowledgeCurrentActivity() {
+    guard let block else { return }
+    let address = PaneAddress(host: host.id, block: block.id)
+    if case .program = unreadPanes[address] {
+      unreadPanes[address] = nil
+      updateBadge()
+    }
+  }
+
+  func activityChanges(_ old: [Session], _ host: Host, successfulExits: Set<String> = []) {
     let current = host.sessions.flatMap(\.tabs)
     let live = Set(current.flatMap(\.blocks).map(\.id))
-    let removed = Set(old.flatMap(\.tabs).map(\.id)).subtracting(current.map(\.id))
+    let oldTabs = old.flatMap(\.tabs)
+    let removed = Set(oldTabs.map(\.id)).subtracting(current.map(\.id))
+    let silentTabs = muted
     if !removed.isEmpty {
       unread.subtract(removed)
       muted.subtract(removed)
     }
-    if !unreadPanes.isEmpty {
+    if unreadPanes.keys.contains(where: { $0.host == host.id && !live.contains($0.block) }) {
       unreadPanes = unreadPanes.filter { $0.key.host != host.id || live.contains($0.key.block) }
     }
-    for t in current where !muted.contains(t.id) {
-      for b in t.blocks where statusEnabled(b.state) {
-        guard let prior = previous[b.id], prior.state != b.state || prior.message != b.message
-        else { continue }
-        if self.host === host && block?.id == b.id && window?.isKeyWindow == true { continue }
-        if b.state != "working" {
-          let address = PaneAddress(host: host.id, block: b.id)
-          if unreadPanes[address] != .manual { unreadPanes[address] = .program(b.state) }
+    defer {
+      completedPanes = completedPanes.filter { $0.host != host.id || live.contains($0.block) }
+      updateBadge()
+    }
+    // A reconnect is a baseline, never a batch of new notifications.
+    let baseline = !host.connected || old.isEmpty
+    let previous = Dictionary(uniqueKeysWithValues: oldTabs.flatMap(\.blocks).map { ($0.id, $0) })
+    for tab in current {
+      for pane in tab.blocks {
+        let address = PaneAddress(host: host.id, block: pane.id)
+        guard !baseline, let prior = previous[pane.id] else {
+          if pane.state == "done" || pane.exited {
+            completedPanes.insert(address)
+          } else {
+            completedPanes.remove(address)
+          }
+          continue
         }
-        if enabled("notifications.activity.sounds"), statusEnabled(b.state, "sound"),
-          let sound = NSSound(
-            named: NSSound.Name(statusSounds[statusOption(b.state, "sound_name")] ?? "Pop"))
+        let changed = pane.state != prior.state
+        if (changed && ["working", "error", "blocked"].contains(pane.state))
+          || (pane.isAgent && !prior.isAgent && pane.state != "done")
+          || (prior.exited && !pane.exited)
         {
-          sound.volume = Float(metric("notifications.activity.sound_volume") / 100)
-          sound.play()
+          completedPanes.remove(address)
+          if unreadPanes[address] == .program("done") { unreadPanes[address] = nil }
         }
-        if enabled("notifications.activity.system_notifications")
-          && statusEnabled(b.state, "notifications") && !NSApp.isActive
-        {
-          notify(b.name, b.message.nonempty ?? b.state.capitalized, b.id)
+        let state: String
+        if pane.finishes(prior) {
+          guard completedPanes.insert(address).inserted else { continue }
+          state = "done"
+        } else {
+          guard pane.state != "done", changed || prior.message != pane.message else { continue }
+          state = pane.state
         }
+        guard !silentTabs.contains(tab.id) else { continue }
+        reportActivity(state, pane, host, visible: true)
       }
     }
-    updateBadge()
+    // Public servers can send child_exited and remove its window within
+    // one refresh. Only a confirmed successful exit is a completion.
+    for id in successfulExits where !baseline && !live.contains(id) {
+      guard let prior = previous[id], !prior.exited, !silentTabs.contains(prior.window),
+        prior.state != "error", !completedPanes.contains(PaneAddress(host: host.id, block: id))
+      else { continue }
+      reportActivity("done", prior, host, visible: false)
+    }
+  }
+
+  private func reportActivity(_ state: String, _ pane: Block, _ host: Host, visible: Bool) {
+    guard statusEnabled(state) else { return }
+    let focused = self.host === host && block?.id == pane.id && window?.isKeyWindow == true
+    if visible && !focused && state != "working" {
+      let address = PaneAddress(host: host.id, block: pane.id)
+      if unreadPanes[address] != .manual { unreadPanes[address] = .program(state) }
+    }
+    guard AppPresence.shared.presentsActivity(self, for: host.id) else { return }
+    if (!focused || state == "done") && enabled("notifications.activity.sounds")
+      && statusEnabled(state, "sound") && metric("notifications.activity.sound_volume") > 0
+    {
+      playStatusSound(state)
+    }
+    if visible && !focused && enabled("notifications.activity.system_notifications")
+      && statusEnabled(state, "notifications") && !NSApp.isActive
+    {
+      notify(pane.name, pane.message.nonempty ?? state.capitalized, pane.id)
+    }
   }
   func openBlock(_ id: String) {
     for h in hosts {

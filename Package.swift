@@ -25,7 +25,7 @@ let package = Package(
         .product(name: "Sparkle", package: "Sparkle"),
         .product(name: "GhosttyTerminal", package: "libghostty-spm"),
         .product(name: "GhosttyTheme", package: "libghostty-spm"),
-      ], resources: [.copy("ColorSchemes.json"), .copy("ActionSearch.json")],
+      ], resources: [.copy("ColorSchemes.json"), .copy("ActionSearch.json"), .copy("Success.wav")],
       swiftSettings: [.swiftLanguageMode(.v5)],
       linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"] + appKitLinkerFlags)]),
     .testTarget(name: "SaurusTests", dependencies: ["Saurus"], path: "Tests"),

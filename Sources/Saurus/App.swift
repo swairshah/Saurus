@@ -263,6 +263,7 @@ struct RootView: View {
       notification in
       guard let window = notification.object as? NSWindow, window === ws.window else { return }
       MenuContext.shared.activate(ws)
+      ws.acknowledgeCurrentActivity()
       if let block = ws.block, ws.host.connected {
         ws.refreshAppearanceMode()
         if ws.host.surfaces[block.id]?.ready == true {

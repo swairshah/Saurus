@@ -58,6 +58,16 @@ final class AppPresence: NSObject, NSMenuDelegate {
     }
     return false
   }
+  // Each window receives the same snapshots. Only one connected window
+  // should play audio or post a system notification for a particular host.
+  func presentsActivity(_ source: Workspace, for hostID: String) -> Bool {
+    let candidates = windows.allObjects.filter { ws in
+      ws.isRunning && ws.hosts.contains { $0.id == hostID && $0.connected }
+    }
+    let presenter = candidates.first { $0.window?.isKeyWindow == true } ?? candidates.first
+    return presenter == nil || presenter === source
+  }
+
   private var current: Workspace? {
     windows.allObjects.first(where: { $0.window?.isKeyWindow == true })
       ?? windows.allObjects.first(where: { $0.window?.isVisible == true })

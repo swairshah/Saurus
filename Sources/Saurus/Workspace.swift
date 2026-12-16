@@ -76,6 +76,8 @@ final class Workspace: ObservableObject {
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()
   @Published var unreadPanes = [PaneAddress: UnreadReason]()
+  var playActivitySound: (String, Float) -> Void = { ActivitySound.play($0, volume: $1) }
+  var completedPanes = Set<PaneAddress>()
   @Published var activityPriority = true {
     didSet { if activity && oldValue != activityPriority { recordLocation() } }
   }
@@ -461,7 +463,7 @@ final class Workspace: ObservableObject {
           show("The tab is no longer available.")
         }
       }
-      activityChanges(previous, h)
+      activityChanges(previous, h, successfulExits: Set(msg["successful_exits"] as? [String] ?? []))
       h.statusMethod = msg["extended_status"] as? Bool == true ? "saurus.status" : "server.status"
       if h === local && !sequence.isEmpty
         && h.config.text("key_revision") != msg.object("config").text("key_revision")

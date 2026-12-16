@@ -3,7 +3,7 @@ import SwiftUI
 let programStates = ["working", "blocked", "error", "done"]
 let statusSounds = [
   "attention": "Pop", "warning": "Basso", "error": "Funk", "success": "Glass", "ready": "Hero",
-  "loading": "Tink", "tap": "Tock",
+  "loading": "Tink", "tap": "Morse",
 ]
 
 extension Workspace {
@@ -47,7 +47,8 @@ extension Workspace {
       return ["error": "error", "working": "loading", "done": "success"][state] ?? "attention"
     }
     if key == "dock_badge" { return String(["error", "blocked", "done"].contains(state)) }
-    if key == "sound" || key == "notifications" { return String(state != "working") }
+    if key == "sound" { return String(state == "done") }
+    if key == "notifications" { return String(state != "working") }
     return "true"
   }
   func statusEnabled(_ state: String, _ key: String = "enabled") -> Bool {
@@ -86,15 +87,22 @@ struct StatusPreferences: View {
             Toggle("Count in Dock badge", isOn: flag(name, "dock_badge"))
             Toggle("System notification", isOn: flag(name, "notifications"))
             Toggle("Play sound", isOn: flag(name, "sound"))
-            Picker(
-              "Sound",
-              selection: Binding(
-                get: { ws.statusOption(name, "sound_name") },
-                set: { ws.setActivity(name, ["sound_name": $0]) })
-            ) {
-              ForEach(statusSounds.keys.sorted(), id: \.self) { key in
-                Text(key.capitalized).tag(key)
+            HStack {
+              Picker(
+                "Sound",
+                selection: Binding(
+                  get: { ws.statusOption(name, "sound_name") },
+                  set: { ws.setActivity(name, ["sound_name": $0]) })
+              ) {
+                ForEach(statusSounds.keys.sorted(), id: \.self) { key in
+                  Text(key.capitalized).tag(key)
+                }
               }
+              Button {
+                ws.playStatusSound(name)
+              } label: {
+                Image(systemName: "speaker.wave.2")
+              }.help("Preview sound").accessibilityLabel("Preview \(name) sound")
             }
           }.disabled(!ws.statusEnabled(name))
         } label: {
