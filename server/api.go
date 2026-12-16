@@ -494,7 +494,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		wid = t.Window
 		sid = t.Session
 	}
-	s := d.session(first(sid, key, wid, str(p, "anchor_id"), d.Active))
+	s := d.session(first(sid, key, wid, str(p, "anchor_id"), str(p, "layer_id"), d.Active))
 	if s == nil {
 		return nil, fmt.Errorf("no such session; create one with saurus new")
 	}
@@ -938,29 +938,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["block_id"] = key
 		return done("active_window_changed")
 	case "session.focus_next_pane", "session.focus_previous_pane", "session.focus_direction":
-		keys := w.keys()
-		delta := 1
-		if strings.Contains(method, "previous") {
-			delta = -1
-		}
-		idx := slices.Index(keys, key) + delta
-		if method != "session.focus_direction" && (idx < 0 || idx >= len(keys)) && !flag(p, "wrap", false) {
-			return M{"revision": s.Revision}, nil
-		}
-		next := keys[(idx+len(keys))%len(keys)]
-		if method == "session.focus_direction" {
-			next = w.nearest(key, str(p, "direction"))
-			if next == "" && flag(p, "wrap", false) {
-				rev := map[string]string{"up": "down", "left": "right", "right": "left", "down": "up"}[str(p, "direction")]
-				for cur := key; rev != ""; {
-					cur = w.nearest(cur, rev)
-					if cur == "" {
-						break
-					}
-					next = cur
-				}
-			}
-		}
+		next := w.paneTarget(method, key, str(p, "direction"), flag(p, "wrap", false))
 		if next == "" || next == w.Focus {
 			return M{"revision": s.Revision}, nil
 		}

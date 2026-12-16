@@ -88,3 +88,15 @@ func TestMoveKeepsPaneFocus(t *testing.T) {
 		t.Fatal("focus failed to follow active pane across windows")
 	}
 }
+
+func TestResizeLayerOutsideActiveSession(t *testing.T) {
+	f := setup(t)
+	f.call("session.create", M{"layout": layoutLeaf()})
+	w := f.d.Sessions[0].Windows[0]
+	layer := f.call("session.new_layer", M{"window_id": w.ID, "layout": layoutLeaf()})
+	other := f.call("session.create", M{"layout": layoutLeaf()})
+	f.call("session.resize_layer", M{"layer_id": layer["layer_id"], "bounds": []float64{.1, .2, .3, .4}})
+	if w.layer(str(layer, "layer_id")).Bounds != (Rect{.1, .2, .3, .4}) || f.d.Active != other["session_id"] {
+		t.Fatal("resize did not stay scoped to the selected tab")
+	}
+}

@@ -366,10 +366,23 @@ func (r *publicClient) request(method string, params M) (M, error) {
 		keys = "block_id"
 	case "session.focus_window":
 		keys = "window_id"
-	case "session.focus_previous_window", "session.focus_next_window", "session.focus_next_pane", "session.focus_previous_pane":
+	case "session.focus_previous_window", "session.focus_next_window":
 		keys = "wrap"
-	case "session.focus_direction":
-		keys = "direction wrap"
+	case "session.focus_next_pane", "session.focus_previous_pane", "session.focus_direction":
+		// The public relative methods implicitly use the server's active tab.
+		// A desktop can be showing a different tab. Use one explicit focus
+		// request so an intervening client switch cannot redirect the action.
+		if str(params, "block_id") != "" && w != nil {
+			next := remoteWindow(w).paneTarget(method, bid, str(p, "direction"), flag(p, "wrap", false))
+			if next == "" || next == bid {
+				return M{"revision": view["revision"]}, nil
+			}
+			method, p["block_id"], keys = "session.focus_block", next, "block_id"
+		} else if method == "session.focus_direction" {
+			keys = "direction wrap"
+		} else {
+			keys = "wrap"
+		}
 	case "session.zoom_block":
 		if p["zoom"] == nil {
 			p["zoom"] = str(w, "zoomed_block_id") != bid

@@ -273,7 +273,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			delete(d.sizes, bid)
 		}
 	}
-	return M{"type": "state", "live_programs": true, "sizes_on_watch": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
+	return M{"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
 }
 func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 	if method == "session.create" {
@@ -363,9 +363,9 @@ func (d *publicDesktop) release(sid, bid string) {
 	_, _ = d.call("session.disown_block", M{"session_id": sid, "block_ids": []string{bid}})
 }
 
-// Selecting a new tab already sends focus before AppKit mounts its view.
-// Use that round trip to check which screen will need a size handoff.
-func (d *publicDesktop) focus(p M) (M, error) {
+// Both tab selection and pane focus can prepare a terminal before AppKit
+// mounts its view. Only a change of pane should mutate shared session focus.
+func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 	d.cancelUpgrade()
 	d.prepared = ""
 	d.probedGrid = nil
@@ -374,7 +374,10 @@ func (d *publicDesktop) focus(p M) (M, error) {
 		return nil, err
 	}
 	var batch controlBatch
-	focus := batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
+	var focus *controlQuery
+	if changeFocus {
+		focus = batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
+	}
 	var screen, current *controlQuery
 	var candidate *gridCandidate
 	if prior := d.streams[bid]; prior != nil {
@@ -392,7 +395,7 @@ func (d *publicDesktop) focus(p M) (M, error) {
 	if err := d.exchange(batch, 12*time.Second); err != nil {
 		return nil, err
 	}
-	if focus.err != nil {
+	if focus != nil && focus.err != nil {
 		d.cancelUpgrade()
 		return nil, focus.err
 	}
@@ -405,6 +408,9 @@ func (d *publicDesktop) focus(p M) (M, error) {
 	} else if screen != nil && screen.err == nil {
 		d.prepared, d.preparedAt = bid, time.Now()
 		d.alternate = str(screen.result, "screen") == "alternate"
+	}
+	if focus == nil {
+		return M{}, nil
 	}
 	d.signal()
 	return focus.result, nil
@@ -824,8 +830,8 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					}
 				}
 				continue
-			case "session.focus_block":
-				answer, err = d.focus(p)
+			case "session.focus_block", "saurus.prepare_tab":
+				answer, err = d.prepareTab(p, method == "session.focus_block")
 			case "saurus.subscribe":
 				state, e := d.subscribe(p)
 				if e != nil {

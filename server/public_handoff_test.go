@@ -143,7 +143,7 @@ func TestGridHandoff(t *testing.T) {
 // Only a recent affirmative answer for this particular stream can replace
 // the ownership check when the selection reaches the view.
 func TestFocusExistingGrid(t *testing.T) {
-	for _, scenario := range []string{"current", "expired", "replaced", "primary"} {
+	for _, scenario := range []string{"current", "expired", "replaced", "primary", "local tab"} {
 		t.Run(scenario, func(t *testing.T) {
 			control, peer := testSocketPair(t, "rex.control.v1")
 			sid, bid := "session:test", "block:test"
@@ -167,15 +167,22 @@ func TestFocusExistingGrid(t *testing.T) {
 				}
 			}
 			result := make(chan error, 1)
-			go func() { _, err := d.focus(M{"block_id": bid}); result <- err }()
-			focus, modes, size := read("session.focus_block"), read("block.method"), read("block.method")
+			changeFocus := scenario != "local tab"
+			go func() { _, err := d.prepareTab(M{"block_id": bid}, changeFocus); result <- err }()
+			var focus M
+			if changeFocus {
+				focus = read("session.focus_block")
+			}
+			modes, size := read("block.method"), read("block.method")
 			screen := "alternate"
 			if scenario == "primary" {
 				screen = "primary"
 			}
 			answer(size, M{"owner": "other"})
 			answer(modes, M{"screen": screen})
-			answer(focus, M{})
+			if changeFocus {
+				answer(focus, M{})
+			}
 			if err := <-result; err != nil {
 				t.Fatal(err)
 			}
@@ -191,7 +198,7 @@ func TestFocusExistingGrid(t *testing.T) {
 			}
 			done := make(chan struct{})
 			go h.run(d.publicClient, done)
-			if scenario == "current" {
+			if scenario == "current" || !changeFocus {
 				answer(read("session.own_block"), M{})
 				source.applied <- true
 			} else {
@@ -208,5 +215,39 @@ func TestFocusExistingGrid(t *testing.T) {
 				t.Fatal("unexpected extra probe")
 			}
 		})
+	}
+}
+
+func TestPaneNavigationOnLocalTab(t *testing.T) {
+	control, peer := testSocketPair(t, "rex.control.v1")
+	client := publicConnection(control, "")
+	sid, a, b := "session:test", "block:left", "block:right"
+	left, right := M{"block_id": a}, M{"block_id": b}
+	layer := M{"blocks": []any{left, right}, "layout": M{"split": M{"direction": "horizontal", "before": left, "after": right}}}
+	client.attached[sid] = true
+	client.views[sid] = M{"active_window_id": "other", "windows": []any{
+		M{"window_id": "other", "focused_block_id": "block:other"},
+		M{"window_id": "here", "focused_block_id": a, "layers": []any{layer}},
+	}}
+	for _, method := range []string{"session.focus_next_pane", "session.focus_previous_pane", "session.focus_direction"} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.request(method, M{"block_id": a, "direction": "right", "wrap": true})
+			done <- err
+		}()
+		var req M
+		if err := peer.ReadJSON(&req); err != nil {
+			t.Fatal(err)
+		}
+		args := obj(req, "payload")
+		if req["method"] != "session.focus_block" || args["block_id"] != b || args["session_id"] != sid {
+			t.Fatalf("%s sent %v", method, req)
+		}
+		if err := peer.WriteJSON(M{"type": "response", "id": req["id"], "payload": M{}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }

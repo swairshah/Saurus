@@ -203,6 +203,40 @@ func (w *Window) layer(key string) *Layer {
 	}
 	return nil
 }
+
+// Resolve relative navigation from the requesting desktop's pane, which
+// need not belong to the server's active window.
+func (w *Window) paneTarget(method, key, direction string, wrap bool) string {
+	if method == "session.focus_direction" {
+		next := w.nearest(key, direction)
+		if next == "" && wrap {
+			reverse := map[string]string{"up": "down", "left": "right", "right": "left", "down": "up"}[direction]
+			for cur := key; reverse != ""; {
+				cur = w.nearest(cur, reverse)
+				if cur == "" {
+					break
+				}
+				next = cur
+			}
+		}
+		return next
+	}
+	keys := w.keys()
+	idx := slices.Index(keys, key)
+	if idx < 0 {
+		return ""
+	}
+	if method == "session.focus_previous_pane" {
+		idx--
+	} else {
+		idx++
+	}
+	if !wrap && (idx < 0 || idx >= len(keys)) {
+		return ""
+	}
+	return keys[(idx+len(keys))%len(keys)]
+}
+
 func (w *Window) nearest(key, dir string) string {
 	l := w.layer(key)
 	if l == nil {
