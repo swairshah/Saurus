@@ -56,6 +56,36 @@ func TestCursorAppearanceReplay(t *testing.T) {
 	}
 }
 
+func TestCursorOverrideMatchingTheme(t *testing.T) {
+	b := &Block{Cols: 80, Rows: 25, ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25)}
+	defer b.ghost.free()
+	defer b.vt.Close()
+	write := terminalTestWriter(b)
+	theme, _ := parseTheme(M{"cursor": "#36cc72"})
+	b.ghost.theme(theme)
+	for _, step := range []struct {
+		output string
+		pinned bool
+	}{
+		{"prompt> ", false},
+		{"\x1b]12;#36cc72\a", true},
+		{"\x1b]112\a", false},
+		{"\x1b]10;#abcdef;#000000;rgb:36/cc/72\a", true},
+	} {
+		write(step.output)
+		before := b.ghost.render(3)
+		for _, grid := range []terminalSizeRequest{{}, {cols: 84, rows: 26}} {
+			frame := b.snapshot(grid)
+			if got := bytes.Contains(frame, []byte("\x1b]12;#36cc72\x1b\\")); got != step.pinned {
+				t.Errorf("after %q at %v, expected pinned=%t, got %q", step.output, grid, step.pinned, frame)
+			}
+			if !bytes.Equal(before, b.ghost.render(3)) {
+				t.Fatal("reading the cursor changed the live terminal")
+			}
+		}
+	}
+}
+
 func TestReplayCursorBlinkModeOverridesShape(t *testing.T) {
 	for _, tc := range []struct{ seq, want string }{
 		{"\x1b[6 q\x1b[?12h", "\x1b[5 q"},

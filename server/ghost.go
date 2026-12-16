@@ -76,7 +76,16 @@ static int program_cursor_color(GhosttyTerminal t) {
     if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_COLOR_CURSOR,&color) != GHOSTTY_SUCCESS)
         return -1;
     if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT,&theme) == GHOSTTY_SUCCESS &&
-        color.r == theme.r && color.g == theme.g && color.b == theme.b) return -1;
+        color.r == theme.r && color.g == theme.g && color.b == theme.b) {
+        // Ghostty only exposes effective and default colors. With exclusive
+        // access during replay, mask the default to see whether OSC 12 also
+        // set this color. Restore it before processing any further output.
+        if (ghostty_terminal_set(t,GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,NULL) != GHOSTTY_SUCCESS)
+            return -1;
+        GhosttyResult rc = ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_COLOR_CURSOR,&color);
+        ghostty_terminal_set(t,GHOSTTY_TERMINAL_OPT_COLOR_CURSOR,&theme);
+        if (rc != GHOSTTY_SUCCESS) return -1;
+    }
     return (color.r << 16) | (color.g << 8) | color.b;
 }
 static bool alternate_screen(GhosttyTerminal t) {
