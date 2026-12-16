@@ -193,3 +193,18 @@ import Testing
   #expect(reassigned.matchingKey(ShortcutFilter("cmd+n"), for: item) == nil)
   #expect(reassigned.matchingKey(ShortcutFilter("cmd+alt+y"), for: item) == "alt+cmd+y")
 }
+
+@Test func clientArgumentHelpRespectsActionContext() {
+  func help(_ action: String, _ key: String) -> String {
+    ClientActions.descriptor(action, action).object("args").object("properties").object(key)
+      .text("description")
+  }
+  #expect(help("pane.copy_mode.select", "mode").isEmpty)
+  #expect(help("client.appearance.switch_mode", "mode").contains("dark"))
+  #expect(help("client.tab.goto", "index").contains("-1"))
+  #expect(help("pane.focus", "wrap").contains("edge"))
+  #expect(help("client.scroll.pages", "count").contains("half a page"))
+  #expect(help("client.scroll.lines", "count").contains("rows"))
+  #expect(help("client.setting.interface.tabs.count", "value").contains("numeric"))
+  #expect(help("client.setting.interface.appearance.scheme", "value").contains("option"))
+}

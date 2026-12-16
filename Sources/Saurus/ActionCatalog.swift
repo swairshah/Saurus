@@ -46,8 +46,14 @@ extension ClientActions {
       self.adjustment = adjustment
     }
 
-    var schema: Object {
-      var result: Object = ["type": "object", "properties": fields.mapValues(\.schema)]
+    func schema(for action: String) -> Object {
+      var properties = Object()
+      for (key, field) in fields {
+        var spec = field.schema
+        spec["description"] = help(key, action: action)
+        properties[key] = spec
+      }
+      var result: Object = ["type": "object", "properties": properties]
       if let required { result["required"] = [required] }
       if adjustment { result["minProperties"] = 1 }
       return result
@@ -198,8 +204,70 @@ extension ClientActions {
       row["keywords"] = entry.keywords
       row["description"] = entry.help
     }
-    if let spec = parameters[name] { row["args"] = spec.schema }
+    if let spec = parameters[name] { row["args"] = spec.schema(for: name) }
     if repeatable.contains(name) { row["repeats"] = true }
     return row
+  }
+}
+
+extension ClientActions.Arguments {
+  // Keep the CLI's contextual help alongside the actual argument types.
+  // Neither client nor server validation depends on these descriptions.
+  func help(_ key: String, action: String) -> String? {
+    switch key {
+    case "session_id":
+      return action == "session.select"
+        ? "Server ID of the session to open." : "Session ID. Defaults to the current session."
+    case "window_id":
+      return action == "session.select"
+        ? "Optional tab ID within this session." : "Tab ID. Defaults to the selected tab."
+    case "block_id": return "Block ID of the pane whose unread state should change."
+    case "muted": return "Set the mute state explicitly or omit this field to toggle it."
+    case "unread": return "Set the unread state explicitly or omit this field to toggle it."
+    case "host": return "Saved host label or ID. Leave out to choose from a list."
+    case "index": return "One-based tab position in the sidebar. Use -1 for the final tab."
+    case "amount": return "Move the split divider by this percentage. Defaults to 5."
+    case "wrap": return "At a pane edge, continue from the other side. Enabled by default."
+    case "key": return "Key binding to send, such as ctrl+u."
+    case "select": return "Start selecting text at the current cursor before moving."
+    case "till": return "Stop just before reaching the character."
+    case "digit": return "A digit from 0 to 9 to add to the pending repeat count."
+    case "count":
+      switch action {
+      case "client.scroll.lines": return "Number of rows. A negative count scrolls toward older text."
+      case "client.scroll.pages": return "Number of pages. Use -0.5 to go back half a page."
+      default: return "Repeat the motion this many times. Defaults to the pending count or one."
+      }
+    case "name":
+      return action == "client.mode.enter"
+        ? "Name of a shortcut mode from the Lua configuration."
+        : "Theme name or ID. Omit to choose a theme interactively."
+    case "once": return "Leave the mode after the next matching shortcut."
+    case "url": return "Complete URL including its scheme."
+    case "path": return "Local path to a Ghostty theme or iTerm color file."
+    case "mode" where action == "client.appearance.switch_mode":
+      return "Choose light or dark, or switch to the opposite appearance."
+    case "level": return "Notify, download or install when a new release is available."
+    case "channel": return "Release channel to use when checking for updates."
+    case "dock_badge": return "Count this state toward the Dock badge."
+    case "tabs": return "Show this state in the tab list."
+    case "notifications": return "Allow macOS notifications for this state."
+    case "sound": return "Play an alert for this state."
+    case "sound_name": return "Alert sound to use for this state."
+    case "reset": return "Set to true to restore the default."
+    case "increase": return "Number of steps to add to the current value."
+    case "decrease": return "Number of steps to subtract from the current value."
+    case "value":
+      if fields["sound_name"] != nil {
+        return "Enable or disable all channels for this state. An empty request toggles them."
+      }
+      switch fields[key] {
+      case .flag: return "Set to true or false. Omit to toggle."
+      case .choice: return "Select one option. Omit to cycle to the next one."
+      case .number: return "Set a numeric value within the range allowed by Settings."
+      default: return "Text to use for this setting."
+      }
+    default: return nil
+    }
   }
 }

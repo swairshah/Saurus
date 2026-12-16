@@ -17,6 +17,7 @@ import time
 import uuid
 
 from compare import endpoint, REX, ROOT, SAURUS
+from check_mac_actions import catalog, compare
 
 
 def output(*args, **kwargs):
@@ -114,6 +115,20 @@ def desktop(lab, reference):
         wait_for("lab app did not exit", lambda: not list(ours()))
 
 
+def check_catalog(reference, actual):
+    compare(catalog(reference), catalog(actual))
+    # Compare the terms used for discovery. The prose explaining each action
+    # and argument is written for Saurus and can differ from the reference.
+    def metadata(row):
+        properties = row.get("args", {}).get("properties", {})
+        return (row["name"], row["title"].replace("Rex", "Saurus"), row["keywords"],
+                bool(row.get("description")), {k for k, v in properties.items() if v.get("description")})
+
+    for before, after in zip(reference, actual):
+        assert metadata(before) == metadata(after), (metadata(before), metadata(after))
+    print(f"Matched the names, order, terms, schemas and help coverage of {len(reference)} Mac actions.")
+
+
 def check(server, reference):
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(server))
@@ -137,6 +152,11 @@ def check(server, reference):
             host = {"label": "Remote", "endpoints": [lab.address]}
             local("api", "call", "hosts.put", json.dumps({"host": host}))
         with desktop(local, reference) as client:
+            def actions():
+                result = json.loads(local("-C", client, "actions", "--json"))
+                return [a for a in result.get("actions") or [] if a["kind"] == "client"]
+
+            offered = wait_for("desktop action registration", actions)
             if local is not lab:
                 def attached():
                     clients = json.loads(lab("client", "ls", "--json"))["clients"]
@@ -223,6 +243,7 @@ def check(server, reference):
                          view()["windows"][1]["focused_block_id"] == target)
                 verify(key, second, third, left)
         print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed all 15 input and focus checks.")
+        return offered
 
 
 if __name__ == "__main__":
@@ -230,7 +251,11 @@ if __name__ == "__main__":
     parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
     options = parser.parse_args()
     if options.reference:
-        for binary in (REX, SAURUS):
-            check(binary, True)
-    for binary in (SAURUS, REX):
-        check(binary, False)
+        baseline = check(REX, True)
+        on_saurus = check(SAURUS, True)
+        assert baseline == on_saurus
+    current = check(SAURUS, False)
+    on_rex = check(REX, False)
+    assert current == on_rex
+    if options.reference:
+        check_catalog(baseline, current)
