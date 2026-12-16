@@ -194,24 +194,12 @@ extension Preferences {
         "terminal.cursor.force",
         detail: "Keep this cursor style even when a program requests a different shape.")
       Divider()
-      HStack {
-        Text("Cursor shader")
-        Spacer()
-        let choice = Binding<String>(
-          get: {
-            ws.enabled("terminal.cursor.shaders") ? ws.option("terminal.cursor.shader") : "off"
-          },
-          set: { name in
-            if name == "off" {
-              string("terminal.cursor.shaders").wrappedValue = "false"
-            } else {
-              string("terminal.cursor.shader").wrappedValue = name
-            }
-          })
-        if let item = preferences.first(where: { $0.id == "terminal.cursor.shader" }) {
-          SettingsMenu(item: item, value: choice, options: ["off"] + item.options)
-        }
-      }.frame(height: 38)
+      row("terminal.cursor.shaders")
+      if ws.enabled("terminal.cursor.shaders") {
+        Divider()
+        row("terminal.cursor.shader")
+        CursorSample(ws: ws, showTrail: true)
+      }
     }
   }
 }

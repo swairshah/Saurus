@@ -27,6 +27,7 @@ struct CursorStyles: View {
 
 struct CursorSample: View {
   @ObservedObject var ws: Workspace
+  var showTrail = false
   @Environment(\.displayScale) private var scale
   @State private var column = 0
   @State private var moved = Date()
@@ -62,7 +63,7 @@ struct CursorSample: View {
             thickness: (1 + ws.metric("terminal.cursor.thickness")) / scale,
             rounded: ws.enabled("terminal.cursor.corners"),
             smooth: ws.enabled("terminal.cursor.smooth"),
-            trail: ws.enabled("terminal.cursor.shaders") ? ws.option("terminal.cursor.shader") : "",
+            trail: showTrail ? ws.option("terminal.cursor.shader") : "",
             visible: delay == 0 || Int(tick.date.timeIntervalSince(moved) / delay) % 2 == 0)
         }
         .contentShape(Rectangle())
@@ -70,7 +71,8 @@ struct CursorSample: View {
           column = Self.column(at: point.x, width: grid.size.width, cell: width)
           moved = Date()
         }
-        .accessibilityElement(children: .ignore).accessibilityLabel("Cursor preview")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(showTrail ? "Cursor shader preview" : "Cursor preview")
         .accessibilityValue("Column \(offset + 1)")
         .accessibilityAdjustableAction { direction in
           let target = CGFloat(offset + (direction == .increment ? 1 : -1)) * width
@@ -81,7 +83,7 @@ struct CursorSample: View {
     }.font(Font(font)).tracking(ws.previewCharacterSpacing).lineLimit(1).padding(12)
       .background(ws.background, in: RoundedRectangle(cornerRadius: 9))
       .padding(.horizontal, -4).padding(.top, 7)
-      .help("Click after the prompt to move the cursor.")
+      .help(showTrail ? "Click after the prompt to preview the trail." : "Click after the prompt to move the cursor.")
   }
 }
 

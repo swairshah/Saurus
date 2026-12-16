@@ -111,6 +111,11 @@ import Testing
         ws.setFontWeight((range.lowerBound + range.upperBound) / 2)
       }
       let full = page == "Terminal-full"
+      ws.prefs = full ? [
+        "terminal.cursor.shaders": "true", "terminal.cursor.shader": "comet",
+        "terminal.cursor.corners": "true", "terminal.cursor.smooth": "true",
+        "terminal.cursor.blink": "custom", "terminal.cursor.interval": "700",
+      ] : [:]
       let height: CGFloat = full ? 2550 : 520
       let view = NSHostingView(
         rootView: Preferences(ws: ws, section: page.hasPrefix("Terminal-") ? "Terminal" : page)
