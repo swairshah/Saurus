@@ -56,6 +56,10 @@ extension Host {
   func applySplitBalance(_ moves: [SplitBalance.Divider]) {
     guard let bridge else { return }
     for move in moves {
+      if dividerMoves.ratios[move.id] != nil {
+        resizeDivider(move.id, block: move.block, ratio: move.even)
+        continue
+      }
       let token = UUID().uuidString
       pendingSplitRatios[move.id] = move.even
       routes[token] = { [weak self] reply in
@@ -104,8 +108,9 @@ extension Workspace {
         guard changed,
           AppPresence.shared.balancesSplits(self, host: h.id, session: session.id) else { continue }
         let plan = layout.changes(since: SplitBalance(old.layout), pending: pending)
-        h.applySplitBalance(plan.moves)
-        waiting.formUnion(plan.moves.map(\.id))
+        let automatic = plan.moves.filter { h.dividerMoves.ratios[$0.id] == nil }
+        h.applySplitBalance(automatic)
+        waiting.formUnion(automatic.map(\.id))
         overridden = overridden || plan.overridesRatio
       }
     }

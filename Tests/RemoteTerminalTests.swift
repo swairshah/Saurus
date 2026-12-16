@@ -528,3 +528,118 @@ private struct RemoteTabsView: View {
     #expect(launch.pane == ws.block?.id)
   }
 }
+
+private struct DividerWindow: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    if let tab = ws.tab { LayoutView(ws: ws, tab: tab) }
+  }
+}
+
+// Exercise the actual SwiftUI drag recognizer, both Ghostty views and the
+// bridge. A static geometry test would miss a backlog of PTY resizes.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_DRAG_ADDRESS"] != nil))
+@MainActor func remoteDividerDrag() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let h = Saurus.Host("drag", "Lab", try #require(env["SAURUS_DRAG_ADDRESS"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  defer { ws.stop() }
+  func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<1100 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw NSError(domain: "\(step) \(ws.notice) \(h.status)", code: 1)
+  }
+  ws.connect(h)
+  try await waitFor("connection") { h.connected && h.tab?.blocks.count == 2 }
+  let tab = try #require(h.tab)
+  ws.select(h, tab)
+  let layout = try #require(tab.layers.first?.layout)
+  let left = try #require(h.surfaces[layout.object("before").text("block_id")])
+  let right = try #require(h.surfaces[layout.object("after").text("block_id")])
+  let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1100, height: 520),
+                        styleMask: .borderless, backing: .buffered, defer: false)
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  let view = NSHostingView(rootView: DividerWindow(ws: ws).frame(width: 1100, height: 520))
+  window.contentView = view
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  view.layoutSubtreeIfNeeded()
+  try await waitFor("first frames") {
+    [left, right].allSatisfy { $0.session.readViewportText()?.contains("ready>") == true }
+  }
+  try await Task.sleep(for: .milliseconds(360))
+  let a = try #require(left.state.attachedPlatformView)
+  let b = try #require(right.state.attachedPlatformView)
+  let initial = a.frame.width, other = b.frame.width
+  func mouse(_ type: NSEvent.EventType, _ offset: CGFloat) throws {
+    let event = try #require(NSEvent.mouseEvent(
+      with: type, location: NSPoint(x: 550 + offset, y: 260), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    window.sendEvent(event)
+  }
+  try mouse(.leftMouseDown, 0)
+  var offsets: [Int] = []
+  for i in 1...24 {
+    try mouse(.leftMouseDragged, CGFloat(i * 7))
+    try await Task.sleep(for: .milliseconds(16))
+    view.layoutSubtreeIfNeeded()
+    offsets.append(Int((a.frame.width - initial).rounded()))
+  }
+  try mouse(.leftMouseUp, 168)
+  let release = ContinuousClock.now
+  print("Divider offsets in points \(offsets)")
+  #expect(left.state.paste(text: "echo-test"))
+  try await waitFor("typing after drag") {
+    left.session.readViewportText()?.contains("ready>echo-test") == true
+  }
+  let latency = release.duration(to: .now)
+  print("Divider release to echo \(latency)")
+  #expect(latency < .milliseconds(650))
+  // By release the view should be at the pointer, even on a slow link.
+  #expect((offsets.last ?? 0) >= 154)
+  #expect(offsets[5] >= 28)
+  #expect(offsets == offsets.sorted())
+  let expected = 0.5 + 168 / (1100 - ws.paneGap)
+  try await waitFor("final divider") {
+    guard let ratio = h.tab?.layers.first?.layout["ratio"] as? Double else { return false }
+    return h.dividerMoves.ratios.isEmpty && abs(ratio - expected) < 0.00001
+  }
+  try await Task.sleep(for: .milliseconds(350))
+  print("Divider final ratio \(expected), widths \(a.frame.width) \(b.frame.width)")
+  #expect(abs(a.frame.width - initial - 168) < 1)
+  #expect(abs(b.frame.width - other + 168) < 1)
+  #expect(left.state.attachedPlatformView === a && right.state.attachedPlatformView === b)
+  #expect(right.session.readViewportText()?.contains("echo-test") == false)
+  var actual = [String: Int]()
+  let panes = [(layout.object("before").text("block_id"), left),
+               (layout.object("after").text("block_id"), right)]
+  for (id, _) in panes {
+    h.terminal("size", block: id) { actual[id] = $0["columns"] as? Int }
+  }
+  try await waitFor("server dimensions") { actual.count == 2 }
+  for (id, surface) in panes {
+    let grid = try #require(surface.state.surfaceSize)
+    #expect(actual[id] == Int(grid.columns))
+  }
+
+  // A keyboard reversal and Balance Splits can arrive before the first
+  // reply. The explicit balance must replace the queued manual position.
+  for direction in ["left", "left", "right"] {
+    try #require(ws.resizePane(["block_id": panes[0].0, "direction": direction, "amount": 3]))
+  }
+  let pending = try #require(h.requestedRatios[layout.text("split_id")])
+  #expect(abs(pending - (expected - 0.03)) < 0.00001)
+  ws.perform("pane.balance")
+  try await waitFor("balance after key repeat") {
+    h.requestedRatios.isEmpty && h.tab?.layers.first?.layout["ratio"] as? Double == 0.5 &&
+      a.frame.width == initial && b.frame.width == other
+  }
+  #expect(ws.notice.isEmpty)
+}

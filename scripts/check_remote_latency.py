@@ -1093,6 +1093,26 @@ def return_visits(server):
         assert proc.returncode == 0 and "returnToVisitedTerminals() passed" in proc.stdout, proc.stdout[-1800:]
 
 
+def divider_drag(server):
+    with endpoint(server) as lab, delayed(lab, .12) as address:
+        shell = ["--json", "--shell=none", "--", "/bin/sh", "-c",
+                 "stty raw -echo; printf 'ready>'; exec /bin/cat"]
+        first = json.loads(lab("new", "drag", *shell))["initial_windows"][0]["block_ids"][0]
+        second = json.loads(lab("split", "--split", "right", "-b", first, *shell))["block_ids"][0]
+        env = dict(lab.env, SAURUS_DRAG_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteDividerDrag"],
+                             env=env, cwd=ROOT, text=True, timeout=40,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in run.stdout.splitlines():
+            if line.startswith("Divider "):
+                print(Path(server).name, line, flush=True)
+        assert run.returncode == 0 and "remoteDividerDrag() passed" in run.stdout, run.stdout[-1800:]
+        assert lab("capture", "-b", first, "--trim").strip() == "ready>echo-test"
+        assert lab("capture", "-b", second, "--trim").strip() == "ready>"
+        session = json.loads(lab("session", "inspect", "drag", "--json"))
+        assert session["windows"][0]["layers"][0]["layout"]["split"]["ratio"] == .5
+
+
 def split_switch(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for name in ("first", "second"):
@@ -1212,5 +1232,6 @@ if __name__ == "__main__":
         fullscreen(server, after_attach=True)
         fullscreen(server, after_attach=True, split_focus=True)
         split_switch(server)
+        divider_drag(server)
         return_visits(server)
         background_output(server)

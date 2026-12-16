@@ -49,7 +49,8 @@ struct LayerView: View {
   var body: some View {
     let size = area.size
     let tree: Object = tab.zoom.isEmpty ? layer.layout : ["block_id": tab.zoom]
-    let parts = LayoutPart.collect(tree, size: size, gap: ws.paneGap)
+    let parts = LayoutPart.collect(
+      tree, size: size, gap: ws.paneGap, pending: ws.host.dividerMoves.ratios)
     ZStack(alignment: .topLeading) {
       ForEach(parts) { part in
         let r = part.rect
@@ -152,9 +153,7 @@ struct Border: View {
   }
   func adjust(_ n: Double) {
     guard let b = layer.blocks.first else { return }
-    ws.host.pendingSplitRatios[part.id] = nil
-    ws.host.pendingDividerMoves[part.id] = nil
-    ws.host.call("session.resize_pane", ["block_id": b.id, "split_id": part.id, "ratio": n])
+    ws.host.resizeDivider(part.id, block: b.id, ratio: n)
   }
 }
 struct Pane: View {

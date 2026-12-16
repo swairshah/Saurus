@@ -514,6 +514,7 @@ final class Workspace: ObservableObject {
         }
         return session
       }
+      h.dividerMoves.reconcile(h.sessions)
       for (block, queue) in h.uploads where !queue.attached {
         queue.stop()
         h.uploads[block] = nil

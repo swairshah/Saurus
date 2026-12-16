@@ -698,7 +698,7 @@ extension Workspace {
       }
     case "pane.balance":
       for layer in w?.layers ?? [] {
-        h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.pendingSplitRatios).moves)
+        h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.requestedRatios).moves)
       }
     case "pane.zoom": h.call("session.zoom_block", ["block_id": key])
     case "pane.close", "client.close":

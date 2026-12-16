@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // Resolve the split tree in window points. A split ratio divides the space
 // left after its divider, so nested panes cannot just scale the server rect.
@@ -82,35 +83,104 @@ extension Workspace {
 
   func resizePane(_ args: Object) -> Bool {
     let h = host
-    guard let bridge = h.bridge, h.connected,
+    guard h.bridge != nil, h.connected,
       let id = args.text("block_id").nonempty ?? block?.id,
       !h.closingBlocks.contains(id), let tab = h.tabContaining(id), tab.zoom.isEmpty,
       let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } }),
       !layer.floating else { return false }
     let direction = args.text("direction")
-    var pending = h.pendingSplitRatios
-    for (key, move) in h.pendingDividerMoves { pending[key] = move.ratio }
-    let parts = LayoutPart.collect(layer.layout, size: paneAreaSize, gap: paneGap, pending: pending)
+    let parts = LayoutPart.collect(
+      layer.layout, size: paneAreaSize, gap: paneGap, pending: h.requestedRatios)
     guard let part = LayoutPart.divider(in: parts, block: id, toward: direction, fallback: true)
     else { return false }
     let amount = (ClientActions.number(args, "amount") ?? 5) / 100
     let ratio = part.resized(by: direction == "left" || direction == "up" ? -amount : amount)
     guard ratio != part.ratio else { return true }
-    // Key repeat can outrun the server's next layout snapshot.
-    let token = UUID().uuidString
-    h.pendingSplitRatios[part.id] = nil
-    h.pendingDividerMoves[part.id] = (token, ratio)
-    h.routes[token] = { [weak h] reply in
-      guard let h, h.pendingDividerMoves[part.id]?.token == token else { return }
-      h.pendingDividerMoves[part.id] = nil
-      if let message = reply.object("error").text("message").nonempty { h.workspace?.show(message) }
-    }
-    bridge.send("session.resize_pane", ["block_id": id, "split_id": part.id, "ratio": ratio], id: token)
+    h.resizeDivider(part.id, block: id, ratio: ratio)
     return true
   }
 }
 
+// Render the newest pointer or key position locally. Keep at most one
+// request in flight per divider. The response and the snapshot reflecting
+// its revision can arrive in either order.
+@MainActor @Observable final class DividerMoves {
+  private struct Move {
+    let token = UUID().uuidString
+    let block: String
+    let sent: Double
+    var revision: Int?
+  }
+  @ObservationIgnored private var requests = [String: Move]()
+  private(set) var ratios = [String: Double]()
+
+  func reset() {
+    requests.removeAll()
+    ratios.removeAll()
+  }
+
+  func propose(_ id: String, block: String, ratio: Double) -> String? {
+    ratios[id] = ratio
+    if let move = requests[id], move.revision == nil { return nil }
+    let move = Move(block: block, sent: ratio)
+    requests[id] = move
+    return move.token
+  }
+
+  func acknowledge(_ id: String, token: String, reply: Object, on host: Host) {
+    guard let move = requests[id], move.token == token else { return }
+    if let error = reply.object("error").text("message").nonempty {
+      discard(id)
+      if host.hasPane(move.block) { host.workspace?.show(error) }
+    } else if let latest = ratios[id], latest != move.sent {
+      discard(id)
+      host.resizeDivider(id, block: move.block, ratio: latest)
+    } else if let revision = reply.object("payload")["revision"] as? Int {
+      requests[id]?.revision = revision
+      reconcile(host.sessions)
+    } else {
+      discard(id)
+    }
+  }
+
+  func reconcile(_ sessions: [Session]) {
+    guard !requests.isEmpty else { return }
+    var live = Set<String>()
+    for session in sessions {
+      for layer in session.tabs.flatMap(\.layers) {
+        for divider in SplitBalance(layer.layout).dividers {
+          guard let move = requests[divider.id], layer.blocks.contains(where: { $0.id == move.block })
+          else { continue }
+          if let revision = move.revision, session.revision == 0 || session.revision >= revision { continue }
+          live.insert(divider.id)
+        }
+      }
+    }
+    for id in requests.keys where !live.contains(id) { discard(id) }
+  }
+
+  private func discard(_ id: String) {
+    requests[id] = nil
+    ratios[id] = nil
+  }
+}
+
 extension Host {
+  var requestedRatios: [String: Double] {
+    pendingSplitRatios.merging(dividerMoves.ratios) { _, manual in manual }
+  }
+
+  func resizeDivider(_ id: String, block: String, ratio: Double) {
+    guard let bridge, connected, hasPane(block) else { return }
+    pendingSplitRatios[id] = nil
+    guard let token = dividerMoves.propose(id, block: block, ratio: ratio) else { return }
+    routes[token] = { [weak self] reply in
+      guard let self else { return }
+      self.dividerMoves.acknowledge(id, token: token, reply: reply, on: self)
+    }
+    bridge.send("session.resize_pane", ["block_id": block, "split_id": id, "ratio": ratio], id: token)
+  }
+
   func tabContaining(_ id: String) -> Tab? {
     if let tab, tab.blocks.contains(where: { $0.id == id }) { return tab }
     return sessions.lazy.flatMap(\.tabs).first { $0.blocks.contains { $0.id == id } }

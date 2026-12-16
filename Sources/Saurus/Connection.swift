@@ -143,10 +143,12 @@ struct Tab: Identifiable {
 }
 struct Session: Identifiable {
   let id, label: String
+  let revision: Int
   var active: String
   var tabs: [Tab]
   init(_ o: Object) {
     id = o.text("session_id")
+    revision = o["revision"] as? Int ?? 0
     label = o.text("label")
     active = o.text("active_window_id")
     tabs = o.rows("windows").map(Tab.init)
@@ -470,7 +472,7 @@ final class Host: Identifiable {
   var pendingSelection: (session: String, tab: String?)?
   var terminalLaunch: TerminalLaunchInput?
   var pendingSplitRatios = [String: Double]()
-  var pendingDividerMoves = [String: (token: String, ratio: Double)]()
+  let dividerMoves = DividerMoves()
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   struct TabAddress: Hashable {
     let session, window: String

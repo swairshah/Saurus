@@ -139,3 +139,53 @@ private func joint(
   #expect(tiny.allSatisfy { !$0.split || $0.resized(by: 0.5) == $0.ratio })
   #expect(LayoutPart.collect([:]).isEmpty)
 }
+
+@MainActor private func dividerSession(_ revision: Int, ratio: Double = 0.5) -> Session {
+  let tree = joint("divider", leaf("one"), leaf("two"), ratio)
+  let layer: Object = ["layer_id": "base", "layout": tree, "blocks": [leaf("one"), leaf("two")]]
+  let tab: Object = ["window_id": "work", "focused_block_id": "one", "layers": [layer]]
+  return Session(["session_id": "session", "windows": [tab], "revision": revision])
+}
+
+@Test @MainActor func dividerFollowsLatestMoveThroughConcurrentSnapshots() throws {
+  let h = Saurus.Host("lab", "Lab", "")
+  h.connected = true
+  h.sessions = [dividerSession(4)]
+  let moves = h.dividerMoves
+  let token = try #require(moves.propose("divider", block: "one", ratio: 0.6))
+  // A second gesture reverses direction before the first reply.
+  for value in [0.65, 0.57, 0.45, 0.40, 0.6] {
+    #expect(moves.propose("divider", block: "one", ratio: value) == nil)
+    #expect(h.requestedRatios["divider"] == value)
+  }
+  moves.acknowledge("divider", token: token, reply: ["payload": ["revision": 6]], on: h)
+  moves.reconcile([dividerSession(5, ratio: 0.51)])
+  #expect(h.requestedRatios["divider"] == 0.6)
+  // A later edit from another viewer supersedes our own even if the
+  // snapshot containing the exact requested ratio never arrives.
+  moves.reconcile([dividerSession(7, ratio: 0.33)])
+  #expect(h.requestedRatios.isEmpty)
+  let second = try #require(moves.propose("divider", block: "one", ratio: 0.42))
+  h.sessions = [dividerSession(8, ratio: 0.42)]
+  moves.reconcile(h.sessions)
+  moves.acknowledge("divider", token: second, reply: ["payload": ["revision": 8]], on: h)
+  #expect(h.requestedRatios.isEmpty)
+}
+
+@Test @MainActor func dividerDropsStaleRequestsOnCloseFailureAndDetach() throws {
+  let h = Saurus.Host("lab", "Lab", "")
+  h.sessions = [dividerSession(2)]
+  let moves = h.dividerMoves
+  let old = try #require(moves.propose("divider", block: "one", ratio: 0.38))
+  moves.reconcile([])
+  #expect(moves.ratios.isEmpty)
+  let next = try #require(moves.propose("divider", block: "one", ratio: 0.4))
+  let failure: Object = ["error": ["message": "no matching split"]]
+  moves.acknowledge("divider", token: old, reply: failure, on: h)
+  #expect(moves.ratios["divider"] == 0.4)
+  moves.acknowledge("divider", token: next, reply: failure, on: h)
+  #expect(moves.ratios.isEmpty)
+  _ = moves.propose("divider", block: "one", ratio: 0.44)
+  h.detach("Disconnected")
+  #expect(moves.ratios.isEmpty)
+}
