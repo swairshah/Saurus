@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +9,7 @@ import (
 
 // Commands travel as positional arguments. Shell metacharacters, empty
 // parameters and the spelling of the executable must survive startup.
-func shellCommand(sh string, argv []string, opts M, marker string) ([]string, error) {
+func shellCommand(sh string, argv []string, opts M) ([]string, error) {
 	interactive := flag(opts, "interactive", false)
 	if sh == "none" {
 		if interactive {
@@ -28,65 +26,41 @@ func shellCommand(sh string, argv []string, opts M, marker string) ([]string, er
 		flags += "i"
 	}
 	flags += "c"
-	preamble := ""
-	if marker != "" {
-		preamble = "printf '" + marker + "'; "
-	}
 	var cmd []string
 	switch filepath.Base(sh) {
 	case "fish":
-		cmd = []string{sh, flags, preamble + "exec $argv", "--"}
+		cmd = []string{sh, flags, "exec $argv", "--"}
 	case "tcsh", "csh":
-		cmd = []string{sh, flags, preamble + "exec $argv:q"}
+		cmd = []string{sh, flags, "exec $argv:q"}
 	default:
-		cmd = []string{sh, flags, preamble + `exec "$@"`, sh}
+		cmd = []string{sh, flags, `exec "$@"`, sh}
 	}
 	if env := obj(opts, "env"); len(env) > 0 {
-		// Apply overrides again after startup files. Use a fixed executable and
-		// separate arguments so startup cannot reinterpret values as shell code.
+		args, err := envArgs(env)
+		if err != nil {
+			return nil, err
+		}
 		cmd = append(cmd, "/usr/bin/env")
-		for k, v := range env {
-			if k == "" || strings.ContainsAny(k, "=\x00") {
-				return nil, fmt.Errorf("invalid environment key")
-			}
-			if v == false {
-				cmd = append(cmd, "-u", k)
-			}
-		}
-		cmd = append(cmd, "--")
-		for k, v := range env {
-			if v != false {
-				cmd = append(cmd, k+"="+fmt.Sprint(v))
-			}
-		}
+		cmd = append(cmd, args...)
 	}
 	return append(cmd, argv...), nil
 }
 
-// Suppress login banners for rex.exec.session. Preserve at most one partial
-// delimiter between reads, independently of the user's max_bytes setting.
-type afterStartup struct {
-	target  io.Writer
-	marker  []byte
-	pending []byte
-}
-
-func (g *afterStartup) Write(data []byte) (int, error) {
-	if len(g.marker) == 0 {
-		return g.target.Write(data)
+func envArgs(env M) ([]string, error) {
+	var cmd []string
+	for k, v := range env {
+		if k == "" || strings.ContainsAny(k, "=\x00") {
+			return nil, fmt.Errorf("invalid environment key")
+		}
+		if v == false || v == nil {
+			cmd = append(cmd, "-u", k)
+		}
 	}
-	n := len(data)
-	joined := append(g.pending, data...)
-	i := bytes.Index(joined, g.marker)
-	if i < 0 {
-		g.pending = append(g.pending[:0], joined[max(0, len(joined)-len(g.marker)+1):]...)
-		return n, nil
+	cmd = append(cmd, "--")
+	for k, v := range env {
+		if v != false && v != nil {
+			cmd = append(cmd, k+"="+fmt.Sprint(v))
+		}
 	}
-	rest := joined[i+len(g.marker):]
-	g.marker, g.pending = nil, nil
-	if len(rest) == 0 {
-		return n, nil
-	}
-	_, err := g.target.Write(rest)
-	return n, err
+	return cmd, nil
 }

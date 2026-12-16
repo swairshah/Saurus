@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,14 +63,6 @@ func TestLuaSessionStartup(t *testing.T) {
  `
 	if !flag(f.call("lua.run", M{"script": code, "block_id": k}), "result", false) {
 		t.Fatal("session startup")
-	}
-	var buf bytes.Buffer
-	gate := afterStartup{marker: []byte("marker"), target: &buf}
-	for _, s := range []string{"headerma", "rk", "ertext", "!"} {
-		gate.Write([]byte(s))
-	}
-	if buf.String() != "text!" {
-		t.Fatal(buf.String())
 	}
 }
 

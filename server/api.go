@@ -577,7 +577,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			ev["block_id"] = b.ID
 			return done("block_created")
 		}
-		node, e := d.layout(M{"block": p}, cwd, 0, s.ID, peer.ID)
+		node, e := d.layout(M{"block": p}, home(), 0, s.ID, peer.ID)
 		if e != nil {
 			return nil, e
 		}

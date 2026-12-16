@@ -23,6 +23,12 @@ rex.action{name="failed",title="Failed",run=function()
  local v,e=rex.server("Lab").session.list{}
  return {problem=e}
 end}
+rex.action{name="command",title="Command",run=function(ctx,args)
+ local v,e=rex.exec.session({"/bin/sh","-c",args.code},{
+   block=ctx.block_id,interactive=true,env={PAGER="cat",DROP_ME=false,JOB_TEXT="a $b 'c'"},
+   timeout=args.timeout or 3,max_bytes=args.limit or 4096})
+ return {value=v,problem=e}
+end}
 """
 
 
@@ -39,8 +45,14 @@ def run(test, *args):
 def verify(left, right):
     with endpoint(left) as src, endpoint(right) as dst:
         run(src, "new", "source", "--shell=none", "--", "/bin/cat")
+        project = dst.home / "job's directory"
+        project.mkdir()
+        (project / "label").write_text("remote")
+        (dst.home / ".zshrc").write_text(
+            'echo "startup banner"\nexport PAGER=less DROP_ME=unwanted STARTED=interactive\n'
+        )
         v = json.loads(
-            run(dst, "new", "destination", "--shell=none", "--json", "--", "/bin/cat")
+            run(dst, "new", "destination", "-c", str(project), "--shell=none", "--json", "--", "/bin/cat")
         )
         sid = v["session_id"]
         bid = v["initial_windows"][0]["block_ids"][0]
@@ -101,6 +113,48 @@ def verify(left, right):
             key = send.start("client.action", action="failed", servers=routes)
             route("session.list", {}, error=True)
             assert send.finish(key)["result"]["problem"] == "host went away"
+
+            def command(**args):
+                key = send.start(
+                    "client.action", action="command", args=args,
+                    server="Lab", servers=routes, session_id=sid, block_id=bid,
+                )
+                temporary = None
+                closed = False
+                while True:
+                    event = wait(lambda msg: (
+                        msg["type"] == "response" and msg["id"] == key
+                        or msg["type"] == "event" and msg["payload"]["type"] == "client_call_requested"
+                    ))
+                    if event["type"] == "response":
+                        assert closed and not event.get("error"), event
+                        rows = json.loads(run(dst, "block", "ls", "-s", sid, "--json"))["blocks"]
+                        assert [row["block_id"] for row in rows] == [bid], rows
+                        return event["payload"]["result"]["value"]
+                    request = event["payload"]["payload"]
+                    method, payload = request["method"], request["args"]
+                    assert request["server"] == "target"
+                    if method != "server.version":
+                        assert payload["session_id"] == sid
+                    if method == "block.close":
+                        assert temporary and payload["block_id"] == temporary != bid
+                        closed = True
+                    answer = remote(method, **payload)
+                    if method == "session.new_block":
+                        assert not temporary and payload["label"] == "exec"
+                        temporary = answer["block_id"]
+                        view = remote("session.view", session_id=sid)
+                        assert temporary not in json.dumps(view["windows"])
+                    send("client.reply", call_id=request["call_id"], result=answer)
+
+            status = command(code=r'''test -t 0 && test -t 1 || exit 7
+printf "\033[32m%s/%s/%s/%s/%s\033[0m\n" "$(cat label)" "$PAGER" "$STARTED" "$DROP_ME" "$JOB_TEXT"
+exit 3''')
+            assert status == dict(code=3, ok=False, output="remote/cat/interactive//a $b 'c'"), status
+            short = command(code="printf abcdef", limit=4)
+            assert short == dict(code=0, ok=True, output="abcd", truncated=True), short
+            late = command(code="printf partial; sleep 3", timeout=0.4)
+            assert late == dict(code=-1, ok=False, timed_out=True, output="partial"), late
             for args in [
                 dict(servers=[routes[0], routes[0]]),
                 dict(server="unknown", servers=routes),
@@ -114,7 +168,7 @@ def verify(left, right):
             os.path.basename(left),
             "to",
             os.path.basename(right),
-            "passed named host calls, focus routing, PTY write and error propagation.",
+            "passed named host calls, focus routing, PTY writes, detached jobs, timeouts and cleanup.",
         )
 
 
@@ -123,3 +177,4 @@ if __name__ == "__main__":
     if os.access(REX, os.X_OK):
         verify(SAURUS, REX)
         verify(REX, SAURUS)
+        verify(REX, REX)

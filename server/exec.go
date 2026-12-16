@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-	"github.com/creack/pty"
 	lua "github.com/yuin/gopher-lua"
 	"golang.org/x/sys/unix"
 )
@@ -318,46 +316,9 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 			}
 		})
 	}
-	marker := ""
 	if session {
-		sid := str(opts, "session_id")
-		if sid == "" {
-			sid, _ = fromLua(L.GetField(L.GetGlobal("rex"), "session_id"), 0).(string)
-		}
-		if r.public != nil {
-			result, err := r.public.sessionCommand(sid, argv, opts)
-			return push(L, result, err)
-		}
-		r.d.Lock()
-		s := r.d.session(sid)
-		cwd := home()
-		key := str(opts, "block")
-		if b := r.d.blocks[key]; b != nil && s != nil && b.Session == s.ID && b.Creator == terminal {
-			cwd = b.Cwd
-		} else if key != "" {
-			s = nil
-		}
-		r.d.Unlock()
-		if s == nil || sid == "" {
-			return push(L, nil, fmt.Errorf("session or terminal unavailable"))
-		}
-		opts["cwd"] = first(str(opts, "cwd"), cwd)
-		if opts["timeout"] == nil {
-			opts["timeout"] = float64(10)
-		}
-		env := obj(opts, "env")
-		for k, v := range map[string]string{"PAGER": "cat", "GIT_PAGER": "cat", "TERM": "xterm-256color"} {
-			if _, ok := env[k]; !ok {
-				env[k] = v
-			}
-		}
-		opts["env"] = env
-		marker = id("saurus-start")
-		var err error
-		argv, err = shellCommand("", argv, opts, marker)
-		if err != nil {
-			return push(L, nil, err)
-		}
+		result, err := r.sessionCommand(L, argv, opts)
+		return push(L, result, err)
 	}
 	cmd, e := commandFor(argv, opts)
 	if e != nil {
@@ -366,37 +327,29 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 	scope := r.scope()
 	p := &luaProcess{cmd: cmd, done: make(chan struct{}), detach: flag(opts, "detach", false)}
 	limit := 16 << 20
-	if session {
-		limit = int(clamp(num(opts, "max_bytes", float64(limit)), 0, 64<<20))
-	}
 	captureOut := flag(opts, "stdout", true) && callbacks["stdout"] == nil
 	captureErr := flag(opts, "stderr", true) && callbacks["stderr"] == nil
 	out := &captureStream{scope: scope, limit: limit, callback: callbacks["stdout"]}
 	errOut := &captureStream{scope: scope, limit: limit, callback: callbacks["stderr"]}
-	var term *os.File
-	if session {
-		term, e = pty.StartWithSize(cmd, &pty.Winsize{Cols: 100, Rows: 30})
+	if flag(opts, "stdin", false) {
+		p.stdin, e = cmd.StdinPipe()
 	} else {
-		if flag(opts, "stdin", false) {
-			p.stdin, e = cmd.StdinPipe()
-		} else {
-			cmd.Stdin = strings.NewReader(str(opts, "stdin"))
-		}
-		if e != nil {
-			return push(L, nil, e)
-		}
-		if flag(opts, "stdout", true) {
-			cmd.Stdout = out
-		} else {
-			cmd.Stdout = io.Discard
-		}
-		if flag(opts, "stderr", true) {
-			cmd.Stderr = errOut
-		} else {
-			cmd.Stderr = io.Discard
-		}
-		e = cmd.Start()
+		cmd.Stdin = strings.NewReader(str(opts, "stdin"))
 	}
+	if e != nil {
+		return push(L, nil, e)
+	}
+	if flag(opts, "stdout", true) {
+		cmd.Stdout = out
+	} else {
+		cmd.Stdout = io.Discard
+	}
+	if flag(opts, "stderr", true) {
+		cmd.Stderr = errOut
+	} else {
+		cmd.Stderr = io.Discard
+	}
+	e = cmd.Start()
 	if e != nil {
 		if p.stdin != nil {
 			p.stdin.Close()
@@ -414,11 +367,6 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 			defer timer.Stop()
 			fire = timer.C
 		}
-		var drained chan struct{}
-		if term != nil {
-			drained = make(chan struct{})
-			go func() { io.Copy(&afterStartup{target: out, marker: []byte(marker)}, term); close(drained) }()
-		}
 		waited := make(chan error, 1)
 		go func() { waited <- cmd.Wait() }()
 		timedOut := false
@@ -430,33 +378,16 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 			p.stop()
 			err = <-waited
 		}
-		if term != nil {
-			select {
-			case <-drained:
-			case <-time.After(300 * time.Millisecond):
-				term.Close()
-				<-drained
-			}
-			term.Close()
-		}
 		code := cmd.ProcessState.ExitCode()
 		p.result = jobResult(code, timedOut, out.truncated || errOut.truncated)
 		if err != nil {
 			p.result["ok"] = false
 		}
-		if session {
-			output := strings.ReplaceAll(ansi.Strip(out.buf.String()), "\r\n", "\n")
-			if out.truncated {
-				output = strings.ToValidUTF8(output, "")
-			}
-			p.result["output"] = output
-		} else {
-			if captureOut {
-				p.result["stdout"] = out.buf.String()
-			}
-			if captureErr {
-				p.result["stderr"] = errOut.buf.String()
-			}
+		if captureOut {
+			p.result["stdout"] = out.buf.String()
+		}
+		if captureErr {
+			p.result["stderr"] = errOut.buf.String()
 		}
 		if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
 			p.result["signal"] = unix.SignalName(st.Signal())

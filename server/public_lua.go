@@ -1,10 +1,8 @@
 package main
 
 import (
-	"fmt"
 	"maps"
 	"strings"
-	"time"
 )
 
 // A do script is supplied by the CLI caller and runs in the CLI's VM.
@@ -121,75 +119,4 @@ func (r *publicClient) namedAction(p M) (M, error) {
 		return nil, err
 	}
 	return r.call("client.action", args)
-}
-func (r *publicClient) sessionCommand(sid string, argv []string, opts M) (M, error) {
-	if _, e := r.attach(sid); e != nil {
-		return nil, e
-	}
-	options := fields(opts, "cwd interactive env")
-	if key := str(opts, "block"); key != "" && str(options, "cwd") == "" {
-		p, err := r.terminal(sid, key, "process", M{})
-		if err != nil {
-			return nil, err
-		}
-		options["cwd"] = first(str(obj(p, "foreground"), "cwd"), str(obj(p, "child"), "cwd"))
-	}
-	options["command"] = argv
-	options["exit"] = M{"on_completion": false}
-	env := obj(options, "env")
-	for k, v := range map[string]string{"PAGER": "cat", "GIT_PAGER": "cat"} {
-		if env[k] == nil {
-			env[k] = v
-		}
-	}
-	options["env"] = env
-	reply, err := r.call("session.new_block", M{"session_id": sid, "flavor": terminal + ".shell", "options": options})
-	if err != nil {
-		return nil, err
-	}
-	bid := str(reply, "block_id")
-	if bid == "" {
-		return nil, fmt.Errorf("no command block returned")
-	}
-	defer r.call("block.close", M{"session_id": sid, "block_id": bid})
-	limit := time.Duration(clamp(num(opts, "timeout", 10), 0.001, 86400) * 1e9)
-	finished, err := r.waitExit(bid, limit)
-	timedOut := err != nil && err.Error() == "timeout"
-	if err != nil && !timedOut {
-		return nil, err
-	}
-	code := int(num(finished, "exit_code", -1))
-	output, truncated, err := r.formatted(sid, bid, M{"format": "text"}, int(clamp(num(opts, "max_bytes", 16<<20), 0, 64<<20)))
-	if err != nil {
-		return nil, err
-	}
-	result := jobResult(code, timedOut, truncated)
-	result["output"] = output
-	return result, nil
-}
-func (r *publicClient) formatted(sid, bid string, args M, limit int) (string, bool, error) {
-	args["max_bytes"] = 512 << 10
-	chunk, err := r.terminal(sid, bid, "format", args)
-	if err != nil {
-		return "", false, err
-	}
-	var out strings.Builder
-	out.WriteString(str(chunk, "content"))
-	total := int(num(chunk, "total", float64(out.Len())))
-	for out.Len() < limit && out.Len() < total {
-		next, e := r.terminal(sid, bid, "blob_read", M{"id": chunk["id"], "offset": out.Len(), "max_bytes": 512 << 10})
-		if e != nil {
-			return "", false, e
-		}
-		data := str(next, "data")
-		if data == "" {
-			return "", false, fmt.Errorf("capture ended early")
-		}
-		out.WriteString(data)
-	}
-	text := out.String()
-	if len(text) > limit {
-		text = strings.ToValidUTF8(text[:limit], "")
-	}
-	return text, total > limit, nil
 }

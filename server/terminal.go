@@ -428,7 +428,7 @@ func (d *Server) spawn(b *Block, o M) error {
 	originalCommand := args[0]
 	if !interactive {
 		var e error
-		args, e = shellCommand(sh, args, o, "")
+		args, e = shellCommand(sh, args, o)
 		if e != nil {
 			return e
 		}
@@ -450,9 +450,14 @@ func (d *Server) spawn(b *Block, o M) error {
 	command.Dir = b.Cwd
 	bin := filepath.Dir(exe)
 	env := []string{}
+	overrides := obj(o, "env")
+	removed := func(key string) bool {
+		v, exists := overrides[key]
+		return exists && (v == false || v == nil)
+	}
 	for _, v := range os.Environ() {
 		k, _, _ := strings.Cut(v, "=")
-		if obj(o, "env")[k] == false || strings.HasPrefix(k, "REX_") || strings.HasPrefix(k, "GHOSTTY_") || k == "ZDOTDIR" || k == "OSC7577_TOKEN" || k == restartVariable {
+		if removed(k) || strings.HasPrefix(k, "REX_") || strings.HasPrefix(k, "GHOSTTY_") || k == "ZDOTDIR" || k == "OSC7577_TOKEN" || k == restartVariable {
 			continue
 		}
 		env = append(env, v)
@@ -466,12 +471,12 @@ func (d *Server) spawn(b *Block, o M) error {
 			ctx["TMPDIR"] = dir
 		}
 		for k, v := range ctx {
-			if obj(o, "env")[k] != false {
+			if !removed(k) {
 				env = append(env, k+"="+v)
 			}
 		}
 	}
-	if _, specified := obj(o, "env")["BROWSER"]; !specified && os.Getenv("BROWSER") == "" && os.Getenv("SAURUS_BROWSER") != "off" {
+	if _, specified := overrides["BROWSER"]; !specified && os.Getenv("BROWSER") == "" && os.Getenv("SAURUS_BROWSER") != "off" {
 		if st, e := os.Stat(filepath.Join(bin, "saurus-open")); e == nil && st.Mode().IsRegular() && st.Mode().Perm()&0111 != 0 {
 			env = append(env, "BROWSER=saurus-open")
 		}
@@ -485,14 +490,14 @@ func (d *Server) spawn(b *Block, o M) error {
 	} else if orig, ok := os.LookupEnv("ZDOTDIR"); ok {
 		env = append(env, "ZDOTDIR="+orig)
 	}
-	for k, v := range obj(o, "env") {
+	for k, v := range overrides {
 		if k == "OSC7577_TOKEN" {
 			continue
 		}
 		if k == "" || strings.ContainsAny(k, "=\x00") {
 			return fmt.Errorf("invalid environment key")
 		}
-		if v != false {
+		if v != false && v != nil {
 			env = append(env, k+"="+fmt.Sprint(v))
 		}
 	}
@@ -505,7 +510,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		env = append(env, "OSC7577_TOKEN="+b.token)
 	}
 	// Explicit environment overrides and removals belong to the caller.
-	if _, specified := obj(o, "env")["SSH_AUTH_SOCK"]; !specified {
+	if _, specified := overrides["SSH_AUTH_SOCK"]; !specified {
 		if err := d.agents.terminal(b, b.Session); err != nil {
 			slog.Warn("terminal starting without session agent forwarding", "error", err)
 		} else {

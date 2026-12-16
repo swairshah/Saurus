@@ -11,12 +11,13 @@ import (
 
 // Server IDs come from this client and have no meaning on another connection.
 type actionRoutes struct {
-	labels []string
-	ids    map[string]string
+	selected string
+	labels   []string
+	ids      map[string]string
 }
 
 func routesFor(p M) (actionRoutes, error) {
-	v := actionRoutes{ids: map[string]string{}}
+	v := actionRoutes{selected: str(p, "server"), ids: map[string]string{}}
 	entries, ok := p["servers"].([]any)
 	if p["servers"] != nil && !ok {
 		return v, badRequest("servers must be an array")
@@ -54,7 +55,6 @@ func (r *Runtime) routedRPC(L *lua.LState, name, method string, args M) int {
 	if frame == nil || frame.routes.ids[name] == "" || r.L != L {
 		return push(L, nil, fmt.Errorf("unknown server %q", name))
 	}
-	peer, d := frame.caller, r.d
 	if method == "block.method" && str(args, "creator_name") != "" {
 		method = str(args, "creator_name") + "." + str(args, "method")
 		args = fields(args, "args block_id session_id")
@@ -63,34 +63,9 @@ func (r *Runtime) routedRPC(L *lua.LState, name, method string, args M) int {
 		delete(body, "session_id")
 		args["args"] = body
 	}
-	done := make(chan routeResult, 1)
-	d.Lock()
-	if peer.routes == nil {
-		peer.routes = map[string]chan routeResult{}
-	}
-	id := peer.nextCall()
-	peer.routes[id] = done
-	d.direct(peer, "client_call_requested", M{"call_id": id, "method": method, "args": args, "server": frame.routes.ids[name]})
-	d.Unlock()
 	started := time.Now()
 	resume := r.park(L)
-	timer := time.NewTimer(min(frame.left, 10*time.Second))
-	var answer routeResult
-	select {
-	case answer = <-done:
-	case <-timer.C:
-		answer.err = fmt.Errorf("call to %s timed out", name)
-	case <-peer.done:
-		answer.err = fmt.Errorf("client disconnected")
-	case <-d.stop:
-		answer.err = fmt.Errorf("server stopped")
-	case <-r.stop:
-		answer.err = fmt.Errorf("configuration reloaded")
-	}
-	timer.Stop()
-	d.Lock()
-	delete(peer.routes, id)
-	d.Unlock()
+	answer := r.callRoute(frame, name, method, args, r.stop)
 	frame.left -= time.Since(started)
 	resume()
 	select {
@@ -103,6 +78,39 @@ func (r *Runtime) routedRPC(L *lua.LState, name, method string, args M) int {
 		L.RaiseError("action timed out")
 	}
 	return push(L, answer.value, answer.err)
+}
+
+// The action stack is parked for the duration of a routed call. Use only
+// the saved frame, since another action may now be running on the same VM.
+func (r *Runtime) callRoute(frame *actionFrame, name, method string, args M, cancel <-chan struct{}) routeResult {
+	peer, d := frame.caller, r.d
+	done := make(chan routeResult, 1)
+	d.Lock()
+	if peer.routes == nil {
+		peer.routes = map[string]chan routeResult{}
+	}
+	id := peer.nextCall()
+	peer.routes[id] = done
+	d.direct(peer, "client_call_requested", M{"call_id": id, "method": method, "args": args, "server": frame.routes.ids[name]})
+	d.Unlock()
+	timer := time.NewTimer(min(frame.left, 10*time.Second))
+	var answer routeResult
+	select {
+	case answer = <-done:
+	case <-timer.C:
+		answer.err = fmt.Errorf("call to %s timed out", name)
+	case <-peer.done:
+		answer.err = fmt.Errorf("client disconnected")
+	case <-d.stop:
+		answer.err = fmt.Errorf("server stopped")
+	case <-cancel:
+		answer.err = fmt.Errorf("configuration reloaded")
+	}
+	timer.Stop()
+	d.Lock()
+	delete(peer.routes, id)
+	d.Unlock()
+	return answer
 }
 func replyRoute(p *Peer, id string, value any, fail M) (M, error) {
 	result := routeResult{value: value}

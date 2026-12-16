@@ -435,6 +435,13 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 	}
 	options := obj(spec, "options")
 	b := &Block{ID: id("block"), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
+	if size := obj(options, "size"); len(size) > 0 {
+		cols, rows := num(size, "columns", 80), num(size, "rows", 24)
+		if cols < 1 || cols > 1024 || rows < 1 || rows > 512 || cols != float64(int(cols)) || rows != float64(int(rows)) {
+			return nil, badRequest("invalid terminal size")
+		}
+		b.Cols, b.Rows = int(cols), int(rows)
+	}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}

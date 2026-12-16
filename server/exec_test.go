@@ -39,7 +39,7 @@ func TestLuaExec(t *testing.T) {
  assert(rex.exec({"/bin/sleep","2"},{timeout=0.03}).timed_out)
  local term=assert(rex.exec.session({"/bin/sh","-c","test -t 0 && test -t 1 && printf '\\033[32m%s\\033[0m\\n' \"$PAGER\""},
   {block=rex.block_id}))
- assert(term.ok and term.stdout==nil and term.stderr==nil and term.output=="cat\n",term.output)
+ assert(term.ok and term.stdout==nil and term.stderr==nil and term.output=="cat",term.output)
  local truncated=assert(rex.exec.session({"/bin/echo","abcdef"},{max_bytes=3}))
  assert(truncated.ok and truncated.output=="abc" and truncated.truncated)
  local child=assert(rex.exec.start({"/bin/sleep","4"}))
@@ -102,13 +102,14 @@ end}`
 	}
 	f.call("server.config_reload", M{})
 	got := f.call("client.action", M{"action": "context_job", "block_id": key})
-	if str(got, "result") != "selected\n" {
+	if str(got, "result") != "selected" {
 		t.Fatalf("session command lost the CLI action context: %v", got)
 	}
 }
 
 func TestLuaProcessSuspension(t *testing.T) {
 	f := setup(t)
+	original := f.create()
 	other := &Peer{ID: "client:other", Info: M{"kind": "app"}, done: make(chan struct{})}
 	code := `
  local marker = 0
@@ -126,6 +127,9 @@ func TestLuaProcessSuspension(t *testing.T) {
     end}))
     result=assert(h:wait())
     assert(text=="complete")
+  elseif a.kind=="session" or a.kind=="session-reload" then
+    result=assert(rex.exec.session(argv,{timeout=5,block=ctx.block_id}))
+    assert(result.output=="complete")
   else
     result=assert(rex.exec(argv,{timeout=5}))
     assert(result.stdout=="complete")
@@ -138,12 +142,13 @@ func TestLuaProcessSuspension(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call("server.config_reload", M{})
-	for _, kind := range []string{"sync", "stream", "reload"} {
+	for _, kind := range []string{"sync", "stream", "session", "reload", "session-reload"} {
+		reload := kind == "reload" || kind == "session-reload"
 		dir := t.TempDir()
 		ready, finish := dir+"/ready", dir+"/finish"
 		out := make(chan routeResult, 1)
 		go func() {
-			data, err := f.d.action(f.p, "client.action", M{"action": "run", "args": M{"kind": kind, "ready": ready, "finish": finish}})
+			data, err := f.d.action(f.p, "client.action", M{"action": "run", "block_id": original, "args": M{"kind": kind, "ready": ready, "finish": finish}})
 			out <- routeResult{data, err}
 		}()
 		for end := time.Now().Add(3 * time.Second); ; {
@@ -155,7 +160,7 @@ func TestLuaProcessSuspension(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		if kind == "reload" {
+		if reload {
 			f.call("server.config_reload", M{})
 		} else {
 			if _, err := f.d.action(other, "client.action", M{"action": "bump"}); err != nil {
@@ -167,7 +172,13 @@ func TestLuaProcessSuspension(t *testing.T) {
 		}
 		select {
 		case result := <-out:
-			if kind == "reload" {
+			f.d.Lock()
+			onlyOriginal := len(f.d.blocks) == 1 && f.d.blocks[original] != nil
+			f.d.Unlock()
+			if !onlyOriginal {
+				t.Fatalf("unexpected pane left by %s", kind)
+			}
+			if reload {
 				var failure *requestError
 				if !errors.As(result.err, &failure) || failure.code != "conflict" {
 					t.Fatal(result)
