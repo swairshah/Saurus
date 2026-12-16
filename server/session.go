@@ -26,10 +26,14 @@ func (s *Session) allBlocks() []*Block {
 	}
 	return append(blocks, s.Detached...)
 }
-func (d *Server) dropSession(s *Session) {
-	for _, b := range s.allBlocks() {
+func (d *Server) dropSession(s *Session) []M {
+	blocks := s.allBlocks()
+	closed := make([]M, len(blocks))
+	for i, b := range blocks {
+		closed[i] = closedEvent(s.ID, b, "session")
 		d.discard([]string{b.ID})
 	}
+	return closed
 }
 func (s *Session) detach(w *Window, b *Block) {
 	l := w.layer(b.ID)

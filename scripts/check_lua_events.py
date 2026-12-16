@@ -46,6 +46,31 @@ end)
 '''
 
 
+def closed_session(server, client):
+    listener = """
+    rex.on("block_closed", function(ctx, ev) print("closed", ev.block_id, ev.reason) end)
+    rex.on("session_destroyed", function(ctx, ev) print("destroyed", ev.session_id); rex.stop() end)
+    """
+    with endpoint(server) as lab:
+        info = json.loads(lab("new", "work", "--json", "--shell=none", "--", "/bin/cat"))
+        sid = info["session_id"]
+        bid = info["initial_windows"][0]["block_ids"][0]
+        command = [client, "-S", lab.address, "--autostart=false", "do", "-s", sid,
+                   "-e", listener, "--fail-fast", "--for=5s"]
+        with subprocess.Popen(command, cwd=lab.home, env=lab.env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            assert select.select([proc.stderr], [], [], 5)[0], "Lua listener did not start"
+            ready = proc.stderr.readline()
+            assert "listening:" in ready, ready
+            with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+                send("session.attach", session_id=sid)
+                send("session.destroy", session_id=sid)
+            out, err = proc.communicate(timeout=6)
+            assert not proc.returncode and not err, (out, err)
+            assert out.splitlines() == [f"closed\t{bid}\tsession", f"destroyed\t{sid}"], out
+        print(f"{Path(client).name} on {Path(server).name} received the pane close before session removal.")
+
+
 def check(server, client, count=240):
     with endpoint(server) as lab:
         info = json.loads(lab("new", "work", "--json", "--shell=none", "--", "/bin/cat"))
@@ -149,6 +174,7 @@ rex.action{{name="who", title="Who", run=function() return "old" end}}
 if __name__ == "__main__":
     for executable in (REX, SAURUS):
         for cli in (REX, SAURUS):
+            closed_session(executable, cli)
             check(executable, cli)
         for valid in (True, False):
             reload_action(executable, valid)

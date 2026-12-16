@@ -195,6 +195,24 @@ def layout(t):
     assert not t.call("view").get("windows")
 
 
+def destroy(t):
+    t.connect()
+    other = t.call("new_split", anchor_id=t.bid, direction="horizontal",
+                   side="after", layout=LEAF, focus=True)["block_ids"][0]
+    detached = t.call("new_block", **LEAF["block"])["block_id"]
+    before = t.call("view")["revision"]
+    t.events()
+    t.call("destroy")
+    disconnected, view, *closed = t.events()
+    assert disconnected[0] == "client_disconnected", disconnected
+    # Only the two placed panes advance the layout revision. A detached
+    # terminal still has to tell scripts it closed with its parent session.
+    assert view == ("session_view_changed", {"revision": before + 2}), view
+    assert len(closed) == 3, closed
+    for bid in (t.bid, other, detached):
+        assert block(bid, reason="session") in closed, closed
+
+
 def exit_last(t):
     t.connect()
     t.call("block.method", block_id=t.bid, method="write", args={"data": "exit\r"})
@@ -211,7 +229,7 @@ def exit_last(t):
 if __name__ == "__main__":
     for server in (REX, SAURUS):
         desktop_scope(server)
-        for case in (ownership, layout, exit_last):
+        for case in (ownership, layout, destroy, exit_last):
             command = ("/bin/sh", "-c", "read line; sleep .4; exit 5") if case is exit_last else ("/bin/cat",)
             with endpoint(server) as lab, bridge(
                 [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
