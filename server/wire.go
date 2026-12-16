@@ -119,6 +119,34 @@ func closedEvent(sid string, b *Block, reason string) M {
 func (d *Server) event(name string, data M) {
 	d.publish(name, data, false)
 }
+
+// Layout edits run under the server lock. Keep every public event and
+// revision, but send native windows only the final layout and terminal grids.
+func (d *Server) batchDesktopChanges() func() {
+	if d.batchDesktop {
+		return func() {}
+	}
+	d.batchDesktop = true
+	return func() {
+		d.batchDesktop = false
+		d.sendDesktopStates()
+	}
+}
+
+func (d *Server) sendDesktopStates() {
+	snapshots := map[string][]byte{}
+	for _, p := range d.peers {
+		if !p.gui {
+			continue
+		}
+		active := d.desktopSession(p)
+		if snapshots[active] == nil {
+			snapshots[active] = encoded(d.desktopState(active))
+		}
+		p.send(snapshots[active])
+	}
+}
+
 func (d *Server) publish(name string, data M, intermediate bool) {
 	if d.wake != nil {
 		close(d.wake)
@@ -147,18 +175,10 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 	}
 	frame := wireEvent(name, data)
 	packet := encoded(M{"type": "event", "payload": frame, "seq": d.seq})
-	var snapshots map[string][]byte
+	if !transient && !d.batchDesktop {
+		d.sendDesktopStates()
+	}
 	for _, p := range d.peers {
-		if p.gui && !transient {
-			active := d.desktopSession(p)
-			if snapshots == nil {
-				snapshots = map[string][]byte{}
-			}
-			if snapshots[active] == nil {
-				snapshots[active] = encoded(d.desktopState(active))
-			}
-			p.send(snapshots[active])
-		}
 		// A GUI watch includes only visible panes. Notify the desktop of
 		// background activity without watching, resizing or replaying a PTY.
 		if name == "terminal.desktop_notification" && p.gui && p.notices {

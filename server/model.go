@@ -319,6 +319,7 @@ type Server struct {
 	peers        map[string]*Peer
 	lost         map[string]*lostClient
 	seq          uint64
+	batchDesktop bool
 	config       *Runtime
 	configError  string
 	history      map[string]*focusHistory
@@ -603,6 +604,7 @@ func (d *Server) restoreClose(peer *Peer) error {
 	if e != nil {
 		return e
 	}
+	defer d.batchDesktopChanges()()
 	s, w := u.session, u.window
 	previous := s.Active
 	wasHidden := d.session(s.ID) == nil
