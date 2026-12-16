@@ -36,7 +36,10 @@ struct SaurusApp: App {
   var body: some Scene {
     WindowGroup("Saurus", id: "workspace", for: WindowTarget.self) { $target in
       RootView(target: target)
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        .onOpenURL { url in app.openURLs([url]) }
     }
+    .handlesExternalEvents(matching: ["*"])
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1160, height: 754)
     .commands { DesktopCommands() }

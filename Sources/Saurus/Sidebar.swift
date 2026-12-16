@@ -389,8 +389,12 @@ struct TabRow: View {
         if let range = ws.rangeIncluding(h, tab.id) {
           SelectedTabsMenu(ws: ws, range: range)
         } else {
+          let source = ws.tabSession(tab.id, on: h)
           Button("Rename Tab…") {
             ws.rename(.tab(tab.id), on: h)
+          }
+          if let source {
+            CopySessionLink(ws: ws, link: SessionLink(session: source.id, window: tab.id))
           }
           Divider()
           Button(ws.isMuted(tab.id, on: h) ? "Unmute Tab" : "Mute Tab") {
@@ -400,7 +404,6 @@ struct TabRow: View {
             ws.markTab(h, tab)
           }
           Divider()
-          let source = ws.tabSession(tab.id, on: h)
           Button(horizontalBar ? "Move Tab Left" : "Move Tab Up") {
             ws.stepTab(tab.id, on: h, forward: false)
           }.disabled(source?.adjacentMove(tab.id, forward: false) == nil)
@@ -645,6 +648,7 @@ struct Sidebar: View {
             Button("Rename Session…") {
               ws.rename(.session(s.id), on: h)
             }
+            CopySessionLink(ws: ws, link: SessionLink(session: s.id))
             Button("Collapse Others") {
               ws.collapsed = Set(h.sessions.filter { $0.id != s.id }.map(\.id))
             }

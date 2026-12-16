@@ -41,7 +41,17 @@ import AppKit
     }
   }
 
-  func application(_ application: NSApplication, open urls: [URL]) {
+  // Let SwiftUI create a workspace on cold launch before processing URLs.
+  // Handling them in the app delegate suppresses that first window.
+  func openURLs(_ urls: [URL]) {
+    if urls.count == 1, let url = urls.first, !url.isFileURL {
+      guard let link = SessionLink(url) else {
+        AppPresence.shared.updateNotice("Couldn’t open this session link.")
+        return
+      }
+      AppPresence.shared.openSessionLink(link)
+      return
+    }
     do {
       try openInSaurus(urls, newSessions: false)
     } catch {

@@ -11,7 +11,7 @@ final class Probe: NSObject, NSApplicationDelegate {
   let services = AppDelegate()
 
   func application(_ application: NSApplication, open urls: [URL]) {
-    services.application(application, open: urls)
+    services.openURLs(urls)
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {

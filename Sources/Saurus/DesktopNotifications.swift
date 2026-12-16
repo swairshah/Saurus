@@ -24,7 +24,7 @@ struct DesktopNotifications {
   // layout and raise just the window that already has this tab, if any.
   static func open(_ id: String, host hostID: String?, in windows: [Workspace]) {
     guard !id.isEmpty else { return }
-    var matches: [(ws: Workspace, host: Host, tab: Tab, showing: Bool)] = []
+    var matches = [PaneDestination]()
     for ws in windows {
       for h in ws.hosts where h.connected && (hostID == nil || hostID == h.id) {
         guard !h.closingBlocks.contains(id),
@@ -32,27 +32,38 @@ struct DesktopNotifications {
             $0.blocks.contains { $0.id == id }
           })
         else { continue }
-        let showing = ws.host === h && ws.tab?.id == tab.id
-        if !ws.isQuick || showing { matches.append((ws, h, tab, showing)) }
+        let target = PaneDestination(ws: ws, host: h, tab: tab, block: id)
+        if !ws.isQuick || target.showing { matches.append(target) }
       }
     }
     // Older notifications only identify the block. Never guess between hosts.
-    guard Set(matches.map { $0.host.id }).count == 1,
-      let target = matches.first(where: { $0.showing && $0.ws.window?.isKeyWindow == true })
-        ?? matches.first(where: { $0.showing })
-        ?? matches.first(where: { $0.ws.window?.isKeyWindow == true }) ?? matches.first
-    else { return }
-    if let layer = target.tab.layers.first(where: {
-      $0.minimized && $0.blocks.contains { $0.id == id }
+    guard Set(matches.map { $0.host.id }).count == 1 else { return }
+    PaneDestination.preferred(matches)?.open()
+  }
+}
+
+@MainActor
+struct PaneDestination {
+  let ws: Workspace
+  let host: Host
+  let tab: Tab
+  let block: String
+  var showing: Bool { ws.host === host && ws.tab?.id == tab.id }
+
+  static func preferred(_ matches: [Self]) -> Self? {
+    matches.first(where: { $0.showing && $0.ws.window?.isKeyWindow == true })
+      ?? matches.first(where: { $0.showing })
+      ?? matches.first(where: { $0.ws.window?.isKeyWindow == true }) ?? matches.first
+  }
+
+  func open() {
+    if let layer = tab.layers.first(where: {
+      $0.minimized && $0.blocks.contains { $0.id == block }
     }) {
-      target.host.call(
-        "session.set_layer_state",
-        [
-          "layer_id": layer.id, "state": "normal", "focus": true,
-        ])
+      host.call("session.set_layer_state", ["layer_id": layer.id, "state": "normal", "focus": true])
     }
-    target.ws.select(target.host, target.tab, block: id)
-    if let window = target.ws.window {
+    ws.select(host, tab, block: block)
+    if let window = ws.window {
       if window.isMiniaturized { window.deminiaturize(nil) }
       NSApp.activate()
       window.makeKeyAndOrderFront(nil)

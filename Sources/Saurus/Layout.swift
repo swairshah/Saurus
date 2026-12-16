@@ -410,6 +410,8 @@ struct Pane: View {
         ws.rename(.pane(block.id), on: ws.host)
       }
       Button("Copy Pane ID") { ws.perform("pane.copy_id", ["block_id": block.id]) }
+      CopySessionLink(
+        ws: ws, link: SessionLink(session: block.session, window: block.window, block: block.id))
       Button("Move Pane to New Tab") { ws.perform("pane.move_to_new_tab", ["block_id": block.id]) }
       Button("Move Pane to Tab…") { ws.perform("pane.move_to_tab", ["block_id": block.id]) }
       Button("New Floating Pane") { ws.perform("pane.new_floating", ["block_id": block.id]) }

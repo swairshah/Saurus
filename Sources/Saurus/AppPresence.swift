@@ -37,6 +37,36 @@ final class AppPresence: NSObject, NSMenuDelegate {
     Bridge.finishDisconnectsOnQuit()
   }
   private var windows = NSHashTable<Workspace>.weakObjects()
+  private var openingSession: Task<Void, Never>?
+
+  // Launch Services can deliver a link before the first window, the home
+  // directory, or the saved hosts have connected. Wait for pending work
+  // only. A link must never resume a paused host or add a new address.
+  func openSessionLink(_ link: SessionLink) {
+    openingSession?.cancel()
+    openingSession = Task { @MainActor in
+      let start = ContinuousClock.now
+      do {
+        while .now < start.advanced(by: .seconds(15)) {
+          try Task.checkCancellation()
+          if let ws = current, ws.isRunning {
+            let candidates = relatedWindows(ws)
+            if try link.open(in: candidates) { return }
+            let pending = candidates.contains { window in
+              window.homeBusy || window.hosts.contains { !$0.connected && $0.bridge != nil }
+            }
+            if !pending && .now >= start.advanced(by: .milliseconds(500)) { break }
+          }
+          try await Task.sleep(for: .milliseconds(50))
+        }
+        updateNotice("Session not found. Check that its host is connected.")
+      } catch is CancellationError {
+        return
+      } catch {
+        updateNotice(error.localizedDescription)
+      }
+    }
+  }
   func relatedWindows(_ source: Workspace) -> [Workspace] {
     var result = [source]
     for ws in windows.allObjects + [QuickTerminal.workspace].compactMap({ $0 })
