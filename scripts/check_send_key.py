@@ -39,6 +39,7 @@ def exercise(cli, server, mode, positions):
 rex.bind("ctrl+g", function() return true end)
 rex.bind("alt+[KeyY]", function() return true end)
 rex.bind("ctrl+u", function() return false end)
+rex.bind("cmd+p>e", function() return true end)
 """)
         lab("config", "reload")
         prefix = ["-S", lab.address, "--autostart=false"]
@@ -76,6 +77,9 @@ rex.bind("ctrl+u", function() return false end)
             keys("bound", "ctrl+g")
             keys("physical binding", "alt+y")
             keys("declined", "ctrl+u")
+            # Rex desktop supplies the prefix for a multi-stroke binding.
+            # Standalone CLI events carry no such prefix.
+            keys("separate strokes", "cmd+p", "e")
             for action in ("press", "repeat", "release"):
                 keys(action, "--action", action, "shift+1", "ctrl+[KeyQ]", "numpad_enter")
                 keys("bound " + action, "--action=" + action, "ctrl+g")
@@ -115,6 +119,7 @@ rex.bind("ctrl+u", function() return false end)
                 assert records["bound"] == records["physical binding"] == b""
                 assert records["direct"].startswith(b"\x07\x1by")
                 assert records["declined"] == b"\x15"
+                assert records["separate strokes"] == b"e"
             else:
                 assert records["release"] and records["press"] != records["repeat"]
                 assert records["bound"] == records["bound release"] != b""

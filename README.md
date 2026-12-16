@@ -67,7 +67,7 @@ Use `./dist/saurus window move logs -s work --to build --before results --focus`
 
 Use `block call METHOD [JSON|@file|-]` to call a terminal method, for example `./dist/saurus block call process -b BLOCK_ID`. Use `send --submit` for a paste followed by Enter. To keep mixed input together, call `block call input '{"parts":[{"paste":"pwd"},{"key":"enter"}]}'`. Raw `send` sends text directly.
 
-Use `send-key` to trigger Lua bindings. Each key gets a press and a release. Pass `--action press`, `--action repeat` or `--action release` to send just that event. Synthetic keys use a US layout. Quote physical key names so your shell leaves the brackets intact.
+Use `send-key` to trigger single-key Lua bindings, including modified keys. Each key gets a press and a release. Pass `--action press`, `--action repeat` or `--action release` to send just that event. Synthetic keys use a US layout. Quote physical key names so your shell leaves the brackets intact.
 
 ```sh
 ./dist/saurus send-key -s demo 'ctrl+[KeyQ]'
@@ -434,6 +434,8 @@ Keep the last command running for automatic checkpoints and resume. In another t
 ```
 
 Press and release ⌘P, then press **E** for Files, **M** for Monitor, **O** for GitHub, **A** for Claude Review, **C** for Checkpoints or **I** for Snapshot. This takes over the standalone ⌘P shortcut. The command palette lists all seven actions under **rex-stack**, including TUI Setup.
+
+Use the Mac app for these two-step shortcuts. The desktop remembers the ⌘P prefix. Both CLIs treat `send-key cmd+p e` as independent keystrokes, so the program in the pane receives an `e`.
 
 If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, run `scripts/rexstack-legacy.sh --install` after setup and installation. This wraps only the private rex-stack executable so it uses Saurus’s CLI and pane ID. Run `scripts/rexstack-legacy.sh --remove` after switching to the updated server or before updating the plugin. This preserves running shells but cannot add newer server APIs to an older process.
 
