@@ -375,12 +375,20 @@ struct ShortcutBindings {
 }
 
 extension Workspace {
+  private static let editableActions = Set(
+    commands.map(\.id) + preferences.map(\.action) + CopyShortcut.all.map(\.id)
+      + ["plugin.open", "client.key.forward"])
+
+  func shortcutAvailable(_ id: String) -> Bool {
+    if id.hasPrefix("host:") { return remoteAction(id) != nil }
+    return Self.editableActions.contains(id) || local.config.object("actions")[id] != nil
+      || host.config.object("block_actions")[id] != nil
+  }
+
   // Remote actions are choices on the current host only. Their saved keys
   // must release the local binding when the host changes or the action goes away.
   var shortcuts: ShortcutBindings {
-    let visible = shortcutOverrides.filter { id, _ in
-      !id.hasPrefix("host:") || remoteAction(id) != nil
-    }
+    let visible = shortcutOverrides.filter { shortcutAvailable($0.key) }
     return local.keyboard(overrides: visible, edits: shortcutEdits)
   }
 

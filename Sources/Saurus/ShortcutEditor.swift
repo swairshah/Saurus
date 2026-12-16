@@ -19,6 +19,26 @@ struct ShortcutMap {
   var edits = [ShortcutEdit]()
   var applied = [ShortcutEdit: ShortcutBindings.Binding]()
   var isEmpty: Bool { saved.isEmpty && edits.isEmpty }
+  func origin(_ id: String, key: String) -> String {
+    if saved[id] == key
+      || applied.keys.contains(where: {
+        $0.action == id && $0.replacement == key
+      })
+    {
+      return "Settings"
+    }
+    let path = CopyShortcut.byID[id] == nil ? key : "copy/" + key
+    return lua.contains(path) ? "init.lua" : "Built-in"
+  }
+
+  func unavailable(choices: [Choice]) -> [String] {
+    let known = Set(choices.map(\.id))
+    var missing = Set(saved.keys).subtracting(known)
+    for edit in edits where !known.contains(edit.action) || applied[edit] == nil {
+      missing.insert(edit.action)
+    }
+    return missing.sorted()
+  }
   func shadowsLua(_ key: String) -> Bool {
     lua.contains(key) || lua.contains(where: { $0.hasPrefix(key + ">") })
   }
@@ -59,8 +79,8 @@ struct ShortcutMap {
       }
       if let item = CopyShortcut.byID[id] {
         let original = item.keys[0]
-        let unbind = original == key ? "" :
-          "rex.unbind(\(quote("copy/" + original)), \(quote(item.action)))\n"
+        let unbind =
+          original == key ? "" : "rex.unbind(\(quote("copy/" + original)), \(quote(item.action)))\n"
         let fields = item.args.keys.sorted().compactMap { name -> String? in
           switch item.args[name] {
           case let text as String: return name + " = " + quote(text)
@@ -75,11 +95,13 @@ struct ShortcutMap {
       let original = commands.first(where: { $0.id == id })?.key ?? ""
       let unbind =
         original.isEmpty || original == key ? "" : "rex.unbind(\(quote(original)), \(quote(id)))\n"
-      let note = GlobalShortcuts.actions.contains(id)
+      let note =
+        GlobalShortcuts.actions.contains(id)
         ? "-- Use Saurus Settings to make this shortcut available from other apps.\n" : ""
       return note + unbind + "rex.bind(\(quote(key)), \(quote(id)))"
     }
-    var removals = [String](), replacements = [String]()
+    var removals = [String]()
+    var replacements = [String]()
     for edit in edits {
       guard let binding = applied[edit] else { continue }
       let id = quote(binding.action)
@@ -102,7 +124,9 @@ struct ShortcutMap {
     let key = stroke.name
     let scope = copy ? "copy" : ""
     func removed(_ id: String) -> Bool {
-      applied.keys.contains { $0.action == id && $0.source == ShortcutSequence(mode: scope, keys: [key]) }
+      applied.keys.contains {
+        $0.action == id && $0.source == ShortcutSequence(mode: scope, keys: [key])
+      }
     }
     if let other = applied.keys.first(where: {
       $0.source.mode == scope && $0.replacement == key && $0.action != action
@@ -135,8 +159,7 @@ struct ShortcutMap {
     }
     if let item = commands.first(where: {
       $0.id != action && $0.key == key && saved[$0.id] == nil && !removed($0.id)
-    })
-    {
+    }) {
       return "Assigned to " + item.title
     }
     if let alias = ShortcutBindings.aliases[key], alias != action, !removed(alias) {
@@ -180,52 +203,126 @@ private struct KeyCapture: NSViewRepresentable {
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
   }
   func makeNSView(context: Context) -> Receiver { Receiver() }
-  func updateNSView(_ view: Receiver, context: Context) { view.record = { value = ShortcutStroke.normalize($0) } }
+  func updateNSView(_ view: Receiver, context: Context) {
+    view.record = { value = ShortcutStroke.normalize($0) }
+  }
 }
 
 struct ShortcutSheet: View {
   @ObservedObject var ws: Workspace
   let choice: Choice
   @Environment(\.dismiss) var dismiss
+  @State private var current: String?
   @State private var candidate = ""
   @State private var registrationError = ""
+
+  init(ws: Workspace, choice: Choice, preferring key: String? = nil) {
+    self.ws = ws
+    self.choice = choice
+    _current = State(initialValue: key?.nonempty ?? ws.shortcuts.keys(for: choice.id).first)
+  }
+
   var body: some View {
-    let check = ShortcutMap(
-      saved: ws.shortcutOverrides, lua: ws.shortcuts.luaKeys)
-    let error = check.problem(candidate, for: choice.id)
+    let bindings = ws.shortcuts
+    let check = ws.recordedShortcuts
+    let keys = bindings.keys(for: choice.id)
+    let changes = ws.shortcutEdits.filter { $0.action == choice.id }
     let copy = CopyShortcut.byID[choice.id] != nil
+    let error =
+      candidate != current && keys.contains(candidate)
+      ? "This action already uses that shortcut." : check.problem(candidate, for: choice.id)
     VStack(alignment: .leading, spacing: 14) {
-      Text(choice.title).font(.headline)
+      Label(choice.title, systemImage: "keyboard").font(.headline).lineLimit(2)
+      if !keys.isEmpty || !changes.isEmpty {
+        ScrollView {
+          VStack(spacing: 4) {
+            ForEach(keys, id: \.self) { key in
+              HStack(spacing: 10) {
+                Button {
+                  current = key
+                  candidate = ""
+                  registrationError = ""
+                } label: {
+                  HStack(spacing: 10) {
+                    Image(systemName: current == key ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(current == key ? Color.accentColor : Color.secondary)
+                    Text(pretty(key)).fontWeight(.medium)
+                    Spacer()
+                    Text(check.origin(choice.id, key: key)).font(.callout).foregroundStyle(
+                      .secondary)
+                  }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                  .accessibilityLabel("Change " + ShortcutStroke.spoken(key))
+                  .accessibilityAddTraits(current == key ? .isSelected : [])
+                Button {
+                  save(key, as: nil)
+                } label: {
+                  Image(systemName: "minus.circle").frame(width: 20, height: 20)
+                }.buttonStyle(.plain).foregroundStyle(.secondary)
+                  .help("Remove " + pretty(key))
+                  .accessibilityLabel("Remove " + ShortcutStroke.spoken(key))
+              }.padding(.horizontal, 10).frame(height: 34)
+                .background(
+                  current == key ? Color.accentColor.opacity(0.12) : .clear,
+                  in: RoundedRectangle(cornerRadius: 8))
+            }
+            ForEach(changes, id: \.self) { edit in
+              HStack(spacing: 8) {
+                let original = pretty(edit.source.chord)
+                if check.applied[edit] == nil {
+                  Label(original + " unavailable", systemImage: "exclamationmark.triangle")
+                } else if let replacement = edit.replacement {
+                  Text(original + " → " + pretty(replacement))
+                } else {
+                  Text(original + " removed")
+                }
+                Spacer()
+                Button("Reset") { reset(edit) }
+                  .accessibilityLabel("Reset " + ShortcutStroke.spoken(edit.source.chord))
+              }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 10).frame(
+                height: 30)
+            }
+          }
+        }.frame(height: CGFloat(min(168, keys.count * 38 + changes.count * 34)))
+      }
       Text(candidate.isEmpty ? "Press a shortcut" : pretty(candidate)).font(.title3)
-        .frame(maxWidth: .infinity, minHeight: 48).background(
-          .quaternary, in: RoundedRectangle(cornerRadius: 10)
-        )
-        .overlay(KeyCapture(value: $candidate).accessibilityLabel("Record shortcut"))
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(KeyCapture(value: $candidate).accessibilityLabel("Record shortcut").id(current))
       Text(
         registrationError.nonempty
           ?? (candidate.isEmpty
-            ? (copy ? "Press a key or shortcut for copy mode." : "Include Command, Control or Option.")
+            ? (copy
+              ? "Press a key or shortcut for copy mode." : "Include Command, Control or Option.")
             : error
               ?? (check.shadowsLua(copy ? "copy/" + candidate : candidate)
                 ? "This shortcut will override init.lua." : "Ready to use"))
       )
       .foregroundStyle(.secondary).font(.callout)
       HStack {
-        if ws.shortcutOverrides[choice.id] != nil {
-          Button("Restore Default") { save(nil) }
+        if ws.shortcutOverrides[choice.id] != nil || !changes.isEmpty {
+          Button("Restore Default") { reset(nil) }
         }
         Spacer()
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button("Save") { save(candidate) }.keyboardShortcut(.defaultAction).disabled(error != nil)
+        Button("Save") { save(current, as: candidate) }.keyboardShortcut(.defaultAction)
+          .disabled(candidate.isEmpty || error != nil)
       }
-    }.padding(20).frame(width: 400)
+    }.padding(20).frame(width: 420)
+      .onChange(of: candidate) { _, _ in registrationError = "" }
   }
-  func save(_ key: String?) {
-    guard GlobalShortcuts.shared.apply(choice.id, key) else {
-      registrationError = "The system could not register this shortcut. Try a different key."
+
+  private func reset(_ edit: ShortcutEdit?) {
+    ws.resetShortcut(choice.id, only: edit)
+    AppPresence.shared.syncShortcuts(ws)
+    dismiss()
+  }
+
+  private func save(_ key: String?, as next: String?) {
+    if let error = ws.changeShortcut(choice.id, from: key, to: next) {
+      registrationError = error
       return
     }
-    ws.shortcutOverrides[choice.id] = key
     AppPresence.shared.syncShortcuts(ws)
     dismiss()
   }
@@ -239,31 +336,34 @@ extension Preferences {
       Button("Reload Configuration") { ws.perform("config.reload") }
       Divider()
       Button("Copy Shortcuts as Lua") {
-        let lua = ShortcutMap(saved: ws.shortcutOverrides, lua: []).export
+        let lua = ws.recordedShortcuts.export
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lua, forType: .string)
-      }.disabled(ws.shortcutOverrides.isEmpty)
+      }.disabled(ws.recordedShortcuts.isEmpty)
       Button("Reset All Shortcuts…") { confirmShortcutReset = true }.disabled(
-        ws.shortcutOverrides.isEmpty)
+        ws.recordedShortcuts.isEmpty)
     } label: {
       Image(systemName: "ellipsis").font(.system(size: 16, weight: .medium))
         .frame(width: 36, height: 36).contentShape(Circle())
     }.menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.primary).frame(
       width: 36, height: 36
     ).background(ws.chrome, in: Circle())
-      .overlay(Circle().strokeBorder(.primary.opacity(0.10), lineWidth: 0.7).allowsHitTesting(false))
+      .overlay(
+        Circle().strokeBorder(.primary.opacity(0.10), lineWidth: 0.7).allowsHitTesting(false)
+      )
       .accessibilityLabel("Configuration")
       .help("Open your configuration, copy shortcuts as Lua or reset recorded shortcuts.")
-    .confirmationDialog("Reset all recorded shortcuts?", isPresented: $confirmShortcutReset) {
-      Button("Reset Shortcuts", role: .destructive) {
-        GlobalShortcuts.shared.load([:])
-        ws.shortcutOverrides = [:]
-        AppPresence.shared.syncShortcuts(ws)
+      .confirmationDialog("Reset all recorded shortcuts?", isPresented: $confirmShortcutReset) {
+        Button("Reset Shortcuts", role: .destructive) {
+          GlobalShortcuts.shared.load([:])
+          ws.shortcutOverrides = [:]
+          ws.shortcutEdits = []
+          AppPresence.shared.syncShortcuts(ws)
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Your Lua bindings will be kept.")
       }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("Your Lua bindings will be kept.")
-    }
   }
   private func group(_ item: Choice) -> String {
     let name = item.id
@@ -282,7 +382,14 @@ extension Preferences {
     return HStack {
       Text(title).lineLimit(1).help(item.id)
       Spacer()
+      if !key.isEmpty {
+        let origin = ws.recordedShortcuts.origin(item.id, key: key)
+        if origin != "Built-in" {
+          Text(origin).font(.caption).foregroundStyle(.secondary)
+        }
+      }
       Button {
+        editingKey = key
         editing = item
       } label: {
         Text(key.isEmpty ? "Record Shortcut" : pretty(key))
@@ -293,9 +400,14 @@ extension Preferences {
           .background(
             .primary.opacity(key.isEmpty ? 0.06 : 0.14), in: RoundedRectangle(cornerRadius: 5))
       }.buttonStyle(.plain)
-        .accessibilityLabel((key.isEmpty ? "Record a shortcut for " : "Change the shortcut for ") + title)
+        .accessibilityLabel(
+          (key.isEmpty ? "Record a shortcut for " : "Change the shortcut for ") + title
+        )
         .accessibilityValue(ShortcutStroke.spoken(key))
-        .help(key.isEmpty ? "Click to record a shortcut." : "Click to record a different shortcut.")
+        .help(
+          key.isEmpty
+            ? "Click to record a shortcut."
+            : ws.recordedShortcuts.origin(item.id, key: key) + " · Change or remove this shortcut.")
     }.frame(minHeight: 38)
   }
   private func entries(_ items: [(Choice, String)], in title: String) -> [(Choice, String)] {
@@ -315,17 +427,28 @@ extension Preferences {
     default: return shown
     }
     return shown.sorted {
-      (order.firstIndex(of: $0.0.id) ?? order.count) < (order.firstIndex(of: $1.0.id) ?? order.count)
+      (order.firstIndex(of: $0.0.id) ?? order.count)
+        < (order.firstIndex(of: $1.0.id) ?? order.count)
     }
   }
   var shortcutEditor: some View {
     let bindings = ws.shortcuts
     let query = ShortcutFilter(shortcutQuery)
-    let keys = ws.shortcutChoices().compactMap { item in
+    let actions = ws.shortcutChoices()
+    let recorded = ws.recordedShortcuts
+    let unavailable = recorded.unavailable(choices: actions).filter { id in
+      query.query.isEmpty || id.localizedCaseInsensitiveContains(query.query)
+        || query.matches(recorded.saved[id] ?? "")
+        || recorded.edits.contains {
+          $0.action == id && (query.matches($0.source.chord) || query.matches($0.replacement ?? ""))
+        }
+    }
+    let keys = actions.compactMap { item in
       bindings.matchingKey(query, for: item).map { (item, $0) }
     }
     let groups = [
-      "Global", "Window", "App", "Sessions", "Tabs", "Panes", "Copy Mode", "Remote Hosts", "Actions", "Settings",
+      "Global", "Window", "App", "Sessions", "Tabs", "Panes", "Copy Mode", "Remote Hosts",
+      "Actions", "Settings",
     ]
     return VStack(spacing: 0) {
       HStack {
@@ -345,14 +468,44 @@ extension Preferences {
           }.buttonStyle(.plain)
         }
       }.padding(.horizontal, 10).frame(height: 28).background(ws.chrome, in: Capsule())
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.13), lineWidth: 0.7).allowsHitTesting(false))
+        .overlay(
+          Capsule().strokeBorder(.primary.opacity(0.13), lineWidth: 0.7).allowsHitTesting(false)
+        )
         .padding(.top, 12).padding(.horizontal, 20)
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 32) {
           Text(
             "Shortcuts recorded here override your Lua configuration. Search for a key such as cmd+k to see what it does."
           )
-          .font(.system(size: 11)).lineSpacing(1.5).foregroundStyle(.secondary).padding(.horizontal, 10)
+          .font(.system(size: 11)).lineSpacing(1.5).foregroundStyle(.secondary).padding(
+            .horizontal, 10)
+          if !unavailable.isEmpty {
+            card("Unavailable Shortcuts") {
+              ForEach(unavailable, id: \.self) { id in
+                HStack {
+                  Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                  VStack(alignment: .leading) {
+                    Text(id).lineLimit(1).truncationMode(.middle)
+                    Text(
+                      id.hasPrefix("host:")
+                        ? "This host’s action is unavailable here."
+                        : "The original action or shortcut is unavailable."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
+                  }
+                  Spacer()
+                  Button("Reset") {
+                    if actions.contains(where: { $0.id == id }) {
+                      ws.shortcutEdits.removeAll { $0.action == id && bindings.applied[$0] == nil }
+                    } else {
+                      ws.resetShortcut(id)
+                    }
+                    AppPresence.shared.syncShortcuts(ws)
+                  }
+                }.frame(minHeight: 38)
+              }
+            }
+          }
           ForEach(groups, id: \.self) { title in
             let rows = entries(keys, in: title)
             if !rows.isEmpty {
@@ -367,15 +520,21 @@ extension Preferences {
                   Text("These shortcuts work from any app, even when Saurus is in the background.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
                 } else if title == "Copy Mode" {
-                  Text("These shortcuts work only in copy mode. You can assign a single key without modifiers.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
+                  Text(
+                    "These shortcuts work only in copy mode. You can assign a single key without modifiers."
+                  )
+                  .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
                 }
               }
             }
           }
-          if keys.isEmpty { ContentUnavailableView.search(text: shortcutQuery) }
+          if keys.isEmpty && unavailable.isEmpty {
+            ContentUnavailableView.search(text: shortcutQuery)
+          }
         }.padding(.horizontal, 20).padding(.vertical, 16)
       }
-    }.sheet(item: $editing) { choice in ShortcutSheet(ws: ws, choice: choice) }
+    }.sheet(item: $editing) { choice in
+      ShortcutSheet(ws: ws, choice: choice, preferring: editingKey)
+    }
   }
 }

@@ -85,6 +85,7 @@ struct Preferences: View {
   @FocusState var filteringShortcuts: Bool
   @State var confirmShortcutReset = false
   @State var editing: Choice?
+  @State var editingKey: String?
   @State var editingHost: HostDraft?
   init(ws: Workspace, section: String) {
     self.ws = ws

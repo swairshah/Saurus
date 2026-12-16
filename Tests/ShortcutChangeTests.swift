@@ -107,3 +107,126 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   defaults.set(try JSONEncoder().encode(ws.shortcutEdits), forKey: "shortcutEdits")
   #expect(ShortcutEdit.load(defaults) == ws.shortcutEdits)
 }
+
+@Test @MainActor func shortcutRecorderOriginsAndUnavailableKeys() throws {
+  let ws = Workspace()
+  ws.shortcutEdits = []
+  ws.shortcutOverrides = ["old_plugin": "alt+cmd+j"]
+  ws.local.config = actionMap()
+  #expect(ws.shortcuts.overlayAction("alt+cmd+j", physical: "") == nil)
+  let id = "rexstack_files"
+  #expect(ws.recordedShortcuts.unavailable(choices: ws.shortcutChoices()) == ["old_plugin"])
+  #expect(ws.recordedShortcuts.origin(id, key: "cmd+p>e") == "init.lua")
+  #expect(ws.recordedShortcuts.origin("client.tab.new", key: "cmd+t") == "Built-in")
+  #expect(ws.changeShortcut(id, from: "ctrl+e", to: "ctrl+alt+e") == nil)
+  #expect(ws.recordedShortcuts.origin(id, key: "ctrl+alt+e") == "Settings")
+  ws.local.config = actionMap("different")
+  #expect(ws.changeShortcut(id, from: "ctrl+alt+e", to: "ctrl+cmd+l") != nil)
+  #expect(ws.recordedShortcuts.unavailable(choices: ws.shortcutChoices()) == ["old_plugin", id])
+  ws.resetShortcut("old_plugin")
+  #expect(ws.recordedShortcuts.unavailable(choices: ws.shortcutChoices()) == [id])
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RECORDER_PROOFS"] != nil))
+@MainActor func shortcutRecorderPresentation() async throws {
+  _ = NSApplication.shared
+  let folder = try #require(ProcessInfo.processInfo.environment["SAURUS_RECORDER_PROOFS"])
+  let ws = Workspace()
+  ws.shortcutEdits = []
+  ws.shortcutOverrides = [:]
+  ws.local.config = actionMap()
+  let id = "rexstack_files"
+  #expect(ws.changeShortcut(id, from: "ctrl+e", to: "ctrl+alt+e") == nil)
+  ws.perform("client.palette.toggle")
+  ws.palette?.text = "Files"
+  let model = try #require(ws.palette)
+  let choice = try #require(model.visibleChoices("Files").first { $0.id == id })
+  func capture<V: View>(_ source: V, _ file: String, _ dark: Bool) async throws {
+    let view = NSHostingView(rootView: source)
+    view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    let window = NSWindow(
+      contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    window.appearance = view.appearance
+    window.contentView = view
+    window.alphaValue = 0
+    window.isExcludedFromWindowsMenu = true
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    view.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(180))
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let path = URL(fileURLWithPath: folder).appendingPathComponent(
+      file + (dark ? "-dark" : "") + ".png")
+    try rep.representation(using: .png, properties: [:])?.write(to: path)
+  }
+  for dark in [false, true] {
+    ws.dark = dark
+    try await capture(
+      ShortcutSheet(ws: ws, choice: choice, preferring: "cmd+p>e")
+        .background(Color(nsColor: .windowBackgroundColor)), "recorder", dark)
+    try await capture(
+      PaletteView(ws: ws, model: model).frame(width: 670, height: 365)
+        .background(ws.background), "command", dark)
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RECORDER_PROOFS"] != nil))
+@MainActor func shortcutPaletteReturnsFromRecorder() async throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.shortcutEdits = []
+  ws.shortcutOverrides = [:]
+  ws.local.config = actionMap()
+  ws.perform("client.palette.toggle")
+  ws.palette?.text = "Files"
+  let model = try #require(ws.palette)
+  let view = NSHostingView(
+    rootView: PaletteView(ws: ws, model: model).frame(width: 730, height: 520))
+  let window = NSWindow(
+    contentRect: NSRect(x: -8000, y: -8000, width: 730, height: 520),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  window.contentView = view
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  defer {
+    if let attached = window.attachedSheet { window.endSheet(attached) }
+    window.orderOut(nil)
+  }
+  func key(_ win: NSWindow, escape: Bool) throws -> NSEvent {
+    let text = escape ? "\u{1b}" : "\r"
+    return try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: escape ? [] : [.command],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
+        context: nil,
+        characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: escape ? 53 : 36))
+  }
+  func search(_ node: NSView) -> NSTextField? {
+    if let field = node as? NSTextField, field.placeholderString == model.title { return field }
+    return node.subviews.compactMap(search).first
+  }
+  view.layoutSubtreeIfNeeded()
+  try await Task.sleep(for: .milliseconds(180))
+  #expect(search(view)?.stringValue == "Files")
+  #expect(try ws.handle(key(window, escape: false)))
+  for _ in 0..<100 where window.attachedSheet == nil {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  let sheet = try #require(window.attachedSheet)
+  try await Task.sleep(for: .milliseconds(350))
+  let escape = try key(sheet, escape: true)
+  if sheet.contentView?.performKeyEquivalent(with: escape) != true {
+    sheet.firstResponder?.keyDown(with: escape)
+  }
+  for _ in 0..<100 where window.attachedSheet != nil {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(window.attachedSheet == nil)
+  #expect(ws.palette?.id == model.id)
+  #expect(search(view)?.stringValue == "Files")
+  #expect(ws.shortcutEdits.isEmpty && ws.shortcutOverrides.isEmpty)
+}

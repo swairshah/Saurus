@@ -12,20 +12,25 @@ extension Workspace {
   // registration transactional so a rejected hot key preserves the old one.
   func changeShortcut(_ id: String, from key: String?, to candidate: String?) -> String? {
     let next = candidate?.nonempty.map(ShortcutStroke.normalize)
+    let bindings = shortcuts
+    guard shortcutAvailable(id) else { return "This action is no longer available." }
+    if let key, !bindings.keys(for: id).contains(key) {
+      return "This shortcut changed. Reopen the recorder to see the current keys."
+    }
+    if key == next { return nil }
+    if let next, bindings.keys(for: id).contains(next) {
+      return "This action already uses that shortcut."
+    }
     if let next, let error = recordedShortcuts.problem(next, for: id) { return error }
-    let global = GlobalShortcuts.actions.contains(id)
+    let global =
+      GlobalShortcuts.actions.contains(id) && (key == nil || shortcutOverrides[id] == key)
     if global, !GlobalShortcuts.shared.apply(id, next) {
       return "The system could not register this shortcut. Try a different key."
     }
-    if key == next { return nil }
     if global || (key != nil && shortcutOverrides[id] == key) {
       // This includes settings recorded before per-key editing was available.
       shortcutOverrides[id] = next
       return nil
-    }
-    let bindings = shortcuts
-    if let key, !bindings.keys(for: id).contains(key) {
-      return "This shortcut changed. Reopen the recorder to see the current keys."
     }
     let existing = shortcutEdits.first {
       $0.action == id && $0.replacement == key && bindings.applied[$0] != nil
