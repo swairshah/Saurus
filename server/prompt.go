@@ -321,9 +321,7 @@ type actionFrame struct {
 // Give each running action its own Lua stack. Only one stack executes Lua at
 // any time. A suspended prompt keeps its locals and shares configuration state.
 func (r *Runtime) beginAction(name string, caller *Peer) func() {
-	thread, _ := r.root.NewThread()
-	ctx, cancel := context.WithCancel(context.Background())
-	thread.SetContext(ctx)
+	thread, cancel := r.root.NewThread()
 	frame := &actionFrame{name: name, caller: caller, left: 30 * time.Second, started: time.Now(), cancel: cancel}
 	if strings.HasPrefix(name, "__key_") {
 		frame.left = 5 * time.Second

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -40,7 +41,8 @@ type Runtime struct {
 	configVersion M
 	peer          *Peer
 	events        luaEvents
-	stop          chan struct{}
+	stop          <-chan struct{}
+	cancel        context.CancelFunc
 }
 
 func fromLua(v lua.LValue, depth int) any {
@@ -161,7 +163,11 @@ func (r *Runtime) invoke(name string, args ...any) (result any, err error) {
 func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, configPath()) }
 func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
-	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, stop: make(chan struct{})}
+	// All action threads inherit this configuration's lifetime. Canceling
+	// it interrupts Lua instructions as well as parked prompts and jobs.
+	ctx, cancel := context.WithCancel(context.Background())
+	L.SetContext(ctx)
+	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, stop: ctx.Done(), cancel: cancel}
 	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
 	register("_encode", encodeLua)
 	register("_setting", r.setResume)
@@ -267,7 +273,7 @@ func (d *Server) reload() error {
 		}
 	}
 	d.scanPrograms(true)
-	close(old.stop)
+	old.cancel()
 	go r.loop()
 	d.event("config_reloaded", M{"path": file, "generation": r.configVersion["generation"]})
 	d.event("keymap_changed", r.configVersion)
@@ -297,10 +303,14 @@ func (r *Runtime) loop() {
 			name := str(msg, "name")
 			ev := obj(msg, "data")
 			r.Lock()
+			if r.root.Context().Err() != nil {
+				r.Unlock()
+				return
+			}
 			ctx := M{"origin": "event", "session_id": ev["session_id"], "block_id": ev["block_id"], "client_id": ev["client_id"]}
 			r.peer = &Peer{}
 			r.invoke("_context", ctx)
-			if _, e := r.invoke("_dispatch", name, ev); e != nil {
+			if _, e := r.invoke("_dispatch", name, ev); e != nil && r.root.Context().Err() == nil {
 				log.Println(e)
 			}
 			r.finishWork()

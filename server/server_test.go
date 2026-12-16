@@ -41,7 +41,7 @@ func setup(t *testing.T) fixture {
 			b.kill()
 		}
 		d.agents.cleanup()
-		close(d.config.stop)
+		d.config.cancel()
 		close(p.done)
 	})
 	return fixture{t, d, p}

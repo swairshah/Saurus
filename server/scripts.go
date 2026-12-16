@@ -201,7 +201,7 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 	slices.Sort(keys)
 	d.Lock()
 	if peer.script != nil {
-		close(peer.script.stop)
+		peer.script.cancel()
 	}
 	peer.script = r
 	d.Unlock()
@@ -336,6 +336,9 @@ func (r *Runtime) keyFunction(peer *Peer, ctx M, path string, event M, routes ac
 	r.frame.routes = routes
 	r.invoke("_context", ctx)
 	result, err := r.invoke("_dispatch_key", path, event)
+	if r.root.Context().Err() != nil {
+		return false, &requestError{"conflict", "configuration reloaded during key handler", 409}
+	}
 	if r.L.Context().Err() != nil {
 		return false, &requestError{"timeout", "key handler exceeded 5 seconds", 504}
 	}
