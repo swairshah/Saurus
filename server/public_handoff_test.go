@@ -192,8 +192,8 @@ func TestFocusExistingGrid(t *testing.T) {
 			if scenario == "replaced" {
 				s.candidate.Store(&gridCandidate{owner: "third", applied: make(chan bool, 1)})
 			}
-			h, err := d.watch(M{"blocks": []any{bid}, "interactive": bid})
-			if err != nil || h == nil || d.probedGrid != nil {
+			h, mounting, err := d.watch(M{"blocks": []any{bid}, "interactive": bid})
+			if err != nil || h == nil || mounting != nil || d.probedGrid != nil {
 				t.Fatalf("watch %v %v", h, err)
 			}
 			done := make(chan struct{})

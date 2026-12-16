@@ -20,21 +20,25 @@ import (
 // streams. Keep the original session views around for request addressing.
 type publicDesktop struct {
 	*publicClient
-	config        M
-	orderedWrites bool
-	clientID      string
-	prepared      string
-	alternate     bool
-	preparedAt    time.Time
-	probedGrid    *gridCandidate
-	upgrade       *terminalDial
-	sessions      []string
-	details       map[string]M
-	startingDirs  map[string]string
-	sizes         map[string]terminalSizeRequest
-	streams       map[string]*terminalStream
-	packets       chan streamPacket
-	stopped       chan struct{}
+	config         M
+	orderedWrites  bool
+	clientID       string
+	prepared       string
+	alternate      bool
+	preparedAt     time.Time
+	probedGrid     *gridCandidate
+	upgrade        *terminalDial
+	sessions       []string
+	details        map[string]M
+	startingDirs   map[string]string
+	sizes          map[string]terminalSizeRequest
+	streams        map[string]*terminalStream
+	previews       map[string]*prefetchedPane
+	previewSession string
+	openSlots      chan struct{}
+	encoder        *json.Encoder
+	packets        chan streamPacket
+	stopped        chan struct{}
 }
 type streamPacket struct {
 	source *terminalStream
@@ -386,7 +390,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		if candidate = prior.candidate.Load(); candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
-	} else if bid != "" && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil {
+	} else if bid != "" && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
 		if strings.HasPrefix(d.endpoint, "https://") {
 			d.upgrade = d.startTerminalDial()
@@ -423,7 +427,7 @@ func (d *publicDesktop) cancelUpgrade() {
 	}
 }
 
-func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
+func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	var handoff *gridHandoff
 	desired := map[string]bool{}
 	for _, k := range list(p, "blocks") {
@@ -431,27 +435,14 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 			desired[bid] = true
 		}
 	}
-	// Send separate releases together. A stale block ID must not prevent
-	// the remaining blocks in its session from relinquishing ownership.
-	var releases controlBatch
-	for bid, s := range d.streams {
-		if !desired[bid] {
-			delete(d.streams, bid)
-			s.c.Close()
-			releases.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
-		}
-	}
-	if err := d.exchange(releases, 12*time.Second); err != nil {
-		return nil, err
-	}
-	var opens []*terminalOpen
+	var planned []*terminalOpen
 	for bid := range desired {
 		var resize M
 		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
 			var err error
 			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, nil)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		size := d.sizes[bid]
@@ -462,7 +453,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 		}
 		sid, _, _, e := d.scope(M{"block_id": bid})
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		mode := "request"
 		if prior != nil {
@@ -476,16 +467,66 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 		}
 		if interactive {
 			mode = "interactive"
-			if d.prepared == bid && time.Since(d.preparedAt) < time.Second {
-				mode = "request"
-				if d.alternate {
-					mode = "take"
+		}
+		planned = append(planned, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize})
+	}
+	// Send separate releases together. A stale block ID must not prevent
+	// the remaining blocks in its session from relinquishing ownership.
+	var changes controlBatch
+	for bid, s := range d.streams {
+		if !desired[bid] {
+			delete(d.streams, bid)
+			s.c.Close()
+			changes.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
+		}
+	}
+	var opens, promoted []*terminalOpen
+	for _, o := range planned {
+		preview := d.previews[o.bid]
+		if preview != nil {
+			delete(d.previews, o.bid)
+			if preview.sid == o.sid && o.resize != nil {
+				stream, replay, alternate := preview.activate(d.sizes[o.bid])
+				if stream != nil {
+					stream.size, stream.clientID = d.sizes[o.bid], d.clientID
+					d.streams[o.bid] = stream
+					// The reader now queues subsequent bytes. Emit this replay
+					// before the event loop can drain the queue.
+					if err := d.encoder.Encode(M{"type": "replay", "block_id": o.bid, "data": replay}); err != nil {
+						return nil, nil, err
+					}
+					mode := "request"
+					if o.mode == "interactive" && alternate {
+						mode = "take"
+					}
+					o.stream = stream
+					o.grid = changes.add("block.method", o.resize)
+					o.claim = o.own(&changes, mode)
+					promoted = append(promoted, o)
+					continue
 				}
 			}
+			preview.close()
 		}
-		opens = append(opens, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize})
+		if o.mode == "interactive" && d.prepared == o.bid && time.Since(d.preparedAt) < time.Second {
+			o.mode = "request"
+			if d.alternate {
+				o.mode = "take"
+			}
+		}
+		opens = append(opens, o)
 	}
-	var firstErr error
+	if len(promoted) > 0 && len(opens) == 0 && handoff == nil && len(changes) <= maxControlBatch {
+		pending, err := d.sendBatch(changes)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &mountBatch{pending: pending, panes: promoted}, nil
+	}
+	if err := d.exchange(changes, 12*time.Second); err != nil {
+		return nil, nil, err
+	}
+	firstErr := d.finishMounts(promoted)
 	for group := range slices.Chunk(opens, maxTerminalOpens) {
 		for _, o := range group {
 			if d.prepared == o.bid {
@@ -498,7 +539,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 			}
 		}
 		if err := d.openGroup(group); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, o := range group {
 			if o.err != nil {
@@ -511,7 +552,37 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 			d.listen(o.bid, o.stream)
 		}
 	}
-	return handoff, firstErr
+	return handoff, nil, firstErr
+}
+
+type mountBatch struct {
+	pending   *pendingBatch
+	panes     []*terminalOpen
+	requestID any
+}
+
+func (d *publicDesktop) finishMounts(promoted []*terminalOpen) error {
+	var firstErr error
+	for _, o := range promoted {
+		if o.grid.err != nil || o.claim.err != nil {
+			delete(d.streams, o.bid)
+			o.stream.c.Close()
+			d.release(o.sid, o.bid)
+			if firstErr == nil {
+				firstErr = errors.Join(o.grid.err, o.claim.err)
+			}
+		}
+	}
+	return firstErr
+}
+
+func (d *publicDesktop) queuePacket(packet streamPacket) error {
+	select {
+	case d.packets <- packet:
+		return nil
+	case <-d.stopped:
+		return io.EOF
+	}
 }
 
 func (d *publicDesktop) listen(bid string, stream *terminalStream) {
@@ -520,17 +591,9 @@ func (d *publicDesktop) listen(bid string, stream *terminalStream) {
 	d.streams[bid] = stream
 	go func() {
 		err := stream.read(func(replay bool, b []byte) error {
-			select {
-			case d.packets <- streamPacket{stream, bid, replay, b, nil}:
-				return nil
-			case <-d.stopped:
-				return io.EOF
-			}
+			return d.queuePacket(streamPacket{stream, bid, replay, b, nil})
 		})
-		select {
-		case d.packets <- streamPacket{source: stream, id: bid, err: err}:
-		case <-d.stopped:
-		}
+		d.queuePacket(streamPacket{source: stream, id: bid, err: err})
 	}()
 }
 
@@ -565,11 +628,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	defer func() {
 		d.cancelUpgrade()
 		close(d.stopped)
+		for _, p := range d.previews {
+			p.close()
+		}
 		for _, s := range d.streams {
 			s.c.Close()
 		}
 	}()
 	enc := json.NewEncoder(output)
+	d.encoder = enc
 	incoming := make(chan M, 256)
 	deferred := make(chan M, 1)
 	go func() {
@@ -593,12 +660,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	var state M
 	var refreshErr error
 	var handoff *gridHandoff
+	var mounting *mountBatch
 	finishRefresh := func() error {
 		if refreshed == nil {
 			return nil
 		}
 		<-refreshed
 		refreshed = nil
+		if m := mounting; m != nil {
+			mounting = nil
+			if refreshErr != nil {
+				return refreshErr
+			}
+			return replyDesktop(enc, m.requestID, nil, d.finishMounts(m.panes))
+		}
 		if h := handoff; h != nil {
 			handoff = nil
 			if h.retired() {
@@ -623,6 +698,10 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		err := enc.Encode(state)
 		state = nil
+		if err == nil && d.previewSession != "" {
+			// A tab can move, close or appear while selection stays put.
+			return d.prefetch(d.previewSession)
+		}
 		return err
 	}
 	defer func() {
@@ -634,7 +713,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		}
 	}()
-	var due <-chan time.Time
+	var due, awaitingMount <-chan time.Time
 	pending := map[string]any{}
 	writes := map[string]pendingWrite{}
 	var barrier bool
@@ -648,15 +727,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			requests = nil
 		}
 		changes, schedule := d.changed, due
-		if refreshed != nil {
+		if refreshed != nil || awaitingMount != nil {
 			changes, schedule = nil, nil
 		}
 		select {
+		case <-awaitingMount:
+			awaitingMount = nil
 		case <-stalled:
 			return fmt.Errorf("terminal input timed out")
 		case m := <-d.desktop:
 			if str(m, "type") == "response" {
 				id := str(m, "id")
+				if d.prefetchReply(id, m) {
+					continue
+				}
 				original, ok := pending[id]
 				if !ok {
 					return fmt.Errorf("unknown desktop response")
@@ -832,6 +916,12 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				continue
 			case "session.focus_block", "saurus.prepare_tab":
 				answer, err = d.prepareTab(p, method == "session.focus_block")
+				// An unrelated title refresh between selection and the first
+				// AppKit measurement would make a local replay wait a full RTT.
+				// Leave events queued, with a deadline for abandoned selections.
+				if err == nil && awaitingMount == nil && d.hasPreview(d.active, str(p, "block_id")) {
+					awaitingMount = time.After(100 * time.Millisecond)
+				}
 			case "saurus.subscribe":
 				state, e := d.subscribe(p)
 				if e != nil {
@@ -849,8 +939,23 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					d.refreshSoon()
 				}
 			case "saurus.watch":
+				awaitingMount = nil
 				var h *gridHandoff
-				h, err = d.watch(p)
+				h, mounting, err = d.watch(p)
+				if err == nil {
+					if e := d.prefetch(str(p, "prefetch_session_id")); e != nil {
+						return e
+					}
+				}
+				if mounting != nil {
+					mounting.requestID = msg["id"]
+					refreshed = make(chan struct{})
+					go func(batch *pendingBatch, done chan struct{}) {
+						refreshErr = d.receiveBatch(batch, 12*time.Second)
+						close(done)
+					}(mounting.pending, refreshed)
+					continue
+				}
 				if err == nil && h != nil {
 					handoff = h
 					h.requestID = msg["id"]

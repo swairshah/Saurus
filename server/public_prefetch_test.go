@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bytes"
+	"testing"
+)
+
+func TestPrefetchedPaneBoundary(t *testing.T) {
+	source := newScreen(80, 24)
+	defer source.free()
+	source.write([]byte("prompt>"))
+	frame := source.render(3)
+	if frame == nil {
+		t.Skip("requires libghostty")
+	}
+	for _, text := range []string{"rain 界", "\x1b[48;2;12;13;14mwrapped", "\x1b]2;title\x07ready", "\x1b[?1049h\x1b[Htable"} {
+		for split := 0; split <= len(text); split++ {
+			s := &terminalStream{}
+			p := &prefetchedPane{stream: s, frame: frame}
+			var output []byte
+			emit := func(b []byte) error { output = append(output, b...); return nil }
+			if err := p.feed([]byte(text[:split]), false, emit); err != nil || len(output) != 0 {
+				t.Fatalf("emitted hidden output at %d: %v", split, err)
+			}
+			size := terminalSizeRequest{cols: 80, rows: 24}
+			stream, replay, _ := p.activate(size)
+			if stream != s || !bytes.Equal(replay, replayAtResize(frame, []byte(text[:split]), size)) || p.frame != nil || p.output != nil {
+				t.Fatalf("lost preselection state at split %d in %q", split, text)
+			}
+			if err := p.feed([]byte(text[split:]), false, emit); err != nil || string(output) != text[split:] {
+				t.Fatalf("lost live stream at split %d in %q: %q %v", split, text, output, err)
+			}
+			if again, _, _ := p.activate(size); again != nil {
+				t.Fatal("reused the same snapshot twice")
+			}
+		}
+	}
+}
+
+func TestPrefetchedPaneFallback(t *testing.T) {
+	emit := func([]byte) error { t.Fatal("sent hidden terminal output"); return nil }
+	p := &prefetchedPane{frame: []byte("frame")}
+	if p.feed(make([]byte, maxReplayOutput+1), false, emit) == nil || p.ready() {
+		t.Fatal("unbounded output")
+	}
+	p = &prefetchedPane{frame: []byte("frame")}
+	if err := p.feed([]byte(`{"type":"resize","cols":80,"rows":24}`), true, emit); err != nil {
+		t.Fatal(err)
+	}
+	if p.feed([]byte(`{"type":"resize","cols":100,"rows":24}`), true, emit) == nil || p.ready() {
+		t.Fatal("reused text across a remote resize")
+	}
+	src := newScreen(80, 24)
+	defer src.free()
+	src.write([]byte("shell>"))
+	frame := src.render(3)
+	if frame == nil {
+		t.Skip("requires libghostty")
+	}
+	size := terminalSizeRequest{cols: 60, rows: 20}
+	s := &terminalStream{}
+	p = &prefetchedPane{frame: frame, stream: s, output: []byte("ls")}
+	if stream, replay, alt := p.activate(size); stream != s || alt || !bytes.Contains(replay, []byte("shell>ls")) {
+		t.Fatal("shell text did not reflow")
+	}
+	p = &prefetchedPane{frame: frame, stream: s, output: []byte("\x1b[?1049h\x1b[Htable")}
+	if stream, replay, alt := p.activate(size); stream != nil || replay != nil || !alt {
+		t.Fatal("used a full-screen snapshot with mismatched grids")
+	}
+}
+
+func TestPrefetchScopeAndCancellation(t *testing.T) {
+	conn, peer := testSocketPair(t, "rex.control.v1")
+	d := &publicDesktop{publicClient: publicConnection(conn, ""), streams: map[string]*terminalStream{"visible": {}}}
+	var panes []any
+	panes = append(panes, M{"block_id": "visible", "creator_name": terminal}, M{"block_id": "plugin", "creator_name": "other"})
+	for range maxPrefetchedPanes + 2 {
+		panes = append(panes, M{"block_id": id("block"), "creator_name": terminal})
+	}
+	sid := id("session")
+	d.attached[sid] = true
+	d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": panes}}}}}
+	if err := d.prefetch(sid); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.previews) != maxPrefetchedPanes || d.previews["visible"] != nil || d.previews["plugin"] != nil {
+		t.Fatal("wrong preview set")
+	}
+	var stale string
+	for range maxPrefetchedPanes {
+		var req M
+		if err := peer.ReadJSON(&req); err != nil {
+			t.Fatal(err)
+		}
+		stale = str(req, "id")
+		args := obj(req, "payload")
+		if str(req, "method") != "data.connect" || str(args, "session_id") != sid || d.previews[str(args, "block_id")].request != stale {
+			t.Fatalf("unexpected request: %v", req)
+		}
+	}
+	var stopped []*prefetchedPane
+	for _, p := range d.previews {
+		stopped = append(stopped, p)
+	}
+	if err := d.prefetch(""); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.previews) != 0 || !d.prefetchReply(stale, M{"payload": M{"ticket": "expired"}}) {
+		t.Fatal("late ticket not drained")
+	}
+	for _, p := range stopped {
+		select {
+		case <-p.stop:
+		default:
+			t.Fatal("did not retire a pending terminal")
+		}
+	}
+}
