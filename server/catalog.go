@@ -8,30 +8,30 @@ import (
 )
 
 // Each line declares one method. + marks a required field, ? permits
-// explicit JSON null. Unannotated parameters are strings. These are
-// top-level input hints, not validation rules for nested objects.
+// explicit JSON null. Unannotated parameters are strings. Use [] for
+// arrays, | for alternatives and inputObjects for nested fields.
 const interfaceSpec = `
 block.close +session_id block_id window_id keep_last:boolean undoable_for_secs:integer
-block.event +session_id +block_id +event:object
+block.event +session_id +block_id +event:event
 block.method +session_id +block_id +method args:any
 block_creator.list
-client.action +action args:any origin session_id block_id servers:?array server
+client.action +action args:any origin session_id block_id servers:?[]server server
 client.inspect +client_id
-client.key +session_id +key:object block_id prefix:?array
-client.keymap actions:?array server_actions defaults:?array overrides:?array
-client.list session_id kinds:?array
+client.key +session_id +key:keyEvent block_id prefix:?[]string
+client.keymap actions:?[]action server_actions defaults:?[]keymap overrides:?[]keymap
+client.list session_id kinds:?[]string
 client.perform +client_id +action args:any origin session_id block_id timeout_ms:integer
-client.reply +call_id result:any error:?object
+client.reply +call_id result:any error:?failure
 client.set_label +label
-client.set_script +scripts:?array
+client.set_script +scripts:?[]script
 client.undo_close
 data.connect +session_id +block_id +data_ref_id subprotocol
-focus_history.reverse session_id not_session_id window_id not_window_id cursor:integer
+focus_history.reverse session_id not_session_id window_id not_window_id cursor:unsigned
 help.all
 hosts.list
-hosts.put +host:object
+hosts.put +host:host
 hosts.remove +id
-server.apple.grant_file_access +files:?array
+server.apple.grant_file_access +files:?[]file
 server.apple.privacy_status
 server.config_reload
 server.pairing.close
@@ -42,7 +42,7 @@ server.pairing.remove +device_id
 server.status
 server.stop if_idle:boolean
 server.tailscale.disable
-server.tailscale.enable hostname +allow_tailnet_members:boolean auth_key advertise_tags:?array control_url outbound:boolean
+server.tailscale.enable hostname +allow_tailnet_members:boolean auth_key advertise_tags:?[]string control_url outbound:boolean
 server.tailscale.login
 server.tailscale.logout
 server.tailscale.rename +hostname
@@ -50,18 +50,18 @@ server.version
 server.whoami
 session.attach +session_id
 session.attach_all +event_scope
-session.bootstrap +event_scope preferred_session_id attach_session_ids:?array data_tickets:?array
+session.bootstrap +event_scope preferred_session_id attach_session_ids:?[]string data_tickets:?[]ticket
 session.close_layer +session_id +layer_id:?string
 session.close_window +session_id window_id:?string undoable_for_secs:integer
-session.create label initial_windows:?array idempotency_key
+session.create label initial_windows:?[]initialWindow idempotency_key
 session.describe_block +session_id +block_id:?string
 session.destroy +session_id undoable_for_secs:integer
 session.detach +session_id
 session.detach_block +session_id +block_id:?string
-session.disown_block +session_id block_ids:?array
-session.float_block +session_id +block_id:?string +bounds:any
+session.disown_block +session_id block_ids:?[]?string
+session.float_block +session_id +block_id:?string +bounds:bounds
 session.focus_block +session_id +block_id:?string
-session.focus_direction +session_id +direction wrap:boolean
+session.focus_direction +session_id +direction:left|right|up|down wrap:boolean
 session.focus_next_pane +session_id wrap:boolean
 session.focus_next_window +session_id wrap:boolean
 session.focus_previous_pane +session_id wrap:boolean
@@ -73,16 +73,16 @@ session.list_blocks +session_id
 session.list_clients +session_id
 session.lower_layer +session_id +layer_id:?string relative_layer_id:?string
 session.move +session_id before_session_id:?string
-session.move_block +session_id +block_id:?string +anchor_block_id:?string direction:?string side:?string ratio:number
+session.move_block +session_id +block_id:?string +anchor_block_id:?string direction:?horizontal|vertical side:?before|after ratio:number
 session.move_window +session_id +window_id:?string before_window_id:?string
 session.new_block +session_id +flavor options:any label idempotency_key
-session.new_layer +session_id window_id:?string +bounds:any +layout:?object focus:boolean idempotency_key
-session.new_split +session_id anchor_id:?string window_id:?string +direction +side ratio:number +layout:?object focus:boolean idempotency_key
+session.new_layer +session_id window_id:?string +bounds:bounds +layout:?object focus:boolean idempotency_key
+session.new_split +session_id anchor_id:?string window_id:?string +direction:horizontal|vertical +side:before|after ratio:number +layout:?object focus:boolean idempotency_key
 session.new_window +session_id window_label layout:?object focus:?boolean idempotency_key
-session.own_block +session_id block_ids:?array mode
+session.own_block +session_id block_ids:?[]?string mode
 session.raise_layer +session_id +layer_id:?string relative_layer_id:?string
-session.resize_layer +session_id +layer_id:?string +bounds:any
-session.resize_pane +session_id +direction +before_block_id:?string +after_block_id:?string +ratio:number
+session.resize_layer +session_id +layer_id:?string +bounds:bounds
+session.resize_pane +session_id +direction:horizontal|vertical +before_block_id:?string +after_block_id:?string +ratio:number
 session.set_block_label +session_id block_id:?string label
 session.set_label +session_id label
 session.set_layer_state +session_id +layer_id:?string +state focus:boolean
@@ -91,16 +91,16 @@ session.swap_blocks +session_id +block_id:?string +other_block_id:?string
 session.transfer_window +session_id +window_id +to_session_id before_window_id:?string focus:?boolean
 session.view +session_id
 session.zoom_block +session_id block_id:?string window_id:?string zoom:?boolean
-target.complete +kinds:?array +prefix context:?object scope:?object
-target.resolve +kinds:?array +queries:?array context:?object scope:?object
+target.complete +kinds:?[]string +prefix context:?context scope:?scope
+target.resolve +kinds:?[]string +queries:?[]string context:?context scope:?scope
 `
 const terminalSpec = `
-blob_read id:integer offset:integer max_bytes:integer
+blob_read id:unsigned offset:integer max_bytes:integer
 clear
-clipboard_read id:integer offset:integer max_bytes:integer
+clipboard_read id:unsigned offset:integer max_bytes:integer
 download_begin +ref +path if_none_match
-format format area:?object trim:boolean unwrap:boolean extra_charsets:boolean extra_cursor:boolean extra_hyperlink:boolean extra_keyboard:boolean extra_kitty_keyboard:boolean extra_modes:boolean extra_palette:boolean extra_protection:boolean extra_pwd:boolean extra_scrolling_region:boolean extra_style:boolean extra_tabstops:boolean max_bytes:integer
-input +parts:?array
+format format area:?selection trim:boolean unwrap:boolean extra_charsets:boolean extra_cursor:boolean extra_hyperlink:boolean extra_keyboard:boolean extra_kitty_keyboard:boolean extra_modes:boolean extra_palette:boolean extra_protection:boolean extra_pwd:boolean extra_scrolling_region:boolean extra_style:boolean extra_tabstops:boolean max_bytes:integer
+input +parts:?[]part
 input_mode
 list_dir path prefix limit:integer files:boolean
 modes
@@ -110,15 +110,15 @@ program_resume_records
 program_status
 pwd
 reset
-resize +columns:integer +rows:integer cell_width_px:?integer cell_height_px:?integer
-set_theme foreground background cursor palette:?array scheme
+resize +columns:uint32 +rows:uint32 cell_width_px:?uint32 cell_height_px:?uint32
+set_theme foreground background cursor palette:?[]string scheme
 size
 title
 upload_begin +ref +name +size:integer batch index:integer count:integer
 write +data
 `
 const fsSpec = `
-download_begin +ref +paths:?array recursive:boolean
+download_begin +ref +paths:?[]string recursive:boolean
 upload_begin +ref path +roots:integer +entries:integer +size:integer
 `
 
@@ -139,34 +139,16 @@ func signatures(spec, creator string) []M {
 		if len(fields) == 0 {
 			continue
 		}
-		props := M{}
-		var required []string
-		for _, field := range fields[1:] {
-			label, kind, typed := strings.Cut(field, ":")
-			key, needed := strings.CutPrefix(label, "+")
-			if needed {
-				required = append(required, key)
-			}
-			if !typed {
-				kind = "string"
-			}
-			prop := M{}
-			if t, nullable := strings.CutPrefix(kind, "?"); nullable {
-				prop["type"] = []string{"null", t}
-			} else if kind != "any" {
-				prop["type"] = kind
-			}
-			props[key] = prop
-		}
-		input := M{"type": "object", "properties": props}
-		if len(required) > 0 {
-			input["required"] = required
-		}
+		input := inputObject(fields[1:])
 		key, method := "input_schema", fields[0]
 		if creator != "" {
 			key, method = "args_schema", creator+"."+method
 		}
 		item := M{"name": fields[0], key: input, "invoke": M{"method": method}, "output_schema": M{"type": "object"}}
+		if method == "help.all" {
+			delete(item, key)
+			delete(item, "output_schema")
+		}
 		if localMethod(method) {
 			item["local"] = true
 		}

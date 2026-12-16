@@ -5,13 +5,33 @@ import subprocess
 from compare import SAURUS, REX, endpoint
 
 
+def structure(schema):
+    """Preserve wire constraints and field names even when a field is named title."""
+    if isinstance(schema, list):
+        return [structure(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {}
+    for key, value in schema.items():
+        if key in ("description", "title", "examples", "example", "$comment"):
+            continue
+        if key in ("properties", "definitions", "$defs"):
+            result[key] = {name: structure(item) for name, item in value.items()}
+        elif key in ("enum", "required", "type") and isinstance(value, list):
+            result[key] = sorted(value)
+        else:
+            result[key] = structure(value)
+    return result
+
+
 def signature(row):
     schema = row.get("input_schema") or row.get("args_schema") or {}
     props = {}
     for name, desc in schema.get("properties", {}).items():
         kind = desc.get("type", "any")
         props[name] = tuple(sorted(kind)) if isinstance(kind, list) else kind
-    return props, set(schema.get("required", [])), row["invoke"]["method"], bool(row.get("local"))
+    return (props, set(schema.get("required", [])), row["invoke"]["method"],
+            bool(row.get("local")), structure(schema))
 
 
 def signatures(catalog):
@@ -61,7 +81,7 @@ def main():
     print("Shared names", len(common))
     print("Missing from Saurus", sorted(missing))
     print("Additional Saurus names", sorted(local.keys() - original.keys()))
-    print("Matching top-level input names, types, required fields, invocation and local-only flags", len(common)-len(changed))
+    print("Matching input schemas including nested fields, invocation and local-only flags", len(common)-len(changed))
     print("Different signatures", changed)
     assert not missing, missing
     assert not changed, changed

@@ -32,6 +32,20 @@ func TestHelpEndpoints(t *testing.T) {
 				if len(list(obj(entry, "input_schema"), "required")) != 4 {
 					t.Fatal("missing split arguments")
 				}
+				input := func(method string) M {
+					return obj(obj(findRow(response, "methods", "name", method), "input_schema"), "properties")
+				}
+				key := obj(input("client.key"), "key")
+				codes := list(obj(obj(key, "properties"), "key"), "enum")
+				if len(codes) != 176 || len(list(key, "required")) != 7 {
+					t.Fatal("incomplete keyboard event schema")
+				}
+				if len(list(obj(input("session.new_layer"), "bounds"), "anyOf")) != 2 {
+					t.Fatal("missing array or rectangle bounds")
+				}
+				if len(list(obj(input("session.new_split"), "direction"), "enum")) != 2 {
+					t.Fatal("missing split directions")
+				}
 			}
 			rec = httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
