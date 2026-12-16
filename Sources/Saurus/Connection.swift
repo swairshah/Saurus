@@ -373,14 +373,14 @@ final class Host: Identifiable {
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
-  func subscribeReadyPanes(activating id: String? = nil, mounting: String? = nil, size: Object? = nil) {
+  func subscribeReadyPanes(activating id: String? = nil, sizes: [String: [String: Int]] = [:]) {
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
     var request: Object = ["blocks": ready]
-    if let mounting, let size, ready.contains(mounting) {
+    if !sizes.isEmpty {
       if sizesOnWatch {
-        request["sizes"] = [mounting: size]
+        request["sizes"] = sizes
       } else {
-        terminal("resize", size, block: mounting)
+        for (pane, size) in sizes { terminal("resize", size, block: pane) }
       }
     }
     if let id, ready.contains(id), workspace?.host === self, workspace?.window?.isKeyWindow != false {
@@ -392,19 +392,35 @@ final class Host: Identifiable {
     guard surfaces[id] === surface, !surface.ready else { return }
     surface.awaiting?.cancel()
     let task = DispatchWorkItem { [weak self, weak surface] in
-      guard let self, let surface, self.surfaces[id] === surface,
+      guard let self, let surface, self.surfaces[id] === surface, !surface.ready else { return }
+      self.mountReadyPanes()
+    }
+    surface.awaiting = task
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
+  }
+  // SwiftUI mounts a split tab one view at a time. Include all the measured
+  // siblings in this frame, leaving any unmeasured views for their callbacks.
+  private func mountReadyPanes() {
+    var sizes = [String: [String: Int]]()
+    var mounts = [(SurfaceOutput, [String: Int])]()
+    for (id, surface) in surfaces {
+      guard surface.awaiting != nil, !surface.ready, !closingBlocks.contains(id),
         surface.state.attachedPlatformView != nil, let grid = surface.state.surfaceSize,
         let args = SurfaceOutput.resizeArguments(InMemoryTerminalViewport(
           columns: grid.columns, rows: grid.rows,
           cellWidthPixels: grid.cellWidthPixels, cellHeightPixels: grid.cellHeightPixels))
-      else { return }
+      else { continue }
+      surface.awaiting?.cancel()
+      surface.awaiting = nil
       surface.ready = true
-      surface.output.mount(args) {
-        self.subscribeReadyPanes(activating: self.block?.id == id ? id : nil, mounting: id, size: args)
-      }
+      sizes[id] = args
+      mounts.append((surface.output, args))
     }
-    surface.awaiting = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
+    guard !sizes.isEmpty else { return }
+    let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
+    SurfaceOutput.mount(mounts) {
+      subscribeReadyPanes(activating: active, sizes: sizes)
+    }
   }
 }
 
@@ -530,11 +546,14 @@ final class SurfaceOutput: @unchecked Sendable {
   }
   // Ignore provisional IO-thread sizes until AppKit measures the pane.
   // Keep the first subscription and later resize callbacks in order.
-  func mount(_ args: [String: Int], subscribe: () -> Void) {
-    lock.withLock {
-      lastSize = args
-      subscribe()
+  @MainActor static func mount(_ mounts: [(SurfaceOutput, [String: Int])], subscribe: () -> Void) {
+    // Only the main actor locks multiple outputs. Each IO callback uses one.
+    for (output, args) in mounts {
+      output.lock.lock()
+      output.lastSize = args
     }
+    defer { for (output, _) in mounts { output.lock.unlock() } }
+    subscribe()
   }
   static func needsResize(from previous: [String: Int], to next: [String: Int]) -> Bool {
     // IO can report the grid again without the measured cell pixels.
