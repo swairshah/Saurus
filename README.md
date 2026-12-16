@@ -326,6 +326,22 @@ Use `./dist/saurus forward ls -A` to see all sessions. A disconnected helper app
 
 For Unix sockets, use an absolute path or `~/` on the server. Quote the mapping so your shell leaves the server path intact. The local side also accepts relative paths such as `./dist/saurus forward new -L './client.sock:~/service.sock'`. Native recovery applies to Rex and Saurus servers. SSH forwards use the system SSH client and follow its connection lifetime.
 
+### Forward an SSH agent to a session
+
+Only enable forwarding on a trusted server. Anyone able to access the socket as the remote account can ask your agent to sign requests while the connection is active. See [OpenSSH's forwarding guidance](https://man.openbsd.org/ssh_config#ForwardAgent) and the [Rex CLI reference](https://www.superlogical.com/rex/docs/reference/cli).
+
+Run this on the machine with the agent. Replace `HOST` with the saved host or endpoint and `SESSION` with a session name or ID.
+
+```sh
+./dist/saurus -S HOST forward ssh-agent -s SESSION
+```
+
+It uses `SSH_AUTH_SOCK` by default. Add `--agent /absolute/path/to/socket` to choose a different agent. This is separate from the SSH login agent in Settings. Native HTTPS and Unix socket connections work with either Rex or Saurus. For `ssh://`, install the matching Saurus CLI on the remote host and start its server first. The dedicated OpenSSH connection lasts as long as the command runs.
+
+One forward serves existing and new panes in that session. Moving a window switches its panes to the destination session's agent. Shells that override `SSH_AUTH_SOCK` keep their own setting. Panes launched by an older Saurus server need to be reopened under the updated server. Save your work before restarting a server.
+
+Press Control-C to restore the server's usual agent. Starting a second forward replaces the first. A native client automatically retries a network interruption. If it exits unexpectedly, rerun the command to reclaim the idle forward, or use `./dist/saurus -S HOST forward ls -s SESSION` and `./dist/saurus -S HOST forward close -s SESSION ID`. A reclaimed forward can still list its original socket path. Connections use the agent selected by the current command.
+
 ### Saved hosts
 
 Use **Settings → Remote Hosts → Add Remote Host** to name a host, pick its icon, and order its addresses. Click the info button to edit a host. Use the plus next to Host Details for fallback addresses. Ports saved under Forwards open on this Mac when the host has a connected session. Clicking a localhost link in a remote terminal starts a forward on demand. If the local server only supports the older SSH host format, the app keeps new entries on this Mac. Those entries and the local Rex shortcut are private to the app profile. Use the full URL in the CLI. A host can have a local forwarded Unix socket, an SSH alias, or an HTTPS address. Label lookups ignore case. The CLI checks earlier endpoints before handing the command to one server. A failed command is never replayed on another machine.
@@ -465,10 +481,11 @@ python3 scripts/check_resume.py
 python3 scripts/check_config_reload.py
 python3 scripts/check_resources.py
 python3 scripts/check_input.py
+python3 scripts/check_agent_forward.py
 python3 scripts/reverse.py
 ```
 
-The CLI tests need `jq`. The interoperability test also uses Python 3. The last nine scripts require Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. Builds use local ad hoc signing. These builds are unnotarized.
+The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. Builds use local ad hoc signing. These builds are unnotarized.
 
 `uv run --script scripts/check_ssh.py` exercises OpenSSH with disposable credentials, an isolated AsyncSSH endpoint and a temporary SFTP root. The release script includes this test when `uv` is available. With the Rex helper installed, `SAURUS_TEST_DESKTOP_PASTE=1 uv run --script scripts/check_ssh.py` adds image transfers via SSH and a forwarded Rex socket. After building the tests, `python3 scripts/check_reorder.py` drives an isolated AppKit sidebar against both servers. `python3 scripts/check_swift_run.py` checks the development bundle on a temporary profile.
 
