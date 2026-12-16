@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -380,13 +381,20 @@ func (d *publicDesktop) watch(p M) error {
 			desired[bid] = true
 		}
 	}
+	// Send separate releases together. A stale block ID must not prevent
+	// the remaining blocks in its session from relinquishing ownership.
+	var releases controlBatch
 	for bid, s := range d.streams {
 		if !desired[bid] {
 			delete(d.streams, bid)
 			s.c.Close()
-			d.release(s.sid, bid)
+			releases.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
 		}
 	}
+	if err := d.exchange(releases, 12*time.Second); err != nil {
+		return err
+	}
+	var opens []*terminalOpen
 	for bid := range desired {
 		var resize M
 		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
@@ -429,44 +437,59 @@ func (d *publicDesktop) watch(p M) error {
 				}
 			}
 		}
-		var dial *terminalDial
-		if d.prepared == bid {
-			if time.Since(d.preparedAt) < time.Second {
-				dial, d.upgrade = d.upgrade, nil
-			} else {
-				d.cancelUpgrade()
-			}
-			d.prepared = ""
-		}
-		if prior != nil {
-			// Rex permits one terminal data channel per client and block.
-			// Retire the old reader before presenting a replacement ticket.
-			delete(d.streams, bid)
-			prior.c.Close()
-		}
-		stream, e := d.connectTerminal(sid, bid, mode, resize, dial)
-		if e != nil {
-			d.release(sid, bid)
-			return e
-		}
-		stream.size = size
-		d.streams[bid] = stream
-		go func() {
-			err := stream.read(func(replay bool, b []byte) error {
-				select {
-				case d.packets <- streamPacket{stream, bid, replay, b, nil}:
-					return nil
-				case <-d.stopped:
-					return io.EOF
-				}
-			})
-			select {
-			case d.packets <- streamPacket{source: stream, id: bid, err: err}:
-			case <-d.stopped:
-			}
-		}()
+		opens = append(opens, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize})
 	}
-	return nil
+	var firstErr error
+	for group := range slices.Chunk(opens, maxTerminalOpens) {
+		for _, o := range group {
+			if d.prepared == o.bid {
+				if time.Since(d.preparedAt) < time.Second {
+					o.dial, d.upgrade = d.upgrade, nil
+				} else {
+					d.cancelUpgrade()
+				}
+				d.prepared = ""
+			}
+			if prior := d.streams[o.bid]; prior != nil {
+				// A replacement ticket requires retiring the previous reader.
+				delete(d.streams, o.bid)
+				prior.c.Close()
+			}
+		}
+		if err := d.openGroup(group); err != nil {
+			return err
+		}
+		for _, o := range group {
+			if o.err != nil {
+				d.release(o.sid, o.bid)
+				if firstErr == nil {
+					firstErr = o.err
+				}
+				continue
+			}
+			d.listen(o.bid, o.stream)
+		}
+	}
+	return firstErr
+}
+
+func (d *publicDesktop) listen(bid string, stream *terminalStream) {
+	stream.size = d.sizes[bid]
+	d.streams[bid] = stream
+	go func() {
+		err := stream.read(func(replay bool, b []byte) error {
+			select {
+			case d.packets <- streamPacket{stream, bid, replay, b, nil}:
+				return nil
+			case <-d.stopped:
+				return io.EOF
+			}
+		})
+		select {
+		case d.packets <- streamPacket{source: stream, id: bid, err: err}:
+		case <-d.stopped:
+		}
+	}()
 }
 
 // Terminal replies use the desktop queue so the bridge can still relay

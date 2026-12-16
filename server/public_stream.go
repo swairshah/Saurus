@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"sync"
 	"time"
 )
 
@@ -128,56 +129,93 @@ func (r *publicClient) startTerminalDial() *terminalDial {
 	return d
 }
 
-func (r *publicClient) connectTerminal(sid, bid, mode string, resize M, dial *terminalDial) (*terminalStream, error) {
-	if dial == nil {
-		dial = r.startTerminalDial()
-	}
-	defer dial.cancel()
+// Open a bounded group of independent data channels in parallel, with a
+// single reader for control replies. Each pane keeps its own ticket, grid,
+// ownership decision and authenticated connection.
+const maxTerminalOpens = 8
+
+type terminalOpen struct {
+	sid, bid, mode              string
+	resize                      M
+	dial                        *terminalDial
+	ticket, grid, screen, claim *controlQuery
+	stream                      *terminalStream
+	err                         error
+}
+
+func (r *publicClient) openGroup(group []*terminalOpen) error {
 	var batch controlBatch
-	ticket := batch.add("data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
-	var screen, claim, grid *controlQuery
-	if resize != nil {
-		// Before ownership this records the desired size. After ownership
-		// it resizes directly. Either way, await both before snapshotting.
-		grid = batch.add("block.method", resize)
+	for _, o := range group {
+		if o.dial == nil {
+			o.dial = r.startTerminalDial()
+		}
+		defer o.dial.cancel()
+		o.ticket = batch.add("data.connect", M{"session_id": o.sid, "block_id": o.bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+		// Ownership and resize must both finish before the greeting
+		// starts the snapshot, regardless of their server-side order.
+		if o.resize != nil {
+			o.grid = batch.add("block.method", o.resize)
+		}
+		if o.mode == "interactive" {
+			o.screen = batch.add("block.method", M{"session_id": o.sid, "block_id": o.bid, "method": "modes", "args": M{}})
+		} else if o.mode != "" {
+			o.claim = o.own(&batch, o.mode)
+		}
 	}
-	if mode == "interactive" {
-		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
-	} else if mode != "" {
-		claim = batch.add("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode})
+	if err := r.exchange(batch, 12*time.Second); err != nil {
+		return err
 	}
-	err := r.exchange(batch, 12*time.Second)
-	if err == nil {
-		err = ticket.err
-	}
-	if err == nil && claim != nil {
-		err = claim.err
-	}
-	if err == nil && grid != nil {
-		err = grid.err
-	}
-	if err == nil && screen != nil {
-		mode = "request"
-		if str(screen.result, "screen") == "alternate" {
+	// Only a pane without a recent focus probe needs another round trip.
+	var claims controlBatch
+	for _, o := range group {
+		if o.screen == nil || o.ticket.err != nil || o.grid != nil && o.grid.err != nil {
+			continue
+		}
+		mode := "request"
+		if str(o.screen.result, "screen") == "alternate" {
 			mode = "take"
 		}
-		_, err = r.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode})
+		o.claim = o.own(&claims, mode)
 	}
-	if err != nil {
-		return nil, err
+	if err := r.exchange(claims, 12*time.Second); err != nil {
+		return err
 	}
+	var greetings sync.WaitGroup
+	for _, o := range group {
+		for _, q := range []*controlQuery{o.ticket, o.grid, o.claim} {
+			if q != nil && q.err != nil {
+				o.err = q.err
+				break
+			}
+		}
+		if o.err == nil {
+			greetings.Go(func() {
+				o.stream, o.err = r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
+			})
+		}
+	}
+	greetings.Wait()
+	return nil
+}
+
+func (o *terminalOpen) own(batch *controlBatch, mode string) *controlQuery {
+	return batch.add("session.own_block", M{"session_id": o.sid, "block_ids": []string{o.bid}, "mode": mode})
+}
+
+func (r *publicClient) greetTerminal(sid string, dial *terminalDial, ticket string) (*terminalStream, error) {
 	c := <-dial.ready
 	if c == nil {
 		if dial.err != context.DeadlineExceeded {
 			return nil, dial.err
 		}
 		// A long control request can outlive the upgrade's idle window.
+		var err error
 		c, err = dialDataStream(context.Background(), r.endpoint, dataProtocol)
 		if err != nil {
 			return nil, err
 		}
 	}
-	welcome, err := greetDataStream(c, str(ticket.result, "ticket"), dataProtocol)
+	welcome, err := greetDataStream(c, ticket, dataProtocol)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +227,11 @@ func (r *publicClient) connectTerminal(sid, bid, mode string, resize M, dial *te
 	return &terminalStream{sid: sid, c: c, filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
 }
 func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
-	return r.connectTerminal(sid, bid, "", nil, nil)
+	o := &terminalOpen{sid: sid, bid: bid}
+	if err := r.openGroup([]*terminalOpen{o}); err != nil {
+		return nil, err
+	}
+	return o.stream, o.err
 }
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	defer s.c.Close()
