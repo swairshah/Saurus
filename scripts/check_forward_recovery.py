@@ -187,6 +187,8 @@ def recover(client, server):
         assert cleanup.enter_context(delayed(lab, .002)) == address
         again = wait_for(lab, proc, lambda r: len(r) == 2 and all(b["state"] == "active" for b in r))
         assert {b["block_id"]: b["listen"] for b in again} == original
+        assert {b["client"] for b in again} == {b["client"] for b in data}
+        assert all(b["client"] == data[0]["client"] for b in again)
         with ExitStack() as active:
             for addr in original.values():
                 pair(dest, addr, active)
@@ -198,7 +200,7 @@ def recover(client, server):
         lab("forward", "close", "-s", "links", left["block_id"])
         assert proc.wait(timeout=5) == 0, proc.stderr.read()
         assert not rows(lab)
-        print(f"{Path(client).name} → {Path(server).name} reclaimed both blocks and ports, reset streams and honored individual closes.", flush=True)
+        print(f"{Path(client).name} → {Path(server).name} resumed the same client, blocks and ports, reset streams and honored individual closes.", flush=True)
 
 
 def removed_during_outage(server, destroy):

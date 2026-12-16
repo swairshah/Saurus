@@ -169,7 +169,7 @@ func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forward
 	}
 }
 
-func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool, shortcut *forwardTarget) error {
+func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool, shortcut *forwardTarget, reconnectToken string) error {
 	if len(specs) == 0 && agent == "" {
 		return fmt.Errorf("specify -L or -R and a port mapping")
 	}
@@ -189,7 +189,8 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 		return e
 	}
 	g := &forwardGroup{
-		host: host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
+		reconnectToken: reconnectToken,
+		host:           host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
 		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
 	}
 	if agent != "" {

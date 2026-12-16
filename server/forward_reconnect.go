@@ -17,12 +17,13 @@ var errForwardTransport = errors.New("forward connection interrupted")
 // Local listeners and tunnel IDs survive control reconnects. Individual
 // streams and their pending data requests live only for one connection.
 type forwardGroup struct {
-	host, sid string
-	blocks    map[string]forwardRequest
-	listeners map[string]net.Listener
-	incoming  chan forwardRequest
-	online    atomic.Bool
-	owners    map[string]bool
+	host, sid      string
+	reconnectToken string
+	blocks         map[string]forwardRequest
+	listeners      map[string]net.Listener
+	incoming       chan forwardRequest
+	online         atomic.Bool
+	owners         map[string]bool
 }
 
 func (g *forwardGroup) remove(id string) {
@@ -57,7 +58,11 @@ func (g *forwardGroup) run(ctx context.Context, c *websocket.Conn) error {
 		g.online.Store(true)
 		err := g.pump(ctx, c)
 		g.online.Store(false)
-		c.Close()
+		if err == nil || ctx.Err() != nil {
+			gracefulClose(c)
+		} else {
+			c.Close()
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -108,17 +113,26 @@ func (g *forwardGroup) dial(parent context.Context) (*websocket.Conn, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, NetDialContext: dialHost}
+	url := "ws://localhost/api/control"
 	if strings.HasPrefix(g.host, "https://") {
 		endpoint, err := validateEndpoint(g.host)
 		if err != nil {
 			return nil, err
 		}
-		return handshakeContext(ctx, dialer, "wss://"+strings.TrimPrefix(endpoint, "https://")+"/api/control", nil)
+		url = "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/control"
+	} else {
+		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())
+		}
 	}
-	dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())
+	meta := M{"reconnect_token": g.reconnectToken}
+	c, err := handshakeContext(ctx, dialer, url, nil, &meta)
+	if err == nil {
+		// A successful hello consumes the prior token, even if the following
+		// session or tunnel refresh is interrupted.
+		g.reconnectToken = str(obj(meta, "client"), "reconnect_token")
 	}
-	return handshakeContext(ctx, dialer, "ws://localhost/api/control", nil)
+	return c, err
 }
 
 func (g *forwardGroup) reclaim(c *websocket.Conn) error {
@@ -153,6 +167,10 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 			continue
 		}
 		if id := str(b, "owner"); id != "" {
+			if id == owner && g.owners[id] {
+				// The server already restored this listener during hello.
+				continue
+			}
 			if !g.owners[id] {
 				g.remove(key)
 				continue

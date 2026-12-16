@@ -563,7 +563,7 @@ func run(argv []string) error {
 				}
 				forwards = []forwardSpec{{reverse: shortcut.share, spec: shortcut.bind + ":" + shortcut.address}}
 			}
-			return forwardCLI(forwardContext, c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true", shortcut)
+			return forwardCLI(forwardContext, c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true", shortcut, str(obj(hello, "client"), "reconnect_token"))
 		}
 		if sub == "" {
 			return fmt.Errorf("expected forward new, open, share, ssh-agent, ls or close")
