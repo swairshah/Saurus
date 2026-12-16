@@ -619,6 +619,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				return nil, fmt.Errorf("file transfers disabled")
 			}
 			b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: peer.ID, Creator: files, Flavor: files + ".fs", Cwd: pathAt(home(), str(obj(p, "options"), "working_dir")), Label: str(p, "label")}
+			b.exclusiveUpload = flag(obj(p, "options"), "exclusive_upload", false)
 			d.blocks[b.ID] = b
 			s.Detached = append(s.Detached, b)
 			ok["block_id"] = b.ID

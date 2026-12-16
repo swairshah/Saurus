@@ -49,6 +49,57 @@ func TestArchiveTransactions(t *testing.T) {
 		t.Fatal("missing file")
 	}
 }
+func TestDropPreservesRacingDestinations(t *testing.T) {
+	source, dest := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "report.pdf"), []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planArchive(source, []string{"report.pdf"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	if err := plan.send(&stream); err != nil {
+		t.Fatal(err)
+	}
+	tr := transfer{archive: true, upload: true, exclusive: true, entries: 1, roots: 1, size: plan.size}
+	for _, name := range []string{"file", "directory", "dangling-link", "interrupted", "new"} {
+		tr.path = filepath.Join(dest, name)
+		data := stream.Bytes()
+		switch name {
+		case "file":
+			err = os.WriteFile(tr.path, []byte("keep me"), 0600)
+		case "directory":
+			err = os.Mkdir(tr.path, 0700)
+		case "dangling-link":
+			err = os.Symlink("missing", tr.path)
+		case "interrupted":
+			data = data[:514]
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tr.receive(bytes.NewReader(data)); (got == nil) != (name == "new") {
+			t.Fatalf("received %s: %v", name, got)
+		}
+	}
+	for name, want := range map[string]string{"file": "keep me", "new": "payload"} {
+		got, err := os.ReadFile(filepath.Join(dest, name))
+		if err != nil || string(got) != want {
+			t.Fatal(name, err, string(got))
+		}
+	}
+	if target, _ := os.Readlink(filepath.Join(dest, "dangling-link")); target != "missing" {
+		t.Fatal(target)
+	}
+	if items, err := os.ReadDir(filepath.Join(dest, "directory")); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	if items, err := os.ReadDir(dest); err != nil || len(items) != 4 {
+		t.Fatal(items, err)
+	}
+}
+
 func TestArchiveRejectsUnsafeNames(t *testing.T) {
 	for _, name := range []string{"../outside", "a/../../outside", "/absolute", "link/target"} {
 		var data bytes.Buffer

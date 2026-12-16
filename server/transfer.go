@@ -21,6 +21,7 @@ type transfer struct {
 	batch           string
 	index           int
 	archive, upload bool
+	exclusive       bool
 	path            string
 	roots, entries  int
 	size            int64
@@ -50,6 +51,17 @@ func (d *Server) prepare(peer *Peer, b *Block, method string, a M) (M, error) {
 			return nil, fmt.Errorf("expected positive root and entry counts")
 		}
 		tr.path = pathAt(b.Cwd, str(a, "path"))
+		if b.exclusiveUpload {
+			if tr.roots != 1 || filepath.Dir(tr.path) != b.Cwd {
+				return nil, fmt.Errorf("expected one item in the selected folder")
+			}
+			tr.exclusive = true
+			if _, err := os.Lstat(tr.path); err == nil {
+				return nil, os.ErrExist
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
 		result["path"] = tr.path
 	case tr.archive:
 		paths := []string{}
@@ -189,7 +201,7 @@ func (tr *transfer) receive(r io.Reader) error {
 		return os.Rename(f.Name(), tr.path)
 	}
 	parent := filepath.Dir(tr.path)
-	if st, e := os.Stat(tr.path); e == nil && st.IsDir() {
+	if st, e := os.Stat(tr.path); !tr.exclusive && e == nil && st.IsDir() {
 		parent = tr.path
 	}
 	stage, e := os.MkdirTemp(parent, ".saurus-copy-")
@@ -209,6 +221,16 @@ func (tr *transfer) receive(r io.Reader) error {
 		if e := socket.ack(); e != nil {
 			return e
 		}
+	}
+	if tr.exclusive {
+		items, err := os.ReadDir(stage)
+		if err != nil {
+			return err
+		}
+		if len(items) != 1 {
+			return fmt.Errorf("expected one uploaded item")
+		}
+		return publishDrop(filepath.Join(stage, items[0].Name()), tr.path)
 	}
 	return commitTree(stage, tr.path, tr.roots)
 }

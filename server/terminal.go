@@ -28,6 +28,7 @@ const onboarding = "com.superlogical.onboarding"
 const terminal = "com.superlogical.terminal"
 
 type Block struct {
+	exclusiveUpload                 bool // transient file block for a Finder drop
 	plugin                          *pluginBlock
 	PluginMethods                   []string `json:"plugin_methods,omitempty"`
 	audio                           *audioPipe
