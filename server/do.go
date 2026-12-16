@@ -184,6 +184,9 @@ func doError(err error) error {
 	var target *targetError
 	if errors.As(err, &target) {
 		message = fmt.Sprintf("%s target %q %s", target.kind, target.query, strings.ReplaceAll(target.status, "_", " "))
+		if target.kind == "client" {
+			message = target.clientMessage()
+		}
 		status = 3
 	}
 	var api *lua.ApiError

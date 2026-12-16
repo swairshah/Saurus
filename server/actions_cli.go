@@ -40,6 +40,11 @@ func (r *publicClient) listActions(query string, asJSON bool) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(M{"actions": actions})
 	}
+	printActions(actions)
+	return nil
+}
+
+func printActions(actions []M) {
 	nameWidth, titleWidth := len("NAME"), len("TITLE")
 	for _, a := range actions {
 		nameWidth = max(nameWidth, utf8.RuneCountInString(str(a, "name")))
@@ -47,12 +52,11 @@ func (r *publicClient) listActions(query string, asJSON bool) error {
 	}
 	row := func(name, title, args string) {
 		line := fmt.Sprintf("%-*s  %-*s  %s", nameWidth, name, titleWidth, title, args)
-		fmt.Println(strings.TrimRight(line, " "))
+		fmt.Println(clientText(strings.TrimRight(line, " ")))
 	}
 	row("NAME", "TITLE", "ARGS")
 	for _, a := range actions {
 		schema := obj(a, "args")
 		row(str(a, "name"), str(a, "title"), first(argumentNames(schema), str(schema, "type")))
 	}
-	return nil
 }

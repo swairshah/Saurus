@@ -114,7 +114,7 @@ listing:
 	}
 }
 
-func forwardID(id string, short bool) string {
+func displayID(id string, short bool) string {
 	if short && len(id) > 6 {
 		return id[len(id)-6:]
 	}
@@ -203,8 +203,8 @@ func showForward(c *websocket.Conn, sid, sub string, ids []string, options map[s
 		if str(v, "direction") == "remote" {
 			direction = "server -> client"
 		}
-		label := first(str(v, "client_label"), forwardID(str(v, "client"), short), "-")
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%v\n", v["state"], forwardID(str(v, "block_id"), short), direction, label, first(str(v, "listen"), "-"), first(str(v, "connect"), "-"), v["connections"])
+		label := first(str(v, "client_label"), displayID(str(v, "client"), short), "-")
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%v\n", v["state"], displayID(str(v, "block_id"), short), direction, label, first(str(v, "listen"), "-"), first(str(v, "connect"), "-"), v["connections"])
 		warn = warn || str(v, "state") == "orphaned"
 	}
 	if warn {

@@ -50,6 +50,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_previews.py
   dist/saurus microphone install --dry-run
   python3 scripts/check_identity.py
+  python3 scripts/check_client_cli.py
   python3 scripts/check_tailscale.py
   python3 scripts/check_hosts.py
   python3 scripts/check_home.py

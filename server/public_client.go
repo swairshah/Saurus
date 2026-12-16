@@ -200,7 +200,10 @@ func (r *publicClient) attach(sid string) (M, error) {
 	return view, nil
 }
 
-type targetError struct{ kind, query, status string }
+type targetError struct {
+	kind, query, status, reason string
+	candidates                  []M
+}
 
 func (e *targetError) Error() string { return fmt.Sprintf("%s %q: %s", e.kind, e.query, e.status) }
 func (r *publicClient) target(q, kind, sid, wid string) (M, error) {
@@ -224,7 +227,7 @@ func (r *publicClient) target(q, kind, sid, wid string) (M, error) {
 		if str(row, "status") == "resolved" {
 			return obj(row, "target"), nil
 		}
-		return nil, &targetError{kind, q, str(row, "status")}
+		return nil, &targetError{kind, q, str(row, "status"), str(row, "reason"), asMaps(row, "candidates")}
 	}
 	return nil, fmt.Errorf("no matching %s", kind)
 }

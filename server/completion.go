@@ -42,6 +42,8 @@ var completionValues = map[string]string{
 	"--shell":      "none",
 }
 var completionFlags = map[string]string{
+	"client ls":             "--all --quiet --short",
+	"client list":           "--all --quiet --short",
 	"new":                   "--cwd --env --shell --interactive --wait",
 	"window new":            "--cwd --env --shell --interactive --focus",
 	"session new":           "--cwd --env --shell --interactive",

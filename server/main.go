@@ -50,7 +50,7 @@ const usage = `Saurus • persistent terminals
   saurus skill status|setup|remove|show [--project] [--agent AGENT] [--dry-run] [--session-naming]
   saurus actions | keymap | config path | config check [PATH] | config reload | events
   saurus rexd setup | rexd install PLUGIN | rexd daemon | rexd status
-  saurus client ls | client inspect [client]
+  saurus client ls [-s SESSION] [--all] [-q | --json] | client inspect [CLIENT]
   saurus home [set ENDPOINT [--label NAME] | unset] [--json]
   saurus hosts check [LABEL...] [--timeout 10s] [--json]
   saurus hosts list | add LABEL ENDPOINT... [--icon NAME] | remove LABEL
@@ -231,10 +231,23 @@ func run(argv []string) error {
 			fmt.Println(doHelp)
 		case "actions":
 			fmt.Println(actionsHelp)
+		case "client":
+			fmt.Println(clientHelp)
 		default:
 			fmt.Println(usage)
 		}
 		return nil
+	}
+	if verb == "client" {
+		if sub == "" {
+			fmt.Println(clientHelp)
+			return nil
+		}
+		if err := validateClientCommand(args[1:], cmd, options); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, clientHelp)
+			return exitStatus(2)
+		}
 	}
 	if verb == "completion" {
 		return shellCompletion(sub)
@@ -519,6 +532,9 @@ func run(argv []string) error {
 		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery)
 	}
 	sid := first(options["-s"], options["--session"])
+	if verb == "client" {
+		return doError(publicConnection(c, host).clientCommand(args[1:], options, str(obj(hello, "client"), "id")))
+	}
 	if verb == "actions" {
 		if len(args) > 1 || len(cmd) > 0 {
 			return fmt.Errorf("actions takes no arguments")
@@ -609,17 +625,7 @@ func run(argv []string) error {
 	if bid != "" {
 		p["block_id"] = bid
 	}
-	if verb == "client" && sub == "inspect" {
-		if len(args) > 3 {
-			return fmt.Errorf("use client inspect [CLIENT]")
-		}
-		label := first(arg(2), options["-C"], options["--client"], os.Getenv("SAURUS_CLIENT"))
-		id, err := clientTarget(c, label, false)
-		if err != nil {
-			return err
-		}
-		p = M{"client_id": id}
-	} else if v := first(options["-C"], options["--client"]); v != "" && verb != "do" {
+	if v := first(options["-C"], options["--client"]); v != "" && verb != "do" {
 		id, err := clientTarget(c, v, false)
 		if err != nil {
 			return err
@@ -974,16 +980,6 @@ func run(argv []string) error {
 			} else {
 				p["block_id"] = sub
 			}
-		}
-	case "client":
-		switch sub {
-		case "inspect":
-			method = "client.inspect"
-		case "list", "ls", "":
-			method = "client.list"
-			outKey = "clients"
-		default:
-			return fmt.Errorf("use client ls or client inspect [CLIENT]")
 		}
 	case "config":
 		method = "server.config_reload"
