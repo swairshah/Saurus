@@ -597,6 +597,46 @@ def first_visit(helper=SAURUS):
         assert proc.returncode == 0 and "firstRemoteTabVisit() passed" in proc.stdout, proc.stdout[:1500]
 
 
+def background_output(server):
+    """Stream a different session's output while measuring the foreground echo."""
+    rtt = .12
+    with endpoint(server) as lab, delayed(lab, rtt) as address:
+        def pane(name, command):
+            result = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                    "stty raw -echo; printf ready; " + command + "exec /bin/cat"))
+            return result["initial_windows"][0]["block_ids"][0]
+
+        hidden = pane("Other", r"read -r trigger; i=0; while [ $i -lt 64 ]; do "
+                      r"head -c 8192 /dev/zero | tr '\000' 'X'; i=$((i+1)); sleep 0.01; "
+                      "done; printf END; ")
+        visible = pane("Current", "")
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for blocks in ([hidden], [hidden, visible]):
+                send("saurus.watch", blocks=blocks)
+                until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
+
+            def output(block):
+                msg = until(lambda m: m["type"] == "output" and m["block_id"] == block)
+                return b64decode(msg["data"])
+
+            send("block.method", block_id=hidden, method="write", args={"data": "run\n"})
+            chunks = bytearray(output(hidden))
+            samples = []
+            for key in "abcde":
+                start = time.monotonic()
+                req = send.start("block.method", block_id=visible, method="write", args={"data": key})
+                assert output(visible) == key.encode()
+                samples.append(time.monotonic() - start)
+                assert send.finish(req)["bytes_written"] == 1
+            while not chunks.endswith(b"END"):
+                chunks.extend(output(hidden))
+            assert chunks == b"X" * (64 * 8192) + b"END"
+            print(f"{Path(server).name} 512 KiB in a background session, "
+                  f"median foreground echo {median(samples)*1000:.0f} ms at 120 ms RTT", flush=True)
+            assert median(samples) < 3 * rtt, samples
+
+
 def return_visits(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for index in range(12):
@@ -723,3 +763,4 @@ if __name__ == "__main__":
         fullscreen(server, after_attach=True, split_focus=True)
         split_switch(server)
         return_visits(server)
+        background_output(server)
