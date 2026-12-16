@@ -598,10 +598,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if h.retired() {
 				delete(d.streams, h.next.bid)
 				if h.next.stream != nil {
+					h.next.stream.awaitingReplay = h.reconnect
 					d.listen(h.next.bid, h.next.stream)
 				} else {
 					d.release(h.next.sid, h.next.bid)
 				}
+			}
+			if h.reconnect {
+				if h.next.err != nil {
+					return fmt.Errorf("reopen terminal: %w", h.next.err)
+				}
+				return nil
 			}
 			return replyDesktop(enc, h.requestID, nil, h.next.err)
 		}
@@ -699,6 +706,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if d.streams[chunk.id] != chunk.source {
 					continue
 				}
+				// A peer unable to insert terminal metadata at a safe VT
+				// boundary asks for a new data channel. Keep control, focus
+				// and all other panes alive. Retry once per completed replay.
+				var closed *websocket.CloseError
+				if !chunk.source.awaitingReplay && errors.As(chunk.err, &closed) &&
+					closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal {
+					handoff = &gridHandoff{
+						old: chunk.source, reconnect: true, retiring: make(chan struct{}),
+						next: terminalOpen{sid: chunk.source.sid, bid: chunk.id},
+					}
+					refreshed = make(chan struct{})
+					go handoff.run(d.publicClient, refreshed)
+					continue
+				}
 				delete(d.streams, chunk.id)
 				d.release(chunk.source.sid, chunk.id)
 				if !websocket.IsCloseError(chunk.err, 1000, 1001, 4000) && !errors.Is(chunk.err, io.EOF) {
@@ -709,6 +730,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 			kind := "output"
 			if chunk.replay {
+				chunk.source.awaitingReplay = false
 				kind = "replay"
 			}
 			if err := enc.Encode(M{"type": kind, "block_id": chunk.id, "data": chunk.data}); err != nil {

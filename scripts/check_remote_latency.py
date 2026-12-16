@@ -332,6 +332,55 @@ def input_during_handoff():
             print("Rex received input with grid replies held. The replacement screen contained the key. Reused the original connection.")
 
 
+def recover_stream():
+    # An unfinished color command prevents a resize marker from reaching
+    # ground. Rex requests a new data connection while control stays valid.
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, .04, connections=connections) as address:
+        for name in ("stalled", "live"):
+            lab("new", name, "--shell=none", "--", "/bin/sh", "-c",
+                "stty raw -echo; printf ready; exec /bin/cat")
+        panes = [json.loads(lab("block", "ls", "-s", name, "--json"))["blocks"][0]["block_id"]
+                 for name in ("stalled", "live")]
+        stalled, live = panes
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Reconnect one pane")
+
+            def terminal(bid, method, **args):
+                return send("block.method", block_id=bid, method=method, args=args)
+
+            def read(bid, kind):
+                return b64decode(until(lambda m: m["type"] == kind and m["block_id"] == bid)["data"])
+
+            def echo(bid, data):
+                terminal(bid, "write", data=data)
+                received = b""
+                while len(received) < len(data):
+                    received += read(bid, "output")
+                assert received == data.encode()
+
+            for bid in panes:
+                terminal(bid, "resize", cols=80, rows=24)
+            send("saurus.watch", blocks=panes)
+            for bid in panes:
+                assert b"ready" in read(bid, "replay")
+            owner = terminal(stalled, "size")["owner"]
+            assert owner and terminal(live, "size")["owner"] == owner
+            opened = len(connections)
+            echo(stalled, "\033[48;2;23;")
+            terminal(stalled, "resize", cols=101, rows=32)
+            echo(live, "before")
+            replacement = read(stalled, "replay")
+            assert b"ready" in replacement and replacement.endswith(b"\033[48;2;23;")
+            echo(stalled, "33;43mrestored\033[0m")
+            echo(live, "after")
+            assert terminal(stalled, "size")["columns"] == 101
+            assert terminal(live, "size")["columns"] == 80
+            assert all(terminal(bid, "size")["owner"] == owner for bid in panes)
+            assert len(connections) == opened + 1
+            print("Reconnected only the stalled Rex pane and kept both owners, input and color state.")
+
+
 def handoff(server):
     with endpoint(server) as lab:
         lab("new", "active", "--shell=none", "--", "/bin/sh", "-c",
@@ -453,6 +502,7 @@ if __name__ == "__main__":
     check()
     ordered_input()
     input_during_handoff()
+    recover_stream()
     for server in (REX, SAURUS):
         replay_boundaries(server)
         desktop(server)

@@ -103,12 +103,13 @@ func (f *metadataFilter) feed(data []byte, emit func([]byte, bool) error) error 
 }
 
 type terminalStream struct {
-	sid       string
-	c         *websocket.Conn
-	filter    metadataFilter
-	size      terminalSizeRequest
-	clientID  string
-	candidate atomic.Pointer[gridCandidate]
+	sid            string
+	c              *websocket.Conn
+	filter         metadataFilter
+	size           terminalSizeRequest
+	clientID       string
+	candidate      atomic.Pointer[gridCandidate]
+	awaitingReplay bool
 }
 
 type terminalDial struct {

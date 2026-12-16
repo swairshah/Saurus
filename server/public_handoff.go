@@ -13,6 +13,7 @@ type gridHandoff struct {
 	next      terminalOpen
 	probed    *gridCandidate
 	probedAt  time.Time
+	reconnect bool
 }
 
 func (h *gridHandoff) retired() bool {
@@ -33,6 +34,10 @@ func (batch *controlBatch) probeGrid(sid, bid string) (*controlQuery, *controlQu
 
 func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 	defer close(done)
+	if h.reconnect {
+		h.replace(r)
+		return
+	}
 	o := &h.next
 	source := h.old.candidate.Load()
 	if source == nil || source != h.probed || time.Since(h.probedAt) > 250*time.Millisecond {
@@ -78,6 +83,11 @@ func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 		// snapshot without repeating the successful ownership request.
 		o.mode = ""
 	}
+	h.replace(r)
+}
+
+func (h *gridHandoff) replace(r *publicClient) {
+	o := &h.next
 	// Retire the old reader before requesting a new ticket. Its queued
 	// frames and close event must never reach the replacement snapshot.
 	close(h.retiring)
