@@ -180,6 +180,10 @@ A named action can pause for `rex.ui.input` or `rex.ui.pick`. Return submits inp
 
 ### Shortcuts and key sequences
 
+Open the command palette with **⇧⌘P**, select an action, then click **Change Shortcut…** or press **⌘Return**. Press **Escape** to return to the same search. In **Settings → Shortcuts**, press **⇧⌘F** to focus the filter.
+
+The recorder lists the active keys for that action and where each came from. Choose a key to replace it or click its minus button to remove it. **Reset** restores one key. **Restore Default** clears the app’s edits for the whole action. For example, you can move rex-stack Files from ⌘P then E to ⌃⌘L and leave ⌘P then M assigned to Monitor. Changes stay local to Saurus. If an original action or binding disappears after a reload, look under **Unavailable Shortcuts**.
+
 Use **Settings → Shortcuts** to record a key or look up its current action. Search for `cmd+d`, `Command+D` or `⌘D`. The filter includes alternative bindings and sequences that start with the key. Toolbar hints follow the active assignment. To change ⇧⌘G, edit **Find Previous** for the search field or **Go to Directory** for the terminal. Changing one leaves the other available.
 
 To give a key back to the focused terminal, use `rex.unbind("cmd+t", "client.tab.new")`. If you also recorded a shortcut for that action, use **Restore Default** in the recorder to remove the override.

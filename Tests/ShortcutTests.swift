@@ -256,6 +256,7 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   let leader = env["SAURUS_REXD_LEADER"] == "cmd+p"
   let ws = Workspace(helperURL: helper)
   ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
   ws.prefs = [:]
   ws.start()
   defer { ws.stop() }
@@ -318,6 +319,28 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     }
     try invoke(action)
     try await waitFor("close \(action)") { ws.block?.id == original && host.tab?.blocks.count == 1 }
+  }
+  if leader {
+    let files = "rexstack_files"
+    try #require(ws.changeShortcut(files, from: "cmd+p>e", to: "ctrl+cmd+l") == nil)
+    try press("p", 35, flags: .command)
+    try press("e", 14)
+    #expect(ws.sequence.isEmpty && host.tab?.blocks.count == 1)
+    try press("l", 37, flags: [.control, .command])
+    try await waitFor("open with new shortcut") {
+      ws.block?.label == "files" && host.tab?.blocks.count == 2
+    }
+    try press("l", 37, flags: [.control, .command])
+    try await waitFor("close with new shortcut") {
+      ws.block?.id == original && host.tab?.blocks.count == 1
+    }
+    try #require(ws.changeShortcut(files, from: "ctrl+cmd+l", to: nil) == nil)
+    #expect(ws.shortcuts.keys(for: files).isEmpty)
+    try invoke("monitor")
+    try await waitFor("sibling shortcut") { ws.block?.label == "monitor" }
+    try invoke("monitor")
+    try await waitFor("close monitor") { ws.block?.id == original && host.tab?.blocks.count == 1 }
+    ws.resetShortcut(files)
   }
   // A second activation through the palette must target the same project.
   try invoke("files")

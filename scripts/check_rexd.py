@@ -149,6 +149,8 @@ def exercise(lab, stack, rexd):
                     image.unlink()
                 print(f"Mac {leader or 'ctrl+alt+shift'} passed all six shortcuts, the Files palette "
                       "toggle, checkpoint navigation, the IDE probe and PNG export.", flush=True)
+                if leader:
+                    print("Reassigned Files, removed its binding, toggled Monitor, and restored Files.", flush=True)
 
         cli("send", "-b", block, "sample output")
         cli("do", "-b", block, "rexstack_snapshot")
