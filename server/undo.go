@@ -126,12 +126,6 @@ func (d *Server) takeUndo(peer *Peer) (undoItem, error) {
 		for _, id := range u.keys() {
 			if b := d.blocks[id]; b != nil {
 				b.held = false
-				if u.window != nil {
-					b.Owner = peer.ID
-					if b.Creator == terminal {
-						b.terminalClaim(peer.ID, false)
-					}
-				}
 			}
 		}
 		return u, nil

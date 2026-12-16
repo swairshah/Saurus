@@ -604,6 +604,7 @@ func (d *Server) restoreClose(peer *Peer) error {
 		return e
 	}
 	s, w := u.session, u.window
+	previous := s.Active
 	wasHidden := d.session(s.ID) == nil
 	if wasHidden {
 		d.Sessions = slices.Insert(d.Sessions, max(0, min(u.sessionIndex, len(d.Sessions))), s)
@@ -652,8 +653,22 @@ func (d *Server) restoreClose(peer *Peer) error {
 		if i := slices.Index(d.Sessions, s); i >= 0 && i < len(d.Sessions)-1 {
 			d.event("session_moved", M{"session_id": s.ID, "before_session_id": d.Sessions[i+1].ID})
 		}
-	} else {
-		d.event("session_view_changed", M{"session_id": s.ID})
+	} else if w != nil {
+		if u.block == "" {
+			d.publish("window_created", M{"session_id": s.ID, "window_id": w.ID, "label": w.Label}, true)
+		}
+		d.layoutChanged(s, previous)
+	}
+	if w != nil {
+		// The window is visible before the restoring viewer takes control.
+		// Use the normal ownership path so its grid and theme also return.
+		changes := ownershipChanges{}
+		for _, id := range u.keys() {
+			if b := d.blocks[id]; b != nil && b.sessionOwnable() {
+				d.setOwnership(peer, b, true, false, changes)
+			}
+		}
+		changes.publish(d)
 	}
 	return nil
 }
