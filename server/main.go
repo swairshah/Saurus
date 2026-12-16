@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -460,7 +461,7 @@ func run(argv []string) error {
 		}
 		c, e = dialWithStart(true, launch, &hello)
 	case strings.HasPrefix(host, "https://"):
-		c, e = dialTLS(host, &hello)
+		c, host, e = dialControl(context.Background(), host, websocket.Dialer{}, &hello)
 	case socketEndpoint(host):
 		if _, err := hostTarget(host); err != nil {
 			return err
@@ -485,6 +486,10 @@ func run(argv []string) error {
 	if desktopRecovery {
 		client := obj(hello, "client")
 		state := M{"type": "saurus.recovery", "client_id": str(client, "id"), "resumed": flag(client, "resumed", false)}
+		if strings.HasPrefix(host, "https://") {
+			endpoint, _ := url.Parse(host)
+			state["endpoint_port"] = endpoint.Port()
+		}
 		if token := str(client, "reconnect_token"); len(token) <= 255 && !strings.ContainsAny(token, "\r\n") {
 			state["token"] = token
 		}

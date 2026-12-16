@@ -181,7 +181,7 @@ func (g *forwardGroup) dial(ctx context.Context) (*websocket.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		url = "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/control"
+		url = websocketURL(endpoint, "control")
 	} else {
 		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())

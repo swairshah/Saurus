@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,8 +106,13 @@ func normalizeHostEndpoint(v string) string {
 
 func validateEndpoint(v string) (string, error) {
 	u, e := url.Parse(v)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || u.User != nil || strings.ContainsAny(v, "?#") || u.Path != "" && u.Path != "/" {
 		return "", fmt.Errorf("expected an https://host address without credentials, query or path")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return "", fmt.Errorf("invalid endpoint port")
+		}
 	}
 	return "https://" + u.Host, nil
 }

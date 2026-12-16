@@ -61,7 +61,7 @@ func dialDataStream(ctx context.Context, host, protocol string) (*websocket.Conn
 		if e != nil {
 			return nil, e
 		}
-		address = "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/data"
+		address = websocketURL(endpoint, "data")
 	} else {
 		dialer.NetDialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())

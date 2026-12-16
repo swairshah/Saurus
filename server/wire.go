@@ -643,13 +643,6 @@ func hostTarget(s string) (string, error) {
 	_, e := parseSSH(s)
 	return strings.TrimPrefix(s, "ssh://"), e
 }
-func dialTLS(endpoint string, metadata ...*M) (*websocket.Conn, error) {
-	u, e := validateEndpoint(endpoint)
-	if e != nil {
-		return nil, e
-	}
-	return handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 12 * time.Second, NetDialContext: dialHost}, "wss://"+strings.TrimPrefix(u, "https://")+"/api/control", nil, metadata...)
-}
 func handshake(dialer websocket.Dialer, address string, conn net.Conn, metadata ...*M) (*websocket.Conn, error) {
 	return handshakeContext(context.Background(), dialer, address, conn, metadata...)
 }
@@ -662,6 +655,10 @@ func handshakeContext(ctx context.Context, dialer websocket.Dialer, address stri
 		}
 		return nil, e
 	}
+	return welcomeClient(ctx, c, metadata...)
+}
+
+func welcomeClient(ctx context.Context, c *websocket.Conn, metadata ...*M) (*websocket.Conn, error) {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 	kind := "cli"
@@ -674,7 +671,7 @@ func handshakeContext(ctx context.Context, dialer websocket.Dialer, address stri
 			hello["reconnect_token"] = token
 		}
 	}
-	e = c.WriteJSON(hello)
+	e := c.WriteJSON(hello)
 	var welcome M
 	if e == nil {
 		e = c.ReadJSON(&welcome)
