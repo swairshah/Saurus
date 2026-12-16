@@ -238,7 +238,7 @@ struct RootView: View {
       {
         ShortcutOverlay(ws: ws)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ws.noticeAlignment)
-          .allowsHitTesting(false)
+          .allowsHitTesting(ws.noticeLink != nil)
       }
     }
     .frame(minWidth: ws.isQuick ? 300 : 650, minHeight: ws.isQuick ? 155 : 390)

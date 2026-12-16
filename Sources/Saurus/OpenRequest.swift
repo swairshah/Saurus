@@ -27,7 +27,8 @@ enum OpenDestination: Equatable {
       guard ["http", "https"].contains(url.scheme?.lowercased()) else { return .other(url) }
       let host = (url.host ?? "").lowercased()
       if remote && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host) {
-        guard let port = url.port, (1...65535).contains(port) else { return nil }
+        let port = url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
+        guard (1...65535).contains(port) else { return nil }
         return .forward(url, port)
       }
       return .web(url)
@@ -56,7 +57,7 @@ extension Workspace {
       alert.informativeText = url.path
       if remote { accept = "Download and Preview" }
     case .forward(_, let port):
-      alert.messageText = "Forward localhost port \(port) to \(source.label) and open this link?"
+      alert.messageText = "Open port \(port) on \(source.label) through a local forward?"
       alert.informativeText =
         raw + "\n\nClose the forward in Settings → Server when you’re finished."
       accept = "Forward and Open"
@@ -94,51 +95,5 @@ extension Workspace {
     preview.show(
       LinkSelection(links: [.file(url.path)]), source: PreviewSource(self, host, pane),
       parent: window)
-  }
-}
-
-extension PortForwards {
-  func open(_ url: URL, host: Host, port: Int, ws: Workspace) {
-    let existing = items.first(where: {
-      $0.hostID == host.id && $0.local == port && $0.remote == port
-    })
-    if existing == nil { start(host, local: port, remote: port, ws: ws) }
-    guard
-      let entry = items.first(where: {
-        $0.hostID == host.id && $0.local == port && $0.remote == port
-      })
-    else { return }
-    let pid = entry.task.processIdentifier
-    Task { [weak ws] in
-      // Only open the browser once our specific helper owns the listener.
-      // A probe connection would send an empty request to the remote service.
-      for _ in 0..<24 {
-        guard entry.task.isRunning, items.contains(where: { $0.id == entry.id }) else { return }
-        let ready = await Task.detached {
-          let check = Process()
-          check.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-          check.arguments = [
-            "-nP", "-a", "-p", String(pid), "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp",
-          ]
-          check.standardOutput = FileHandle.nullDevice
-          check.standardError = FileHandle.nullDevice
-          do {
-            try check.run()
-            check.waitUntilExit()
-            return check.terminationStatus == 0
-          } catch { return false }
-        }.value
-        if ready && entry.task.isRunning {
-          if var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            if parts.host == "::1" || parts.host == "[::1]" { parts.host = "127.0.0.1" }
-            if let local = parts.url { NSWorkspace.shared.open(local) }
-          }
-          return
-        }
-        try? await Task.sleep(for: .milliseconds(180))
-      }
-      if existing == nil { stop(entry) }
-      ws?.show("The local forward did not become ready.")
-    }
   }
 }

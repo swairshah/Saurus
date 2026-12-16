@@ -5,7 +5,21 @@ struct ShortcutOverlay: View {
   var body: some View {
     Group {
       if let message = ws.notice.nonempty ?? ws.local.configError.nonempty {
-        badge(message)
+        if let link = ws.noticeLink {
+          HStack(spacing: 12) {
+            Text(message).lineLimit(1).truncationMode(.middle)
+            Button("Copy Link") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(link.absoluteString, forType: .string)
+              ws.show("Link copied")
+            }.buttonStyle(.plain).foregroundStyle(ws.themeAccent).fixedSize()
+          }
+          .font(.system(size: 12, weight: .medium))
+          .padding(.horizontal, 14).padding(.vertical, 10)
+          .background(.regularMaterial, in: Capsule())
+        } else {
+          badge(message)
+        }
       } else if !ws.sequence.isEmpty
         && (ws.explicitHints || ws.enabled("terminal.keyboard.sequence_hints"))
       {

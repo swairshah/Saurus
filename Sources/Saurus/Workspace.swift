@@ -111,7 +111,11 @@ final class Workspace: ObservableObject {
   @Published var copyBuffer: CopyBuffer?
   @Published var palette: Palette?
   @Published var search = false
-  @Published var notice = ""
+  private(set) var noticeLink: URL?
+  private var noticeGeneration = 0
+  @Published var notice = "" {
+    didSet { if notice.isEmpty { noticeLink = nil } }
+  }
   @Published var reloadingConfiguration: ConfigurationReload?
   @Published var configurationIssues = [ConfigurationIssue]()
   @Published var modes: [(String, Bool)] = []
@@ -644,10 +648,13 @@ final class Workspace: ObservableObject {
     refresh()
     focus()
   }
-  func show(_ text: String) {
+  func show(_ text: String, copyLink: URL? = nil) {
+    noticeGeneration += 1
+    let generation = noticeGeneration
+    noticeLink = copyLink
     notice = text
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-      if self?.notice == text { self?.notice = "" }
+      if self?.noticeGeneration == generation { self?.notice = "" }
     }
   }
   func openQuickSession() {

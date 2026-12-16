@@ -345,7 +345,7 @@ extension Workspace {
 
     let manager = PortForwards.shared
     for entry in manager.items
-    where entry.hostID == id && oldPorts.contains(entry.remote)
+    where entry.hostID == id && entry.target.loopback && oldPorts.contains(entry.remote)
       && entry.local == entry.remote && !ports.contains(entry.remote)
     {
       manager.stop(entry)
