@@ -245,6 +245,8 @@ def forwarded_input(server):
             for action, x in (("press", 0), ("release", 3)):
                 mouse = dict(action=action, button="left", x=x, y=0, mods="shift")
                 messages.append(("block.event", dict(**pane, event=dict(type="mouse", payload=mouse)), {}))
+            wheel = dict(type="wheel", payload=dict(x=1, y=0, delta_y=-8))
+            messages.append(("block.event", dict(**pane, event=wheel), {}))
             for k in "abcd":
                 for action in ("press", "repeat", "release"):
                     key = dict(key="key_" + k, text=k, action=action, unshifted_codepoint=ord(k))

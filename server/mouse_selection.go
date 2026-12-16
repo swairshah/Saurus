@@ -28,6 +28,8 @@ func (p *mouseSelection) handle(b *Block, at captureCell, release bool, emit fun
 			*p = mouseSelection{}
 			return
 		}
+		// Pin the press to a screen row, even if the viewport moves before release.
+		at.y += b.viewportTop()
 		clicks := 1
 		now := time.Now()
 		if sameGrid && p.start == at && now.Sub(p.when) <= 450*time.Millisecond {
@@ -43,7 +45,7 @@ func (p *mouseSelection) handle(b *Block, at captureCell, release bool, emit fun
 	}
 	p.held = false
 	at.x = min(max(at.x, 0), b.Cols-1)
-	at.y = min(max(at.y, 0), b.Rows-1)
+	at.y = b.viewportTop() + min(max(at.y, 0), b.Rows-1)
 	if p.start == at && p.clicks == 1 {
 		if url := b.mouseLink(at); url != "" {
 			emit("url_clicked", M{"url": url})
@@ -62,11 +64,9 @@ func (p *mouseSelection) handle(b *Block, at captureCell, release bool, emit fun
 		}
 	}
 	opts := captureOptions{selected: true, start: start, end: end, clicks: p.clicks, trim: true, unwrap: true}
-	history, _, _, native := b.ghost.capturePosition()
+	_, _, _, native := b.ghost.capturePosition()
 	var text string
 	if native {
-		opts.start.y += history
-		opts.end.y += history
 		text, _ = b.ghost.captureArea(opts)
 	} else {
 		text = b.portableMouseText(opts)
@@ -87,11 +87,28 @@ func (b *Block) selectionPayload(text string) M {
 	return m
 }
 
+func (b *Block) portableCell(x, y int) (text, link string) {
+	if !b.vt.IsAltScreen() {
+		scroll := b.vt.Scrollback()
+		if y < scroll.Len() {
+			if c := scroll.CellAt(x, y); c != nil {
+				return c.Content, c.Link.URL
+			}
+			return " ", ""
+		}
+		y -= scroll.Len()
+	}
+	if c := b.vt.CellAt(x, y); c != nil {
+		return c.Content, c.Link.URL
+	}
+	return " ", ""
+}
+
 // The portable emulator exposes cells but has no word or line selection API.
 func (b *Block) portableMouseText(o captureOptions) string {
 	space := func(x, y int) bool {
-		c := b.vt.CellAt(x, y)
-		return c == nil || strings.TrimSpace(c.Content) == ""
+		text, _ := b.portableCell(x, y)
+		return strings.TrimSpace(text) == ""
 	}
 	switch o.clicks {
 	case 2:
@@ -115,11 +132,8 @@ func (b *Block) portableMouseText(o captureOptions) string {
 		}
 		var row strings.Builder
 		for x := from; x <= to; x++ {
-			if c := b.vt.CellAt(x, y); c != nil {
-				row.WriteString(c.Content)
-			} else {
-				row.WriteByte(' ')
-			}
+			text, _ := b.portableCell(x, y)
+			row.WriteString(text)
 		}
 		if y > o.start.y {
 			out.WriteByte('\n')

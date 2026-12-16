@@ -272,6 +272,14 @@ def block_events(executable):
                 event("mouse", action="motion", x=4, y=2)
                 event("mouse", action="press", button="four", x=5, y=2, mods="ctrl+shift")
                 event("mouse", action="press", button="right", x=80, y=2)
+                for dx, dy in [(0, 0), (.1, -2), (1, 1), (-9, 1), (20, -1), (0, -0.01)]:
+                    event("wheel", x=3, y=5, delta_x=dx, delta_y=dy, mods="ctrl+alt+shift")
+                event("wheel", x=-1, y=0, delta_y=-1)
+                event("wheel", x=80, y=1, delta_y=1)
+                event("wheel", delta_y=100)
+                for invalid in [[], {"x": .5}, {"mods": 7}, {"delta_x": {}}, {"delta_y": "3"}]:
+                    token = send.start("block.event", **pane, event=dict(type="wheel", payload=invalid))
+                    send.finish(token, "bad_request")
                 send("block.method", **pane, method="write", args=dict(data="END"))
                 for _ in range(200):
                     data = out.read_bytes()
@@ -287,7 +295,7 @@ def block_events(executable):
 if __name__ == "__main__":
     expected, actual = block_events(REX), block_events(SAURUS)
     assert expected == actual, (expected, actual)
-    print("Focus, paste, key and mouse bytes matched across four terminal modes.")
+    print("Focus, paste, key, mouse and wheel bytes matched across four terminal modes.")
     for cli, server in [(REX, REX), (SAURUS, SAURUS), (SAURUS, REX), (REX, SAURUS)]:
         exercise(cli, server)
     reference, local = forwarded_keys(REX), forwarded_keys(SAURUS)

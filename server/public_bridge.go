@@ -840,7 +840,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			// or resolve the pane again after a tab switch.
 			kind := str(obj(p, "event"), "type")
 			orderedEvent := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
-				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse"))
+				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse" || kind == "wheel"))
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
 				(d.streams[str(p, "block_id")] != nil || str(p, "creator_name") == terminal)
 			if !ordered && !orderedEvent && len(writes) > 0 {

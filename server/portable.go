@@ -6,6 +6,7 @@ package main
 type ghostScreen struct {
 	bracketed, cursor, focusEvents bool
 	mouseTracking, mouseFormat     int
+	viewportRow                    int // one-based, zero follows output
 }
 
 func replaySnapshot([]byte, terminalSizeRequest) []byte         { return nil }
@@ -69,9 +70,33 @@ func (g *ghostScreen) replay() []byte                          { return nil }
 func (*ghostScreen) capturePosition() (int, int, int, bool)    { return 0, 0, 0, false }
 func (*ghostScreen) captureArea(captureOptions) (string, bool) { return "", false }
 
-func (b *Block) mouseLink(at captureCell) string {
-	if c := b.vt.CellAt(at.x, at.y); c != nil {
-		return c.Link.URL
+func (b *Block) followOutput() { b.ghost.viewportRow = 0 }
+
+func (b *Block) viewportTop() int {
+	if b.vt.IsAltScreen() {
+		return 0
 	}
-	return ""
+	bottom := b.vt.Scrollback().Len()
+	if row := b.ghost.viewportRow; row > 0 && row-1 < bottom {
+		return row - 1
+	}
+	b.followOutput()
+	return bottom
+}
+
+func (b *Block) scrollViewport(rows int) {
+	if b.vt.IsAltScreen() {
+		return
+	}
+	row := max(0, b.viewportTop()+rows)
+	if row >= b.vt.Scrollback().Len() {
+		b.followOutput()
+	} else {
+		b.ghost.viewportRow = row + 1
+	}
+}
+
+func (b *Block) mouseLink(at captureCell) string {
+	_, link := b.portableCell(at.x, at.y)
+	return link
 }

@@ -21,6 +21,14 @@ os.read(0, 1)
 os.write(1, b"\x1b[2J\x1b[H" + (b"a" * 511 + b"\r\n") * 100 + b"\x1b]2;large\x07")
 os.read(0, 1)
 os.write(1, b"\x1b[?1000h\x1b[?1006h\x1b]2;tracking\x07")
+os.read(0, 1)
+os.write(1, b"\x1b[?1000l\x1b[?1006l\x1b[2J\x1b[H")
+for i in range(145):
+    label = b"Row %03d" % i
+    if i == 23:
+        label = b"\x1b]8;;https://example.org/history\x1b\\" + label + b"\x1b]8;;\x1b\\"
+    os.write(1, label + b"\r\n")
+os.write(1, b"\x1b]2;history\x07")
 while os.read(0, 1024):
     pass
 """
@@ -64,8 +72,14 @@ def check(server, client):
                     time.sleep(.01)
                 raise AssertionError(expected)
 
-            def drag(start, end, button="left", mods=""):
+            def wheel(dy):
+                event = dict(type="wheel", payload=dict(x=1, y=1, delta_y=dy))
+                send("block.event", **pane, event=event)
+
+            def drag(start, end, button="left", mods="", scroll=0):
                 for action, (x, y) in (("press", start), ("motion", end), ("release", end)):
+                    if action == "motion" and scroll:
+                        wheel(scroll)
                     payload = dict(button=button, action=action, x=x, y=y, mods=mods)
                     send("block.event", **pane, event=dict(type="mouse", payload=payload))
                 barrier = send.start("session.list")
@@ -125,7 +139,21 @@ def check(server, client):
             # Rex retains selection handling after this program changes modes.
             assert drag((0, 0), (4, 0)) == selection("aaaaa")
             assert drag((2, 0), (4, 0), mods="shift") == selection("aaa")
-            print(f"{Path(client).name} on {Path(server).name} passed selection, OSC 8, Lua, blob and tracking checks.")
+            method("write", data="!")
+            wait_title("history")
+            assert drag((0, 0), (6, 0)) == selection("Row 026")
+            wheel(-9.9)
+            assert drag((1, 0), (6, 0)) == selection("ow 026")
+            wheel(-50)
+            assert drag((0, 0), (6, 0)) == selection("Row 023")
+            assert drag((2, 0), (2, 0)) == [("url_clicked", {"url": "https://example.org/history"})]
+            assert drag((0, 0), (6, 0), scroll=40) == selection("Row 023\nRow 024\nRow 025")
+            method("write", data="!")
+            send("block.event", **pane, event=dict(type="paste", payload=dict(text="a")))
+            assert drag((1, 0), (6, 0)) == selection("ow 025")
+            send("client.key", **pane, key=dict(key="key_z", action="press", text="z"))
+            assert drag((0, 0), (6, 0)) == selection("Row 026")
+            print(f"{Path(client).name} on {Path(server).name} passed selection, OSC 8, Lua, blob, tracking and scrollback checks.")
 
 
 if __name__ == "__main__":

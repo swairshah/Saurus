@@ -69,8 +69,15 @@ static GhosttyTerminal restore_vt(const uint8_t *bytes, size_t count) {
     ghostty_snapshot_decoder_free(decoder);
     return terminal;
 }
-static int link_at(GhosttyTerminal t, uint16_t x, uint16_t y, uint8_t *buf, size_t len, size_t *n) {
-    GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_ACTIVE,.value={.coordinate={.x=x,.y=y}}};
+static void scroll_viewport(GhosttyTerminal t, bool bottom, intptr_t rows) {
+    GhosttyTerminalScrollViewport change={
+        .tag=bottom ? GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM : GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA,
+        .value={.delta=rows}
+    };
+    ghostty_terminal_scroll_viewport(t,change);
+}
+static int link_at(GhosttyTerminal t, uint16_t x, uint32_t y, uint8_t *buf, size_t len, size_t *n) {
+    GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=x,.y=y}}};
     GhosttyGridRef ref;
     if(ghostty_terminal_grid_ref(t,p,&ref)!=GHOSTTY_SUCCESS) return -1;
     return ghostty_grid_ref_hyperlink_uri(&ref,buf,len,n);
@@ -286,13 +293,27 @@ func (g *ghostScreen) capturePosition() (history, x, y int, valid bool) {
 	return int(lines), int(col), int(row), true
 }
 
+func (b *Block) scrollViewport(rows int) {
+	C.scroll_viewport(b.ghost.ptr, false, C.intptr_t(rows))
+}
+
+func (b *Block) followOutput() {
+	C.scroll_viewport(b.ghost.ptr, true, 0)
+}
+
+func (b *Block) viewportTop() int {
+	var bar C.GhosttyTerminalScrollbar
+	C.ghostty_terminal_get(b.ghost.ptr, C.GHOSTTY_TERMINAL_DATA_SCROLLBAR, unsafe.Pointer(&bar))
+	return int(bar.offset)
+}
+
 func (b *Block) mouseLink(at captureCell) string {
 	var n C.size_t
-	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint16_t(at.y), nil, 0, &n) != C.GHOSTTY_OUT_OF_SPACE || n == 0 || n > 1<<20 {
+	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint32_t(at.y), nil, 0, &n) != C.GHOSTTY_OUT_OF_SPACE || n == 0 || n > 1<<20 {
 		return ""
 	}
 	buf := make([]byte, int(n))
-	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint16_t(at.y), (*C.uint8_t)(&buf[0]), n, &n) != C.GHOSTTY_SUCCESS {
+	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint32_t(at.y), (*C.uint8_t)(&buf[0]), n, &n) != C.GHOSTTY_SUCCESS {
 		return ""
 	}
 	return string(buf[:n])

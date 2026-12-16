@@ -781,7 +781,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if len(data) == 0 {
 			return M{"handled": false}, nil
 		}
-		return M{"handled": false}, b.write(data)
+		return M{"handled": false}, b.writeKey(data)
 	}
 	if strings.HasPrefix(method, terminal+".") || method == "block.method" || method == "block.event" {
 		name := strings.TrimPrefix(method, terminal+".")

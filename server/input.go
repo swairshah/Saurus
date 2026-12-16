@@ -33,15 +33,31 @@ func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 		}
 		b.focusOut = action == "out"
 		return nil
-	case "mouse":
-		return b.mouseEvent(payload, &peer.pointer, d.terminalEvents(b))
+	case "mouse", "wheel":
+		if _, ok := event["payload"].(M); event["payload"] != nil && !ok {
+			return badRequest("expected a pointer event object")
+		}
+		return b.pointerEvent(kind, payload, &peer.pointer, d.terminalEvents(b))
 	default:
 		return badRequest(fmt.Sprintf("event type %q is not supported by this server", kind))
 	}
 	if err != nil || len(data) == 0 {
 		return err
 	}
+	if str(event, "type") == "key" {
+		return b.writeKey(data)
+	}
 	return b.write(data)
+}
+
+// Typed input returns a scrolled viewport to the prompt. Raw terminal writes
+// and paste events leave the user's position alone.
+func (b *Block) writeKey(data []byte) error {
+	if err := b.write(data); err != nil {
+		return err
+	}
+	b.followOutput()
+	return nil
 }
 
 type inputKey struct {

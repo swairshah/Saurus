@@ -45,7 +45,7 @@ func TestMouseSelectionScope(t *testing.T) {
 	post := func(name string, m M) { events = append(events, name+":"+str(m, "text")) }
 	mouse := func(p *mouseSelection, action string, x, y int, mods string) {
 		t.Helper()
-		if err := b.mouseEvent(M{"x": float64(x), "y": float64(y), "action": action, "button": "left", "mods": mods}, p, post); err != nil {
+		if err := b.pointerEvent("mouse", M{"x": float64(x), "y": float64(y), "action": action, "button": "left", "mods": mods}, p, post); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,4 +91,61 @@ func TestMouseSelectionScope(t *testing.T) {
 	if len(b.input) != 2 || string(<-b.input) != "\x1b[<0;1;1M" || string(<-b.input) != "\x1b[<0;4;1m" || len(events) != 1 {
 		t.Fatal("selection intercepted mouse input from the next program")
 	}
+}
+
+func TestWheelMovesViewportOrReportsToPTY(t *testing.T) {
+	b := &Block{Cols: 20, Rows: 3, ghost: newScreen(20, 3), vt: vt.NewEmulator(20, 3),
+		input: make(chan []byte, 16), cellWidth: 8, cellHeight: 20}
+	defer b.ghost.free()
+	defer b.vt.Close()
+	write := func(data string) {
+		b.ghost.write([]byte(data))
+		_, _ = b.vt.Write([]byte(data))
+	}
+	write("first\r\nsecond\r\nthird\r\nfourth\r\nfifth")
+	var pointer mouseSelection
+	wheel := func(dx, dy float64) {
+		t.Helper()
+		p := M{"delta_x": dx, "delta_y": dy, "mods": "ctrl+shift"}
+		if err := b.pointerEvent("wheel", p, &pointer, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		if got := b.viewportTop(); got != want || len(b.input) != 0 {
+			t.Fatalf("top=%d, want %d, queued %d writes", got, want, len(b.input))
+		}
+	}
+	check(2)
+	wheel(50, -9.99)
+	check(2)
+	wheel(50, -10)
+	check(1)
+	write("\r\nsixth")
+	check(1)
+	wheel(0, -1e20)
+	check(0)
+	wheel(0, 1e20)
+	check(3)
+	write("\x1b[?1000h\x1b[?1006h")
+	b.ghost.fallbackMode(1000, true)
+	b.ghost.fallbackMode(1006, true)
+	wheel(0, 0)
+	check(3)
+	for _, sample := range []struct {
+		x, y float64
+		want string
+	}{
+		{0, -.1, "\x1b[<84;1;1M"},
+		{-1, 1, "\x1b[<85;1;1M"},
+		{-4, -3, "\x1b[<86;1;1M"},
+		{2, 1, "\x1b[<87;1;1M"},
+	} {
+		wheel(sample.x, sample.y)
+		if len(b.input) != 1 || string(<-b.input) != sample.want {
+			t.Fatalf("wrong wheel report for (%g,%g)", sample.x, sample.y)
+		}
+	}
+	check(3)
 }
