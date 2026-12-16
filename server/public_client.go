@@ -30,6 +30,7 @@ type publicClient struct {
 	mu          sync.Mutex
 	revisions   map[string]bool
 	refreshList bool
+	reloadViews bool
 	metadata    map[string]bool
 	foregrounds map[string]foregroundChange
 	work        map[string]workReport
@@ -100,8 +101,15 @@ func (r *publicClient) event(e M) {
 		r.script.publishPublic(sid, name, p, sessionEvent)
 	}
 	switch name {
-	case "session_created", "session_destroyed", "session_moved", "session_label_changed", "session_state_changed":
+	case "session_created", "session_destroyed", "session_moved":
 		r.refreshList = true
+	case "session_label_changed", "session_state_changed":
+		r.refreshList = true
+		if sid != "" {
+			r.revisions[sid] = true
+		} else {
+			r.reloadViews = true
+		}
 	case "window_created", "window_closed", "window_label_changed", "block_created", "block_closed", "block_label_changed", "active_window_changed", "session_view_changed":
 		if name == "block_closed" {
 			delete(r.work, bid)

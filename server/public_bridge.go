@@ -209,11 +209,12 @@ func flattened(n M) M {
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
+	reloadViews := force || d.reloadViews
 	foregrounds := d.foregrounds
 	d.foregrounds = make(map[string]foregroundChange)
 	d.revisions = map[string]bool{}
 	d.metadata = map[string]bool{}
-	d.refreshList = false
+	d.refreshList, d.reloadViews = false, false
 	d.mu.Unlock()
 	// A bootstrap reply can include the selected view on first connect
 	// or several views on reconnect. In-flight events still win over it.
@@ -258,10 +259,12 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		m := initial
 		if m["sessions"] == nil || update {
 			directory := views.add("session.list", M{})
-			// An existing attachment can change at the same time as the
-			// directory. Ignore replies for sessions missing from the list.
+			// A directory event changes membership or order. Attached
+			// sessions report their own layout revisions independently.
+			// Fetch just those views alongside the list and ignore replies
+			// for sessions that disappeared in the meantime.
 			for _, sid := range d.sessions {
-				if d.attached[sid] {
+				if d.attached[sid] && (reloadViews || dirty[sid]) {
 					requestView(sid)
 				}
 			}
@@ -282,6 +285,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 				continue
 			}
 			live[sid] = true
+			// A rename may already be visible in the directory before
+			// its event arrives. Keep the label and revision together.
+			if label, ok := s["label"].(string); ok && d.attached[sid] && label != str(d.views[sid], "label") {
+				dirty[sid] = true
+			}
 			d.sessions = append(d.sessions, sid)
 		}
 		for id := range d.attached {
@@ -300,7 +308,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	for _, sid := range d.sessions {
 		if boot[sid] != nil && !dirty[sid] && !update {
 			d.attached[sid], d.views[sid] = true, boot[sid]
-		} else if !d.attached[sid] || force || dirty[sid] || update {
+		} else if !d.attached[sid] || reloadViews || dirty[sid] {
 			requestView(sid)
 		}
 	}
@@ -559,7 +567,9 @@ func (d *publicDesktop) readActions(v M) {
 }
 func (d *publicDesktop) refreshSoon() {
 	d.mu.Lock()
-	d.refreshList = true
+	// Recovery after a stream closes or the configuration changes has
+	// no complete list of affected sessions.
+	d.refreshList, d.reloadViews = true, true
 	d.mu.Unlock()
 	d.signal()
 }

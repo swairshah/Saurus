@@ -13,7 +13,7 @@ func TestPublicDirectoryRefresh(t *testing.T) {
 	d := &publicDesktop{publicClient: publicConnection(conn, ""), sessions: []string{"a", "b", "c", "d"}}
 	for _, sid := range d.sessions {
 		d.attached[sid] = true
-		d.views[sid] = M{"session_id": sid, "label": sid, "revision": 1}
+		d.views[sid] = M{"session_id": sid, "label": sid, "revision": 1.0}
 	}
 	d.active = "c"
 	d.event(wireEvent("session_label_changed", M{"session_id": "a", "label": "renamed"}))
