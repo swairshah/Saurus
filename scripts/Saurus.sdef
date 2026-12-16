@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Saurus">
+  <suite name="Standard Suite" code="????" description="Open folders and inspect Saurus.">
+    <command name="open" code="aevtodoc" description="Open a terminal tab in each folder.">
+      <direct-parameter><type type="file"/><type type="file" list="yes"/></direct-parameter>
+    </command>
+    <command name="quit" code="aevtquit" description="Quit Saurus.">
+      <cocoa class="NSQuitCommand"/>
+    </command>
+    <command name="count" code="corecnte" description="Count matching objects.">
+      <cocoa class="NSCountCommand"/>
+      <access-group identifier="*"/>
+      <direct-parameter type="specifier" requires-access="r"/>
+      <parameter name="each" code="kocl" type="type" optional="yes" hidden="yes"><cocoa key="ObjectClass"/></parameter>
+      <result type="integer"/>
+    </command>
+    <command name="exists" code="coredoex" description="Check for a matching object.">
+      <cocoa class="NSExistsCommand"/>
+      <access-group identifier="*"/>
+      <direct-parameter type="any" requires-access="r"/>
+      <result type="boolean"/>
+    </command>
+    <class name="application" code="capp" description="Saurus on this Mac.">
+      <cocoa class="NSApplication"/>
+      <property name="name" code="pnam" type="text" access="r"/>
+      <property name="frontmost" code="pisf" type="boolean" access="r"><cocoa key="isActive"/></property>
+      <property name="version" code="vers" type="text" access="r"/>
+      <responds-to command="open"><cocoa method="handleOpenScriptCommand:"/></responds-to>
+      <responds-to command="quit"><cocoa method="handleQuitScriptCommand:"/></responds-to>
+    </class>
+  </suite>
+  <suite name="Saurus Suite" code="RexS" description="Manage terminals and run actions from your Lua configuration.">
+    <class-extension extends="application">
+      <element type="session" access="r"><cocoa key="scriptSessions"/></element>
+      <element type="host" access="r"><cocoa key="scriptHosts"/></element>
+      <element type="action" access="r"><cocoa key="scriptActions"/></element>
+      <property name="current session" code="RxCS" type="session" access="r" description="The session in the last active terminal window."><cocoa key="scriptCurrentSession"/></property>
+    </class-extension>
+    <class name="session" code="RxSn" description="A group of terminal tabs on one host.">
+      <cocoa class="SaurusScriptSession"/>
+      <property name="id" code="ID  " type="text" access="r"><cocoa key="uniqueID"/></property>
+      <property name="name" code="pnam" type="text" access="r"/>
+      <property name="host name" code="RxHN" type="text" access="r"><cocoa key="hostName"/></property>
+      <property name="remote" code="RxRm" type="boolean" access="r"><cocoa key="isRemote"/></property>
+      <responds-to command="show"><cocoa method="handleShowScriptCommand:"/></responds-to>
+    </class>
+    <class name="host" code="RxHs" description="This Mac or a saved host.">
+      <cocoa class="SaurusScriptHost"/>
+      <property name="id" code="ID  " type="text" access="r"><cocoa key="uniqueID"/></property>
+      <property name="name" code="pnam" type="text" access="r"/>
+      <property name="connected" code="RxCo" type="boolean" access="r"><cocoa key="isConnected"/></property>
+    </class>
+    <class name="action" code="RxAn" description="An action that runs without arguments.">
+      <cocoa class="SaurusScriptAction"/>
+      <property name="id" code="ID  " type="text" access="r"><cocoa key="uniqueID"/></property>
+      <property name="name" code="pnam" type="text" access="r"/>
+      <property name="category" code="RxCt" type="text" access="r"/>
+      <property name="summary" code="RxDs" type="text" access="r"/>
+      <responds-to command="perform"><cocoa method="handlePerformScriptCommand:"/></responds-to>
+    </class>
+    <command name="run command" code="RexSRunC" description="Run a command line in a new tab. Keep the output visible when it finishes.">
+      <cocoa class="SaurusScriptCommand"/>
+      <direct-parameter type="text"/>
+      <parameter name="in" code="RxIn" optional="yes" description="Defaults to the current session.">
+        <cocoa key="session"/><type type="session"/><type type="text"/>
+      </parameter>
+      <parameter name="at" code="RxAt" optional="yes" description="Working directory. Use an absolute path on a remote host.">
+        <cocoa key="folder"/><type type="file"/><type type="text"/>
+      </parameter>
+      <result type="session"/>
+    </command>
+    <command name="new session" code="RexSNewS" description="Create a session and select its first tab.">
+      <cocoa class="SaurusScriptCommand"/>
+      <parameter name="named" code="RxNm" optional="yes" type="text"><cocoa key="name"/></parameter>
+      <parameter name="on" code="RxOn" optional="yes" description="Defaults to this Mac.">
+        <cocoa key="host"/><type type="host"/><type type="text"/>
+      </parameter>
+      <parameter name="at" code="RxAt" optional="yes" description="Starting directory.">
+        <cocoa key="folder"/><type type="file"/><type type="text"/>
+      </parameter>
+      <parameter name="running" code="RxRn" optional="yes" type="text"><cocoa key="command"/></parameter>
+      <result type="session"/>
+    </command>
+    <command name="show" code="RexSShow" description="Bring the selected session to the front.">
+      <cocoa class="SaurusScriptCommand"/>
+      <direct-parameter><type type="session"/><type type="text"/></direct-parameter>
+    </command>
+    <command name="perform" code="RexSPerf" description="Run actions in order by reference, identifier or title.">
+      <cocoa class="SaurusScriptCommand"/>
+      <direct-parameter><type type="action"/><type type="text"/></direct-parameter>
+    </command>
+  </suite>
+</dictionary>

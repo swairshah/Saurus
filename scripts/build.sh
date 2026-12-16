@@ -102,7 +102,7 @@ if [ ! -e .build/Saurus.icns ] || [ scripts/icon.swift -nt .build/Saurus.icns ];
     iconutil -c icns .build/Saurus.iconset
 fi
 cp .build/Saurus.icns "$app/Contents/Resources/"
-install -m 0644 docs/Ghostty-LICENSE docs/QR-LICENSE "$app/Contents/Resources/"
+install -m 0644 docs/Ghostty-LICENSE docs/QR-LICENSE scripts/Saurus.sdef "$app/Contents/Resources/"
 cp -f .build/checkouts/libghostty-spm/LICENSE "$app/Contents/Resources/GhosttyKit-LICENSE"
 cp -f .build/checkouts/libghostty-spm/Sources/GhosttyTheme/LICENSE "$app/Contents/Resources/Themes-LICENSE"
 if [[ "$distribution" == 1 ]]; then

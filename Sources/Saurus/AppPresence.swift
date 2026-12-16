@@ -75,8 +75,10 @@ final class AppPresence: NSObject, NSMenuDelegate {
     DesktopNotifications.open(id, host: host, in: candidates.filter(\.isRunning))
   }
 
-  private var current: Workspace? {
+  private weak var lastActive: Workspace?
+  var current: Workspace? {
     windows.allObjects.first(where: { $0.window?.isKeyWindow == true })
+      ?? (lastActive?.isRunning == true ? lastActive : nil)
       ?? windows.allObjects.first(where: { $0.window?.isVisible == true })
       ?? windows.allObjects.first
   }
@@ -106,6 +108,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
   }
   func register(_ ws: Workspace) {
     windows.add(ws)
+    if ws.window?.isKeyWindow == true { lastActive = ws }
     guard firstLaunch else { return }
     firstLaunch = false
     if saved["interface.launch.show_window"] == "false" {
@@ -150,6 +153,12 @@ final class AppPresence: NSObject, NSMenuDelegate {
     }
   }
   @objc private func windowEvent(_ notification: Notification) {
+    if notification.name == NSWindow.didBecomeKeyNotification,
+      let window = notification.object as? NSWindow,
+      let ws = windows.allObjects.first(where: { $0.window === window })
+    {
+      lastActive = ws
+    }
     if saved["interface.app_icon.show_app_icon"] == "menu_bar_only" {
       DispatchQueue.main.async { self.policy() }
     }
