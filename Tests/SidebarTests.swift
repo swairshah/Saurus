@@ -114,6 +114,38 @@ import Testing
   #expect(light.tabOrder.count == 1)
 }
 
+@Test @MainActor func sidebarHostSpacing() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.horizontal = false
+  ws.hostFilter = .all
+  ws.hosts.append(Host("second", "Studio", "ssh://studio.example.test"))
+  for host in ws.hosts {
+    host.connected = true
+    host.sessions = [Session([
+      "session_id": host.id + "-session", "label": host.label,
+      "windows": [["window_id": host.id + "-tab", "label": "Test"]],
+    ])]
+  }
+  func height(_ grid: SidebarGrid) -> CGFloat {
+    let sidebar = Sidebar(ws: ws)
+    let view = NSHostingView(rootView: VStack(spacing: grid.gap) {
+      sidebar.hostList(SidebarHosts(ws))
+    }.frame(width: 180))
+    return view.fittingSize.height
+  }
+  for size in SidebarGrid.limits {
+    ws.prefs = [SidebarGrid.key: String(size)]
+    let grid = ws.sidebarGrid
+    let section = grid.host + 2 * grid.pitch
+    ws.hostFilter = .all
+    #expect(abs(height(grid) - (2 * section + grid.gap + grid.hostSpacing)) <= 0.5)
+    ws.hostFilter = .only(["second"])
+    #expect(height(grid) == section)
+    if size == 13 { #expect(grid.hostSpacing == 16) }
+  }
+}
+
 @Test @MainActor func sidebarSizingAndDragThresholds() throws {
   _ = NSApplication.shared
   let ws = Workspace()

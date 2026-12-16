@@ -510,7 +510,7 @@ struct Sidebar: View {
       }
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
-  @ViewBuilder func hostSection(_ h: Host, sessions: [Session]) -> some View {
+  @ViewBuilder func hostSection(_ h: Host, sessions: [Session], separated: Bool) -> some View {
     GroupLine(
       grid: ws.sidebarGrid, ink: ws.ink,
       label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
@@ -519,6 +519,7 @@ struct Sidebar: View {
       add: h.connected ? { ws.newSession(h) } : nil, suppressHover: drag != nil || scrolling
     )
     .contextMenu { hostCommands(h) }
+    .padding(.top, separated ? ws.sidebarGrid.hostSpacing : 0)
     if !ws.collapsed.contains(h.id) || !ws.filter.isEmpty {
       hostStatus(h, empty: sessions.isEmpty)
       ForEach(sessions) { s in

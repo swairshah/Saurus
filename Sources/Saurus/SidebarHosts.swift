@@ -70,7 +70,8 @@ extension Sidebar {
       }
     }
     ForEach(list.sections) { section in
-      hostSection(section.host, sessions: section.sessions)
+      hostSection(
+        section.host, sessions: section.sessions, separated: section.id != list.sections.first?.id)
     }
     if !list.disconnected.isEmpty {
       Button {
@@ -84,6 +85,7 @@ extension Sidebar {
         }.foregroundStyle(ws.ink.opacity(0.6)).padding(.horizontal, 10)
           .frame(height: ws.sidebarGrid.host).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityValue(showDisconnected ? "Expanded" : "Collapsed")
+        .padding(.top, list.sections.isEmpty ? 0 : ws.sidebarGrid.hostSpacing)
       if showDisconnected {
         ForEach(list.disconnected) { h in
           HStack(spacing: 5) {

@@ -29,6 +29,8 @@ struct SidebarGrid: Equatable {
   var gap: CGFloat { 2 + (font - 13) }
   var pitch: CGFloat { row + gap }
   var host: CGFloat { row - 2 }
+  // Extra separation between machines, outside the draggable session grid.
+  var hostSpacing: CGFloat { pitch / 2 }
 }
 
 extension Workspace {
