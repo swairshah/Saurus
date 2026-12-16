@@ -32,6 +32,8 @@ type publicDesktop struct {
 	launches       map[string]terminalLaunch
 	sizes          map[string]terminalSizeRequest
 	streams        map[string]*terminalStream
+	watched        map[string]bool
+	restored       map[string]string
 	background     backgroundPanes
 	notifyPaused   bool
 	previews       map[string]*prefetchedPane
@@ -210,12 +212,20 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
 	reloadViews := force || d.reloadViews
+	closed := d.closedIDs
+	d.closedIDs = make(map[string]bool)
 	foregrounds := d.foregrounds
 	d.foregrounds = make(map[string]foregroundChange)
 	d.revisions = map[string]bool{}
 	d.metadata = map[string]bool{}
 	d.refreshList, d.reloadViews = false, false
 	d.mu.Unlock()
+	// The server detaches every client on destruction. Even if the same
+	// session is already back in the list, it needs a new attachment.
+	for id := range closed {
+		delete(d.attached, id)
+		delete(d.views, id)
+	}
 	// A bootstrap reply can include the selected view on first connect
 	// or several views on reconnect. In-flight events still win over it.
 	boot := map[string]M{}
@@ -362,6 +372,13 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 						continue
 					}
 					blocks[bid] = b
+					if closed[sid] || closed[wid] || closed[bid] {
+						changed[bid] = true
+						if d.restored == nil {
+							d.restored = make(map[string]string)
+						}
+						d.restored[bid] = sid
+					}
 					if change, ok := foregrounds[bid]; ok && !force && !changed[bid] {
 						changed[bid] = !change.apply(d.details[bid])
 					}
@@ -734,6 +751,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 	}
 	d.background = background
+	d.watched = desired
 	d.notifyPaused = flag(p, "notify_paused", false)
 	var opens, promoted []*terminalOpen
 	for _, o := range planned {
@@ -946,7 +964,10 @@ func (d *publicDesktop) inputParameters(p M, watchedSID string) (M, error) {
 	args, err := blockParameters(sid, bid, p)
 	if err == nil && str(p, "method") == "resize" {
 		a := obj(args, "args")
-		d.sizes[bid] = terminalSizeRequest{cols: int(num(a, "columns", 0)), rows: int(num(a, "rows", 0))}
+		d.sizes[bid] = terminalSizeRequest{
+			cols: int(num(a, "columns", 0)), rows: int(num(a, "rows", 0)),
+			width: int(num(a, "cell_width_px", 0)), height: int(num(a, "cell_height_px", 0)),
+		}
 	}
 	return args, err
 }
@@ -1033,6 +1054,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		if refreshErr != nil {
 			return refreshErr
+		}
+		if err := d.restoreStreams(); err != nil {
+			return err
 		}
 		err := enc.Encode(state)
 		state = nil
@@ -1369,6 +1393,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 			case "saurus.state":
 				answer, err = d.snapshot(true, nil)
+				if err == nil {
+					err = d.restoreStreams()
+				}
 			default:
 				answer, err = d.layoutRequest(method, p)
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {

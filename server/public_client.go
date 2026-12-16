@@ -29,6 +29,7 @@ type publicClient struct {
 	// Events are coalesced by session, not discarded during reconciliation.
 	mu          sync.Mutex
 	revisions   map[string]bool
+	closedIDs   map[string]bool
 	refreshList bool
 	reloadViews bool
 	metadata    map[string]bool
@@ -99,6 +100,18 @@ func (r *publicClient) event(e M) {
 	defer r.mu.Unlock()
 	if r.script != nil {
 		r.script.publishPublic(sid, name, p, sessionEvent)
+	}
+	// A close and Undo can both arrive before the desktop refreshes.
+	// A matching ID in the next view no longer guarantees a live stream.
+	if r.closedIDs != nil {
+		switch name {
+		case "session_destroyed":
+			r.closedIDs[sid] = true
+		case "window_closed":
+			r.closedIDs[str(p, "window_id")] = true
+		case "block_closed":
+			r.closedIDs[bid] = true
+		}
 	}
 	switch name {
 	case "session_created", "session_destroyed", "session_moved":
