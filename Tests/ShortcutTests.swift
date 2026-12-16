@@ -672,3 +672,57 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   ws.shortcutOverrides = [action: "ctrl+cmd+l"]
   #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃⌘L)")
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_KEY_FALLBACK"] != nil))
+@MainActor func desktopLuaPassThrough() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.shortcutOverrides = [:]
+  ws.sidebar = true
+  ws.activity = false
+  ws.start()
+  defer { ws.stop() }
+  func waitFor(_ stage: String, _ check: () -> Bool) async throws {
+    for _ in 0..<250 {
+      if check() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(stage) \(ws.notice) \(ws.local.configError)", code: 1)
+  }
+  func stroke(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, held: Bool = false) throws {
+    func event(_ type: NSEvent.EventType, repeating: Bool = false) throws -> NSEvent {
+      try #require(NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: flags, timestamp: 2, windowNumber: 0,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeating,
+        keyCode: code))
+    }
+    let down = try event(.keyDown)
+    #expect(ws.handle(down))
+    if held {
+      let repeated = try event(.keyDown, repeating: true)
+      #expect(ws.handle(repeated))
+    }
+    let up = try event(.keyUp)
+    #expect(ws.releaseForwardedKey(up) == !flags.contains(.control))
+  }
+  try await waitFor("two servers") {
+    ws.hosts.count == 2 && ws.hosts.allSatisfy { $0.connected && $0.block != nil }
+  }
+  let remote = ws.hosts[1]
+  for (host, dir) in [(ws.local, "HOME"), (remote, "SAURUS_KEY_FALLBACK")] {
+    ws.select(host, try #require(host.tab))
+    try stroke("/", 44, .command)
+    try stroke("k", 40, .control)
+    try stroke("b", 11, [], held: true)
+    try stroke(".", 47, .command)
+    // Switch before the replies arrive. Fallback input belongs to the original pane.
+    let other = host === remote ? ws.local : remote
+    ws.select(other, try #require(other.tab))
+    let raw = URL(fileURLWithPath: try #require(env[dir])).appendingPathComponent("keys.raw")
+    try await waitFor("release on \(dir)") {
+      (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("[46;9:3u") == true
+    }
+    #expect(ws.sidebar && !ws.activity)
+  }
+}

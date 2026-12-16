@@ -146,6 +146,7 @@ final class Workspace: ObservableObject {
   private var monitor: Any?
   private var pendingSequence: DispatchWorkItem?
   var forwardedPresses = [UInt16: ForwardedPress]()
+  var pendingRemoteKeys = [PendingRemoteKey]()
   var nonRepeatingPresses = Set<UInt16>()
   private var retries = [String: Int]()
   var paneNavigation = PaneNavigation()
@@ -294,6 +295,7 @@ final class Workspace: ObservableObject {
     cancelSidebarDrag = nil
     endSequence()
     forwardedPresses.removeAll()
+    pendingRemoteKeys.removeAll()
     nonRepeatingPresses.removeAll()
     reloadingConfiguration = nil
     preview.close()

@@ -35,7 +35,8 @@ func routesFor(p M) (actionRoutes, error) {
 		if v.ids[name] == "" {
 			return v, badRequest("unknown server " + name)
 		}
-		if strings.Contains(str(p, "action"), ".") {
+		// The period in a Lua shortcut such as cmd+. is a literal key.
+		if name := str(p, "action"); strings.Contains(name, ".") && !strings.HasPrefix(name, "__key_") {
 			return v, badRequest("a block action must run on its own server")
 		}
 		if str(p, "block_id") != "" && str(p, "session_id") == "" {

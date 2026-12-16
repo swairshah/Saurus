@@ -156,8 +156,64 @@ rex.bind("ctrl+w","com.superlogical.terminal.write",{data="hello"})
         print(f"Shortcuts, terminal edits, palette actions and a session job across tab switches passed with {Path(server).name}.")
 
 
+def callback_input(server):
+    """A Lua callback always runs locally, including on tabs owned by a second server."""
+    with endpoint(SAURUS) as local, endpoint(server) as remote:
+        for lab in (local, remote):
+            config = """
+local function pass(ctx,e)
+  assert(ctx.origin=="key" and ctx.block_id==e.block_id and rex.servers()[1]=="Studio")
+  local out=assert(io.open(os.getenv("HOME").."/callbacks","a"))
+  out:write((ctx.server or "Local").." "..e.keybinding.." "..e.action.."\\n")
+  out:close()
+  if e.keybinding=="b" then
+    assert(e.prefix[1]=="ctrl+[KeyK]")
+    return
+  end
+  return false
+end
+rex.bind("cmd+/",pass)
+rex.bind("ctrl+[KeyK]>b",pass)
+rex.bind("cmd+.",pass)
+""" if lab is local else """
+local function intercept() error("the other host must not see the binding") end
+rex.bind("b",intercept)
+rex.bind("cmd+.",intercept)
+rex.bind("cmd+/",intercept)
+"""
+            (lab.home / "init.lua").write_text(config)
+            lab("config", "reload")
+            out = lab.home / "keys.raw"
+            lab("new", "keys", "--shell=none", "--", sys.executable, "-c", COLLECT, str(out), "kitty")
+            for _ in range(200):
+                if out.exists():
+                    break
+                time.sleep(.01)
+            assert out.exists()
+        local("api", "call", "hosts.put",
+              json.dumps({"host": {"label": "Studio", "endpoints": [remote.address]}}))
+        env = dict(local.env, SAURUS_KEY_FALLBACK=str(remote.home),
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopLuaPassThrough"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        assert run.returncode == 0 and "desktopLuaPassThrough() passed" in run.stdout, run.stdout[-1650:]
+        assert (local.home / "callbacks").read_text().splitlines() == [
+            f"{host} {key}" for host in ["Local", "Studio"]
+            for key in ["cmd+/ press", "b press", "b repeat", "cmd+. press"]
+        ]
+        for lab in (local, remote):
+            actual = (lab.home / "keys.raw").read_bytes()
+            assert actual == (b"\x1b[47;9u\x1b[47;9:3u"
+                              b"\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u"
+                              b"\x1b[46;9u\x1b[46;9:3u"), actual
+        print(f"Declined Lua shortcuts kept key order, repeats and releases on local and {Path(server).name} panes.")
+
+
 if __name__ == "__main__":
     check()
+    callback_input(SAURUS)
     host_shortcuts(SAURUS)
     if os.access(REX, os.X_OK):
+        callback_input(REX)
         host_shortcuts(REX)

@@ -212,7 +212,7 @@ func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
 	}
 	d.Lock()
 	block, e := d.actionScope(peer, p, true)
-	script, config := peer.script, d.config
+	script, config, gui := peer.script, d.config, peer.gui
 	d.Unlock()
 	if e != nil {
 		return nil, true, e
@@ -233,6 +233,15 @@ func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
 		path += k.(string) + ">"
 	}
 	ctx := M{"session_id": p["session_id"], "block_id": p["block_id"], "client_id": peer.ID, "origin": "key"}
+	// A local desktop key can use rex.servers() just like a named action.
+	// Keep the session and fallback input on this server.
+	var routes actionRoutes
+	if gui && p["servers"] != nil {
+		routes, e = routesFor(M{"servers": p["servers"]})
+		if e != nil {
+			return nil, true, e
+		}
+	}
 	for _, r := range []*Runtime{script, config} {
 		if r == nil {
 			continue
@@ -244,7 +253,7 @@ func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
 		if !r.keyPaths[match] {
 			continue
 		}
-		handled, e := r.keyFunction(peer, ctx, match, event)
+		handled, e := r.keyFunction(peer, ctx, match, event, routes)
 		if e != nil {
 			return nil, true, e
 		}
@@ -306,13 +315,14 @@ func keyEvent(input, scope M, rawPrefix []any) (M, error) {
 	return event, nil
 }
 
-func (r *Runtime) keyFunction(peer *Peer, ctx M, path string, event M) (bool, error) {
+func (r *Runtime) keyFunction(peer *Peer, ctx M, path string, event M, routes actionRoutes) (bool, error) {
 	r.Lock()
 	defer r.Unlock()
 	defer r.finishWork()
 	r.peer = peer
 	defer func() { r.peer = nil }()
 	defer r.beginAction("__key_"+path, peer)()
+	r.frame.routes = routes
 	r.invoke("_context", ctx)
 	result, err := r.invoke("_dispatch_key", path, event)
 	if r.L.Context().Err() != nil {

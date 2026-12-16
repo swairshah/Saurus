@@ -97,51 +97,142 @@ enum ForwardedKey {
   }
 }
 
-// A held key must stay attached to its original PTY and connection even
-// when a Lua action moves the focus before key-up.
-@MainActor struct ForwardedPress {
+// Keep the original prefix, pane and connection for the lifetime of a key.
+// The focused tab may already have changed by the time Lua returns.
+@MainActor final class ForwardedPress {
   weak var host: Host?
   weak var bridge: Bridge?
+  weak var localBridge: Bridge?
   let session, block: String
   let prefix: [String]
-  func send(_ event: NSEvent) {
-    guard let host, let bridge, host.bridge === bridge,
+  let callback: String?
+  let context: Object
+  var delivered = false
+
+  init(_ ws: Workspace, _ pane: Block, _ prefix: [String], _ callback: String?) {
+    host = ws.host
+    bridge = ws.host.bridge
+    localBridge = ws.local.bridge
+    session = pane.session
+    block = pane.id
+    self.prefix = prefix
+    self.callback = callback
+    var params: Object = [:]
+    if callback != nil { ws.actionContext(&params, session: session, block: block) }
+    context = params
+  }
+
+  var destination: Host? {
+    guard let host, let bridge, host.bridge === bridge, !host.closingBlocks.contains(block),
       host.sessions.contains(where: {
         $0.id == session
           && $0.tabs.contains(where: { $0.blocks.contains(where: { $0.id == block }) })
       })
-    else { return }
-    var key = ForwardedKey.payload(event)
-    if event.type == .keyUp { key["action"] = "release" }
-    host.call(
-      "client.key",
-      [
-        "session_id": session, "block_id": block, "key": key, "prefix": prefix,
-      ])
+    else { return nil }
+    return host
+  }
+}
+
+// Local Lua may yield during a remote call. Replies can then arrive out of
+// order, and key-up often arrives before the response to key-down.
+@MainActor final class PendingRemoteKey {
+  let press: ForwardedPress
+  let payload: Object
+  var forward: Bool?
+  init(_ press: ForwardedPress, _ payload: Object) {
+    self.press = press
+    self.payload = payload
+  }
+
+  func deliver() {
+    guard forward == true, let host = press.destination else { return }
+    if payload.text("action") == "release" && !press.delivered { return }
+    press.delivered = true
+    // The local configuration already had its chance to consume the key.
+    // Going through client.key here would run the remote configuration too.
+    host.call("block.event", [
+      "session_id": press.session, "block_id": press.block,
+      "event": ["type": "key", "payload": payload] as Object,
+    ])
   }
 }
 
 extension Workspace {
-  func forwardKey(_ event: NSEvent, prefix: [String]) {
-    guard let b = block else { return }
-    let destination = ForwardedPress(
-      host: host, bridge: host.bridge, session: b.session, block: b.id, prefix: prefix)
-    forwardedPresses[event.keyCode] = destination
-    destination.send(event)
+  func forwardKey(_ event: NSEvent, prefix: [String], callback: String? = nil) {
+    guard let b = block else {
+      // A shortcut can create the first session. It has no terminal fallback.
+      if let callback {
+        var params: Object = [
+          "origin": "key", "action": callback,
+          "args": ["payload": ForwardedKey.payload(event), "prefix": prefix,
+                   "keybinding": keyName(event)] as Object,
+        ]
+        actionContext(&params, session: host.session?.id, block: nil)
+        local.call("client.action", params)
+      }
+      return
+    }
+    let press = ForwardedPress(self, b, prefix, callback)
+    forwardedPresses[event.keyCode] = press
+    sendForwardedKey(event, press)
   }
+  private func sendForwardedKey(_ event: NSEvent, _ press: ForwardedPress) {
+    guard let target = press.destination else { return }
+    var key = ForwardedKey.payload(event)
+    if event.type == .keyUp { key["action"] = "release" }
+    guard let callback = press.callback, target !== local else {
+      // client.key performs callbacks and writes unhandled input atomically
+      // on the owning server, including repeats and Kitty key releases.
+      var params: Object = [
+        "session_id": press.session, "block_id": press.block, "key": key, "prefix": press.prefix,
+      ]
+      params["servers"] = press.context["servers"]
+      target.call("client.key", params)
+      return
+    }
+    guard let bridge = press.localBridge, local.bridge === bridge,
+      !press.context.text("server").isEmpty else { return }
+    let item = PendingRemoteKey(press, key)
+    pendingRemoteKeys.append(item)
+    if event.type == .keyUp {
+      item.forward = true
+      flushRemoteKeys()
+      return
+    }
+    var params = press.context
+    params["action"] = callback
+    params["origin"] = "key"
+    params["args"] = ["payload": key, "prefix": press.prefix, "keybinding": keyName(event)] as Object
+    let id = UUID().uuidString
+    local.routes[id] = { [weak self] response in
+      guard let self else { return }
+      if let error = response.object("error").text("message").nonempty { self.show(error) }
+      item.forward = response.object("payload")["result"] as? Bool == false
+      self.flushRemoteKeys()
+    }
+    bridge.send("client.action", params, id: id)
+  }
+
+  private func flushRemoteKeys() {
+    while let item = pendingRemoteKeys.first, item.forward != nil {
+      pendingRemoteKeys.removeFirst()
+      if let bridge = item.press.localBridge, local.bridge === bridge { item.deliver() }
+    }
+  }
+
   func repeatForwardedKey(_ event: NSEvent) -> Bool {
     if !event.isARepeat {
       forwardedPresses.removeValue(forKey: event.keyCode)
       return false
     }
     guard let press = forwardedPresses[event.keyCode] else { return false }
-    if press.host === host && press.block == block?.id { press.send(event) }
+    if press.host === host && press.block == block?.id { sendForwardedKey(event, press) }
     return true
   }
   func releaseForwardedKey(_ event: NSEvent) -> Bool {
     nonRepeatingPresses.remove(event.keyCode)
     guard let press = forwardedPresses.removeValue(forKey: event.keyCode) else { return false }
-    press.send(event)
+    sendForwardedKey(event, press)
     return true
   }
 }

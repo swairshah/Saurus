@@ -278,25 +278,7 @@ extension Workspace {
       }
       let prefix = Array(path.keys.dropLast())
       if action.hasPrefix("__key_") {
-        let args: Object = [
-          "payload": ForwardedKey.payload(event), "prefix": prefix, "keybinding": key,
-        ]
-        var params: Object = ["origin": "key", "action": action, "args": args]
-        actionContext(&params, session: host.session?.id, block: block?.id)
-        let view = surface?.attachedPlatformView
-        local.call("client.action", params) { [weak self, weak view] response in
-          guard let self, response["result"] as? Bool != true, self.window?.isKeyWindow == true,
-            let view, self.surface?.attachedPlatformView === view
-          else { return }
-          if prefix.isEmpty {
-            if self.defaultKey(key, event) { return }
-            if event.modifierFlags.contains(.command) {
-              _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
-              return
-            }
-          }
-          view.keyDown(with: event)
-        }
+        forwardKey(event, prefix: prefix, callback: action)
       } else if remoteName != nil {
         performRemoteAction(action, origin: "key", args: binding.args)
       } else if action == "client.key.forward" {
