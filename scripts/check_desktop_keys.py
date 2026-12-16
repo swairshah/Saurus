@@ -51,6 +51,10 @@ rex.bind("ctrl+E>g","client.tab.new")
 rex.bind("ctrl+e","client.sidebar.toggle")
 rex.bind("cmd+K>j","client.sidebar.toggle")
 rex.bind("F4","client.sidebar.toggle")
+rex.unbind("copy/h", "pane.copy_mode.move")
+rex.bind("copy/x", "pane.copy_mode.move", { to = "left" })
+rex.bind("copy/z", "pane.copy_mode.move", { select = true, to = "right" })
+rex.bind("copy/g>g", "pane.copy_mode.move", { to = "history_top" })
 rex.unbind("cmd+t","client.tab.new")"""
 
 

@@ -124,6 +124,17 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     h.connected && ws.block != nil && !h.config.rows("key_steps").isEmpty
   }
   #expect(h.configError == "")
+  ws.copyBuffer = CopyBuffer("abcd\nsecond")
+  try press("g", 5)
+  try press("g", 5)
+  try press("z", 6)
+  #expect(ws.copyBuffer?.selected == "ab")
+  try press("h", 4)
+  #expect(ws.copyBuffer?.cursor.col == 1)
+  try press("x", 7)
+  #expect(ws.copyBuffer?.cursor == .init(row: 0, col: 0))
+  try press("q", 12)
+  #expect(ws.copyBuffer == nil)
   try press("k", 40, .control)
   #expect(ws.sequence.keys == ["ctrl+[KeyK]"])
   let hints = ws.shortcuts.hints(in: ws.sequence, actions: [:])

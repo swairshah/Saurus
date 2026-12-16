@@ -43,9 +43,11 @@ import Testing
   let ws = Workspace()
   ws.shortcutOverrides = [:]
   func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags) throws {
-    let event = try #require(NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-      context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+        keyCode: code))
     #expect(ws.handle(event))
   }
   let positions: [(UInt16, NSEvent.ModifierFlags, Int, Int)] = [
@@ -66,10 +68,14 @@ import Testing
     #expect(ws.copyBuffer?.cursor == CopyBuffer.Point(row: row, col: col))
     #expect(ws.copyBuffer?.mode == "char")
   }
-  ws.local.config = ["key_steps": [[
-    "op": "bind", "keys": ["ctrl+l"], "action": "pane.copy_mode.move",
-    "args": ["to": "right", "count": 3, "select": true],
-  ] as Object]]
+  ws.local.config = [
+    "key_steps": [
+      [
+        "op": "bind", "keys": ["ctrl+l"], "action": "pane.copy_mode.move",
+        "args": ["to": "right", "count": 3, "select": true],
+      ] as Object
+    ]
+  ]
   ws.copyBuffer = CopyBuffer("testing")
   #expect(ws.copyKey("ctrl+l", characters: ""))
   #expect(ws.copyBuffer?.selected == "test")
@@ -137,4 +143,84 @@ import Testing
   ws.perform("client.scroll.top")
   #expect(ws.copyBuffer?.cursor.row == 0)
   #expect(ws.copyBuffer?.anchor != nil)
+}
+
+@Test @MainActor func copyShortcutRecordingAndExport() throws {
+  let ws = Workspace()
+  let saved = [
+    "copy/left": "x", "copy/select_right": "z", "copy/digit_1": "i",
+    "copy/find_backward": "ctrl+r", "client.tab.next": "ctrl+r",
+  ]
+  ws.shortcutOverrides = saved
+  let map = ShortcutMap(saved: saved, lua: ["copy/x", "copy/g>g"])
+  #expect(map.problem("x", for: "copy/left") == nil)
+  #expect(map.problem("h", for: "copy/down") == nil)
+  #expect(map.problem("left", for: "copy/down") != nil)
+  #expect(map.problem("ctrl+r", for: "client.tab.next") == nil)
+  #expect(map.problem("ctrl+r", for: "copy/find_backward") == nil)
+  #expect(map.problem("cmd+q", for: "copy/left") != nil)
+  #expect(map.problem("x", for: "client.tab.next") != nil)
+  #expect(map.shadowsLua("copy/g") && !map.shadowsLua("x"))
+  #expect(map.export.contains(#"rex.unbind("copy/h", "pane.copy_mode.move")"#))
+  #expect(map.export.contains(#"rex.bind("copy/x", "pane.copy_mode.move", { to = "left" })"#))
+  #expect(
+    map.export.contains(
+      #"rex.bind("copy/z", "pane.copy_mode.move", { select = true, to = "right" })"#))
+  #expect(map.export.contains(#"rex.bind("copy/i", "pane.copy_mode.count", { digit = 1 })"#))
+  #expect(
+    map.export.contains(
+      #"rex.bind("copy/ctrl+r", "pane.copy_mode.find", { direction = "backward", till = false })"#))
+  let choices = ws.shortcutChoices()
+  let left = try #require(choices.first { $0.id == "copy/left" })
+  #expect(choices.filter { $0.id == "client.key.forward" }.count == 1)
+  #expect(!ws.choices().contains { $0.id == "copy/left" })
+  #expect(ws.shortcuts.matchingKey(ShortcutFilter("copy mode"), for: left) == "x")
+  #expect(ws.shortcuts.matchingKey(ShortcutFilter("left"), for: left) == "left")
+  #expect(ws.shortcuts.shortcuts["copy/select_right"] == "z")
+  #expect(ws.shortcuts.shortcuts["copy/digit_1"] == "i")
+  #expect(ws.shortcuts.shortcuts["copy/find_backward"] == "ctrl+r")
+}
+
+@Test @MainActor func copySequencesAndRecorderStayInCopyMode() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.local.config = [
+    "key_steps": [
+      [
+        "op": "bind", "mode": "copy", "keys": ["g", "g"], "action": "pane.copy_mode.move",
+        "args": ["to": "history_top"],
+      ],
+      [
+        "op": "bind", "mode": "copy", "keys": ["x"], "action": "pane.copy_mode.move",
+        "args": ["to": "down"],
+      ],
+      ["op": "remove", "mode": "copy", "keys": ["j"], "action": "pane.copy_mode.move"],
+    ] as [Object]
+  ]
+  ws.shortcutOverrides = ["copy/right": "x"]
+  func press(_ letter: String, _ code: UInt16) throws -> Bool {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false,
+        keyCode: code))
+    return ws.handle(event)
+  }
+  #expect(try !press("x", 7))
+  ws.copyBuffer = CopyBuffer("0123456789abc\nsecond")
+  #expect(try press("g", 5))
+  #expect(ws.sequence.mode == "copy")
+  #expect(try press("g", 5))
+  #expect(ws.sequence.isEmpty && ws.copyBuffer?.cursor.row == 0)
+  #expect(try press("j", 38))
+  #expect(ws.copyBuffer?.cursor.row == 0)
+  #expect(try press("l", 37))
+  #expect(ws.copyBuffer?.cursor.col == 0)
+  #expect(try press("1", 18))
+  #expect(try press("0", 29))
+  #expect(try press("x", 7))
+  #expect(ws.copyBuffer?.cursor == .init(row: 0, col: 10))
+  #expect(try press("q", 12))
+  #expect(ws.copyBuffer == nil)
+  #expect(try !press("x", 7))
 }

@@ -206,30 +206,6 @@ struct CopyBuffer {
   }
 }
 
-private let motions = [
-  "h": "left", "left": "left", "j": "down", "down": "down", "k": "up", "up": "up", "l": "right",
-  "right": "right",
-  "0": "line_start", "home": "line_start", "shift+6": "line_first_non_blank", "shift+4": "line_end",
-  "end": "line_end",
-  "w": "word_forward", "b": "word_backward", "e": "word_end", "shift+w": "big_word_forward",
-  "shift+b": "big_word_backward", "shift+e": "big_word_end",
-  "shift+h": "screen_top", "shift+m": "screen_middle", "shift+l": "screen_bottom",
-  "ctrl+u": "half_page_up", "ctrl+d": "half_page_down",
-  "ctrl+f": "page_down", "pagedown": "page_down", "ctrl+b": "page_up", "pageup": "page_up",
-  "ctrl+y": "scroll_up", "ctrl+e": "scroll_down",
-  "g": "history_top", "shift+g": "history_bottom", "shift+[": "paragraph_backward",
-  "shift+]": "paragraph_forward",
-]
-// These take priority over the normal split-pane and prompt shortcuts only
-// during copy mode. The names use ShortcutStroke's modifier order.
-private let selectionMotions = [
-  "shift+left": "left", "shift+right": "right", "shift+up": "up", "shift+down": "down",
-  "alt+shift+left": "word_backward", "alt+shift+right": "word_forward",
-  "shift+cmd+left": "line_start", "shift+cmd+right": "line_end",
-  "shift+home": "line_start", "shift+end": "line_end",
-  "shift+pageup": "page_up", "shift+pagedown": "page_down",
-  "shift+cmd+up": "history_top", "shift+cmd+down": "history_bottom",
-]
 extension Workspace {
   func copyCommand(_ name: String, _ a: Object = [:]) {
     if name == "enter" {
@@ -249,6 +225,7 @@ extension Workspace {
     if name != "count" && name != "find" { buf.count = 0 }
     switch name {
     case "exit":
+      if sequence.mode == "copy" { endSequence() }
       copyBuffer = nil
       focus()
       return
@@ -313,58 +290,35 @@ extension Workspace {
   }
   func copyKey(_ key: String, characters: String, physical: String = "") -> Bool {
     guard var buf = copyBuffer else { return false }
-    if key == "escape" || key == "ctrl+c" {
-      copyCommand("exit")
-      return true
-    }
     if !buf.pending.isEmpty {
-      buf.find(buf.pending, characters, max(1, buf.count))
+      if key != "escape" && key != "ctrl+c" {
+        buf.find(buf.pending, characters, max(1, buf.count))
+      }
       buf.pending = ""
       buf.count = 0
       copyBuffer = buf
       return true
     }
-    if case .run(let binding, _) = shortcuts.resolve(
-      key, physical: physical, modes: modes, sequence: sequence),
-      binding.action.hasPrefix("pane.copy_mode.")
-    {
-      let name = String(binding.action.dropFirst("pane.copy_mode.".count))
-      copyCommand(name == "enter" ? "exit" : name, binding.args)
-      return true
-    }
-    if let n = Int(key), n > 0 || buf.count > 0 {
-      copyCommand("count", ["digit": n])
-      return true
-    }
-    if let motion = motions[key] {
-      copyCommand("move", ["to": motion])
-      return true
-    }
-    if let motion = selectionMotions[key] {
-      copyCommand("move", ["to": motion, "select": true])
-      return true
-    }
-    switch key {
-    case "q": copyCommand("exit")
-    case "v", "shift+v", "ctrl+v":
-      copyCommand("select", ["mode": key == "v" ? "char" : key == "shift+v" ? "line" : "block"])
-    case "o": copyCommand("swap_ends")
-    case "y", "enter", "cmd+c": copyCommand("yank")
-    case "shift+d": copyCommand("copy_to_line_end")
-    case "/", "shift+/": copyCommand("search", ["direction": key == "/" ? "forward" : "backward"])
-    case "n", "shift+n":
-      copyCommand("search_again", ["direction": key == "n" ? "same" : "opposite"])
-    case "f", "t", "shift+f", "shift+t":
-      copyCommand(
-        "find",
-        ["direction": key.contains("shift") ? "backward" : "forward", "till": key.hasSuffix("t")])
-    case ";", ",": copyCommand("find_again", ["direction": key == ";" ? "same" : "opposite"])
-    default:
-      if key.hasPrefix("shift+"), let to = motions[String(key.dropFirst(6))] {
-        copyCommand("move", ["to": to, "select": true])
-      } else if key.contains("cmd+") {
-        return false
+    // Resolve the copy/ table before global actions. Multi-key prefixes and
+    // non-copy actions continue through the shared AppKit dispatcher.
+    let match = shortcuts.resolve(
+      key, physical: physical, modes: modes + [("copy", false)], sequence: sequence)
+    switch match {
+    case .run(let binding, _):
+      if binding.action.hasPrefix("pane.copy_mode.") {
+        if key == "0", buf.count > 0, binding.order < 0 {
+          copyCommand("count", ["digit": 0])
+        } else {
+          let name = String(binding.action.dropFirst("pane.copy_mode.".count))
+          copyCommand(name == "enter" ? "exit" : name, binding.args)
+        }
+        return true
       }
+      return false
+    case .prefix: return false
+    case .blocked, .cancel, .unbound: return true
+    case .leave: copyCommand("exit")
+    case .pass: return !key.contains("cmd+")
     }
     return true
   }

@@ -52,6 +52,11 @@ struct ShortcutBindings {
     var definitions = [ShortcutSequence: [Binding]]()
     var blocked = Set<ShortcutSequence>()
     var order = 0
+    for (key, item) in CopyShortcut.byKey {
+      definitions[ShortcutSequence(mode: "copy", keys: [key])] = [
+        Binding(action: item.action, args: item.args, order: -1)
+      ]
+    }
     for (mode, value) in config.object("modes") {
       if (value as? Object)?["exclusive"] as? Bool == true { exclusive.insert(mode) }
     }
@@ -64,7 +69,7 @@ struct ShortcutBindings {
         var path = name
         var mode = ""
         if let split = name.firstIndex(of: "/"),
-          config.object("modes")[String(name[..<split])] != nil
+          name[..<split] == "copy" || config.object("modes")[String(name[..<split])] != nil
         {
           mode = String(name[..<split])
           path = String(name[name.index(after: split)...])
@@ -93,7 +98,9 @@ struct ShortcutBindings {
       let action = row.text("action")
       if op == "remove" {
         definitions[path]?.removeAll { $0.action == action || action.isEmpty }
-        if mode.isEmpty, keys == [Self.directoryKey], !action.isEmpty {
+        if mode == "copy", keys.count == 1, CopyShortcut.byKey[keys[0]]?.action == action {
+          blocked.insert(path)
+        } else if mode.isEmpty, keys == [Self.directoryKey], !action.isEmpty {
           hiddenDefaults.insert(action)
         } else if action.isEmpty
           || (mode.isEmpty && keys.count == 1 && Self.defaultCommand(keys[0]) == action)
@@ -116,7 +123,22 @@ struct ShortcutBindings {
     where path.mode.isEmpty && bindings.last?.action.isEmpty == false {
       luaKeys.insert(path.keys.joined(separator: ">"))
     }
+    for (path, bindings) in definitions
+    where path.mode == "copy" && (bindings.last?.order ?? 0) > 0 {
+      luaKeys.insert("copy/" + path.keys.joined(separator: ">"))
+    }
     for id in overrides.keys.sorted() {
+      if let item = CopyShortcut.byID[id] {
+        let path = ShortcutSequence(mode: "copy", keys: [item.keys[0]])
+        definitions[path]?.removeAll { $0.order == -1 }
+        if let raw = overrides[id]?.nonempty {
+          order += 1
+          let target = ShortcutSequence(mode: "copy", keys: [ShortcutStroke.normalize(raw)])
+          definitions[target, default: []].append(
+            Binding(action: item.action, args: item.args, order: order))
+        }
+        continue
+      }
       if let old = commands.first(where: { $0.id == id })?.key.nonempty {
         let path = ShortcutSequence(keys: [old])
         definitions[path]?.removeAll { $0.action == id }
@@ -160,6 +182,28 @@ struct ShortcutBindings {
     for (key, action) in Self.aliases where graph[ShortcutSequence()]?[key] == nil {
       alternatives[action, default: []].append(key)
     }
+    let copyRoot = ShortcutSequence(mode: "copy")
+    for item in CopyShortcut.all {
+      for key in item.keys {
+        guard case .run(let binding, _) = graph[copyRoot]?[key]?.match, binding.order == -1 else {
+          continue
+        }
+        if shortcuts[item.id] == nil {
+          shortcuts[item.id] = key
+        } else {
+          alternatives[item.id, default: []].append(key)
+        }
+      }
+    }
+    for (path, binding) in winners where path.mode == "copy" && binding.order > 0 {
+      guard let item = CopyShortcut.matches(binding),
+        case .run(let current, _) = graph[
+          ShortcutSequence(mode: "copy", keys: Array(path.keys.dropLast()))
+        ]?[path.keys.last ?? ""]?.match, current.order == binding.order
+      else { continue }
+      if let previous = shortcuts[item.id] { alternatives[item.id, default: []].append(previous) }
+      shortcuts[item.id] = path.keys.joined(separator: ">")
+    }
     for (path, binding) in winners where path.mode.isEmpty && !binding.action.isEmpty {
       var parent = ShortcutSequence()
       for stroke in path.keys {
@@ -184,6 +228,10 @@ struct ShortcutBindings {
     if filter.query.isEmpty { return key }
     if filter.matches(key) { return key }
     if let hit = alternatives[item.id]?.first(where: filter.matches) { return hit }
+    if CopyShortcut.byID[item.id] != nil,
+      item.detail.localizedCaseInsensitiveContains(filter.query)
+        || item.keywords.localizedCaseInsensitiveContains(filter.query)
+    { return key }
     return item.title.localizedCaseInsensitiveContains(filter.query)
       || item.id.localizedCaseInsensitiveContains(filter.query) ? key : nil
   }

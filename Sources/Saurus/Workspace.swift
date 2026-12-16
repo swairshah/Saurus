@@ -565,6 +565,7 @@ final class Workspace: ObservableObject {
         unread.remove(id)
         updateBadge()
       }
+      if sequence.mode == "copy" { endSequence() }
       copyBuffer = nil
       search = false
       focus()

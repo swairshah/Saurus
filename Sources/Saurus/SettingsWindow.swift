@@ -259,7 +259,7 @@ struct Preferences: View {
     let themes = ws.themeNames.filter(matches)
     let bindings = ws.shortcuts
     let query = ShortcutFilter(filter)
-    let shortcuts = ws.choices().filter {
+    let shortcuts = ws.shortcutChoices().filter {
       !$0.id.hasPrefix("client.setting.") && bindings.matchingKey(query, for: $0) != nil
     }
     return Form {

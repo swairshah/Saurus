@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension Workspace {
+  // These actions require a key event or an active copy buffer. Keep them
+  // searchable in Settings without adding inert entries to the palette.
+  func shortcutChoices() -> [Choice] {
+    var rows = choices()
+    rows.append(Choice(id: "client.key.forward", title: "Send Key to Server", run: {}))
+    rows += CopyShortcut.all.map { item in
+      Choice(id: item.id, title: item.title, detail: "Copy Mode", keywords: item.action, run: {})
+    }
+    return rows
+  }
+}
+
 struct ShortcutMap {
   var saved: [String: String]
   var lua: Set<String>
@@ -26,6 +39,21 @@ struct ShortcutMap {
         let action = String(id.split(separator: ":").last ?? "")
         return "-- Record \(quote(key)) for remote action \(quote(action)) in Saurus Settings."
       }
+      if let item = CopyShortcut.byID[id] {
+        let original = item.keys[0]
+        let unbind = original == key ? "" :
+          "rex.unbind(\(quote("copy/" + original)), \(quote(item.action)))\n"
+        let fields = item.args.keys.sorted().compactMap { name -> String? in
+          switch item.args[name] {
+          case let text as String: return name + " = " + quote(text)
+          case let flag as Bool: return name + " = " + String(flag)
+          case let digit as Int: return name + " = " + String(digit)
+          default: return nil
+          }
+        }
+        let args = fields.isEmpty ? "" : ", { " + fields.joined(separator: ", ") + " }"
+        return unbind + "rex.bind(\(quote("copy/" + key)), \(quote(item.action))\(args))"
+      }
       let original = commands.first(where: { $0.id == id })?.key ?? ""
       let unbind =
         original.isEmpty || original == key ? "" : "rex.unbind(\(quote(original)), \(quote(id)))\n"
@@ -35,8 +63,9 @@ struct ShortcutMap {
     }.joined(separator: "\n")
   }
   func problem(_ key: String, for action: String) -> String? {
+    let copy = CopyShortcut.byID[action] != nil
     guard let stroke = ShortcutStroke(key),
-      stroke.modifiers.contains(where: { $0 != "shift" })
+      copy || stroke.modifiers.contains(where: { $0 != "shift" })
     else {
       return "Include Command, Control or Option."
     }
@@ -47,8 +76,23 @@ struct ShortcutMap {
     ].contains(key) {
       return "This shortcut is reserved by macOS or the Edit menu."
     }
-    if let other = saved.first(where: { ShortcutStroke.normalize($0.value) == key && $0.key != action }) {
-      return "Assigned to " + other.key
+    if let other = saved.first(where: {
+      (CopyShortcut.byID[$0.key] != nil) == copy && $0.key != action
+        && ShortcutStroke.normalize($0.value) == key
+    }) {
+      return "Assigned to " + (CopyShortcut.byID[other.key]?.title ?? other.key)
+    }
+    if copy {
+      if let other = CopyShortcut.byKey[key], other.id != action,
+        key != other.keys.first || saved[other.id] == nil
+      {
+        return "Assigned to " + other.title
+      }
+      let enter = "pane.copy_mode.enter"
+      if key == (saved[enter] ?? commands.first { $0.id == enter }?.key) {
+        return "Assigned to Enter Copy Mode"
+      }
+      return nil
     }
     if let item = commands.first(where: { $0.id != action && $0.key == key && saved[$0.id] == nil })
     {
@@ -108,6 +152,7 @@ struct ShortcutSheet: View {
     let check = ShortcutMap(
       saved: ws.shortcutOverrides, lua: ws.shortcuts.luaKeys)
     let error = check.problem(candidate, for: choice.id)
+    let copy = CopyShortcut.byID[choice.id] != nil
     VStack(alignment: .leading, spacing: 14) {
       Text(choice.title).font(.headline)
       Text(candidate.isEmpty ? "Press a shortcut" : pretty(candidate)).font(.title3)
@@ -118,9 +163,9 @@ struct ShortcutSheet: View {
       Text(
         registrationError.nonempty
           ?? (candidate.isEmpty
-            ? "Include Command, Control or Option."
+            ? (copy ? "Press a key or shortcut for copy mode." : "Include Command, Control or Option.")
             : error
-              ?? (check.shadowsLua(candidate)
+              ?? (check.shadowsLua(copy ? "copy/" + candidate : candidate)
                 ? "This shortcut will override init.lua." : "Ready to use"))
       )
       .foregroundStyle(.secondary).font(.callout)
@@ -181,6 +226,7 @@ extension Preferences {
   }
   private func group(_ item: Choice) -> String {
     let name = item.id
+    if CopyShortcut.byID[name] != nil { return "Copy Mode" }
     if GlobalShortcuts.actions.contains(name) { return "Global" }
     if name.hasPrefix("client.window.") || name == "pane.close" { return "Window" }
     if name.hasPrefix("client.tab.") { return "Tabs" }
@@ -234,11 +280,11 @@ extension Preferences {
   var shortcutEditor: some View {
     let bindings = ws.shortcuts
     let query = ShortcutFilter(shortcutQuery)
-    let keys = ws.choices().compactMap { item in
+    let keys = ws.shortcutChoices().compactMap { item in
       bindings.matchingKey(query, for: item).map { (item, $0) }
     }
     let groups = [
-      "Global", "Window", "App", "Sessions", "Tabs", "Panes", "Remote Hosts", "Actions", "Settings",
+      "Global", "Window", "App", "Sessions", "Tabs", "Panes", "Copy Mode", "Remote Hosts", "Actions", "Settings",
     ]
     return VStack(spacing: 0) {
       HStack {
@@ -272,6 +318,9 @@ extension Preferences {
                 }
                 if title == "Global" {
                   Text("These shortcuts work from any app, even when Saurus is in the background.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
+                } else if title == "Copy Mode" {
+                  Text("These shortcuts work only in copy mode. You can assign a single key without modifiers.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 10)
                 }
               }

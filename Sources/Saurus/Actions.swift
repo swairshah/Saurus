@@ -176,7 +176,7 @@ extension Workspace {
       if !event.isARepeat { setupKeys.send(direction) }
       return true
     }
-    if copyBuffer != nil {
+    if copyBuffer != nil && sequence.isEmpty {
       if shortcuts.overlayAction(key, physical: physical) == "pane.copy_mode.enter" {
         copyCommand("exit")
         return true
@@ -223,7 +223,8 @@ extension Workspace {
       return false
     }
     let resolved = shortcuts.resolve(
-      key, physical: physical, modes: modes, sequence: sequence, searching: search)
+      key, physical: physical, modes: copyBuffer != nil ? modes + [("copy", false)] : modes,
+      sequence: sequence, searching: search)
     switch resolved {
     case .leave:
       modes.removeLast()
