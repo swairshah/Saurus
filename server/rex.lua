@@ -1,6 +1,6 @@
 -- Shared Lua API. The host supplies _rpc, _exec, _prompt and the JSON codec.
 local actions, bindings, handlers, modeOrder = {}, {}, {}, {}
-local steps, registered, handles = {}, {}, {}
+local steps, registered, handles, inspected = {}, {}, {}, {}
 local meta = { actions={}, bindings={}, modes={}, hosts={}, declared_hosts={}, settings={} }
 -- Only functions behind registered keys may change during dispatch. The
 -- keymap, action catalog and event subscriptions describe the loaded file.
@@ -11,7 +11,11 @@ local function record(op)
   table.insert(steps,op)
   return op
 end
-function _keys() return {steps=steps,actions=registered} end
+function _keys()
+  -- Inspection handles can only be used while the file loads.
+  if not _loading() then inspected={} end
+  return {steps=steps,actions=registered}
+end
 local ctx, queue = {}, {}
 rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
 saurus = rex
@@ -118,15 +122,64 @@ function rex.action(a)
   actions[a.name]=a.run
   meta.actions[a.name]={title=a.title, category=a.category or "Actions", description=a.description, keywords=a.keywords, args=schema,repeats=a.repeats}
 end
-local function declareMode(name,opts,at)
-  assert(name~="root" and name:match("^[a-z0-9_-]+$"),"invalid mode name")
+local modeSources = {}
+local function modeProblem(name)
+  if type(name)~="string" then return "expected a string, got "..type(name) end
+  if name=="" then return "a mode needs a name" end
+  if name=="root" then return 'mode name "root" is reserved for bindings outside every mode' end
+  if not name:match("^[a-z0-9_-]+$") then
+    return ('mode name %q may contain only lowercase letters, digits, underscores and hyphens'):format(name)
+  end
+end
+local function declareMode(name,opts,at,full)
   if not meta.modes[name] then table.insert(modeOrder,name) end
   meta.modes[name]={name=name,exclusive=opts and opts.exclusive or false,source=at}
+  modeSources[name]={file=full,explicit=opts~=nil}
+end
+local function forgetMode(name)
+  meta.modes[name],modeSources[name]=nil,nil
+  for i,v in ipairs(modeOrder) do if v==name then table.remove(modeOrder,i);break end end
 end
 function rex.mode(name,opts)
   loadOnly("mode")
-  declareMode(name,opts,source())
-  record{op="mode",mode=name,exclusive=opts and opts.exclusive or false,source=source()}
+  local at,full=source(),source(true)
+  local function problem(msg) _diagnostic("error",at,"rex.mode: "..msg) end
+  local err=modeProblem(name)
+  if err then return problem(err) end
+  if opts==nil then opts={} end
+  if type(opts)~="table" then return problem("expected a table, got "..type(opts)) end
+  if opts.exclusive~=nil and type(opts.exclusive)~="boolean" then
+    return problem('option "exclusive" must be a boolean, got '..type(opts.exclusive))
+  end
+  for key in pairs(opts) do
+    if type(key)~="string" then return problem("option names must be strings, got "..type(key)) end
+    if key~="exclusive" then
+      _diagnostic("warning",at,('rex.mode: option %q is not supported by this version of Rex and was ignored'):format(key))
+    end
+  end
+  local prior=modeSources[name]
+  if prior and prior.explicit then
+    _diagnostic("warning",at,('mode %q is already declared at %s, so this declaration replaces its options'):format(name,prior.file),name)
+  end
+  declareMode(name,opts,at,full)
+  record{op="mode",mode=name,exclusive=opts.exclusive or false,source=at}
+end
+-- A slash in a chord (cmd+/) or sequence is a key, not a mode delimiter.
+local function parsePath(key)
+  local mode,suffix=key:match("^([^+>/]+)/(.*)$")
+  if mode then
+    local err=modeProblem(mode)
+    if err then return nil,err end
+    if suffix=="" then return nil,('%q names mode %q but no key after the slash'):format(key,mode) end
+  end
+  local normalized,keys=_normalize_keys(suffix or key)
+  return normalized,keys,mode
+end
+local function copyArguments(args)
+  if args==nil then return end
+  local json,err=_encode(args)
+  if not json then error("binding arguments: "..err:gsub("^rex.json.encode: ",""),3) end
+  return _decode(json)
 end
 local function path(b) return b.mode and b.mode.."/"..b.key or b.key end
 local function refreshBinding(key)
@@ -148,16 +201,25 @@ local function refreshBinding(key)
   meta.bindings[key]={action="",key=key}
 end
 function rex.bind(key, action, args)
-  assert(type(key)=="string" and key~="","expected a key")
   if type(action)~="function" then loadOnly("bind") end
-  local mode,suffix=key:match("^([%w_-]+)/(.+)$")
-  local at=source()
-  local normalized,keys=_normalize_keys(suffix or key)
+  local at,full=source(),source(true)
+  local function problem(msg)
+    if not _loading() then error("rex.bind: "..msg,3) end
+    _diagnostic("error",at,"rex.bind: "..msg)
+  end
+  if type(key)~="string" then return problem("expected a string, got "..type(key)) end
+  if type(action)~="string" and type(action)~="function" then
+    return problem("expected an action name or function, got "..type(action))
+  end
+  if args~=nil and type(args)~="table" then return problem("expected a table, got "..type(args)) end
+  if action=="" then error("action name is required",2) end
+  local normalized,keys,mode=parsePath(key)
   if not normalized then
     if _loading() then _diagnostic("error",at,keys) end
     return
   end
-  local b={key=normalized,mode=mode,args=args,source=at}
+  args=copyArguments(args)
+  local b={key=normalized,mode=mode,args=args,source=at,file=full}
   key=path(b)
   if type(action)=="function" then
     if mode then
@@ -167,31 +229,56 @@ function rex.bind(key, action, args)
     end
     b.fn=action
   else
-    assert(type(action)=="string" and action~="","expected action name or function")
     b.action=action
   end
-  if mode and not meta.modes[mode] then declareMode(mode,nil,at) end
+  if mode and not meta.modes[mode] then declareMode(mode,nil,at,full) end
   table.insert(bindings,b)
   if not _loading() then return end
   handles[b]=record{op="bind",key=b.key,keys=keys,handler=b.fn and true or nil,mode=mode,action=b.action or "client.key.forward",source=at,args=b.args}
   refreshBinding(key)
 end
 function rex.unbind(key,target)
-  local one=type(key)=="table" and key.key and key
-  local mode=type(key)=="table" and not one and key.mode
+  local at=source()
   local changing=not _loading()
-  if one or mode then loadOnly("unbind") end
-  if mode then record{op="remove",mode=mode,source=source()}
-  elseif not one then
-    local group,suffix=key:match("^([%w_-]+)/(.+)$")
-    local normalized,keys=_normalize_keys(suffix or key)
+  local function problem(msg)
+    if changing then error("rex.unbind: "..msg,3) end
+    _diagnostic("error",at,"rex.unbind: "..msg)
+    return 0
+  end
+  local one,mode,group
+  if type(key)=="table" then
+    loadOnly("unbind")
+    one=inspected[key]
+    if one then
+      if not handles[one] then return problem("this binding from rex.bindings was already removed") end
+      group=one.mode
+    else
+      local expected="expected { mode = name } or a binding from rex.bindings"
+      for k in pairs(key) do
+        if k~="mode" then return problem(expected..(", but the table has the field %q"):format(tostring(k))) end
+      end
+      mode=key.mode
+      if mode==nil or mode=="" then return problem(expected) end
+      if type(mode)~="string" then return problem('field "mode" must be a string, got '..type(mode)) end
+      local err=modeProblem(mode)
+      if err then return problem(err) end
+      record{op="remove",mode=mode,source=at}
+    end
+  else
+    if type(key)~="string" then return problem("expected a string, got "..type(key)) end
+    if target~=nil and type(target)~="string" and type(target)~="function" then
+      return problem("expected an action name or function, got "..type(target))
+    end
+    if target=="" then error("action name is required",2) end
+    local normalized,keys
+    normalized,keys,group=parsePath(key)
     if not normalized then
-      if not changing then _diagnostic("error",source(),keys) end
+      if not changing then _diagnostic("error",at,keys) end
       return 0
     end
     key=group and group.."/"..normalized or normalized
     if not changing and type(target)~="function" then
-      record{op="remove",key=normalized,keys=keys,mode=group,action=target,source=source()}
+      record{op="remove",key=normalized,keys=keys,mode=group,action=target,source=at}
     end
   end
   local n=0
@@ -200,7 +287,7 @@ function rex.unbind(key,target)
     local matches=not one and not mode and path(b)==key and
       (target==nil or target==b.fn or target==b.action)
     if (mode and b.mode==mode) or one==b or (matches and (not changing or b.fn)) then
-      if not changing and (one or type(target)=="function") and handles[b] then handles[b].op="skip" end
+      if not changing and handles[b] then handles[b].op="skip" end
       handles[b]=nil
       table.remove(bindings,i)
       n=n+1
@@ -209,12 +296,15 @@ function rex.unbind(key,target)
   if changing then return n end
   if mode then
     for k in pairs(meta.bindings) do if k:sub(1,#mode+1)==mode.."/" then meta.bindings[k]=nil end end
-    meta.modes[mode]=nil
-    for i,v in ipairs(modeOrder) do if v==mode then table.remove(modeOrder,i);break end end
+    forgetMode(mode)
   elseif one then refreshBinding(path(one))
   elseif n>0 or not target or not meta.bindings[key] then
     refreshBinding(key)
     if n==0 and type(target)=="string" then meta.bindings[key].target=target end
+  end
+  if group and modeSources[group] and not modeSources[group].explicit then
+    for _,b in ipairs(bindings) do if b.mode==group then return n end end
+    forgetMode(group)
   end
   return n
 end
@@ -238,24 +328,51 @@ function _dispatch_key(name,ev)
 end
 function rex.bindings(filter)
   loadOnly("bindings")
-  local result={}
+  local result,at={},source()
+  local function problem(msg)
+    _diagnostic("error",at,"rex.bindings: "..msg)
+    return result
+  end
+  if filter==nil then filter={} end
+  if type(filter)~="table" then return problem("expected a table, got "..type(filter)) end
+  for field,v in pairs(filter) do
+    if type(field)~="string" then return problem("field names must be strings, got "..type(field)) end
+    if field~="key" and field~="action" and field~="mode" then
+      return problem(('unknown field %q'):format(field))
+    end
+    if type(v)~="string" then return problem(('field %q must be a string, got %s'):format(field,type(v))) end
+  end
+  if filter.mode then
+    local err=modeProblem(filter.mode)
+    if err then return problem(err) end
+  end
   local key
-  if filter and filter.key then
-    local problem
-    key,problem=_normalize_keys(filter.key)
-    if not key then _diagnostic("error",source(),"rex.bindings: "..problem);return result end
+  if filter.key then
+    local err,mode
+    key,err,mode=parsePath(filter.key)
+    if mode then
+      return problem(('field "key" %q names mode %q, which belongs in the field "mode"'):format(filter.key,mode))
+    end
+    if not key then return problem(err) end
   end
   for _,b in ipairs(bindings) do
-    local valid=not key or b.key==key
-    for name,v in pairs(filter or {}) do if name~="key" and b[name]~=v then valid=false end end
-    if valid then table.insert(result,b) end
+    if (not key or b.key==key) and (not filter.mode or filter.mode==b.mode)
+        and (not filter.action or filter.action==b.action) then
+      -- Keep the identity private so edits to an inspection result never
+      -- change the active keymap or redirect a later unbind.
+      local row={key=b.key,mode=b.mode,source=b.file,action=b.action,fn=b.fn,args=copyArguments(b.args)}
+      inspected[row]=b
+      table.insert(result,row)
+    end
   end
   return result
 end
 function rex.modes()
   loadOnly("modes")
   local t={}
-  for _,name in ipairs(modeOrder) do table.insert(t,meta.modes[name]) end
+  for _,name in ipairs(modeOrder) do
+    table.insert(t,{name=name,exclusive=meta.modes[name].exclusive,source=modeSources[name].file})
+  end
   return t
 end
 local depth=0

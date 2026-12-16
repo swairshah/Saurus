@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,5 +122,93 @@ rex.action{name="empty",title="Empty",args={},run=function() end}`
 		if got := string(encoded(actions[i]["args"])); got != want {
 			t.Errorf("action %d: %s", i, got)
 		}
+	}
+}
+
+func TestShortcutDeclarationsRecoverAtNextLine(t *testing.T) {
+	f := setup(t)
+	const code = `rex.mode("root")
+rex.mode("bad name")
+rex.mode("ignored",{exclusive="wrong"})
+rex.bind(12,"ignorable")
+rex.bind("cmd+k",false)
+rex.bind("x","skip","wrong")
+rex.bind("bad mode/z","skip")
+rex.bind("cmd+p>badkey","skip")
+rex.unbind({mode="root"})
+rex.unbind({mode="other",key="x"})
+rex.unbind("cmd+j",42)
+rex.bindings{key="other/x"}
+rex.bindings{action=4}
+rex.bindings{unknown=true}
+rex.action{name="after",title="Still usable",run=function() return 42 end}
+rex.bind("cmd+p>j","after")`
+	if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(configPath())
+	if err == nil || report["settings_incomplete"] != false || report["bindings"] != 1 || report["modes"] != 0 {
+		t.Fatal(err, report)
+	}
+	ds := report["diagnostics"].([]M)
+	if len(ds) != 14 || ds[7]["message"] != `key sequence "cmd+p>badkey": key 2: unknown key "badkey"` {
+		t.Fatal(ds)
+	}
+	for i, d := range ds {
+		if d["severity"] != "error" || d["source"] != fmt.Sprintf("init.lua:%d", i+1) {
+			t.Error(i, d)
+		}
+	}
+	reload := f.call("server.config_reload", M{})
+	if !reflect.DeepEqual(ds, asMaps(reload, "diagnostics")) {
+		t.Fatal("check and reload disagree", reload)
+	}
+	bindings := asMaps(f.call("client.keymap", M{}), "bindings")
+	if len(bindings) != 1 || bindings[0]["action"] != "after" || string(encoded(bindings[0]["keys"])) != `["cmd+p","j"]` {
+		t.Fatal(bindings)
+	}
+	if result := f.call("client.action", M{"action": "after"}); result["result"] != float64(42) {
+		t.Fatal(result)
+	}
+}
+
+func TestBindingHandlesSnapshotNestedArguments(t *testing.T) {
+	f := setup(t)
+	const code = `local args={which={item=1,paths={"original"}}}
+rex.bind("cmd+j","test",args)
+args.which.item=2
+rex.bind("cmd+j","test",args)
+args.which.paths[1]="changed"
+local a=rex.bindings{key="command+j"}
+local b=rex.bindings()
+assert(#a==2 and a[1]~=b[1] and a[1].args.which~=b[1].args.which)
+assert(a[1].args.which.item==1 and a[2].args.which.item==2)
+assert(a[2].args.which.paths[1]=="original" and a[2].source:match("^/.*/init.lua:4$"))
+a[1].action="edited"
+a[1].key="cmd+s"
+a[1].args.which.paths[1]="wrong"
+assert(b[1].args.which.paths[1]=="original" and #rex.bindings{action="test"}==2)
+assert(rex.unbind(a[1])==1 and rex.unbind(b[1])==0)
+rex.bind("temp/a","test")
+rex.mode("fixed",{exclusive=true})
+local modes=rex.modes()
+modes[2].exclusive=false
+assert(rex.modes()[2].exclusive)
+assert(rex.unbind("temp/a")==1 and #rex.modes()==1)
+rex.bind("ctrl+/","test")`
+	if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(configPath())
+	ds := report["diagnostics"].([]M)
+	if err == nil || len(ds) != 1 || ds[0]["message"] != "rex.unbind: this binding from rex.bindings was already removed" ||
+		report["bindings"] != 2 || report["removals"] != 1 || report["modes"] != 2 || report["settings_incomplete"] != false {
+		t.Fatal(err, report)
+	}
+	f.call("server.config_reload", M{})
+	result := f.call("client.keymap", M{})
+	rows := asMaps(result, "bindings")
+	if len(rows) != 2 || string(encoded(rows[1]["args"])) != `{"which":{"item":2,"paths":["original"]}}` {
+		t.Fatal(result)
 	}
 }

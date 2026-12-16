@@ -39,7 +39,8 @@ func (r *Runtime) readKeys() error {
 					old["op"] = "skip"
 				}
 			} else if old != nil {
-				step["op"] = "skip"
+				step["op"] = "duplicate"
+				step["previous"] = old["source"]
 				continue
 			}
 			visible[id] = step
@@ -88,6 +89,14 @@ func (b shortcut) row() M {
 	return v
 }
 
+func (b shortcut) path() string {
+	key := strings.Join(b.keys, ">")
+	if b.mode != "" {
+		return b.mode + "/" + key
+	}
+	return key
+}
+
 type keyMode struct {
 	exclusive bool
 	blocked   [][]string
@@ -105,7 +114,10 @@ func (t *shortcutTable) warn(b shortcut, message string) {
 	if b.builtin {
 		return
 	}
-	w := M{"severity": "warning", "source": b.source, "message": message, "key": strings.Join(b.keys, ">")}
+	w := M{"severity": "warning", "source": b.source, "message": message}
+	if len(b.keys) > 0 {
+		w["key"] = strings.Join(b.keys, ">")
+	}
 	if b.action != "" {
 		w["action"] = b.action
 	}
@@ -154,7 +166,11 @@ func (t *shortcutTable) apply(op string, b shortcut) error {
 				m.blocked = append(m.blocked, b.keys)
 			}
 		} else if len(t.entries) == before {
-			t.warn(b, fmt.Sprintf("nothing is bound to %q", strings.Join(b.keys, ">")))
+			if b.action != "" {
+				t.warn(b, fmt.Sprintf("%q is not bound to %q", b.action, b.path()))
+			} else {
+				t.warn(b, fmt.Sprintf("nothing is bound to %q", b.path()))
+			}
 		}
 		return nil
 	}
@@ -179,7 +195,7 @@ func (t *shortcutTable) script(r *Runtime) error {
 			m := t.mode(b.mode)
 			m.exclusive = flag(entry, "exclusive", false)
 			m.source = b.source
-		case "bind", "remove":
+		case "bind", "remove", "duplicate":
 			if k := str(entry, "key"); k != "" {
 				for _, part := range list(entry, "keys") {
 					if key, ok := part.(string); ok {
@@ -189,6 +205,11 @@ func (t *shortcutTable) script(r *Runtime) error {
 				if len(b.keys) == 0 {
 					b.keys = strings.Split(k, ">")
 				}
+			}
+			if op == "duplicate" {
+				t.warn(b, fmt.Sprintf("%q is already bound to %q at %s, so the duplicate at %s is ignored",
+					b.path(), b.action, entry["previous"], b.source))
+				continue
 			}
 			if e := t.apply(op, b); e != nil {
 				return e
@@ -260,7 +281,7 @@ func (t *shortcutTable) finish(result M, checks bool) {
 			row["blocked"] = m.blocked
 		}
 		if !used[name] && m.source != "" && len(m.blocked) == 0 {
-			t.warn(shortcut{source: m.source, mode: name}, fmt.Sprintf("no keys bound in mode %q", name))
+			t.warn(shortcut{source: m.source, mode: name}, fmt.Sprintf("mode %q is declared but nothing is bound in it", name))
 		}
 		modes = append(modes, row)
 	}

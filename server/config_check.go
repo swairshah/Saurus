@@ -40,12 +40,18 @@ func configReport(file string) (M, error) {
 		diagnostics = append(diagnostics, M{"severity": "error", "message": err.Error()})
 	}
 	binds, removals := 0, 0
+	modes := maps.Clone(obj(r.meta, "modes"))
 	for _, step := range asMaps(r.keys, "steps") {
 		switch str(step, "op") {
-		case "bind":
+		case "bind", "duplicate":
 			binds++
 		case "remove":
 			removals++
+			// A removal for a specific key belongs to a mode even if
+			// that mode no longer has a binding in rex.modes().
+			if name := str(step, "mode"); name != "" && str(step, "key") != "" {
+				modes[name] = true
+			}
 		}
 	}
 	for _, entry := range asMaps(r.keys, "actions") {
@@ -59,7 +65,7 @@ func configReport(file string) (M, error) {
 	}
 	settings, removed := r.resume.settings, r.resume.removed
 	rules, omitted := r.resume.active, r.resume.omitted
-	report := M{"path": file, "exists": exists, "bindings": binds, "removals": removals, "modes": len(obj(r.meta, "modes")),
+	report := M{"path": file, "exists": exists, "bindings": binds, "removals": removals, "modes": len(modes),
 		"settings": settings, "removed_settings": removed, "settings_incomplete": err != nil, "actions": actions,
 		"resume_rules": rules, "resume_rules_omitted": omitted, "diagnostics": diagnostics}
 	if err == nil {

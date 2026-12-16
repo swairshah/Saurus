@@ -142,11 +142,14 @@ func parseSequence(s string) ([]string, error) {
 			(i+1 == len(s) || s[i+1] == '>') {
 			continue
 		}
-		if part == "" && (i != len(s) || start != 0) {
+		if part == "" {
 			return nil, fmt.Errorf("key sequence %q has an empty key", s)
 		}
 		k, e := parseChord(raw)
 		if e != nil {
+			if start > 0 || i < len(s) {
+				return nil, fmt.Errorf("key sequence %q: key %d: %w", s, len(keys)+1, e)
+			}
 			return nil, e
 		}
 		keys = append(keys, k)
