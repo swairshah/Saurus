@@ -46,8 +46,11 @@ function rex.plugin(p)
 end
 function rex.set(k,v)
   loadOnly("set")
-  assert(type(k)=='string' and k~='', 'expected a setting name')
   local at = source()
+  if type(k)~="string" then
+    _diagnostic("error",at,"rex.set: expected the setting's name as a string, got "..type(k))
+    return
+  end
   if _script_log then return end
   _setting(k,v,at)
 end
@@ -58,7 +61,12 @@ local function argumentSchema(args)
   if type(args)~="table" then
     return nil,('field "args" must be a table, got %s'):format(type(args))
   end
-  if args.type~=nil then return args end
+  if args.type~=nil then
+    -- Full schemas, like shorthand, belong to the action as registered.
+    local json,err=_encode(args)
+    if not json then return nil,'field "args": '..err:gsub("^rex.json.encode: ","") end
+    return _decode(json)
+  end
   local names,required={},{}
   for k in pairs(args) do
     if type(k)~="string" then
@@ -84,6 +92,11 @@ local function argumentSchema(args)
   return schema
 end
 local actionOrigins = {}
+local actionFields={name=true,title=true,run=true,description=true,category=true,
+                    keywords=true,args=true,repeats=true}
+local function nonempty(s)
+  if s~="" then return s end
+end
 function rex.action(a)
   loadOnly("action")
   local at = source()
@@ -104,10 +117,25 @@ function rex.action(a)
   if not a.name:match("^[a-z0-9_]+$") then
     return problem(('action name %q must match [a-z0-9_]+'):format(a.name))
   end
+  for _,field in ipairs({"repeats","category","description","keywords"}) do
+    local kind=field=="repeats" and "boolean" or "string"
+    if a[field]~=nil and type(a[field])~=kind then
+      return problem(('field %q must be a %s, got %s'):format(field,kind,type(a[field])))
+    end
+  end
+  local unsupported={}
+  for field in pairs(a) do
+    if type(field)~="string" then return problem("field names must be strings, got "..type(field)) end
+    if not actionFields[field] then table.insert(unsupported,field) end
+  end
   local schema,err
   if a.args~=nil then
     schema,err=argumentSchema(a.args)
     if err then return problem(err) end
+  end
+  table.sort(unsupported)
+  for _,field in ipairs(unsupported) do
+    _diagnostic("warning",at,('rex.action: field %q is not supported by this version of Saurus and was ignored'):format(field))
   end
   local old = actionOrigins[a.name]
   if old then
@@ -120,7 +148,8 @@ function rex.action(a)
   end
   actionOrigins[a.name].file=source(true)
   actions[a.name]=a.run
-  meta.actions[a.name]={title=a.title, category=a.category or "Actions", description=a.description, keywords=a.keywords, args=schema,repeats=a.repeats}
+  meta.actions[a.name]={title=a.title,category=nonempty(a.category) or "Actions",
+    description=nonempty(a.description),keywords=nonempty(a.keywords),args=schema,repeats=a.repeats or nil}
 end
 local modeSources = {}
 local function modeProblem(name)
@@ -154,7 +183,7 @@ function rex.mode(name,opts)
   for key in pairs(opts) do
     if type(key)~="string" then return problem("option names must be strings, got "..type(key)) end
     if key~="exclusive" then
-      _diagnostic("warning",at,('rex.mode: option %q is not supported by this version of Rex and was ignored'):format(key))
+      _diagnostic("warning",at,('rex.mode: option %q is not supported by this version of Saurus and was ignored'):format(key))
     end
   end
   local prior=modeSources[name]

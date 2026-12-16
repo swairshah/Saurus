@@ -57,7 +57,7 @@ func (r *Runtime) setResume(L *lua.LState) int {
 			return problem("error", fmt.Sprintf("rex.set: %q must be a table, or false to remove it, got %s", key, input.Type()))
 		}
 	} else {
-		return problem("warning", fmt.Sprintf("rex.set: unknown setting %q, line ignored", key))
+		return problem("warning", fmt.Sprintf("rex.set: this version of Saurus does not know the setting %q, so this line has no effect", key))
 	}
 	value := fromLua(input, 0)
 	if name, ok := strings.CutPrefix(key, "resume.trust."); ok && !strings.Contains(name, ".") && value != false {

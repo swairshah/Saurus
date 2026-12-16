@@ -125,6 +125,40 @@ rex.action{name="empty",title="Empty",args={},run=function() end}`
 	}
 }
 
+func TestInvalidActionReplacementKeepsOriginalHandlerAndSchema(t *testing.T) {
+	f := setup(t)
+	const code = `local schema={type="object",properties={x={type="string"}}}
+rex.action{name="good",title="Good",category="",description="",keywords="",repeats=false,args=schema,run=function()return 42 end}
+schema.properties.x.type="number"
+rex.action{name="good",title="Bad",repeats=1,run=function()return 0 end}
+rex.action{name="good",title="Bad",args={type="object",x=function()end},run=function()return 0 end}
+rex.set(2,"hi")
+rex.set("","")
+rex.action{name="later",title="Still here",something=true,run=function()end}`
+	if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(configPath())
+	ds := report["diagnostics"].([]M)
+	if err == nil || len(ds) != 5 || report["settings_incomplete"] != false {
+		t.Fatal(err, ds)
+	}
+	for i, severity := range []string{"error", "error", "error", "warning", "warning"} {
+		if ds[i]["severity"] != severity || ds[i]["source"] != fmt.Sprintf("init.lua:%d", i+4) {
+			t.Error(i, ds[i])
+		}
+	}
+	rows := report["actions"].([]M)
+	if len(rows) != 2 || rows[1]["name"] != "later" ||
+		string(encoded(rows[0])) != `{"args":{"properties":{"x":{"type":"string"}},"type":"object"},"category":"Actions","kind":"lua","name":"good","source":"init.lua:2","title":"Good"}` {
+		t.Fatal(rows)
+	}
+	f.call("server.config_reload", M{})
+	if result := f.call("client.action", M{"action": "good"}); result["result"] != float64(42) {
+		t.Fatal(result)
+	}
+}
+
 func TestShortcutDeclarationsRecoverAtNextLine(t *testing.T) {
 	f := setup(t)
 	const code = `rex.mode("root")
