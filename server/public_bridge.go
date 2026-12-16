@@ -27,6 +27,8 @@ type publicDesktop struct {
 	preparedAt     time.Time
 	probedGrid     *gridCandidate
 	upgrade        *terminalDial
+	launchTicket   *controlQuery
+	legacyBoot     bool
 	sessions       []string
 	details        map[string]M
 	launches       map[string]terminalLaunch
@@ -233,6 +235,29 @@ func flattened(n M) M {
 	}
 	return n
 }
+
+func bootstrapViews(reply M) map[string]M {
+	views := map[string]M{}
+	for _, entry := range append(asMaps(reply, "attached_sessions"), obj(reply, "selected_session")) {
+		view := obj(entry, "view")
+		sid := str(view, "session_id")
+		if sid != "" && sid == str(obj(entry, "session"), "session_id") {
+			views[sid] = view
+		}
+	}
+	return views
+}
+
+func bootstrapTicket(reply M, sid, bid string) *controlQuery {
+	for _, row := range asMaps(reply, "data_tickets") {
+		if str(row, "session_id") == sid && str(row, "block_id") == bid &&
+			str(row, "data_ref_id") == "terminal" && str(row, "subprotocol") == dataProtocol && str(row, "ticket") != "" {
+			return &controlQuery{method: "data.connect", params: M{"session_id": sid, "block_id": bid}, result: row}
+		}
+	}
+	return nil
+}
+
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
@@ -251,18 +276,16 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		delete(d.attached, id)
 		delete(d.views, id)
 	}
+	for bid, change := range foregrounds {
+		if !force && !changed[bid] && !change.apply(d.details[bid]) {
+			changed[bid] = true
+		}
+	}
 	// A bootstrap reply can include the selected view on first connect
 	// or several views on reconnect. In-flight events still win over it.
-	boot := map[string]M{}
+	boot := bootstrapViews(initial)
 	if initial["attach_all"] != nil {
 		d.clientID = str(initial, "client_id")
-		for _, entry := range append(asMaps(initial, "attached_sessions"), obj(initial, "selected_session")) {
-			view := obj(entry, "view")
-			sid := str(view, "session_id")
-			if sid != "" && sid == str(obj(entry, "session"), "session_id") {
-				boot[sid] = view
-			}
-		}
 		initial = obj(initial, "attach_all")
 	}
 	// A creation reply already identifies the shell. Ask for its metadata
@@ -280,20 +303,57 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		}
 		queries[sid] = views.add(method, M{"session_id": sid})
 	}
+	var bootstrap *controlQuery
 	for bid, launch := range d.launches {
-		if launch.session == "" {
+		sid := launch.session
+		if sid == "" {
 			continue
 		}
-		if !d.attached[launch.session] {
+		fresh := !d.attached[sid]
+		if fresh {
 			update = true
 		}
-		requestView(launch.session)
-		early[bid] = views.inspect(launch.session, M{"block_id": bid, "creator_name": terminal})
+		// Rex can service requests in a batch out of order. Bootstrap
+		// attaches a new session before issuing tickets on that connection.
+		if fresh && d.preparing(bid) && !d.legacyBoot {
+			bootstrap = views.add("session.bootstrap", M{
+				"event_scope": "session", "attach_session_ids": []string{sid},
+				"data_tickets": []M{{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}},
+			})
+		} else {
+			requestView(sid)
+			if !fresh && d.preparing(bid) {
+				d.launchTicket = views.terminalTicket(sid, bid)
+			}
+		}
+		early[bid] = views.inspect(sid, M{"block_id": bid, "creator_name": terminal})
+	}
+	// A shell from the previous launch often finishes starting up just
+	// as the user opens the next tab. Inspect known, changed terminals in
+	// the same round trip. Check their placement against the new view below.
+	if len(d.launches) > 0 {
+		for bid, needsInfo := range changed {
+			if len(views)+3 >= maxControlBatch {
+				break
+			}
+			if !needsInfo || early[bid].process != nil || d.details[bid]["foreground"] == nil {
+				continue
+			}
+			for sid, view := range d.views {
+				if d.attached[sid] && windowFor(view, bid) != nil {
+					early[bid] = views.inspect(sid, M{"block_id": bid, "creator_name": terminal})
+					break
+				}
+			}
+		}
 	}
 	if force || update {
 		m := initial
 		if m["sessions"] == nil || update {
-			directory := views.add("session.list", M{})
+			directory := bootstrap
+			if directory == nil {
+				directory = views.add("session.list", M{})
+			}
 			// A directory event changes membership or order. Attached
 			// sessions report their own layout revisions independently.
 			// Fetch just those views alongside the list and ignore replies
@@ -306,10 +366,25 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			if err := d.exchange(views, 12*time.Second); err != nil {
 				return nil, err
 			}
-			if directory.err != nil {
+			m = directory.result
+			if bootstrap != nil {
+				sid := d.launches[d.prepared].session
+				m = obj(bootstrap.result, "attach_all")
+				if bootstrap.err != nil || m["sessions"] == nil {
+					// Fall back to the regular directory and attachment flow.
+					var err error
+					m, err = d.call("session.list", M{})
+					if err != nil {
+						return nil, err
+					}
+				} else if view := bootstrapViews(bootstrap.result)[sid]; view != nil {
+					queries[sid] = &controlQuery{method: "session.attach",
+						result: M{"client_id": bootstrap.result["client_id"], "view": view}}
+					d.launchTicket = bootstrapTicket(bootstrap.result, sid, d.prepared)
+				}
+			} else if directory.err != nil {
 				return nil, directory.err
 			}
-			m = directory.result
 			views = nil
 		}
 		d.sessions = nil
@@ -404,10 +479,8 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 						}
 						d.restored[bid] = sid
 					}
-					if change, ok := foregrounds[bid]; ok && !force && !changed[bid] {
-						changed[bid] = !change.apply(d.details[bid])
-					}
-					if info, ok := early[bid]; ok && d.launches[bid].session == sid && str(b, "creator_name") == terminal &&
+					if info, ok := early[bid]; ok && str(info.process.params, "session_id") == sid &&
+						d.restored[bid] == "" && str(b, "creator_name") == terminal &&
 						info.process.err == nil && info.title.err == nil && info.status.err == nil {
 						inspections[bid] = info
 					} else if changed[bid] || force || d.details[bid] == nil {
@@ -440,7 +513,22 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		}
 		d.details[bid] = details
 	}
+	launch, created := d.launches[d.prepared]
 	clear(d.launches)
+	if q := d.launchTicket; created || q != nil {
+		sid := launch.session
+		if q != nil {
+			sid = str(q.params, "session_id")
+		}
+		b := blocks[d.prepared]
+		if !d.preparing(d.prepared) || str(b, "session_id") != sid ||
+			str(b, "creator_name") != terminal || d.restored[d.prepared] != "" {
+			d.cancelUpgrade()
+		} else if q != nil && (q.err != nil || str(q.result, "ticket") == "") {
+			// Keep the connection and request a fresh ticket at watch time.
+			d.launchTicket = nil
+		}
+	}
 	for bid, b := range blocks {
 		maps.Copy(b, d.details[bid])
 	}
@@ -503,7 +591,7 @@ func (d *publicDesktop) layoutRequest(method string, params M) (M, error) {
 		return d.request(method, params)
 	}
 	var dial *terminalDial
-	if networkEndpoint(d.endpoint) && flag(params, "focus", true) {
+	if flag(params, "focus", true) {
 		dial = d.startTerminalDial()
 	}
 	result, err := d.request(method, params)
@@ -584,6 +672,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 			[]string{"not_supported", "not_found", "unknown_method", "bad_request"}, failure.code) {
 			return nil, attached.err
 		}
+		d.legacyBoot = true
 		var err error
 		initial, err = d.call("session.attach_all", M{"event_scope": "session"})
 		if err != nil {
@@ -686,10 +775,15 @@ func (d *publicDesktop) preparing(bid string) bool {
 
 func (d *publicDesktop) cancelUpgrade() {
 	d.prepared = ""
+	d.launchTicket = nil
 	if d.upgrade != nil {
 		d.upgrade.cancel()
 		d.upgrade = nil
 	}
+}
+
+func (s terminalSizeRequest) measured() bool {
+	return s.cols >= 2 && s.cols <= 1024 && s.rows >= 2 && s.rows <= 512 && s.width > 0 && s.height > 0
 }
 
 func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
@@ -844,11 +938,26 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			if d.prepared == o.bid {
 				if d.preparing(o.bid) {
 					o.dial, d.upgrade = d.upgrade, nil
-				} else {
-					d.cancelUpgrade()
+					if q := d.launchTicket; q != nil && len(opens) == 1 && firstErr == nil && handoff == nil &&
+						str(q.params, "session_id") == o.sid && str(q.params, "block_id") == o.bid &&
+						(o.mode == "interactive" || o.mode == "request") && o.resize != nil && d.sizes[o.bid].measured() {
+						o.ticket = q
+					}
 				}
-				d.prepared = ""
+				d.cancelUpgrade()
 			}
+		}
+		if o := group[0]; o.ticket != nil {
+			var batch controlBatch
+			o.queueGrid(&batch)
+			// Serialize the real measurement and ownership request before
+			// the first keystroke. Neither waits for a display round trip.
+			pending, err := d.sendBatch(batch)
+			if err != nil {
+				o.dial.cancel()
+				return nil, nil, err
+			}
+			return nil, &mountBatch{pending: pending, restoring: group, session: selected}, nil
 		}
 		if err := d.prepareGroup(group); err != nil {
 			return nil, nil, err
@@ -899,6 +1008,9 @@ func (m *mountBatch) run(r *publicClient) error {
 		return nil
 	}
 	if m.pending != nil {
+		if len(m.restoring) != 0 {
+			return r.mountLaunch(m.restoring[0], m.pending)
+		}
 		return r.receiveBatch(m.pending, 12*time.Second)
 	}
 	if m.opening != nil {
@@ -1055,6 +1167,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	var refreshErr error
 	var handoff *gridHandoff
 	var mounting *mountBatch
+	var due, awaitingMount <-chan time.Time
 	finishRefresh := func() error {
 		if refreshed == nil {
 			return nil
@@ -1105,6 +1218,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		err := enc.Encode(state)
 		state = nil
+		if err == nil && d.launchTicket != nil {
+			// Give AppKit one layout pass to deliver the measured watch.
+			// A startup title change should not impose another round trip.
+			awaitingMount = time.After(100 * time.Millisecond)
+		}
 		if err == nil && d.previewSession != "" {
 			// A tab can move, close or appear while selection stays put.
 			return d.prefetch(d.previewSession)
@@ -1123,7 +1241,6 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		}
 	}()
-	var due, awaitingMount <-chan time.Time
 	pending := map[string]any{}
 	writes := map[string]pendingWrite{}
 	var barrier bool
@@ -1225,12 +1342,12 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if d.streams[chunk.id] != chunk.source {
 					continue
 				}
-				// A peer unable to insert terminal metadata at a safe VT
-				// boundary asks for a new data channel. Keep control, focus
-				// and all other panes alive. Retry once per completed replay.
+				// Recover just this data channel if a peer ran out of safe
+				// metadata boundaries or a full-screen app opened on the
+				// provisional grid. Retry once per completed replay.
 				var closed *websocket.CloseError
-				if !chunk.source.awaitingReplay && errors.As(chunk.err, &closed) &&
-					closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal {
+				reconnect := errors.As(chunk.err, &closed) && closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal
+				if !chunk.source.awaitingReplay && (reconnect || errors.Is(chunk.err, errLaunchGrid)) {
 					handoff = &gridHandoff{
 						old: chunk.source, reconnect: true, retiring: make(chan struct{}),
 						next: terminalOpen{sid: chunk.source.sid, bid: chunk.id},
@@ -1300,7 +1417,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
 				(watchedSID != "" || d.background[bid].paused || str(p, "creator_name") == terminal)
-			if !ordered && !orderedEvent && len(writes) > 0 {
+			if len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
 				deferred <- msg
 				barrier = true
 				continue
@@ -1371,8 +1488,13 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				// A pre-mount theme can travel alongside the handshake. Keep
 				// writes and individual resizes ordered on all bridge versions.
 				if input && !readOnly && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
-					writes[id] = pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
-					barrier = !ordered
+					write := pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
+					if str(p, "method") == "resize" && d.launchTicket != nil && d.preparing(d.prepared) &&
+						bid != d.prepared && d.streams[bid] != nil {
+						write.launch = d.prepared
+					}
+					writes[id] = write
+					barrier = !ordered && write.launch == ""
 					if stalled == nil {
 						stalled = time.After(12 * time.Second)
 					}
@@ -1403,7 +1525,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					d.refreshSoon()
 				}
 			case "saurus.watch":
-				awaitingMount = nil
+				if d.launchTicket == nil || obj(p, "sizes")[d.prepared] != nil {
+					awaitingMount = nil
+				}
 				var h *gridHandoff
 				h, mounting, err = d.watch(p)
 				sid := str(p, "prefetch_session_id")

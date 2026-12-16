@@ -60,3 +60,31 @@ func TestDesktopReadsOnlyPipelineBoundedCaptures(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchSiblingOrdering(t *testing.T) {
+	writes := map[string]pendingWrite{"resize": {launch: "new"}}
+	watch := M{"blocks": []any{"new"}, "sizes": M{"new": M{"cols": 87.0, "rows": 31.0}}}
+	for _, tc := range []struct {
+		method        string
+		p             M
+		ordered, pass bool
+	}{
+		{"saurus.watch", watch, false, true},
+		{"saurus.watch", M{"blocks": []any{"old"}, "sizes": watch["sizes"]}, false, false},
+		{"saurus.watch", M{"sizes": M{"old": M{}}}, false, false},
+		{"block.method", M{"block_id": "new", "method": "set_theme"}, false, true},
+		{"block.method", M{"block_id": "new", "method": "write"}, true, true},
+		{"block.method", M{"block_id": "old", "method": "write"}, true, false},
+		{"block.method", M{"block_id": "new", "method": "write"}, false, false},
+		{"block.method", M{"block_id": "new", "method": "resize"}, false, false},
+		{"session.close", M{}, false, false},
+	} {
+		if canPassWrites(tc.method, tc.p, tc.ordered, writes) != tc.pass {
+			t.Errorf("unexpected write barrier for %s %v (ordered=%v)", tc.method, tc.p, tc.ordered)
+		}
+	}
+	writes["key"] = pendingWrite{ordered: true}
+	if canPassWrites("saurus.watch", watch, false, writes) {
+		t.Fatal("watch bypassed an outstanding keystroke")
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +15,28 @@ type pendingWrite struct {
 	ordered  bool
 	receipts []writeReceipt
 	preview  *prefetchedPane
+	launch   string
+}
+
+// AppKit measures the original half of a split before the new view is
+// ready. Its outstanding resize must not block the new pane's measurement.
+// Preserve every other write barrier, including a second resize.
+func canPassWrites(method string, p M, ordered bool, writes map[string]pendingWrite) bool {
+	for _, w := range writes {
+		if w.launch == "" {
+			if !ordered {
+				return false
+			}
+			continue
+		}
+		if method == "saurus.watch" && len(obj(obj(p, "sizes"), w.launch)) != 0 && slices.Contains(list(p, "blocks"), any(w.launch)) {
+			continue
+		}
+		if str(p, "block_id") != w.launch || !ordered && !(method == "block.method" && str(p, "method") == "set_theme") {
+			return false
+		}
+	}
+	return true
 }
 
 // Send the first keystroke immediately. Join only consecutive writes

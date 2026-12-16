@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
 	"sync"
@@ -111,6 +112,7 @@ type terminalStream struct {
 	candidate      atomic.Pointer[gridCandidate]
 	aligned        atomic.Bool // reader has followed the original viewport without a grid mismatch
 	awaitingReplay bool
+	measuring      bool // this initial snapshot may precede the first measured resize
 }
 
 type terminalDial struct {
@@ -167,6 +169,22 @@ func (r *publicClient) openGroup(group []*terminalOpen) error {
 	return nil
 }
 
+func (batch *controlBatch) terminalTicket(sid, bid string) *controlQuery {
+	return batch.add("data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+}
+
+func (o *terminalOpen) queueGrid(batch *controlBatch) {
+	if o.resize != nil {
+		o.grid = batch.add("block.method", o.resize)
+	}
+	if o.mode == "interactive" {
+		o.screen = batch.add("block.method", M{"session_id": o.sid, "block_id": o.bid, "method": "modes", "args": M{}})
+		o.claim = o.own(batch, "request")
+	} else if o.mode != "" {
+		o.claim = o.own(batch, o.mode)
+	}
+}
+
 // Once the control replies are in, the addressed panes can accept input.
 // Completing the data upgrade and greeting needs no further control reads.
 func (r *publicClient) prepareGroup(group []*terminalOpen) error {
@@ -175,23 +193,17 @@ func (r *publicClient) prepareGroup(group []*terminalOpen) error {
 		if o.dial == nil {
 			o.dial = r.startTerminalDial()
 		}
-		o.ticket = batch.add("data.connect", M{"session_id": o.sid, "block_id": o.bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
-		// Ownership and resize must both finish before the greeting
-		// starts the snapshot, regardless of their server-side order.
-		if o.resize != nil {
-			o.grid = batch.add("block.method", o.resize)
-		}
-		if o.mode == "interactive" {
-			o.screen = batch.add("block.method", M{"session_id": o.sid, "block_id": o.bid, "method": "modes", "args": M{}})
-			o.claim = o.own(&batch, "request")
-		} else if o.mode != "" {
-			o.claim = o.own(&batch, o.mode)
-		}
+		o.ticket = batch.terminalTicket(o.sid, o.bid)
+		o.queueGrid(&batch)
 	}
 	if err := r.exchange(batch, 12*time.Second); err != nil {
 		cancelGroup(group)
 		return err
 	}
+	return r.finishGrid(group)
+}
+
+func (r *publicClient) finishGrid(group []*terminalOpen) error {
 	// Request leaves another viewer's grid intact. A full-screen app needs
 	// the exact local grid, so take it if the request did not make us owner.
 	var claims controlBatch
@@ -224,6 +236,41 @@ func cancelGroup(group []*terminalOpen) {
 	for _, o := range group {
 		o.dial.cancel()
 	}
+}
+
+// The layout query already supplied a ticket for this new shell. Overlap
+// authentication with the measured grid request on the control connection.
+// Only the mount worker reads replies. The desktop can relay addressed keys.
+func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch) error {
+	greeting := make(chan *terminalStream, 1)
+	go func() {
+		s, _ := r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
+		greeting <- s
+	}()
+	err := r.receiveBatch(pending, 12*time.Second)
+	if err == nil {
+		err = r.finishGrid([]*terminalOpen{o})
+	}
+	if err != nil || o.err != nil {
+		o.dial.cancel()
+	}
+	stream := <-greeting
+	o.dial.cancel()
+	if err != nil || o.err != nil {
+		if stream != nil {
+			stream.c.Close()
+		}
+		return err
+	}
+	if stream == nil {
+		// A rejected or expired ticket needs a fresh connection. Keep
+		// the successful claim and never repeat the user's input.
+		o.stream, o.err = r.openTerminal(o.sid, o.bid)
+		return nil
+	}
+	stream.measuring = true
+	o.stream = stream
+	return nil
 }
 
 func (r *publicClient) greetGroup(group []*terminalOpen) {
@@ -274,12 +321,21 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 	}
 	return o.stream, o.err
 }
+
+var errLaunchGrid = errors.New("initial full-screen snapshot preceded the measured grid")
+
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	cache := replayCache{stream: s}
 	defer cache.discard(false)
 	return s.readTerminal(maxSnapshot, func(frame []byte) error {
-		replay, alternate := decodeReplay(frame, nil, s.size, false)
+		// Shell history reflows. A full-screen program draws against one
+		// exact grid. Check the frame itself because the program can switch
+		// screens between the modes reply and the first data packet.
+		replay, alternate := decodeReplay(frame, nil, s.size, s.measuring)
 		if replay == nil {
+			if s.measuring && alternate {
+				return errLaunchGrid
+			}
 			return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
 		}
 		cache.shared = alternate
