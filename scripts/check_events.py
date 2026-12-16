@@ -195,6 +195,45 @@ def layout(t):
     assert not t.call("view").get("windows")
 
 
+def zoom(t):
+    t.connect()
+    a = t.bid
+    b = t.call("new_split", anchor_id=a, direction="horizontal", side="after",
+               layout=LEAF, focus=False)["block_ids"][0]
+    c = t.call("new_layer", window_id=t.wid, bounds=[.2, .1, .5, .5],
+               layout=LEAF, focus=False)["block_ids"][0]
+    extra = t.call("new_window", layout=LEAF, focus=False)
+    t.revision = extra["revision"]
+    t.events()
+
+    def check(block, zoomed, tiled, revisions, *, window=None, focus=False, **kwargs):
+        result = t.call("focus_block" if focus else "zoom_block", block_id=block, **kwargs)
+        active = [("active_window_changed", {"window_id": window})] if window else []
+        t.expect(*active, *(t.view() for _ in range(revisions)))
+        assert result["revision"] == t.revision
+        if not focus:
+            assert result["zoomed"] == bool(zoomed) and result["block_id"] == block
+        view = t.call("view")
+        tab = next(w for w in view["windows"] if w["window_id"] == view["active_window_id"])
+        assert tab["focused_block_id"] == block
+        assert tab.get("zoomed_block_id") == zoomed and tab.get("tiled_zoomed_block_id") == tiled
+
+    check(a, a, a, 1, zoom=True)
+    check(a, a, a, 0, zoom=True)
+    check(c, None, a, 1, focus=True)
+    check(c, c, a, 1)
+    check(a, a, a, 1, zoom=True)
+    check(c, c, a, 2)
+    check(a, None, None, 2)  # Return to the zoomed tile, then toggle it off.
+    check(b, b, b, 2)
+    check(a, None, None, 1, focus=True)
+    check(a, None, None, 0, zoom=False)
+    other = extra["block_ids"][0]
+    check(other, other, other, 2, window=extra["window_id"])
+    check(a, None, None, 1, window=t.wid, zoom=False)
+    check(other, other, other, 1, window=extra["window_id"], zoom=True)
+
+
 def destroy(t):
     t.connect()
     other = t.call("new_split", anchor_id=t.bid, direction="horizontal",
@@ -229,7 +268,7 @@ def exit_last(t):
 if __name__ == "__main__":
     for server in (REX, SAURUS):
         desktop_scope(server)
-        for case in (ownership, layout, destroy, exit_last):
+        for case in (ownership, layout, zoom, destroy, exit_last):
             command = ("/bin/sh", "-c", "read line; sleep .4; exit 5") if case is exit_last else ("/bin/cat",)
             with endpoint(server) as lab, bridge(
                 [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True

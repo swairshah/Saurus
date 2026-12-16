@@ -189,6 +189,7 @@ type Window struct {
 	Label         string   `json:"label"`
 	Focus         string   `json:"focused_block_id"`
 	Zoom          string   `json:"zoomed_block_id,omitempty"`
+	TiledZoom     string   `json:"tiled_zoomed_block_id,omitempty"`
 	Layers        []*Layer `json:"layers"`
 }
 
@@ -479,9 +480,7 @@ func (d *Server) tidy() {
 			if w.Focus != w.recordedFocus {
 				w.recordFocus()
 			}
-			if w.layer(w.Zoom) == nil {
-				w.Zoom = ""
-			}
+			w.reconcileZoom()
 		}
 		if s.window(s.Active) == nil {
 			s.Active = ""
@@ -497,6 +496,29 @@ func (d *Server) tidy() {
 		}
 	}
 }
+
+// The tiled pane can stay maximized behind a floating window. A zoom on a
+// floating pane, on the other hand, lasts only while that pane has focus.
+// Reconcile after layout changes too, since a pane may have moved or closed.
+func (w *Window) reconcileZoom() {
+	if w.TiledZoom != "" {
+		if tile := w.layer(w.TiledZoom); tile == nil || tile.Kind != "tiled" {
+			if w.Zoom == w.TiledZoom {
+				w.Zoom = ""
+			}
+			w.TiledZoom = ""
+		}
+	}
+	if active := w.layer(w.Focus); active != nil && active.Kind == "tiled" {
+		if w.TiledZoom != w.Focus {
+			w.TiledZoom = ""
+		}
+		w.Zoom = w.TiledZoom
+	} else if w.Zoom != w.Focus {
+		w.Zoom = ""
+	}
+}
+
 func (d *Server) focus(peer *Peer, s *Session, w *Window, k string) {
 	if l := w.layer(k); l != nil {
 		d.noteFocus(peer, k)
@@ -505,9 +527,7 @@ func (d *Server) focus(peer *Peer, s *Session, w *Window, k string) {
 		s.Active = w.ID
 		w.Focus = k
 		w.recordFocus()
-		if w.Zoom != "" {
-			w.Zoom = k
-		}
+		w.reconcileZoom()
 	}
 }
 func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*Node, error) {
@@ -723,7 +743,6 @@ func (d *Server) restoreClose(peer *Peer) error {
 				a.split(u.opts, n)
 				a.ID = str(u.opts, "id")
 			}
-			w.Zoom = ""
 			w.Focus = u.block
 		} else {
 			s.Windows = slices.Insert(s.Windows, min(u.index, len(s.Windows)), w)

@@ -41,9 +41,6 @@ func (d *Server) setLayerState(peer *Peer, s *Session, w *Window, l *Layer, p M)
 			w.Focus = next.preferredBlock()
 			w.recordFocus()
 		}
-		if w.layer(w.Zoom) == l {
-			w.Zoom = ""
-		}
 	} else if focus {
 		key := l.preferredBlock()
 		if key == "" {
@@ -57,7 +54,6 @@ func (d *Server) setLayerState(peer *Peer, s *Session, w *Window, l *Layer, p M)
 			changed = true
 		}
 		if changed {
-			w.Zoom = ""
 			d.focus(peer, s, w, key)
 		}
 	}

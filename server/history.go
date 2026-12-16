@@ -82,7 +82,6 @@ func (d *Server) previousFocus(peer *Peer, p M) (M, error) {
 		if w == nil || (d.Active == s.ID && s.Active == w.ID && w.Focus == v.id) {
 			continue
 		}
-		w.Zoom = ""
 		d.focus(peer, s, w, v.id)
 		d.event("active_window_changed", M{"session_id": s.ID, "window_id": w.ID, "block_id": v.id})
 		d.event("session_view_changed", M{"session_id": s.ID})

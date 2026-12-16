@@ -232,3 +232,50 @@ func TestFloatingPaneNavigation(t *testing.T) {
 		t.Fatal("explicit focus did not restore hidden split")
 	}
 }
+
+func TestTiledZoomBehindFloatingWindow(t *testing.T) {
+	f := setup(t)
+	a := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")
+	s := f.d.Sessions[0]
+	w := s.Windows[0]
+	zoom := func(key string, desired bool, steps int) {
+		t.Helper()
+		before := s.Revision
+		got := f.call("session.zoom_block", M{"block_id": key, "zoom": desired})
+		if w.Focus != key || got["zoomed"] != desired || int(s.Revision-before) != steps {
+			t.Fatalf("zoom %s=%v got %v in %v steps", key, desired, got, s.Revision-before)
+		}
+	}
+	zoom(a, true, 1)
+	zoom(a, true, 0)
+	b := str(f.call("session.new_split", M{"anchor_id": a, "layout": layoutLeaf(), "focus": false}), "block_id")
+	c := str(f.call("session.new_layer", M{"window_id": w.ID, "layout": layoutLeaf(), "focus": false}), "block_id")
+	if w.Zoom != a || w.TiledZoom != a {
+		t.Fatal("background creation changed zoom")
+	}
+	zoom(c, true, 2)
+	if w.Zoom != c || w.TiledZoom != a {
+		t.Fatal("lost tiled zoom behind floating pane")
+	}
+	f.call("session.set_layer_state", M{"layer_id": w.layer(c).ID, "state": "minimized"})
+	if w.Focus != a || w.Zoom != a {
+		t.Fatal("minimizing did not restore zoom")
+	}
+	f.call("session.focus_block", M{"block_id": c})
+	if w.Zoom != "" || w.TiledZoom != a {
+		t.Fatal("floating zoom outlived focus")
+	}
+	if got := f.call("session.zoom_block", M{"block_id": a}); got["zoomed"] != false || w.TiledZoom != "" {
+		t.Fatal("toggle did not consider the restored tiled zoom")
+	}
+	zoom(a, true, 1)
+	f.call("session.focus_block", M{"block_id": b})
+	if w.Zoom != "" || w.TiledZoom != "" {
+		t.Fatal("zoom followed focus to another tile")
+	}
+	zoom(b, true, 1)
+	f.call("session.float_block", M{"block_id": b})
+	if w.Zoom != "" || w.TiledZoom != "" {
+		t.Fatal("a floated pane retained tiled zoom")
+	}
+}

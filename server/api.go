@@ -891,7 +891,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		} else {
 			dest.layer(dest.Focus).Root.find(dest.Focus).split(p, &Node{Block: key})
 		}
-		dest.Zoom = ""
 		d.focus(peer, s, dest, key)
 		ev["window_id"] = dest.ID
 		ok["window_id"] = dest.ID
@@ -1034,7 +1033,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			ok["anchor_id"] = anchor
 			ok["split_ids"] = node.appendSplitIDs([]string{a.ID})
 		}
-		w.Zoom = ""
 		ids := node.leaves()
 		if flag(p, "focus", false) {
 			d.focus(peer, s, w, ids[0])
@@ -1044,14 +1042,33 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["block_id"] = ids[0]
 		return done("block_created")
 	case "session.zoom_block":
-		if flag(p, "zoom", flag(p, "zoomed", w.Zoom != key)) {
-			w.Zoom = key
-		} else {
-			w.Zoom = ""
+		// Focus first. Returning from a float may restore the target's
+		// tiled zoom before a toggle. Each actual change has its own
+		// public revision, while the desktop only needs the final state.
+		changed := s.Active != w.ID || w.Focus != key
+		if changed {
+			defer d.batchDesktopChanges()()
 		}
 		d.focus(peer, s, w, key)
+		if changed {
+			d.tidy()
+			d.layoutChanged(s, previousActive)
+			previousActive = s.Active
+		}
+		zoom := flag(p, "zoom", flag(p, "zoomed", w.Zoom != key))
 		ok["block_id"] = key
-		ok["zoomed"] = w.Zoom != ""
+		ok["zoomed"] = zoom
+		if zoom == (w.Zoom == key) {
+			ok["revision"] = s.Revision
+			return ok, nil
+		}
+		w.Zoom = ""
+		if zoom {
+			w.Zoom = key
+		}
+		if w.layer(key).Kind == "tiled" {
+			w.TiledZoom = w.Zoom
+		}
 		return done("session_view_changed")
 	case "session.resize_pane":
 		if before := str(p, "before_block_id"); before != "" {
@@ -1101,8 +1118,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		followOther := s.Active == dest.ID && dest.Focus == other
 		if method == "session.swap_blocks" {
 			if w != dest {
-				w.Zoom = ""
-				dest.Zoom = ""
 				if w.Focus == key {
 					w.Focus = other
 				}
@@ -1153,7 +1168,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		f := layer(n, true)
 		f.Bounds = bounds
 		w.Layers = append(w.Layers, f)
-		w.Zoom = ""
 		ok["layer_id"] = f.ID
 		return done("session_view_changed")
 	case "session.resize_layer", "session.set_layer_state", "session.raise_layer", "session.lower_layer", "session.close_layer":

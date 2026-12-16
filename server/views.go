@@ -118,6 +118,9 @@ func (d *Server) view(s *Session) M {
 		if w.Zoom != "" {
 			window["zoomed_block_id"] = w.Zoom
 		}
+		if w.TiledZoom != "" {
+			window["tiled_zoomed_block_id"] = w.TiledZoom
+		}
 		windows = append(windows, window)
 	}
 	view := M{"session_id": s.ID, "label": s.Label, "revision": s.Revision}

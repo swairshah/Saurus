@@ -391,9 +391,7 @@ func (r *publicClient) request(method string, params M) (M, error) {
 			keys = "wrap"
 		}
 	case "session.zoom_block":
-		if p["zoom"] == nil {
-			p["zoom"] = str(w, "zoomed_block_id") != bid
-		}
+		// A toggle is relative to the zoom after the server focuses bid.
 		keys = "block_id zoom"
 	case "session.move_block":
 		keys = "block_id anchor_block_id direction ratio side"
