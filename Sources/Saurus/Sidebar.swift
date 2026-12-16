@@ -256,6 +256,7 @@ struct TabRow: View {
   var suppressHover = false
   @State private var hovering = false
   @State private var overClose = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var hover: Bool { hovering && !lifted && !suppressHover }
   var selected: Bool {
     ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
@@ -264,6 +265,7 @@ struct TabRow: View {
   var appearance: some View {
     let indicator = ws.tabIndicator(h, tab)
     let trailing = ws.trailingActivity(h, tab)
+    let animate = !lifted && !reordering && ws.animatedAttention(trailing, reduceMotion: reduceMotion)
     return HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
@@ -271,6 +273,7 @@ struct TabRow: View {
         let icon = icons[index]
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
       }.scaleEffect(grid.scale)
+        .modifier(AttentionBounce(enabled: animate, scale: grid.scale))
         .frame(
           width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : indicator == nil ? nil : 8 * grid.scale,
           height: 22 * grid.scale
@@ -282,10 +285,16 @@ struct TabRow: View {
           }
         }
       Color.clear.frame(height: 22 * grid.scale).overlay(alignment: .leading) {
-        (Text(title.name).foregroundColor(ws.ink.opacity(selected ? 1 : 0.70))
-          + Text(title.path.isEmpty ? "" : " " + title.path).foregroundColor(
-            ws.ink.opacity(selected ? 0.60 : 0.42)))
-          .fixedSize(horizontal: true, vertical: false)
+        if animate, let message = trailing?.message.nonempty {
+          ActivityMessage(text: message, animate: true)
+            .foregroundStyle(ws.ink.opacity(selected ? 1 : 0.86))
+            .accessibilityHint(title.name)
+        } else {
+          (Text(title.name).foregroundColor(ws.ink.opacity(selected ? 1 : 0.70))
+            + Text(title.path.isEmpty ? "" : " " + title.path).foregroundColor(
+              ws.ink.opacity(selected ? 0.60 : 0.42)))
+            .fixedSize(horizontal: true, vertical: false)
+        }
       }.clipped()
     }
     .font(.system(size: grid.font, weight: .medium))
@@ -293,7 +302,7 @@ struct TabRow: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .mask(
       LinearGradient(
-        stops: [.init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
+        stops: [.init(color: .black, location: animate ? 0.96 : 0.75), .init(color: .clear, location: 1)],
         startPoint: .leading, endPoint: .trailing)
     )
     .padding(

@@ -245,3 +245,79 @@ extension WorkspaceInteractionTests {
     #expect(!ws.sidebar)
   }
 }
+
+@Test @MainActor func blockedTabMotionHonorsActivitySettings() throws {
+  let ws = activityFixture()
+  let h = ws.local
+  let tab = try #require(h.tab)
+  let blocked = try #require(ws.trailingActivity(h, tab))
+  #expect(blocked.state == "blocked")
+  #expect(ws.animatedAttention(blocked, reduceMotion: false))
+  #expect(!ws.animatedAttention(blocked, reduceMotion: true))
+  #expect(!ws.animatedAttention(tab.blocks.first { $0.state == "working" }, reduceMotion: false))
+  let setting = Preference.animateBlocked
+  #expect(setting.matchesSearch("bounce icon"))
+  #expect(setting.matchesSearch("scroll message"))
+  #expect(settingsPreferences.contains { $0.id == setting.id })
+  #expect(!Workspace.offeredActions.contains { $0.text("name") == setting.action })
+  for key in [setting.id, "interface.animation.style"] {
+    ws.prefs[key] = key == setting.id ? "false" : "off"
+    #expect(!ws.animatedAttention(blocked, reduceMotion: false))
+    #expect(ws.trailingActivity(h, tab)?.id == blocked.id)
+    ws.prefs[key] = nil
+  }
+  ws.prefs["status.blocked.tabs"] = "false"
+  #expect(!ws.animatedAttention(blocked, reduceMotion: false))
+  #expect(ws.trailingActivity(h, tab)?.state == "working")
+  ws.prefs["notifications.activity.tab_activity"] = "false"
+  #expect(ws.trailingActivity(h, tab) == nil)
+}
+
+@Test @MainActor func activityMessageLayout() throws {
+  let ws = activityFixture()
+  ws.dayTheme = "Buttercream Diner"
+  ws.nightTheme = "Charcoal Atelier"
+  ws.prefs[SidebarGrid.key] = "13"
+  let reports = [
+    ("claude", "blocked", "Allow access to files in this folder?"),
+    ("codex", "error", "Tests failed"),
+    ("pi", "working", "Checking dependencies for the next release"),
+    ("codex", "done", "All checks passed"),
+  ]
+  let rows: [Object] = reports.map { app, state, message in
+    var block: Object = [
+      "block_id": "pane-" + state, "window_id": state, "session_id": "work",
+      "program": app, "state": state, "message": message,
+    ]
+    if state == "working" { block["progress"] = 53 }
+    return ["window_id": state, "focused_block_id": "pane-" + state,
+            "layers": [["layer_id": "layer-" + state, "blocks": [block]]]]
+  }
+  ws.local.sessions = [Session([
+    "session_id": "work", "label": "Studio", "active_window_id": "working", "windows": rows,
+  ])]
+  let tabs = ws.local.sessions[0].tabs
+  let listing = ProgramActivity(ws, query: "")
+  #expect(listing.sections.map(\.title) == ["Blocked", "Failed", "Done", "Working"])
+  #expect(listing.items.allSatisfy { $0.sessionName == "Studio" })
+  #expect(ws.animatedAttention(listing.items[1].pane, reduceMotion: false))
+  for dark in [false, true] {
+    ws.dark = dark
+    let content = VStack(alignment: .leading, spacing: 3) {
+      ForEach(tabs, id: \.id) { tab in
+        TabRow(ws: ws, h: ws.local, tab: tab).appearance
+      }
+      Divider().padding(.vertical, 4)
+      ForEach(listing.items) { item in ActivityRow(ws: ws, item: item) {}.contents }
+    }.frame(width: 166).padding(8).background(ws.tabStrip)
+      .environment(\.colorScheme, dark ? .dark : .light)
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 2
+    let image = try #require(renderer.cgImage)
+    #expect(image.width == 364)
+    if let output = ProcessInfo.processInfo.environment["SAURUS_ACTIVITY_PROOF"] {
+      let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: output + (dark ? "-dark.png" : "-light.png")))
+    }
+  }
+}

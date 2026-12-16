@@ -335,11 +335,14 @@ struct Preferences: View {
         ForwardControls(ws: ws)
       }
       ForEach(groups, id: \.self) { group in
-        Section(group) {
-          ForEach(items.filter { $0.group == group }) { p in PreferenceRow(ws: ws, item: p) }
+        if page == "Notifications" && group == "Activity" {
+          StatusPreferences(ws: ws)
+        } else {
+          Section(group) {
+            ForEach(items.filter { $0.group == group }) { p in PreferenceRow(ws: ws, item: p) }
+          }
         }
       }
-      if page == "Notifications" { StatusPreferences(ws: ws) }
     }.formStyle(.grouped).scrollContentBackground(.hidden)
   }
   func link(_ name: String, _ page: String) -> some View {

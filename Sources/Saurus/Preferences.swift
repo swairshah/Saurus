@@ -213,7 +213,7 @@ let preferences = [
   Preference("remote_hosts.ssh.custom_path", "SSH agent socket", ""),
 ]
 
-let settingsPreferences = preferences + [ClipboardReadAccess.preference]
+let settingsPreferences = preferences + [ClipboardReadAccess.preference, Preference.animateBlocked]
 
 extension Workspace {
   func option(_ key: String) -> String {

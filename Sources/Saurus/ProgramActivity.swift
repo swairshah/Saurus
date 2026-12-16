@@ -77,10 +77,10 @@ struct ProgramActivity {
     }
     if ws.activityPriority {
       let grouped = Dictionary(grouping: sessions.flatMap(\.items), by: \.state)
-      sections = ["blocked", "error", "unread", "working", "done", "idle", "tabs"].compactMap {
+      sections = ["blocked", "error", "unread", "done", "working", "idle", "tabs"].compactMap {
         state in
         guard let rows = grouped[state] else { return nil }
-        return Section(id: state, title: state.capitalized, items: rows)
+        return Section(id: state, title: state == "error" ? "Failed" : state.capitalized, items: rows)
       }
     } else {
       sections = sessions
@@ -121,14 +121,54 @@ struct ActivityRow: View {
   var highlighted = false
   let open: () -> Void
   @State private var hover = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var current: Bool { ws.host === item.host && ws.block?.id == item.pane.id }
   private var split: Bool { item.tab.blocks.count > 1 }
   private var size: CGFloat { popup ? 13.5 : ws.sidebarGrid.font }
 
-  private var contents: some View {
+  private var priorityRow: Bool { !popup && ws.activityPriority }
+  var contents: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      headline
+      if priorityRow, let message = item.pane.message.nonempty {
+        if item.pane.needsAttention {
+          let tint: Color = item.state == "error" ? .red : .orange
+          Text(verbatim: message)
+            .font(.system(size: size - 1)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(tint.opacity(ws.dark ? 0.16 : 0.1), in: RoundedRectangle(cornerRadius: 7))
+        } else if item.state == "working" {
+          ActivityMessage(
+            text: message,
+            animate: !reduceMotion && ws.option("interface.animation.style") != "off"
+              && !ws.muted.contains(item.tab.id)
+          )
+          .font(.system(size: size - 2)).foregroundStyle(ws.ink.opacity(0.82))
+          .padding(.horizontal, 8).padding(.vertical, 3)
+          .background(ws.ink.opacity(0.07), in: Capsule())
+        } else {
+          Text(verbatim: message).font(.system(size: size - 2))
+            .lineLimit(2).foregroundStyle(ws.ink.opacity(0.75))
+        }
+      }
+    }
+    .padding(.horizontal, 9).padding(.vertical, 6)
+    .foregroundStyle(ws.ink)
+    .background(
+      (popup ? highlighted : current) ? ws.raisedSurface : ws.ink.opacity(hover ? 0.06 : 0),
+      in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+    )
+  }
+
+  private var headline: some View {
     HStack(spacing: 7) {
       ProgramIcon(ws: ws, block: item.pane, selected: current, focused: current, host: item.host)
-        .scaleEffect(size / 13).frame(width: 20 * size / 13, height: 22 * size / 13)
+        .scaleEffect(size / 13)
+        .modifier(AttentionBounce(
+          enabled: !popup && ws.animatedAttention(item.pane, reduceMotion: reduceMotion),
+          scale: size / 13))
+        .frame(width: 20 * size / 13, height: 22 * size / 13)
         .overlay(alignment: .topTrailing) {
           if item.unread {
             let reason = ws.unreadPanes[item.id] ?? .manual
@@ -137,7 +177,8 @@ struct ActivityRow: View {
         }
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title).font(.system(size: size, weight: .medium)).lineLimit(1)
-        Text(item.detail).font(.system(size: size - 2)).lineLimit(popup ? 1 : 2)
+        Text(priorityRow ? item.sessionName : item.detail)
+          .font(.system(size: size - 2)).lineLimit(popup || priorityRow ? 1 : 2)
           .foregroundStyle(ws.ink.opacity(0.65))
       }.frame(maxWidth: .infinity, alignment: .leading)
       if popup && ws.activityPriority {
@@ -157,12 +198,6 @@ struct ActivityRow: View {
         Status(block: item.pane)
       }
     }
-    .padding(.horizontal, 9).padding(.vertical, 6)
-    .foregroundStyle(ws.ink)
-    .background(
-      (popup ? highlighted : current) ? ws.raisedSurface : ws.ink.opacity(hover ? 0.06 : 0),
-      in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-    )
   }
   var body: some View {
     contents.contentShape(Rectangle()).onTapGesture(perform: open).onHover { hover = $0 }

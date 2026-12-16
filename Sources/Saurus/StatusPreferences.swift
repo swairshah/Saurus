@@ -82,6 +82,12 @@ struct StatusPreferences: View {
   }
   var body: some View {
     Section("Program activity") {
+      ForEach(preferences.filter { $0.id.hasPrefix("notifications.activity.") }) { item in
+        PreferenceRow(ws: ws, item: item)
+        if item.id == "notifications.activity.idle_in_activity" {
+          PreferenceRow(ws: ws, item: .animateBlocked)
+        }
+      }
       ForEach(programStates, id: \.self) { name in
         DisclosureGroup {
           Group {

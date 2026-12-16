@@ -37,7 +37,10 @@ struct ActionSearch: Decodable {
 
 extension Preference {
   func matchesSearch(_ query: String) -> Bool {
-    let terms = ActionSearch.terms(action, label: title)
+    var terms = ActionSearch.terms(action, label: title)
+    if id == Preference.animateBlocked.id {
+      terms += " bounce bouncing scroll marquee message animation failed program icon"
+    }
     return ActionSearch.matches(query.lowercased().split(whereSeparator: \.isWhitespace),
                                 in: terms + " " + group + " " + category)
   }
