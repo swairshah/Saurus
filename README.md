@@ -5,6 +5,16 @@ Saurus is a macOS terminal modeled on Rex. It works with Rex Server and supports
 **Optional CLI and standalone server** · macOS or Linux, arm64 or x86-64<br>
 `brew install swairshah/tap/saurus-server`
 
+<details>
+<summary>If Homebrew says the tap is untrusted</summary>
+
+Review the [app cask](https://github.com/swairshah/homebrew-tap/blob/main/Casks/saurus.rb) or [server formula](https://github.com/swairshah/homebrew-tap/blob/main/Formula/saurus-server.rb). To trust just the package you want, run its command and retry the install.
+
+- **App** · `brew trust --cask swairshah/tap/saurus`
+- **Server** · `brew trust --formula swairshah/tap/saurus-server`
+
+</details>
+
 [Run](#run) · [Lua plugins](#three-lua-plugins-to-try) · [Themes](#terminal-settings) · [Hosts](#saved-hosts)
 
 <picture>
@@ -28,8 +38,6 @@ The Mac app renders each pane with libghostty. A separate Go server manages the 
 **Compatibility** — The [parity ledger](docs/PARITY.md) describes what works with the original CLI, what has been checked visually, and the remaining differences. Keep your existing Rex installation and its configuration in place.
 
 ## Run
-
-If Homebrew asks for trust, run `brew trust --cask swairshah/tap/saurus` for the app or `brew trust --formula swairshah/tap/saurus-server` for the server, then retry the install.
 
 Open Saurus from Applications or run `open -a Saurus`. With the CLI installed, run `saurus version` to check the build and `saurus ls` to list sessions.
 
