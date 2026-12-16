@@ -1,4 +1,4 @@
-"""Probe real response fields on disposable, single-terminal sessions."""
+"""Compare declared response schemas and sample live operations in private sessions."""
 
 import json
 from pathlib import Path
@@ -76,9 +76,9 @@ def inspect(executable, schemas, advertised):
                 return values[method]
 
             sid = verify("session.list")["sessions"][0]["session_id"]
-            bid = verify("session.attach", session_id=sid)["view"]["windows"][0][
-                "focused_block_id"
-            ]
+            attached = verify("session.attach", session_id=sid)
+            first = attached["view"]["windows"][0]
+            bid = first["focused_block_id"]
             verify("session.attach_all", event_scope="all")
             verify("session.bootstrap", event_scope="all", preferred_session_id=sid)
             for name in ["session.view", "session.list_blocks", "session.list_clients"]:
@@ -115,6 +115,46 @@ def inspect(executable, schemas, advertised):
                     args=args,
                 )
                 values["com.superlogical.terminal." + method] = result
+
+            # Mutate only the test session, after collecting its initial state.
+            lab("window", "new", "other", "-s", sid, "--shell=none", "--", "/bin/cat")
+            second = next(w for w in send("session.view", session_id=sid)["windows"]
+                          if w["window_id"] != first["window_id"])
+
+            def session(method, **args):
+                return verify("session." + method, session_id=sid, **args)
+
+            def block(creator, key, method, **args):
+                reply = send("block.method", session_id=sid, block_id=key, method=method, args=args)
+                values["com.superlogical." + creator + "." + method] = reply
+                return reply
+
+            verify("client.inspect", client_id=attached["client_id"])
+            verify("client.set_label", label="test client")
+            verify("client.keymap")
+            verify("target.resolve", kinds=["session"], queries=["example"])
+            verify("target.complete", kinds=["session"], prefix="exa")
+            session("focus_window", window_id=first["window_id"])
+            session("set_window_label", window_id=first["window_id"], label="main")
+            session("focus_next_window", wrap=True)
+            session("focus_previous_window", wrap=True)
+            session("focus_block", block_id=bid)
+            session("own_block", block_ids=[bid], mode="request")
+            session("set_block_label", block_id=bid, label="program")
+            session("set_label", label="changed")
+            verify("focus_history.reverse", session_id=sid)
+            assert block("terminal", bid, "input", parts=[{"text": "abcd"}])["bytes_written"] == 4
+            assert block("terminal", bid, "write", data="done\n")["bytes_written"] == 5
+            block("terminal", bid, "resize", columns=91, rows=24, cell_width_px=8, cell_height_px=16)
+            block("terminal", bid, "clear")
+            block("terminal", bid, "reset")
+            session("disown_block", block_ids=[bid])
+            session("close_window", window_id=second["window_id"])
+            detached = session("new_block", flavor="com.superlogical.onboarding.onboarding")["block_id"]
+            block("onboarding", detached, "state")
+            block("onboarding", detached, "set_step", step="fonts")
+            assert verify("block.close", session_id=sid, block_id=detached)["block_id"] == detached
+            session("detach")
     failures, extra = set(), set()
     for key, value in values.items():
         assert structure(advertised[key]) == structure(schemas[key]), key
