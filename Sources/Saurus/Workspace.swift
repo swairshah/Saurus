@@ -606,6 +606,11 @@ final class Workspace: ObservableObject {
     guard let openTabWindow,
       let session = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == id }) })
     else { return }
+    let target = WindowTarget(id: UUID(), host: h.id, tab: id)
+    let open = { [weak h] in
+      h?.releaseParkedTabs(windowID: id)
+      openTabWindow(target)
+    }
     if h === host && tab?.id == id {
       if let next = session.tabs.first(where: { $0.id != id })
         ?? h.sessions.first(where: { $0.id != session.id && $0.label != "Quick Terminal" })?.tab
@@ -613,13 +618,11 @@ final class Workspace: ObservableObject {
         select(h, next)
       } else {
         // Keep the original window useful without changing the running terminal.
-        newTab(h, session) {
-          openTabWindow(WindowTarget(id: UUID(), host: h.id, tab: id))
-        }
+        newTab(h, session, completion: open)
         return
       }
     }
-    openTabWindow(WindowTarget(id: UUID(), host: h.id, tab: id))
+    open()
   }
   func select(_ h: Host, _ tab: Tab, block: String? = nil, restoringZoom: Bool? = nil) {
     let target = block ?? tab.focused?.id ?? tab.focus

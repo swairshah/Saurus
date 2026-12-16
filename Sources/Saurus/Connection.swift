@@ -428,15 +428,18 @@ final class Host: Identifiable {
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
-  struct TabAddress: Equatable {
+  struct TabAddress: Hashable {
     let session, window: String
   }
   struct PanePlacement: Equatable {
     let tab: TabAddress
     let layer: String
   }
-  var visibleRemoteTab: TabAddress?
-  var previousRemoteTab: TabAddress?
+  var visibleTabAddress: TabAddress?
+  var parkedTabs = [TabAddress]()
+  // Keep a split together. Limit the number of native parsers and their
+  // scrollback regardless of how many windows the server advertises.
+  static let parkedPaneLimit = 48
   private var deferredRelease: DispatchWorkItem?
   private var splitMountDeadline: DispatchWorkItem?
   var placement = [String: PanePlacement]()
@@ -482,6 +485,55 @@ final class Host: Identifiable {
     guard let key = block ?? self.block?.id, !closingBlocks.contains(key) else { return }
     call("block.method", ["block_id": key, "method": name, "args": args], reply: reply)
   }
+  // Only retain views that were actually mounted on this host. A new
+  // pane, or one moved between layers, must measure its own grid first.
+  private func includeParkedPanes(
+    beside visible: TabAddress?, in next: inout [String: PanePlacement]
+  ) {
+    guard let visible else {
+      parkedTabs.removeAll()
+      return
+    }
+    if let prior = visibleTabAddress, prior != visible {
+      parkedTabs.insert(prior, at: 0)
+    }
+    guard !parkedTabs.isEmpty else { return }
+    var live = [TabAddress: Tab]()
+    for session in sessions {
+      for tab in session.tabs { live[TabAddress(session: session.id, window: tab.id)] = tab }
+    }
+    var remaining = Self.parkedPaneLimit
+    parkedTabs = parkedTabs.filter { address in
+      guard address != visible, remaining > 0, let tab = live[address] else { return false }
+      var retained = [String: PanePlacement]()
+      for layer in tab.layers where !layer.minimized {
+        let position = PanePlacement(tab: address, layer: layer.id)
+        for pane in layer.blocks where tab.zoom.isEmpty || tab.zoom == pane.id {
+          let id = pane.id
+          guard !closingBlocks.contains(id), placement[id] == position,
+            let surface = surfaces[id], surface.ready, surface.state.attachedPlatformView != nil
+          else { continue }
+          retained[id] = position
+        }
+      }
+      guard !retained.isEmpty, retained.count <= remaining else { return false }
+      remaining -= retained.count
+      next.merge(retained) { current, _ in current }
+      return true
+    }
+  }
+
+  // Relinquish both the native views and the PTY sizes when another
+  // window takes a tab or macOS asks us to shed background state.
+  func releaseParkedTabs(windowID: String? = nil) {
+    let released = Set(parkedTabs.filter { windowID == nil || $0.window == windowID })
+    guard !released.isEmpty else { return }
+    parkedTabs.removeAll { released.contains($0) }
+    placement = placement.filter { !released.contains($0.value.tab) }
+    surfaces = surfaces.filter { placement[$0.key] != nil }
+    subscribeReadyPanes()
+  }
+
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
     self.workspace = workspace
     guard let bridge else { return }
@@ -489,43 +541,23 @@ final class Host: Identifiable {
     // set of visible terminal IDs stayed identical.
     var next = [String: PanePlacement]()
     var visible: TabAddress?
-    if !ids.isEmpty, let session, let tab {
+    if workspace.host === self, let session, let tab = workspace.tab {
       let address = TabAddress(session: session.id, window: tab.id)
-      if self !== workspace.local { visible = address }
+      visible = address
       for layer in tab.layers {
         for pane in layer.blocks where ids.contains(pane.id) {
           next[pane.id] = PanePlacement(tab: address, layer: layer.id)
         }
       }
     }
-    // Keep one recently displayed remote tab live, including its native
-    // scrollback. Never open unseen panes, keep a different host subscribed
-    // or reuse a view after its pane moves between sessions or layers.
-    let changed = visible != visibleRemoteTab
-    let previous = changed ? visibleRemoteTab : previousRemoteTab
-    if let visible, let previous, previous != visible,
-      let old = sessions.first(where: { $0.id == previous.session })?.tabs.first(where: {
-        $0.id == previous.window
-      }), old.blocks.count <= 4
-    {
-      for layer in old.layers where !layer.minimized {
-        for pane in layer.blocks where old.zoom.isEmpty || old.zoom == pane.id {
-          let id = pane.id
-          let position = PanePlacement(tab: previous, layer: layer.id)
-          guard !closingBlocks.contains(id), placement[id] == position,
-            let surface = surfaces[id], surface.ready, surface.state.attachedPlatformView != nil
-          else { continue }
-          next[id] = position
-        }
-      }
-    }
+    let changed = visible != visibleTabAddress
+    includeParkedPanes(beside: visible, in: &next)
     guard changed || watching != ids || placement != next else { return }
     splitMountDeadline?.cancel()
     splitMountDeadline = nil
-    let returningToSession = visible?.session != visibleRemoteTab?.session && visible != nil
+    let returningToSession = visible?.session != visibleTabAddress?.session && visible != nil
     let previouslyReady = Set(surfaces.compactMap { $1.ready ? $0 : nil })
-    visibleRemoteTab = visible
-    previousRemoteTab = visible == nil ? nil : previous
+    visibleTabAddress = visible
     surfaces = surfaces.filter { next[$0.key] != nil && next[$0.key] == placement[$0.key] }
     for (id, surface) in surfaces where watching.contains(id) != ids.contains(id) {
       if !ids.contains(id) { surface.park() }
