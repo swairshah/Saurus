@@ -104,7 +104,164 @@ private struct ScrollTestTabs: View {
     try await wait("wheel report") { surface.session.readViewportText()?.contains("WHEEL") == true }
     let text = try #require(surface.session.readViewportText())
     #expect(text.contains("WHEEL 64 15 7"), "First report \(text.prefix(70))")
+    view.selectAll(nil)
+    try await wait("selection in mouse mode") { surface.state.selectionRegion != nil }
+    view.scrollWheel(with: wheel)
+    try await wait("clear mouse-mode selection") { surface.state.selectionRegion == nil }
+    #expect(surface.scroller?.isEnabled == false)
   }
+}
+
+@Test func terminalScrollRange() {
+  for (count, page, top, expected) in [(0, 0, 7, 0), (12, 24, 1, 0), (50, 0, 60, 49), (100, 20, -5, 0)] {
+    let rows = ScrollRows(count: count, page: page, top: top)
+    #expect(rows.top == expected)
+    #expect(rows.fraction > 0 && rows.fraction <= 1)
+  }
+  let rows = ScrollRows(TerminalScrollbar(total: 120, offset: 27, len: 30))
+  #expect(rows.position == 0.3 && rows.fraction == 0.25)
+  #expect(rows.row(at: rows.position) == 27)
+  #expect(rows.row(at: -0.1) == 0 && rows.row(at: 1.1) == 90)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_SCROLLER_LAB"] != nil))
+@MainActor func desktopScrollbar() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = [:]
+  ws.dark = false
+  ws.scrollerStyle = .overlay
+  ws.updateAppearance()
+  let h = Host("scroll", "Lab", try #require(env["SAURUS_SCROLLER_LAB"]))
+  ws.hosts = [h]
+  ws.host = h
+  let size = CGSize(width: 720, height: 378)
+  let window = ScrollTestWindow(
+    contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered,
+    defer: false)
+  ws.window = window
+  let root = NSHostingView(rootView: ScrollTestTabs(ws: ws).frame(width: size.width, height: size.height))
+  window.contentView = root
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  ws.connect(h)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func wait(_ name: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    throw NSError(domain: "\(name) \(h.status) \(ws.notice)", code: 1)
+  }
+  func capture(_ name: String, _ view: NSView) throws {
+    guard let dir = env["SAURUS_SCROLL_PROOF"] else { return }
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])?.write(
+      to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+  }
+  try await wait("attach") { h.connected && ws.tabOrder.count == 1 }
+  ws.select(h, ws.tabOrder[0].1)
+  try await wait("fixture") {
+    h.surfaces[ws.block?.id ?? ""]?.session.readViewportText()?.contains("READY") == true
+  }
+  let s = try #require(h.surfaces[ws.block?.id ?? ""])
+  let view = try #require(s.state.attachedPlatformView as? AccessibleTerminal)
+  let bar = try #require(s.scroller)
+  let initial = view.bounds.width
+  #expect(!bar.pinned && bar.alphaValue == 0 && !bar.isEnabled)
+  h.terminal("write", ["data": "start\r"])
+  try await wait("output") { bar.rows.count > 180 && bar.rows.top == bar.rows.last }
+  #expect(bar.alphaValue == 0 && bar.isEnabled)
+  #expect(bar.bounds.height >= view.bounds.height)
+  let point = view.convert(CGPoint(x: view.bounds.maxX - 2, y: view.bounds.midY), to: root)
+  func checkRightEdge() {
+    let hit = root.hitTest(point)
+    let reachesTerminal = hit === view
+    #expect(reachesTerminal, "Right edge received by \(String(describing: hit))")
+  }
+  checkRightEdge()
+  let wheel = PaneWheel()
+  wheel.point = view.convert(CGPoint(x: 40, y: 70), to: nil)
+  wheel.precise = false
+  view.scrollWheel(with: wheel)
+  try await wait("wheel") { bar.rows.top < bar.rows.last }
+  #expect(bar.alphaValue > 0 && bar.doubleValue < 1)
+  try capture("overlay", bar)
+  try capture("overlay-pane", root)
+  try await wait("fade") { bar.alphaValue == 0 }
+  checkRightEdge()
+  ws.perform("client.scroll.top")
+  try await wait("top") { bar.rows.top == 0 && bar.alphaValue > 0 }
+  #expect(bar.doubleValue == 0)
+  ws.scrollerStyle = .legacy
+  try await wait("fixed gutter") { bar.pinned && view.bounds.width < initial }
+  #expect(abs(initial - view.bounds.width - TerminalScroller.width) < 1)
+  #expect(window.firstResponder === view)
+  try await Task.sleep(for: .milliseconds(1000))
+  #expect(bar.alphaValue == 1 && bar.isEnabled)
+  try capture("pinned", bar)
+  try capture("pinned-pane", root)
+  let knob = bar.rect(for: .knob)
+  let center = CGPoint(x: knob.midX, y: knob.midY)
+  #expect(root.hitTest(bar.convert(center, to: root)) === bar)
+  func mouse(_ type: NSEvent.EventType, _ position: CGPoint) throws -> NSEvent {
+    try #require(NSEvent.mouseEvent(
+      with: type, location: bar.convert(position, to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+  }
+  let end = NSPoint(x: center.x, y: bar.bounds.midY)
+  // AppKit can stop the enclosing run loop when it finishes tracking.
+  // Post and consume the entire gesture in a nested loop, keeping the
+  // Swift Testing async main loop alive (swiftlang/swift#91716).
+  func track(_ action: @MainActor @escaping @Sendable () -> Void) {
+    let timer = Timer.scheduledTimer(withTimeInterval: 0.002, repeats: false) { _ in
+      MainActor.assumeIsolated { action() }
+    }
+    let deadline = Date(timeIntervalSinceNow: 1)
+    while timer.isValid && Date() < deadline {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    #expect(!timer.isValid)
+    timer.invalidate()
+  }
+  let up = try mouse(.leftMouseUp, end)
+  let drag = try mouse(.leftMouseDragged, end)
+  let down = try mouse(.leftMouseDown, center)
+  track {
+    NSApp.postEvent(up, atStart: true)
+    NSApp.postEvent(drag, atStart: true)
+    window.sendEvent(down)
+  }
+  try await wait("native drag") { bar.rows.position > 0.4 && bar.rows.position < 0.6 }
+  #expect(window.firstResponder === view)
+  #expect(bar.rows.top == Int(s.state.scrollbar?.offset ?? 0))
+  ws.copyCommand("enter")
+  try await wait("copy") { ws.copyBuffer?.top == bar.rows.top }
+  let frozen = try #require(ws.copyBuffer)
+  let live = s.state.scrollbar
+  view.scrollWheel(with: wheel)
+  try await wait("scroll snapshot") { ws.copyBuffer?.top == frozen.top - 3 }
+  #expect(s.state.scrollbar == live)
+  bar.doubleValue = 0
+  #expect(bar.sendAction(bar.action, to: bar.target))
+  try await wait("copy top") { ws.copyBuffer?.top == 0 && bar.rows.top == 0 }
+  #expect(s.state.scrollbar == live)
+  ws.copyCommand("exit")
+  try await wait("resume") { bar.rows == ScrollRows(live) }
+  ws.scrollerStyle = .overlay
+  try await wait("restore overlay") { !bar.pinned && view.bounds.width == initial }
+  #expect(bar.alphaValue == 0)
+  bar.viewWillStartLiveResize()
+  #expect(bar.alphaValue == 1)
+  bar.viewDidEndLiveResize()
+  try await wait("end resize") { bar.alphaValue == 0 }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_COPY_ADDRESS"] != nil))
