@@ -90,6 +90,8 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 
 In the development build, closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
 
+In the development build, **Autobalance splits** gives adjacent panes equal widths or heights as you open and close them. Drag a divider or move it with the keyboard to keep a custom size. Drag near the middle to snap to 50%. Run **Balance Splits** in the command palette to reset the tab. To keep exact ratios from commands such as `saurus split --ratio 35`, turn off **Settings → Interface → Splits & Focus → Autobalance splits**.
+
 Double-click the blank area by the red, yellow and green window buttons to fit the window to the screen. Double-click it again to restore the previous size. Drag the same area to move the window.
 
 **Paste a screenshot with ⌘V** or choose **Edit → Paste** in a terminal. In a remote pane Saurus sends the image to the connected server, then inserts the resulting path into that pane without pressing Return. The Mac removes its temporary copy after the transfer. In a local pane Saurus pastes a path under `~/Library/Caches/Saurus/Clipboard`. TIFF screenshots become PNGs. Pasting file references from Finder asks for confirmation before uploading. Ordinary text still uses Ghostty’s paste handling.
