@@ -74,6 +74,25 @@ struct MenuSnapshot: Equatable {
   menu.insertItem(item, at: index + 1)
 }
 
+// An AppKit Settings window or recorder sheet has no SwiftUI scene values.
+// Keep the last workspace's labels current without retaining a window or
+// making it the target of commands while a different window is key.
+@MainActor final class MenuContext: ObservableObject {
+  static let shared = MenuContext()
+  private weak var owner: Workspace?
+  @Published private(set) var last = MenuSnapshot()
+
+  func activate(_ ws: Workspace) {
+    owner = ws
+    update(MenuSnapshot(ws), from: ws)
+  }
+  func update(_ value: MenuSnapshot, from ws: Workspace) {
+    guard owner === ws, value != last else { return }
+    last = value
+  }
+  func resolve(_ focused: MenuSnapshot?) -> MenuSnapshot { focused ?? last }
+}
+
 private struct MenuSnapshotKey: FocusedValueKey { typealias Value = MenuSnapshot }
 extension FocusedValues {
   var saurusMenus: MenuSnapshot? {
@@ -84,10 +103,11 @@ extension FocusedValues {
 
 struct DesktopCommands: Commands {
   @ObservedObject private var updates = Updates.shared
+  @ObservedObject private var context = MenuContext.shared
   @FocusedValue(\.currentWorkspace) var ws
   @FocusedValue(\.saurusMenus) var snapshot
   @Environment(\.openWindow) private var openWindow
-  var menu: MenuSnapshot { snapshot ?? MenuSnapshot() }
+  var menu: MenuSnapshot { context.resolve(snapshot) }
   func action(_ title: String, _ name: String) -> some View {
     Button(title) {
       if name == "client.window.new" {

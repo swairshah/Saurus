@@ -108,6 +108,30 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   #expect(ShortcutEdit.load(defaults) == ws.shortcutEdits)
 }
 
+@Test @MainActor func shortcutMenuContextSurvivesSettingsFocus() throws {
+  let context = MenuContext()
+  let first = Workspace(), other = Workspace()
+  for ws in [first, other] {
+    ws.shortcutOverrides = [:]
+    ws.shortcutEdits = []
+  }
+  let id = "client.tab.new"
+  context.activate(first)
+  #expect(context.resolve(nil).shortcut(id)?.key == "t")
+  #expect(first.changeShortcut(id, from: "cmd+t", to: "ctrl+cmd+l") == nil)
+  context.update(MenuSnapshot(first), from: first)
+  #expect(context.resolve(nil).shortcut(id)?.key == "l")
+  #expect(context.resolve(nil).shortcut(id)?.modifiers == [.command, .control])
+  context.update(MenuSnapshot(other), from: other)
+  #expect(context.resolve(nil).shortcut(id)?.key == "l")
+  #expect(context.resolve(MenuSnapshot(other)).shortcut(id)?.key == "t")
+  #expect(first.changeShortcut(id, from: "ctrl+cmd+l", to: nil) == nil)
+  context.update(MenuSnapshot(first), from: first)
+  #expect(context.resolve(nil).shortcut(id) == nil)
+  context.activate(other)
+  #expect(context.resolve(nil).shortcut(id)?.key == "t")
+}
+
 @Test @MainActor func shortcutRecorderOriginsAndUnavailableKeys() throws {
   let ws = Workspace()
   ws.shortcutEdits = []

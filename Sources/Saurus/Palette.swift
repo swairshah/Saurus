@@ -180,6 +180,7 @@ struct PaletteView: View {
 @MainActor enum SettingsPanel {
   static var window: NSWindow?
   static func show(_ ws: Workspace, section: String = "General") {
+    MenuContext.shared.activate(ws)
     let win =
       window
       ?? NSWindow(

@@ -173,6 +173,7 @@ struct RootView: View {
           && ws.option("interface.toolbar.auto_hide_toolbar") == "always_show")
   }
   var body: some View {
+    let menus = MenuSnapshot(ws)
     ZStack {
       if let style = ws.customBackdrop {
         DesktopBackdrop(style: style, chrome: ws.chrome)
@@ -249,15 +250,16 @@ struct RootView: View {
     .sheet(item: $ws.hostEditor) { draft in HostEditor(ws: ws, draft: draft) }
     .ignoresSafeArea(.container, edges: .top)
     .focusedSceneValue(\.currentWorkspace, ws)
-    .focusedSceneValue(\.saurusMenus, MenuSnapshot(ws))
+    .focusedSceneValue(\.saurusMenus, menus)
+    .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
     .onReceive(NotificationCenter.default.publisher(for: Notification.Name("SaurusOpenBlock"))) {
       if let id = $0.object as? String { ws.openBlock(id) }
     }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
       notification in
-      if let window = notification.object as? NSWindow, window === ws.window, let block = ws.block,
-        ws.host.connected
-      {
+      guard let window = notification.object as? NSWindow, window === ws.window else { return }
+      MenuContext.shared.activate(ws)
+      if let block = ws.block, ws.host.connected {
         ws.refreshAppearanceMode()
         ws.host.call("session.focus_block", ["block_id": block.id])
         if ws.host.surfaces[block.id]?.ready == true {
@@ -277,6 +279,7 @@ struct RootView: View {
       ws.openTabWindow = { target in open(id: "workspace", value: target) }
       ws.applyAppearanceMode()
       ws.start()
+      if ws.window?.isKeyWindow == true { MenuContext.shared.activate(ws) }
       if !ws.isQuick { AppPresence.shared.register(ws) }
     }
     .onDisappear { if !ws.isQuick { ws.stop() } }
