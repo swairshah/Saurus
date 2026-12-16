@@ -116,7 +116,15 @@ func (d *Server) view(s *Session) M {
 		}
 		windows = append(windows, window)
 	}
-	return M{"session_id": s.ID, "label": s.Label, "revision": s.Revision, "active_window_id": s.Active, "windows": windows}
+	view := M{"session_id": s.ID, "label": s.Label, "revision": s.Revision}
+	// An empty string is not a valid window ID for the Rex client.
+	if s.Active != "" {
+		view["active_window_id"] = s.Active
+	}
+	if len(windows) > 0 {
+		view["windows"] = windows
+	}
+	return view
 }
 func (d *Server) creators() []M {
 	result := []M{}

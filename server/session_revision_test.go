@@ -49,6 +49,10 @@ func TestSessionViewRevision(t *testing.T) {
 	if f.d.session(id) != src || len(src.Windows) != 0 {
 		t.Fatal("moving the last window destroyed the source session")
 	}
+	view := obj(f.call("session.attach", M{"session_id": id}), "view")
+	if str(view, "session_id") != id || view["active_window_id"] != nil || view["windows"] != nil {
+		t.Fatalf("empty session exposed an invalid window: %v", view)
+	}
 }
 
 func TestPublicCreationRetryDoesNotExposeDesktopIDs(t *testing.T) {
