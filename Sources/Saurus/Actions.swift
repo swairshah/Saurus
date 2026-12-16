@@ -181,7 +181,7 @@ extension Workspace {
         copyCommand("exit")
         return true
       }
-      if copyKey(key, characters: event.characters ?? "") { return true }
+      if copyKey(key, characters: event.characters ?? "", physical: physical) { return true }
     }
     if key == "escape" {
       if !sequence.isEmpty {
@@ -477,6 +477,7 @@ extension Workspace {
       return
     }
     if !fromAPI, a.isEmpty, name.hasPrefix("client.tab."), performTabSelection(name) { return }
+    if name.hasPrefix("client.scroll."), copyScroll(name, a) { return }
     if extraCommand(name, a) { return }
     if name.hasPrefix("pane.copy_mode.") {
       copyCommand(String(name.dropFirst("pane.copy_mode.".count)), a)

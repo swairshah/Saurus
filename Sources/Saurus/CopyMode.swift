@@ -11,6 +11,7 @@ struct CopyBuffer {
   let lines: [String]
   var cursor: Point
   var anchor: Point?
+  private var selectingWithShift = false
   var mode = "char"
   var count = 0
   var pending = ""
@@ -20,6 +21,7 @@ struct CopyBuffer {
   var backward = false
   var page = 24
   var top = 0
+  private var desiredColumn: Int?
   init(_ text: String) {
     lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
     cursor = Point(row: max(0, lines.count - 1), col: 0)
@@ -45,6 +47,7 @@ struct CopyBuffer {
     return text + (mode == "line" ? "\n" : "")
   }
   mutating func toggle(_ kind: String) {
+    selectingWithShift = false
     if anchor != nil && mode == kind {
       anchor = nil
       return
@@ -58,9 +61,24 @@ struct CopyBuffer {
     top = max(0, min(top, cursor.row))
     if cursor.row >= top + page { top = cursor.row - page + 1 }
   }
-  mutating func move(_ target: String, _ amount: Int = 1) {
+  mutating func move(_ target: String, _ amount: Int = 1, select: Bool = false) {
+    if select && anchor == nil {
+      anchor = cursor
+      selectingWithShift = true
+      mode = "char"
+    } else if !select && selectingWithShift {
+      anchor = nil
+      selectingWithShift = false
+    }
     let n = min(max(amount, 1), 100000)
     let row = cursor.row
+    switch target {
+    case "up", "down", "page_up", "page_down", "half_page_up", "half_page_down",
+      "screen_top", "screen_middle", "screen_bottom", "scroll_up", "scroll_down":
+      desiredColumn = desiredColumn ?? cursor.col
+      cursor.col = desiredColumn ?? cursor.col
+    default: desiredColumn = nil
+    }
     switch target {
     case "left": cursor.col -= n
     case "right": cursor.col += n
@@ -78,8 +96,10 @@ struct CopyBuffer {
       top = min(max(0, lines.count - page), max(0, top + (target == "scroll_up" ? -n : n)))
       cursor.row = min(top + page - 1, max(cursor.row, top))
     case "page_up", "page_down", "half_page_up", "half_page_down":
-      cursor.row +=
-        n * max(1, page / (target.hasPrefix("half") ? 2 : 1)) * (target.hasSuffix("up") ? -1 : 1)
+      let distance = n * max(1, page / (target.hasPrefix("half") ? 2 : 1))
+      let delta = target.hasSuffix("up") ? -distance : distance
+      cursor.row += delta
+      top = min(max(0, lines.count - page), max(0, top + delta))
     case "paragraph_backward", "paragraph_forward":
       let step = target.hasSuffix("backward") ? -1 : 1
       for _ in 0..<n {
@@ -92,7 +112,11 @@ struct CopyBuffer {
       cursor.col = 0
     default:
       guard target.contains("word") else { return }
-      for _ in 0..<min(n, lines.count + lines[row].count) { word(target) }
+      for _ in 0..<n {
+        let start = cursor
+        word(target)
+        if cursor == start { break }
+      }
     }
     clamp()
   }
@@ -128,17 +152,22 @@ struct CopyBuffer {
       prev = now
     }
   }
-  mutating func find(_ key: String, _ text: String, _ n: Int, opposite: Bool = false) {
+  mutating func find(
+    _ key: String, _ text: String, _ n: Int, opposite: Bool = false, repeating: Bool = false
+  ) {
     guard let char = text.first else { return }
     lastFind = text
     findKey = key
     let sign = (key.contains("shift") != opposite) ? -1 : 1
     let chars = Array(lines[cursor.row])
     var remain = n
-    for i in stride(from: cursor.col + sign, to: sign > 0 ? chars.count : -1, by: sign)
+    // A till motion stops next to the target. Repeating it must skip that same target.
+    let offset = repeating && key.hasSuffix("t") ? 2 : 1
+    for i in stride(from: cursor.col + offset * sign, to: sign > 0 ? chars.count : -1, by: sign)
     where chars.indices.contains(i) && chars[i] == char {
       remain -= 1
       if remain == 0 {
+        desiredColumn = nil
         cursor.col = i - (key.hasSuffix("t") ? sign : 0)
         return
       }
@@ -160,11 +189,20 @@ struct CopyBuffer {
         range: start..<end)
       {
         cursor = Point(row: row, col: line.distance(from: line.startIndex, to: hit.lowerBound))
+        desiredColumn = nil
         clamp()
         return true
       }
     }
     return false
+  }
+
+  mutating func swapEnds() {
+    guard let start = anchor else { return }
+    anchor = cursor
+    cursor = start
+    desiredColumn = nil
+    clamp()
   }
 }
 
@@ -181,6 +219,16 @@ private let motions = [
   "ctrl+y": "scroll_up", "ctrl+e": "scroll_down",
   "g": "history_top", "shift+g": "history_bottom", "shift+[": "paragraph_backward",
   "shift+]": "paragraph_forward",
+]
+// These take priority over the normal split-pane and prompt shortcuts only
+// during copy mode. The names use ShortcutStroke's modifier order.
+private let selectionMotions = [
+  "shift+left": "left", "shift+right": "right", "shift+up": "up", "shift+down": "down",
+  "alt+shift+left": "word_backward", "alt+shift+right": "word_forward",
+  "shift+cmd+left": "line_start", "shift+cmd+right": "line_end",
+  "shift+home": "line_start", "shift+end": "line_end",
+  "shift+pageup": "page_up", "shift+pagedown": "page_down",
+  "shift+cmd+up": "history_top", "shift+cmd+down": "history_bottom",
 ]
 extension Workspace {
   func copyCommand(_ name: String, _ a: Object = [:]) {
@@ -205,20 +253,15 @@ extension Workspace {
       focus()
       return
     case "move":
-      if a["select"] as? Bool == true && buf.anchor == nil { buf.toggle("char") }
-      buf.move(a.text("to"), n)
+      buf.move(a.text("to"), n, select: a["select"] as? Bool == true)
     case "select": buf.toggle(a.text("mode").nonempty ?? "char")
-    case "swap_ends":
-      if let start = buf.anchor {
-        buf.anchor = buf.cursor
-        buf.cursor = start
-        buf.clamp()
-      }
+    case "swap_ends": buf.swapEnds()
     case "yank", "copy_to_line_end":
       if name == "copy_to_line_end" {
-        buf.anchor = buf.cursor
-        buf.mode = "char"
+        let start = buf.cursor
         buf.move("line_end")
+        buf.anchor = start
+        buf.mode = "char"
       }
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(buf.selected, forType: .string)
@@ -235,17 +278,40 @@ extension Workspace {
     case "search_again":
       if !buf.search(opposite: a.text("direction") == "opposite") { show("No matches") }
     case "find":
+      buf.count = min(n, 100000)
       buf.pending =
         (a.text("direction") == "backward" ? "shift+" : "")
         + (a["till"] as? Bool == true ? "t" : "f")
     case "find_again":
-      buf.find(buf.findKey, buf.lastFind, n, opposite: a.text("direction") == "opposite")
+      buf.find(buf.findKey, buf.lastFind, n, opposite: a.text("direction") == "opposite", repeating: true)
     case "count": buf.count = min(100000, buf.count * 10 + (a["digit"] as? Int ?? 0))
     default: return
     }
     copyBuffer = buf
   }
-  func copyKey(_ key: String, characters: String) -> Bool {
+  func copyScroll(_ action: String, _ args: Object) -> Bool {
+    guard var buf = copyBuffer else { return false }
+    switch action {
+    case "client.scroll.top": buf.move("history_top")
+    case "client.scroll.bottom": buf.move("history_bottom")
+    case "client.scroll.page_up": buf.move("page_up")
+    case "client.scroll.page_down": buf.move("page_down")
+    case "client.scroll.pages", "client.scroll.lines":
+      guard let count = ClientActions.number(args, "count") else { return true }
+      let delta = ClientActions.pageLines(count, rows: action.hasSuffix("pages") ? buf.page : 1)
+      if delta == 0 { return true }
+      let oldTop = buf.top
+      let oldRow = buf.cursor.row
+      buf.move(delta < 0 ? "up" : "down", abs(delta))
+      buf.top = min(max(0, buf.lines.count - buf.page), max(0, oldTop + buf.cursor.row - oldRow))
+      buf.clamp()
+    default: return false
+    }
+    buf.count = 0
+    copyBuffer = buf
+    return true
+  }
+  func copyKey(_ key: String, characters: String, physical: String = "") -> Bool {
     guard var buf = copyBuffer else { return false }
     if key == "escape" || key == "ctrl+c" {
       copyCommand("exit")
@@ -258,12 +324,24 @@ extension Workspace {
       copyBuffer = buf
       return true
     }
+    if case .run(let binding, _) = shortcuts.resolve(
+      key, physical: physical, modes: modes, sequence: sequence),
+      binding.action.hasPrefix("pane.copy_mode.")
+    {
+      let name = String(binding.action.dropFirst("pane.copy_mode.".count))
+      copyCommand(name == "enter" ? "exit" : name, binding.args)
+      return true
+    }
     if let n = Int(key), n > 0 || buf.count > 0 {
       copyCommand("count", ["digit": n])
       return true
     }
     if let motion = motions[key] {
       copyCommand("move", ["to": motion])
+      return true
+    }
+    if let motion = selectionMotions[key] {
+      copyCommand("move", ["to": motion, "select": true])
       return true
     }
     switch key {
