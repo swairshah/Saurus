@@ -641,5 +641,38 @@ struct TestPaneWindow: View {
     h.requestedRatios.isEmpty && h.tab?.layers.first?.layout["ratio"] as? Double == 0.5 &&
       a.frame.width == initial && b.frame.width == other
   }
+
+  // No run-loop turn or server acknowledgement between a shortcut and
+  // the next key. Both the native responder and the workspace must move.
+  ws.window = window
+  ws.select(h, try #require(h.tab), block: panes[1].0)
+  try #require(window.makeFirstResponder(b))
+  func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+      isARepeat: false, keyCode: code))
+  }
+  let start = ContinuousClock.now
+  for (symbol, code, letter, keyCode, index) in [
+    ("]", 30, "a", 0, 0), ("[", 33, "b", 11, 1), ("\u{F700}", 126, "c", 8, 0),
+  ] {
+    let shortcut = try press(symbol, UInt16(code), code == 126 ? [.command, .option] : .command)
+    try #require(ws.handle(shortcut))
+    let pane = panes[index]
+    try #require(ws.block?.id == pane.0)
+    let responder = try #require(pane.1.state.attachedPlatformView)
+    try #require(window.firstResponder === responder)
+    responder.keyDown(with: try press(letter, UInt16(keyCode)))
+  }
+  try await waitFor("typing during pane switch") {
+    left.session.readViewportText()?.contains("ready>echo-testac") == true &&
+      right.session.readViewportText()?.contains("ready>b") == true
+  }
+  let elapsed = start.duration(to: .now)
+  print("Split shortcuts to three visible echoes \(elapsed)")
+  #expect(elapsed < .milliseconds(480))
+  try await waitFor("shared pane focus") { h.pendingTabFocus == nil }
+  #expect(ws.block?.id == panes[0].0)
   #expect(ws.notice.isEmpty)
 }

@@ -189,3 +189,54 @@ private func joint(
   h.detach("Disconnected")
   #expect(moves.ratios.isEmpty)
 }
+
+@Test func splitFocusMatchesNestedRexLayout() {
+  let tree = joint("outer",
+    joint("left", leaf("a"), joint("bottom", leaf("c"), leaf("e")), 0.6, vertical: true),
+    joint("right", leaf("b"), leaf("d"), 0.35, vertical: true))
+  let layer: Object = ["layout": tree, "blocks": ["a", "b", "c", "d", "e"].map(leaf)]
+  let tab = Tab(["layers": [layer]])
+  let order = ["a", "c", "e", "b", "d"]
+  for (i, key) in order.enumerated() {
+    let next = tab.paneTarget(from: key, action: "pane.focus_next", direction: "", wrap: true)
+    let prev = tab.paneTarget(from: key, action: "pane.focus_previous", direction: "", wrap: true)
+    #expect(next == order[(i + 1) % 5])
+    #expect(prev == order[(i + 4) % 5])
+  }
+  #expect(tab.paneTarget(from: "a", action: "pane.focus_previous", direction: "", wrap: false) == "a")
+  for (key, plain, wrapped) in [
+    ("a", "--bc", "bcbc"), ("b", "a--d", "aead"), ("c", "-ae-", "daea"),
+    ("d", "eb--", "ebcb"), ("e", "cbd-", "cbdb"),
+  ] {
+    for wrap in [false, true] {
+      for (direction, expected) in zip(["left", "up", "right", "down"], wrap ? wrapped : plain) {
+        let target = tab.paneTarget(from: key, action: "pane.focus", direction: direction, wrap: wrap)
+        #expect(target == (expected == "-" ? key : String(expected)))
+      }
+    }
+  }
+  #expect(tab.paneTarget(from: "d", action: "pane.focus", direction: "left", wrap: false,
+                         pending: ["left": 0.8, "right": 0.15]) == "a")
+}
+
+// scripts/check_pane_navigation.py supplies the same live views and
+// destinations used in the cross-server comparison.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PANE_MOVES"] != nil))
+func comparePaneMoves() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SAURUS_PANE_MOVES"])
+  let data = try Data(contentsOf: URL(fileURLWithPath: path))
+  let fixtures = try #require(JSONSerialization.jsonObject(with: data) as? [Object])
+  try #require(!fixtures.isEmpty)
+  for fixture in fixtures {
+    let tab = Tab(fixture.object("tab"))
+    let moves = fixture.rows("moves")
+    try #require(!moves.isEmpty)
+    for move in moves {
+      let direction = move.text("direction")
+      let action = ["next", "previous"].contains(direction) ? "pane.focus_" + direction : "pane.focus"
+      let target = tab.paneTarget(from: move.text("from"), action: action, direction: direction,
+                                  wrap: try #require(move["wrap"] as? Bool))
+      #expect(target == move.text("to"), "Move \(move)")
+    }
+  }
+}

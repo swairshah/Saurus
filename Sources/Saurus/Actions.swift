@@ -684,6 +684,24 @@ extension Workspace {
       "pane.focus_next", "pane.focus_previous":
       // Rex's relative client actions are scoped to the session. Local
       // shortcuts and explicitly addressed actions start at the selected pane.
+      if !fromAPI, let w, key == w.focus, h.connected,
+        let target = w.paneTarget(
+          from: key, action: name, direction: dir, wrap: a["wrap"] as? Bool ?? true,
+          pending: h.requestedRatios),
+        h.hasPane(target), !w.layers.contains(where: { $0.minimized && $0.blocks.contains { $0.id == target } })
+      {
+        guard target != key else { return }
+        let previous = surface?.attachedPlatformView
+        select(h, w, block: target)
+        // The next event can already be in AppKit's queue. Move the first
+        // responder now if both terminals are mounted in this same window.
+        if let window, let previous, window.firstResponder === previous,
+          let view = surface?.attachedPlatformView, view.window === window
+        {
+          window.makeFirstResponder(view)
+        }
+        return
+      }
       var args: Object = ["wrap": a["wrap"] ?? true]
       if fromAPI && a.text("block_id").isEmpty {
         args["session_id"] = sid

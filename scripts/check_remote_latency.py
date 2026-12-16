@@ -1172,12 +1172,13 @@ def divider_drag(server):
                              env=env, cwd=ROOT, text=True, timeout=40,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for line in run.stdout.splitlines():
-            if line.startswith("Divider "):
+            if line.startswith(("Divider ", "Split shortcuts ")):
                 print(Path(server).name, line, flush=True)
         assert run.returncode == 0 and "remoteDividerDrag() passed" in run.stdout, run.stdout[-1800:]
-        assert lab("capture", "-b", first, "--trim").strip() == "ready>echo-test"
-        assert lab("capture", "-b", second, "--trim").strip() == "ready>"
+        assert lab("capture", "-b", first, "--trim").strip() == "ready>echo-testac"
+        assert lab("capture", "-b", second, "--trim").strip() == "ready>b"
         session = json.loads(lab("session", "inspect", "drag", "--json"))
+        assert session["windows"][0]["focused_block_id"] == first
         assert session["windows"][0]["layers"][0]["layout"]["split"]["ratio"] == .5
 
 

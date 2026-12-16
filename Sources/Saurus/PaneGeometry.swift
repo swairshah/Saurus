@@ -37,7 +37,12 @@ struct LayoutPart: Identifiable {
       let extent = max(length - gap, length * 0.5, 0.000001)
       let ratio = min(1, max(0, pending[id] ?? (node["ratio"] as? Double) ?? 0.5))
       let (before, _) = frame.divided(atDistance: ratio * extent, from: x ? .minXEdge : .minYEdge)
-      let (after, _) = frame.divided(atDistance: (1 - ratio) * extent, from: x ? .maxXEdge : .maxYEdge)
+      var (after, _) = frame.divided(atDistance: (1 - ratio) * extent, from: x ? .maxXEdge : .maxYEdge)
+      // Normalized server rectangles scale each extent independently,
+      // then advance the second origin by the first extent.
+      if !measured {
+        if x { after.origin.x = before.maxX } else { after.origin.y = before.maxY }
+      }
       let a = visit(node.object("before"), before)
       let b = visit(node.object("after"), after)
       let lo = x ? a.width : a.height
@@ -75,6 +80,52 @@ struct LayoutPart: Identifiable {
   func resized(by delta: Double) -> Double {
     if delta > 0 { return max(ratio, min(ratio + delta, limits.upperBound)) }
     return min(ratio, max(ratio + delta, limits.lowerBound))
+  }
+}
+
+extension Tab {
+  // Resolve a local shortcut against the displayed split tree before the
+  // next keyDown. Session-scoped API requests still use the server's tab.
+  func paneTarget(
+    from key: String, action: String, direction: String, wrap: Bool, pending: [String: Double] = [:]
+  ) -> String? {
+    let sequential = action == "pane.focus_next" || action == "pane.focus_previous"
+    let panes = layers.filter { layer in
+      sequential || layer.blocks.contains { $0.id == key }
+    }.flatMap { LayoutPart.collect($0.layout, pending: pending) }.filter { !$0.split }
+    guard let i = panes.firstIndex(where: { $0.id == key }) else { return nil }
+    if sequential {
+      let next = i + (action == "pane.focus_next" ? 1 : -1)
+      guard wrap || panes.indices.contains(next) else { return key }
+      return panes[(next + panes.count) % panes.count].id
+    }
+    guard ["left", "right", "up", "down"].contains(direction) else { return nil }
+    let horizontal = direction == "left" || direction == "right"
+    let forward = direction == "right" || direction == "down"
+    func nearest(_ source: CGRect) -> String? {
+      var best = CGFloat.infinity
+      var target: String?
+      for pane in panes where pane.id != key {
+        let rect = pane.rect
+        if horizontal {
+          guard forward ? rect.minX >= source.maxX : rect.maxX <= source.minX else { continue }
+        } else {
+          guard forward ? rect.minY >= source.maxY : rect.maxY <= source.minY else { continue }
+        }
+        let x = rect.minX - source.minX, y = rect.minY - source.minY
+        let distance = x * x + y * y
+        if distance <= best {
+          target = pane.id
+          best = distance
+        }
+      }
+      return target
+    }
+    let source = panes[i].rect
+    if let target = nearest(source) { return target }
+    guard wrap else { return key }
+    let delta: CGFloat = forward ? -1 : 1
+    return nearest(source.offsetBy(dx: horizontal ? delta : 0, dy: horizontal ? 0 : delta)) ?? key
   }
 }
 
