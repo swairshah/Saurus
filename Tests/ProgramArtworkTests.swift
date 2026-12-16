@@ -67,10 +67,72 @@ import Testing
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REX_ICONS"] == "1"))
 @MainActor func installedRexGlyphs() throws {
   _ = NSApplication.shared
-  for name in ProgramArtwork.catalog.sorted() {
+  let names = ProgramArtwork.catalog.sorted()
+  for name in names {
     let native = try #require(ProgramArtwork.nativeGlyph(name), "Missing Rex glyph for \(name)")
     #expect(native.isValid)
     #expect(ProgramArtwork.image(name, glyph: true) === native)
+    if ProgramTilePaint.silhouettes[name] != nil {
+      #expect(ProgramArtwork.nativeGlyph(name, silhouette: true)?.isValid == true)
+    }
+    for dark in [false, true] {
+      try checkMark(name, dark: dark)
+    }
+  }
+  guard let path = ProcessInfo.processInfo.environment["SAURUS_ICON_PROOF"] else { return }
+  let grid = ImageRenderer(
+    content: VStack(spacing: 1) {
+      ForEach(Array(stride(from: 0, to: names.count, by: 13)), id: \.self) { start in
+        HStack(spacing: 1) {
+          ForEach(Array(names[start...].prefix(13)), id: \.self) { name in
+            VStack(spacing: 2) {
+              HStack(spacing: 0) {
+                AppTile(program: name, dark: false, slug: name).padding(4).background(.white)
+                AppTile(program: name, dark: true, slug: name).padding(4).background(.black)
+              }
+              Text(name).font(.system(size: 7)).foregroundStyle(.black).lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }.frame(width: 64).background(Color(white: 0.94))
+          }
+        }
+      }
+    })
+  grid.scale = 2
+  let image = try #require(grid.cgImage)
+  let url = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("grid.png")
+  let data = try #require(
+    NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+  try data.write(to: url)
+}
+
+// Inspect only the central mark. A visible rim can hide a blank or
+// low-contrast glyph if the test measures the whole tile.
+@MainActor private func checkMark(_ name: String, dark: Bool) throws {
+  let render = ImageRenderer(content: AppTile(program: name, dark: dark, slug: name))
+  render.scale = 2
+  let image = try #require(render.cgImage)
+  #expect(image.width == 40 && image.height == 32)
+  let bitmap = NSBitmapImageRep(cgImage: image)
+  var low = [CGFloat](repeating: 1, count: 3)
+  var high = [CGFloat](repeating: 0, count: 3)
+  var black = 0
+  for y in 6..<26 {
+    for x in 10..<30 {
+      guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+      let rgb = [pixel.redComponent, pixel.greenComponent, pixel.blueComponent]
+      for i in rgb.indices {
+        low[i] = min(low[i], rgb[i])
+        high[i] = max(high[i], rgb[i])
+      }
+      if pixel.redComponent < 0.1 { black += 1 }
+    }
+  }
+  let contrast = (0..<3).map { high[$0] - low[$0] }.max() ?? 0
+  let minimum = ["bun", "opencode", "redis"].contains(name) ? 0.5 : 0.1
+  #expect(contrast > minimum, "Faint or missing \(name) glyph, dark = \(dark)")
+  if name == "pi" {
+    // At 2x the original symbol occupies 160 pixels in both appearances.
+    #expect((140...165).contains(black), "Pi strokes blurred or scaled, dark = \(dark)")
   }
 }
 
@@ -81,7 +143,9 @@ import Testing
   guard let path = ProcessInfo.processInfo.environment["SAURUS_ICON_PROOF"] else { return }
   for name in ProgramArtwork.sharedColors.keys {
     for glyph in [true, false] {
-      let art = try #require(ProgramArtwork.image(name, glyph: glyph))
+      let image = ProgramArtwork.image(name, glyph: glyph)
+      if !glyph, image == nil, ProgramArtwork.nativeGlyph(name) != nil { continue }
+      let art = try #require(image)
       #expect(art.size.width > 0 && art.size.height > 0)
       if !glyph { #expect(art.size.width == art.size.height) }
     }
@@ -116,7 +180,8 @@ import Testing
     ws.nightTheme = "Charcoal Atelier"
     let view = ImageRenderer(
       content: VStack(spacing: 2) {
-        ForEach(ws.local.sessions[0].tabs) { tab in TabRow(ws: ws, h: ws.local, tab: tab).appearance }
+        ForEach(ws.local.sessions[0].tabs) { tab in TabRow(ws: ws, h: ws.local, tab: tab).appearance
+        }
       }.padding(10).frame(width: 167).background(ws.tabStrip)
         .environment(\.colorScheme, dark ? .dark : .light))
     view.scale = 2
