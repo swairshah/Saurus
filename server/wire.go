@@ -37,6 +37,7 @@ type Peer struct {
 	routes         map[string]chan routeResult
 	performing     []*performance
 	offered        []M
+	validators     map[string]*actionValidator
 	uploads        map[string]*uploadBatch
 	remote         *transportPeer
 	local          M
@@ -169,7 +170,8 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
-	p := &Peer{offered: asMaps(hello, "actions"), revision: int(num(hello, "api_revision", 0)), joined: time.Now().UTC(), remote: remote(r), ID: id("client"), Info: obj(hello, "client"), out: make(chan []byte, 512), conn: c, done: make(chan struct{}), watch: map[string]*Block{}}
+	p := &Peer{revision: int(num(hello, "api_revision", 0)), joined: time.Now().UTC(), remote: remote(r), ID: id("client"), Info: obj(hello, "client"), out: make(chan []byte, 512), conn: c, done: make(chan struct{}), watch: map[string]*Block{}}
+	p.offerActions(asMaps(hello, "actions"))
 	d.Lock()
 	p.local, _ = r.Context().Value(localConnectionKey{}).(M)
 	d.peers[p.ID] = p

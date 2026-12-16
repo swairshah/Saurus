@@ -346,7 +346,7 @@ func (d *Server) keymap(peer *Peer, p M) (M, error) {
 	}
 	table.finish(result, len(offered) > 0)
 	if _, ok := p["actions"]; ok {
-		peer.offered = offered
+		peer.offerActions(offered)
 	}
 	return result, nil
 }

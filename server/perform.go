@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 )
@@ -73,9 +72,26 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 		close(q.done)
 		return q
 	}
-	if len(target.offered) > 0 && !slices.ContainsFunc(target.offered, func(item M) bool { return str(item, "name") == name }) {
+	validator, offered := target.validators[name]
+	if len(target.offered) > 0 && !offered {
 		d.endPerform(target, q, nil, &requestError{"not_supported", "client does not offer " + name, 400})
 		return q
+	}
+	if validator != nil {
+		// Client-supplied schemas must not block other terminals. A reconnect
+		// or keymap reload while unlocked invalidates this request.
+		d.Unlock()
+		err := validator.validate(obj(a, "args"))
+		d.Lock()
+		if d.client(caller, id) != target || target.validators[name] != validator {
+			return fail("client_unavailable", "client or action changed during validation", 503)
+		}
+		if target.disableControl && target != caller {
+			return fail("refused", "remote control disabled by client", 403)
+		}
+		if err != nil {
+			return fail("bad_request", fmt.Sprintf("arguments for %q: %v", name, err), 400)
+		}
 	}
 	if len(target.performing) >= 17 {
 		d.endPerform(target, q, nil, &requestError{"client_unavailable", "client queue is full", 503})

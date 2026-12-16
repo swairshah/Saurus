@@ -7,6 +7,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/vt v0.1.2
 	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
+	github.com/google/jsonschema-go v0.4.4
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e

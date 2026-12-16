@@ -190,7 +190,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.disableControl = !flag(p, "remote_control", true)
 		peer.gui = true
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
-			peer.offered = offered
+			peer.offerActions(offered)
 		}
 		peer.Info["kind"] = "mac"
 		peer.Label = str(p, "label")
