@@ -193,7 +193,18 @@ struct MacAutomation {
       else { throw AutomationError("Enter a command line.") }
       // Let the target host choose its shell. Keep both arguments separate
       // from the wrapper and stop if the server fell back to its home folder.
-      let wrapper = #"[ -z "$1" ] || cd "$1" || exit 1; exec "${SHELL:-/bin/sh}" -lc "$2""#
+      // The default folder can be "~" or "~/…". Expand it on the
+      // machine running the command, without evaluating its contents.
+      let wrapper = #"""
+        case "$1" in
+          "") ;;
+          "~") cd "$HOME" || exit 1 ;;
+          "~/"*) cd "$HOME/${1#*/}" || exit 1 ;;
+          /*) cd "$1" || exit 1 ;;
+          *) echo "Expected a full path or home directory" >&2; exit 1 ;;
+        esac
+        exec "${SHELL:-/bin/sh}" -lc "$2"
+        """#
       options = [
         "command": ["/bin/sh", "-c", wrapper, "saurus", directory ?? "", command],
         "shell": "none", "login": false, "exit": ["on_completion": false],
