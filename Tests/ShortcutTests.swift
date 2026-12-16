@@ -355,7 +355,10 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   try invoke("snapshot")
   try await waitFor("snapshot") {
     guard let saved = pngs().subtracting(before).first, let data = try? Data(contentsOf: saved) else { return false }
-    return data.starts(with: [137,80,78,71,13,10,26,10])
+    return data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+  }
+  try await waitFor("snapshot confirmation dismissed") {
+    host.tab?.blocks.map(\.id) == [original]
   }
   #expect(ws.block?.id == original)
 }

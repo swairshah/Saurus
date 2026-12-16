@@ -154,11 +154,15 @@ def exercise(lab, stack, rexd):
         cli("do", "-b", block, "rexstack_snapshot")
         png = until(lambda: next(home.glob("*.png"), None))
         assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-        print("Snapshot saved a PNG without copying it.", flush=True)
 
         def panes():
             return {p["block_id"] for p in json.loads(
                 cli("block", "ls", "-s", sid, "--json"))["blocks"]}
+
+        # The PNG is complete before rex-stack dismisses its floating
+        # confirmation. Don't count that pane as part of the next split.
+        until(lambda: panes() == {block})
+        print("Snapshot saved a PNG and dismissed its confirmation pane.", flush=True)
 
         def open_split(action):
             # rex-stack returns session.new_split, which lists every leaf in
