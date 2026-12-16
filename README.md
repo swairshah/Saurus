@@ -393,7 +393,11 @@ rex.action {
 
 After loading this action, run `./dist/saurus do -b "$SAURUS_BLOCK" project_root` from a Saurus pane in this checkout to print its Git root.
 
-Use `rex.exec.start` to stream output and keep a process handle. [examples/jobs.lua](examples/jobs.lua) demonstrates both. A stream handled by a callback has no corresponding result field. Call `job:close_stdin()` without testing a return value. With the demo session running, use `./dist/saurus do -s demo examples/jobs.lua`. You can also specify a window and a named pane with `-w` and `-b`.
+Use `rex.exec.start` to stream output or write to a running process. It returns a read-only handle with a `pid`. [examples/jobs.lua](examples/jobs.lua) shows how to send input, close the pipe and collect output. Try it with `./dist/saurus do -s demo examples/jobs.lua`. You can also select a window and a named pane with `-w` and `-b`.
+
+- Set `stdin = true` to use `job:write(text)`. Call `job:close_stdin()` when done. It returns no values. Output sent to a callback is omitted from the result.
+- Use `job:wait(0)` to poll. While the process is running, it returns `nil, "timeout"` and leaves the process running. Use `job:wait()` to wait for completion. Subsequent waits return the same result table.
+- To stop a command after a deadline, pass a positive `timeout` in seconds when launching it. Invalid arguments and option values return `nil, error` before launch. Unknown options produce a warning with the source location and are ignored.
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
 
