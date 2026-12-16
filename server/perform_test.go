@@ -122,3 +122,55 @@ func TestOrderedClientKeys(t *testing.T) {
 		i++
 	}
 }
+
+func TestMixedKeyAndTerminalWrites(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	f.d.Lock()
+	sid := f.d.blocks[bid].Session
+	f.d.Unlock()
+	srv := httptest.NewServer(f.d.mux())
+	defer srv.Close()
+	conn, err := handshake(websocket.Dialer{Subprotocols: []string{"rex.control.v1"}}, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/control", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(6 * time.Second))
+	if _, err := rpc(conn, "session.attach", M{"session_id": sid}); err != nil {
+		t.Fatal(err)
+	}
+	// Read the echoed line too. A response alone does not prove PTY order.
+	var line strings.Builder
+	count := 0
+	send := func(method string, args M) {
+		t.Helper()
+		args["session_id"], args["block_id"] = sid, bid
+		if err := conn.WriteJSON(M{"type": "request", "id": fmt.Sprint(count), "method": method, "payload": args}); err != nil {
+			t.Fatal(err)
+		}
+		count++
+	}
+	for i := 0; i < 12; i++ {
+		key := M{"key": "key_a", "text": "a", "action": "press", "unshifted_codepoint": 97}
+		send("client.key", M{"key": key})
+		send("block.method", M{"method": "write", "args": M{"data": "b"}})
+		send("block.event", M{"event": M{"type": "key", "payload": key}})
+		send(terminal+".input", M{"args": M{"parts": []M{{"text": "c"}}}})
+		line.WriteString("abac")
+	}
+	for i := 0; i < count; {
+		var msg M
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if str(msg, "type") != "response" {
+			continue
+		}
+		if msg["error"] != nil || msg["id"] != fmt.Sprint(i) {
+			t.Fatalf("expected response %d, got %v", i, msg)
+		}
+		i++
+	}
+	f.waitFor(bid, line.String())
+}

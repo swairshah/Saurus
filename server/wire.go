@@ -166,8 +166,15 @@ func (d *Server) output(b *Block, data []byte) {
 
 // The ordered portion ends when the request completes or suspends for a
 // user prompt. Replies and read-only calls can always use this connection.
-func orderedRPC(method string) bool {
+func orderedRPC(method string, args M) bool {
 	switch method {
+	case "block.method":
+		// The desktop writes ordinary text through block.method while
+		// shortcuts arrive as client.key or block.event on the same socket.
+		// A direct write must not overtake a key still running its callback.
+		return str(args, "method") == "write" || str(args, "method") == "input"
+	case terminal + ".write", terminal + ".input":
+		return true
 	case "client.action", "client.key", "block.event", "client.undo_close", "block.close", "session.destroy",
 		"session.new_block", "session.new_window", "session.close_window", "session.move_window",
 		"session.transfer_window", "session.move_block", "session.detach_block", "session.focus_next_window",
@@ -308,7 +315,7 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			p.send(encoded(resp))
 			d.Unlock()
 		}
-		if orderedRPC(method) {
+		if orderedRPC(method, args) {
 			work := func() {
 				if method != "client.action" {
 					respond(nil)
