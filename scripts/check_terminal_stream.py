@@ -136,6 +136,20 @@ def check(server):
                     assert messages(result[len(end):-4], prefix) == [
                         dict(type="theme", **alternate), grid(90 + index, 15, first), dict(type="theme", **theme)
                     ]
+                assert echo("\033[48;2;") == b"\033[48;2;"
+                start = time.monotonic()
+                resize(a, 100, 18)
+                opcode, frame = ws.recv_data_frame()
+                assert opcode == websocket.ABNF.OPCODE_CLOSE
+                assert int.from_bytes(frame.data[:2], "big") == 1013
+                assert frame.data[2:] == b"data reconnect required"
+                assert .18 <= time.monotonic() - start < 2
+                assert a("block.method", **pane, method="size", args={})["columns"] == 100
+            ws, prefix, initial = attach()
+            with closing(ws):
+                assert first == a("session.attach", session_id=sid)["client_id"]
+                assert messages(initial, prefix) == [grid(100, 18, first), dict(type="theme", **theme)]
+                assert echo("1;2;3mresumed") == b"1;2;3mresumed"
         print(f"{Path(server).name} matched snapshot, cell sizes, themes, two-owner order and VT boundaries.")
 
 

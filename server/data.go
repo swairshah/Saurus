@@ -76,11 +76,34 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 }
 
 type dataChannel struct {
-	conn       *websocket.Conn
-	nonce      uint64
-	out        chan []byte
-	pending    [][]byte
-	resizeSlot int
+	conn          *websocket.Conn
+	nonce         uint64
+	out           chan []byte
+	pending       [][]byte
+	resizeSlot    int
+	boundaryTimer *time.Timer
+}
+
+const reconnectTerminal = "data reconnect required"
+
+func (ch *dataChannel) stopBoundaryTimer() {
+	if ch.boundaryTimer != nil {
+		ch.boundaryTimer.Stop()
+		ch.boundaryTimer = nil
+	}
+}
+
+func (ch *dataChannel) requestReplay() {
+	// A stalled CSI or unterminated string can leave the grid indefinitely
+	// out of date. A new ticket supplies a snapshot including parser state.
+	message := websocket.FormatCloseMessage(websocket.CloseTryAgainLater, reconnectTerminal)
+	if err := ch.conn.WriteControl(websocket.CloseMessage, message, time.Now().Add(time.Second)); err != nil {
+		ch.conn.Close()
+		return
+	}
+	// Let the reader receive the peer's close acknowledgement. Bound the
+	// lifetime of a peer that no longer reads the data socket.
+	time.AfterFunc(time.Second, func() { ch.conn.Close() })
 }
 
 // A resize or theme update belongs at a precise point in the PTY stream.
@@ -114,6 +137,9 @@ func (b *Block) publishMetadata(payload []byte, resize bool) {
 			ch.push(ch.metadata(payload))
 			continue
 		}
+		if ch.boundaryTimer == nil && ch.conn != nil {
+			ch.boundaryTimer = time.AfterFunc(250*time.Millisecond, ch.requestReplay)
+		}
 		// Only the final size applies when no complete terminal operation
 		// separates two resizes. Preserve the order of all intervening themes.
 		if resize && ch.resizeSlot != 0 {
@@ -141,6 +167,7 @@ func (b *Block) writeVT(data []byte) {
 		data = data[n:]
 		if ready {
 			for ch := range b.channels {
+				ch.stopBoundaryTimer()
 				for _, payload := range ch.pending {
 					ch.push(ch.metadata(payload))
 				}
@@ -248,7 +275,12 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	}
 	b.channels[ch] = true
 	d.Unlock()
-	defer func() { d.Lock(); delete(b.channels, ch); d.Unlock() }()
+	defer func() {
+		d.Lock()
+		ch.stopBoundaryTimer()
+		delete(b.channels, ch)
+		d.Unlock()
+	}()
 	disconnected := make(chan struct{})
 	go func() {
 		defer close(disconnected)
