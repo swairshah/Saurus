@@ -58,6 +58,8 @@ private func linkedSession() -> Session {
 }
 
 @Test @MainActor func sessionLinkInTerminalText() throws {
+  // NSMenu dispatches actions through NSApp even with an explicit target.
+  _ = NSApplication.shared
   let link = try #require(SessionLink(session: sid, window: first, block: left))
   let url = try #require(link.url())
   let rex = try #require(link.url(.rex))
@@ -78,6 +80,7 @@ private func linkedSession() -> Session {
   defer { board.releaseGlobally() }
   var opened = false
   let actions = LinkMenu(value: url.absoluteString, clipboard: board, open: { opened = true })
+  defer { withExtendedLifetime(actions) {} }
   let menu = actions.build()
   #expect(menu.items.map(\.title) == ["Open Link", "Copy Link"])
   menu.performActionForItem(at: 1)
