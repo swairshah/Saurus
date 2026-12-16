@@ -65,7 +65,6 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_events.py
   python3 scripts/check_reports.py
   python3 scripts/check_mouse_reports.py
-  python3 scripts/check_mouse_desktop.py
   python3 scripts/check_port_events.py
   python3 scripts/check_lua_plugins.py
   python3 scripts/check_do.py
@@ -75,6 +74,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_resources.py
   (cd server && CGO_ENABLED=0 go build -o ../.build/portable-cli .)
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_input.py
+  SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_mouse_desktop.py
   python3 scripts/reverse.py
   python3 scripts/check_remote_latency.py
 fi

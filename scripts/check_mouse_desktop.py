@@ -1,6 +1,7 @@
 """Drive a mounted Ghostty view against private Rex and Saurus servers."""
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 
@@ -21,13 +22,23 @@ with open("mouse.bytes", "wb", buffering=0) as f:
         data = os.read(0, 4096)
         if not data:
             break
+        if data == b"s":
+            os.write(1, b"\x1b[2J\x1b[3J\x1b[H")
+            for i in range(64):
+                row = b"Row %03d" % i
+                if i == 1:
+                    row = b"\x1b]8;;https://example.org/history\x1b\\" + row + b"\x1b]8;;\x1b\\"
+                os.write(1, row + b"\r\n")
+            os.write(1, b"\x1b[999;999HZ")
+            continue
         f.write(data)
         if b"m" in data:
             os.write(1, b"\x1b[?1000l\x1b[?1006l\r\ncaptured")
 """
 
 
-def check(server, rtt):
+def check(server, rtt, *, legacy=False):
+    ranges = server != REX and not legacy
     with endpoint(server) as lab, delayed(lab, rtt) as address:
         created = json.loads(lab("new", "mouse", "--json", "-c", str(lab.home), "--shell=none",
                                  "--", sys.executable, "-c", PROGRAM))
@@ -37,6 +48,7 @@ def check(server, rtt):
         with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, until):
             send("session.attach", session_id=sid)
             env = dict(lab.env, SAURUS_MOUSE_ADDRESS=address, SAURUS_MOUSE_BLOCK=bid,
+                       SAURUS_MOUSE_RANGES="1" if ranges else "0",
                        SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
             run = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopMouseReports"],
                                  text=True, cwd=ROOT, env=env, stdout=subprocess.PIPE,
@@ -53,15 +65,31 @@ def check(server, rtt):
                 if event.get("name") in ("selection_copied", "url_clicked"):
                     assert outer["session_id"] == sid and event["block_id"] == bid
                     events.append((event["name"], event["payload"]))
-            assert events == [
+            expected = [
                 ("selection_copied", {"text":"ABCDE", "bytes":5}),
                 ("url_clicked", {"url":"https://example.org/hello"}),
-            ], events
+            ]
+            if ranges:
+                def selected(text):
+                    return "selection_copied", {"text": text, "bytes": len(text.encode())}
+                expected.extend([
+                    selected("000\n001\n002"),
+                    ("url_clicked", {"url": "https://example.org/history"}),
+                    selected("Row 003"),
+                    selected("\n".join("Row %03d" % i for i in range(4, 10))),
+                    selected("\n".join("Row %03d" % i for i in range(11, 29))[1:-1]),
+                    selected("Z"),
+                ])
+            assert events == expected, (events, expected)
             data = (lab.home / "mouse.bytes").read_bytes()
             assert data == b"\x1b[<0;4;1M\x1b[<0;4;1m", data
-            print(f"Ghostty on {Path(server).name} at {rtt * 1000:g} ms RTT sent two events and one captured click.")
+            print(f"Ghostty on {Path(server).name} at {rtt * 1000:g} ms RTT sent {len(events)} events and one captured click.")
 
 
 if __name__ == "__main__":
     for exe in (REX, SAURUS):
         check(exe, .085)
+    if portable := os.environ.get("SAURUS_PORTABLE"):
+        check(portable, .085)
+    if legacy := os.environ.get("SAURUS_PREVIOUS_CLI"):
+        check(legacy, .085, legacy=True)
