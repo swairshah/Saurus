@@ -187,15 +187,17 @@ import Testing
   try await waitFor("actual shell directory after fallback") { directory == folder }
 
   let existing = Set(h.sessions.map(\.id))
-  var windowsRequested = 0
-  ws.newWindow = { windowsRequested += 1 }
+  var windowsRequested = [WindowTarget?]()
+  ws.openWorkspaceWindow = { windowsRequested.append($0) }
   try press("n", 45, .command)
   try await waitFor("new session on current host") {
     h.sessions.count == existing.count + 1 && !existing.contains(h.active) && ws.block != nil
   }
-  #expect(windowsRequested == 0)
+  #expect(windowsRequested.isEmpty)
   try press("N", 45, [.command, .shift])
-  #expect(windowsRequested == 1)
+  #expect(windowsRequested.count == 1)
+  let request = try #require(windowsRequested.first ?? nil)
+  #expect(request.session == h.active && request.tab == ws.tab?.id && request.host == h.id)
   let session = h.active
   let original = try #require(ws.tab?.id)
   try press("t", 17, .command)
@@ -263,4 +265,65 @@ private final class SidebarScroll: NSEvent {
   ws.prefs["interface.keyboard_trackpad.use_gestures"] = "false"
   #expect(!ws.handleSidebarGesture(event))
   #expect(!ws.sidebar)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_WINDOW_LAB"] != nil))
+@MainActor func desktopNewWindow() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let address = try #require(env["SAURUS_WINDOW_LAB"])
+  let sid = try #require(env["SAURUS_WINDOW_SESSION"])
+  let tab = try #require(env["SAURUS_WINDOW_TAB"])
+  let suite = "saurus-new-window-\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let prefs = HostPreferences(defaults)
+  prefs.macHosts = [["id": "remote", "label": "Studio", "endpoints": [address]]]
+
+  func attach(_ ws: Workspace) async throws {
+    ws.start()
+    for _ in 0..<320 {
+      if ws.host.id == "remote", ws.host.connected, ws.host.active == sid, ws.tab?.id == tab {
+        #expect(ws.local.sessions.isEmpty)
+        return
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "Window opened on \(ws.host.label) \(ws.host.status) \(ws.tab?.id ?? "-") \(ws.notice)", code: 1)
+  }
+
+  let initial = WindowTarget(id: UUID(), host: "remote", tab: tab, session: sid)
+  let source = Workspace(target: initial, hostPreferences: prefs, helperURL: helper)
+  let win = SpaceWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: true)
+  win.active = true
+  source.window = win
+  defer {
+    source.stop()
+    source.window = nil
+  }
+  try await attach(source)
+  #expect(prefs.lastWindow?.host == "remote")
+  #expect(prefs.lastWindow?.session == sid)
+  #expect(prefs.lastWindow?.tab == tab)
+
+  var requested: WindowTarget?
+  source.openWorkspaceWindow = { requested = $0 }
+  source.shortcutOverrides = [:]
+  let event = try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 1,
+    windowNumber: 0, context: nil, characters: "N", charactersIgnoringModifiers: "N",
+    isARepeat: false, keyCode: 45))
+  #expect(source.handle(event))
+  let target = try #require(requested)
+  #expect(target.host == "remote" && target.session == sid && target.tab == tab)
+  #expect(target.id != initial.id)
+  let second = Workspace(target: target, hostPreferences: prefs, helperURL: helper)
+  defer { second.stop() }
+  try await attach(second)
+  let other = try #require(second.host.sessions.first { $0.id != sid }?.tab)
+  second.select(second.host, other)
+  #expect(second.tab?.id == other.id)
+  #expect(source.tab?.id == tab)
+  #expect(prefs.lastWindow?.tab == tab)
 }

@@ -170,7 +170,7 @@ struct WindowRef: NSViewRepresentable {
 struct RootView: View {
   @StateObject var ws: Workspace
   init(ws: Workspace? = nil, target: WindowTarget? = nil) {
-    _ws = StateObject(wrappedValue: ws ?? Workspace(target: target))
+    _ws = StateObject(wrappedValue: ws ?? Workspace(target: target ?? HostPreferences().lastWindow))
   }
   @Environment(\.openWindow) var openWindow
   @State private var hoverToolbar = false
@@ -268,6 +268,7 @@ struct RootView: View {
       guard let window = notification.object as? NSWindow, window === ws.window else { return }
       MenuContext.shared.activate(ws)
       ws.acknowledgeCurrentActivity()
+      ws.rememberWindow()
       if let block = ws.block, ws.host.connected {
         ws.refreshAppearanceMode()
         if ws.host.surfaces[block.id]?.ready == true {
@@ -278,13 +279,12 @@ struct RootView: View {
     .onAppear {
       let open = openWindow
       let model = ws
-      ws.newWindow = { open(id: "workspace") }
+      ws.openWorkspaceWindow = { open.workspace($0) }
       ws.openDiagnostics = { [weak model] in
         guard let model else { return }
         DiagnosticsModel.shared.open(model)
         open(id: "diagnostics")
       }
-      ws.openTabWindow = { target in open(id: "workspace", value: target) }
       ws.applyAppearanceMode()
       ws.start()
       if ws.window?.isKeyWindow == true { MenuContext.shared.activate(ws) }

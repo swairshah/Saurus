@@ -1,6 +1,25 @@
+import Foundation
+
 // A server advertises its default session and tab to new attachments. Each
 // Mac window keeps its own selection, including while it reconnects.
 extension Host {
+  func restoreWindow(_ target: WindowTarget) -> Bool {
+    guard target.host == id else { return false }
+    if let index = sessions.firstIndex(where: { session in
+      (target.session == nil || session.label != "Quick Terminal")
+        && session.tabs.contains { $0.id == target.tab }
+    }) {
+      active = sessions[index].id
+      sessions[index].active = target.tab
+      return true
+    }
+    guard let session = sessions.first(where: {
+      $0.id == target.session && $0.label != "Quick Terminal" && !$0.tabs.isEmpty
+    }) else { return false }
+    active = session.id
+    return true
+  }
+
   @discardableResult
   func reconcileSelection(previous: [Session], defaultSession: String, quick: Bool) -> Bool {
     let prior = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -72,6 +91,18 @@ extension Host {
 }
 
 extension Workspace {
+  var currentWindowTarget: WindowTarget? {
+    guard !isQuick, host.connected, let session = host.session, session.label != "Quick Terminal",
+      let tab = session.tab else { return nil }
+    // SwiftUI uses the entire value as the window identity. Two requests
+    // on the same tab must still create two distinct windows.
+    return WindowTarget(id: UUID(), host: host.id, tab: tab.id, session: session.id)
+  }
+
+  var newWindowTarget: WindowTarget? {
+    currentWindowTarget ?? hostPreferences.lastWindow
+  }
+
   // The host snapshot contains a server default, but the most recently used
   // pane belongs to this window and may be on a different connected host.
   func resumeAfterLastTab() -> Bool {

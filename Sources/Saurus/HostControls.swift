@@ -7,6 +7,15 @@ struct HostPreferences {
   init(_ defaults: UserDefaults = .standard) {
     self.defaults = defaults
   }
+  var lastWindow: WindowTarget? {
+    guard let saved = defaults.stringArray(forKey: "lastWorkspace." + profile), saved.count == 3,
+      !saved[0].isEmpty, !saved[1].isEmpty else { return nil }
+    return WindowTarget(id: UUID(), host: saved[0], tab: saved[2], session: saved[1])
+  }
+  func rememberWindow(_ target: WindowTarget) {
+    guard let session = target.session else { return }
+    defaults.set([target.host, session, target.tab], forKey: "lastWorkspace." + profile)
+  }
   var sidebarFilter: SidebarHostFilter {
     guard let data = defaults.data(forKey: "sidebarHostFilter"),
       let choice = try? JSONDecoder().decode(SidebarHostFilter.self, from: data)

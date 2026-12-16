@@ -407,7 +407,7 @@ private struct RemoteTabsView: View {
   let selected = try #require(ws.block?.id)
   let moved = try #require(tabs[0].focused?.id)
   var opened: WindowTarget?
-  ws.openTabWindow = { opened = $0 }
+  ws.openWorkspaceWindow = { opened = $0 }
   ws.moveToNewWindow(h, tabs[0].id)
   #expect(opened?.tab == tabs[0].id && opened?.host == h.id)
   #expect(h.surfaces[moved] == nil && h.surfaces.count == 11)

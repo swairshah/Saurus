@@ -40,6 +40,9 @@ struct Palette: Identifiable {
 struct WindowTarget: Hashable, Codable {
   let id: UUID
   let host, tab: String
+  // New Window can fall back to the session when its tab disappears.
+  // Move Tab to New Window always requires that specific tab.
+  var session: String? = nil
 }
 
 @MainActor
@@ -94,10 +97,14 @@ final class Workspace: ObservableObject {
   @Published var revealHeaders = false
   @Published var revealToolbar = false
   var isQuick = false
-  var newWindow: (() -> Void)?
   var openDiagnostics: (() -> Void)?
-  var openTabWindow: ((WindowTarget) -> Void)?
+  var openWorkspaceWindow: ((WindowTarget?) -> Void)?
   private var pendingTarget: WindowTarget?
+  func rememberWindow() {
+    guard isRunning, window?.isKeyWindow == true, pendingTarget == nil,
+      let target = currentWindowTarget else { return }
+    hostPreferences.rememberWindow(target)
+  }
   @Published var collapsed = Set<String>()
   @Published var hostFilter: SidebarHostFilter
   @Published var systemSidebarSize = SidebarGrid.systemSize()
@@ -501,12 +508,9 @@ final class Workspace: ObservableObject {
       let resume = lostLastTab && h === host && pendingTarget == nil
       if let target = pendingTarget, target.host == h.id {
         pendingTarget = nil
-        if let i = h.sessions.firstIndex(where: { $0.tabs.contains(where: { $0.id == target.tab }) }
-        ) {
+        if h.restoreWindow(target) {
           host = h
-          h.active = h.sessions[i].id
-          h.sessions[i].active = target.tab
-        } else {
+        } else if target.session == nil {
           show("The tab is no longer available.")
         }
       }
@@ -528,7 +532,9 @@ final class Workspace: ObservableObject {
       if h === local && !isQuick {
         reconcileHosts(
           s.rows("hosts") + h.config.object("hosts").values.compactMap { $0 as? Object })
-        if justConnected && (HomeDirectory.configured || homeList.remote) { requestHome() }
+        let loadingHome = justConnected && (HomeDirectory.configured || homeList.remote)
+        if loadingHome { requestHome() }
+        resolveWindowHost(waitingForDirectory: loadingHome || homeBusy)
       }
       if !isQuick && h !== local && (justConnected || previous.isEmpty) && !h.sessions.isEmpty {
         PortForwards.shared.restore(h, ws: self)
@@ -544,13 +550,28 @@ final class Workspace: ObservableObject {
         initial = false
         if isQuick {
           openQuickSession()
-        } else if h.sessions.isEmpty {
+        } else if h.sessions.isEmpty && pendingTarget == nil {
           newSession(h, "home")
         }
       }
       if resume && resumeAfterLastTab() { return }
       refresh()
     default: break
+    }
+  }
+  func resolveWindowHost(waitingForDirectory: Bool) {
+    guard let target = pendingTarget, target.host != local.id else { return }
+    // Avoid taking ownership of a local terminal on the way to a saved
+    // remote. Never resume a host the user explicitly paused.
+    if let remote = hosts.first(where: { $0.id == target.host }), remote.bridge != nil {
+      host = remote
+    } else if !waitingForDirectory {
+      pendingTarget = nil
+      // The directory can finish after the initial local snapshot. If the
+      // saved host no longer exists, finish normal first-window setup now.
+      if !initial && host === local && local.connected && local.sessions.isEmpty {
+        newSession(local, "home")
+      }
     }
   }
   func reconcileHosts(_ saved: [Object]) {
@@ -612,6 +633,7 @@ final class Workspace: ObservableObject {
     recordLocation()
     if selectedBefore != address {
       selectedBefore = address
+      rememberWindow()
       // Focusing an existing split through the keyboard, palette or Lua
       // does not remount the view. It may have entered full screen while
       // another pane was focused and still be using a different grid.
@@ -646,13 +668,13 @@ final class Workspace: ObservableObject {
     }
   }
   func moveToNewWindow(_ h: Host, _ id: String) {
-    guard let openTabWindow,
+    guard let openWorkspaceWindow,
       let session = h.sessions.first(where: { $0.tabs.contains(where: { $0.id == id }) })
     else { return }
     let target = WindowTarget(id: UUID(), host: h.id, tab: id)
     let open = { [weak h] in
       h?.releaseParkedTabs(windowID: id)
-      openTabWindow(target)
+      openWorkspaceWindow(target)
     }
     if h === host && tab?.id == id {
       if let next = session.tabs.first(where: { $0.id != id })
@@ -674,6 +696,7 @@ final class Workspace: ObservableObject {
       let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }),
       h.sessions[i].tabs[j].blocks.contains(where: { $0.id == target }) else { return }
     let changedTab = host !== h || h.tab?.id != tab.id
+    pendingTarget = nil
     let changedPane = h.sessions[i].tabs[j].focus != target
     h.cancelSelectionRequest()
     tabSelection = nil
@@ -739,6 +762,7 @@ final class Workspace: ObservableObject {
     }
     guard let layout = terminalLayout(on: h, directory: option("terminal.new_sessions.default_folder"))
     else { return }
+    pendingTarget = nil
     host = h
     revealHost(h)
     collapsed.remove(h.id)
@@ -755,6 +779,7 @@ final class Workspace: ObservableObject {
   func newTab(_ h: Host, _ s: Session, cwd: String? = nil, completion: (() -> Void)? = nil) {
     guard let layout = terminalLayout(on: h, directory: cwd?.nonempty ?? s.tab?.focused?.cwd)
     else { return }
+    pendingTarget = nil
     host = h
     collapsed.remove(s.id)
     h.openTab("session.new_window", ["session_id": s.id, "focus": true, "layout": layout],

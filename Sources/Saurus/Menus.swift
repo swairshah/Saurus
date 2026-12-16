@@ -101,6 +101,16 @@ extension FocusedValues {
   }
 }
 
+extension OpenWindowAction {
+  @MainActor func workspace(_ target: WindowTarget?) {
+    if let target {
+      self(id: "workspace", value: target)
+    } else {
+      self(id: "workspace")
+    }
+  }
+}
+
 struct DesktopCommands: Commands {
   @ObservedObject private var updates = Updates.shared
   @ObservedObject private var context = MenuContext.shared
@@ -111,7 +121,7 @@ struct DesktopCommands: Commands {
   func action(_ title: String, _ name: String) -> some View {
     Button(title) {
       if name == "client.window.new" {
-        openWindow(id: "workspace")
+        openWindow.workspace((ws ?? AppPresence.shared.current)?.newWindowTarget)
       } else if name == "pane.close", NSApp.keyWindow !== ws?.window {
         NSApp.keyWindow?.performClose(nil)
       } else {

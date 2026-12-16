@@ -113,6 +113,7 @@ extension Workspace {
       ws.homeList = updated
       ws.homeError = ""
       ws.reconcileHosts(ws.lastLocalHosts)
+      ws.resolveWindowHost(waitingForDirectory: false)
       ws.refresh()
     }
   }
@@ -121,6 +122,7 @@ extension Workspace {
     Task { [weak self] in
       guard let self else { return }
       do { try await reloadHome(args) } catch {
+        resolveWindowHost(waitingForDirectory: false)
         homeError = error.localizedDescription
         show(homeError)
       }
