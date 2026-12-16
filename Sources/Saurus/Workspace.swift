@@ -338,7 +338,7 @@ final class Workspace: ObservableObject {
           "label": option("general.client.label").nonempty ?? Host.currentName,
           "remote_control": enabled("general.client.remote_control"),
           "actions": h === local
-            ? Self.offeredActions : Self.offeredActions.filter { $0["name"] == "client.url.open" },
+            ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
         ])
     } catch { disconnected(h, error.localizedDescription) }
   }

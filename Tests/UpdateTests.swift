@@ -51,7 +51,7 @@ import Testing
   #expect(snapshot["automatic_checks"] as? Bool == false)
   #expect(snapshot["automatic_install"] as? Bool == true)
   #expect(snapshot["automatic_downloads"] as? Bool == true)
-  let ids = Workspace.offeredActions.compactMap { $0["name"] }.filter {
+  let ids = Workspace.offeredActions.map { $0.text("name") }.filter {
     $0.hasPrefix("client.update.")
   }
   #expect(ids.count == 7)

@@ -417,13 +417,15 @@ extension Workspace {
       choices: items)
     if unified, let id = palette?.id { appendPrograms(to: id) }
   }
-  static var offeredActions: [[String: String]] {
-    commands.map { ["name": $0.id, "title": $0.title] }
-      + preferences.map { ["name": $0.action, "title": $0.title] }
-      + ClientActions.contextual.sorted { $0.key < $1.key }.map {
-        ["name": $0.key, "title": $0.value]
-      }
-  }
+  static let offeredActions: [Object] =
+    commands.map { ClientActions.descriptor($0.id, $0.title) }
+    + preferences.map { ClientActions.descriptor($0.action, $0.title) }
+    + ClientActions.contextual.sorted { $0.key < $1.key }.map {
+      ClientActions.descriptor($0.key, $0.value)
+    }
+
+  private static let offeredNames = Set(offeredActions.map { $0.text("name") })
+
   func performRequest(_ payload: Object, _ source: Host) {
     let id = payload.text("call_id")
     guard !id.isEmpty else { return }
@@ -435,8 +437,12 @@ extension Workspace {
     else {
       return decline("refused", "Remote control is disabled for this connection.")
     }
-    guard Self.offeredActions.contains(where: { $0["name"] == action }) else {
+    guard Self.offeredNames.contains(action) else {
       return decline("not_supported", "This version of Saurus does not offer that action.")
+    }
+    guard action != "client.key.forward" else {
+      return decline(
+        "bad_request", "Send Key to Server requires a key press. Use pane.send_key to send a specific key.")
     }
     var args = payload.object("args")
     for field in ["block_id", "session_id"] {

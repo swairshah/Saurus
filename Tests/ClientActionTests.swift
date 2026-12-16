@@ -4,7 +4,7 @@ import Testing
 @testable import Saurus
 
 @Test @MainActor func contextualActionsAreDistinct() throws {
-  let names = Workspace.offeredActions.compactMap { $0["name"] }
+  let names = Workspace.offeredActions.map { $0.text("name") }
   #expect(Set(names).count == names.count)
   if let path = ProcessInfo.processInfo.environment["SAURUS_ACTIONS_REPORT"] {
     let data = try JSONSerialization.data(
@@ -88,4 +88,67 @@ import Testing
   #expect(palette.visibleChoices("question style").first?.id == rows.last?.id)
   rows[2].run()
   #expect(selected)
+}
+
+@Test @MainActor func typedClientActions() throws {
+  let catalog = Dictionary(
+    uniqueKeysWithValues: Workspace.offeredActions.map { ($0.text("name"), $0) })
+  #expect(catalog["client.key.forward"]?.text("category") == "Pane")
+  #expect(catalog["client.key.forward"]?["repeats"] as? Bool == true)
+  #expect(catalog["client.tab.close"]?["repeats"] == nil)
+  #expect(catalog.values.allSatisfy { $0.text("kind") == "client" && !$0.text("category").isEmpty })
+  let send = try #require(catalog["pane.send_key"]?.object("args"))
+  #expect(send["required"] as? [String] == ["key"])
+  #expect(send.object("properties").object("key").text("type") == "string")
+  #expect(ClientActions.accepts("pane.send_key", ["key": "7"]))
+  #expect(!ClientActions.accepts("pane.send_key", ["key": 7]))
+  #expect(!ClientActions.accepts("client.tab.unread", ["unread": 1]))
+  #expect(!ClientActions.accepts("client.tab.unread", ["unread": NSNull()]))
+  #expect(ClientActions.accepts("client.tab.unread", ["unread": true]))
+  #expect(!ClientActions.accepts("pane.focus", ["direction": "left", "wrap": "true"]))
+  #expect(!ClientActions.accepts("client.mode.enter", ["name": "mode", "once": 0]))
+  #expect(!ClientActions.accepts("client.setting.interface.tabs.count", ["session_id": "test"]))
+  #expect(!ClientActions.accepts("client.setting.interface.tabs.count", ["increase": true]))
+  #expect(!ClientActions.accepts("client.setting.interface.tabs.count", ["decrease": 1.5]))
+  #expect(ClientActions.accepts("client.setting.interface.tabs.count", ["reset": true]))
+  #expect(!ClientActions.accepts("client.setting.terminal.cursor.style", ["value": "invisible"]))
+  #expect(ClientActions.accepts("client.setting.terminal.cursor.style", [:]))
+  #expect(
+    !ClientActions.accepts(
+      "client.setting.notifications.activity.status_done", ["sound_name": "missing"]))
+  #expect(!ClientActions.accepts("client.theme.import", [:]))
+  #expect(!ClientActions.accepts("client.appearance.switch_mode", ["mode": "unknown"]))
+  #expect(
+    !ClientActions.accepts("session.select", ["session_id": "session:test", "window_id": false]))
+}
+
+// scripts/check_mac_actions.py drives this workspace from both CLIs. Keep
+// AppKit on its main actor and wait for the external caller without a window.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_ACTION_LAB"] != nil))
+@MainActor func desktopClientActions() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let home = URL(fileURLWithPath: try #require(env["SAURUS_ACTION_LAB"]))
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let suite = "saurus.actions.lab." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  _ = NSApplication.shared
+  let ws = Workspace(hostPreferences: HostPreferences(defaults), helperURL: helper)
+  ws.local.address = env["SAURUS_ACTION_ENDPOINT"] ?? ""
+  ws.prefs = ["general.client.label": "ActionFixture", "general.client.remote_control": "true"]
+  ws.start()
+  defer { ws.stop() }
+  var ready = false
+  for _ in 0..<1400 {
+    if !ready && ws.local.connected && ws.block != nil {
+      ready = true
+      try Data().write(to: home.appendingPathComponent("ready"))
+    }
+    if FileManager.default.fileExists(atPath: home.appendingPathComponent("finish").path) {
+      #expect(ready)
+      return
+    }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  Issue.record("Timed out waiting for the action fixture \(ws.local.status) \(ws.notice)")
 }

@@ -39,6 +39,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_reorder.py
   python3 scripts/check_swift_run.py
   python3 scripts/check_desktop_keys.py
+  python3 scripts/check_mac_actions.py
   python3 scripts/check_image_paste.py
   python3 scripts/check_previews.py
   dist/saurus microphone install --dry-run
