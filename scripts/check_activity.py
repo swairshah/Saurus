@@ -52,8 +52,27 @@ def completions(server):
         print(f"{Path(server).name} delivered one agent chime, cleared its dot, and signaled one clean exit.")
 
 
+def terminal_notifications(server):
+    with endpoint(server) as lab:
+        lab("new", "main", "--shell=none", "--", "/bin/cat")
+        lab("new", "notices", "--shell=none", "--", "/bin/sh", "-c",
+            r"while read -r label; do "
+            r"""printf '\033]9;%s\007\033]777;notify;Build;Finished;ok\007\033]9;4;1;42\007' "$label"; """
+            "done")
+        env = dict(lab.env, SAURUS_NOTICE_LAB=lab.address,
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopTerminalNotifications"],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=45)
+        assert result.returncode == 0 and "desktopTerminalNotifications() passed" in result.stdout, (
+            result.stdout[-2200:])
+        print(f"{Path(server).name} delivered background OSC 9 and 777 notices and reopened the reporting pane.")
+
+
 if __name__ == "__main__":
     for executable in (SAURUS, REX):
         check(executable)
         completions(executable)
+        terminal_notifications(executable)
 
