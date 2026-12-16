@@ -147,9 +147,17 @@ def exercise(lab, stack, rexd):
             return {p["block_id"] for p in json.loads(
                 cli("block", "ls", "-s", sid, "--json"))["blocks"]}
 
-        for action in ("rexstack_files", "rexstack_monitor", "rexstack_github"):
+        def open_split(action):
+            # rex-stack returns session.new_split, which lists every leaf in
+            # the new layout. Each of these actions creates exactly one pane.
+            existing = panes()
             result = json.loads(cli("do", "-b", block, action))
-            split = result["block_id"]
+            split, = result["block_ids"]
+            assert split not in existing and panes() == existing | {split}, (action, result)
+            return split
+
+        for action in ("rexstack_files", "rexstack_monitor", "rexstack_github"):
+            split = open_split(action)
             time.sleep(.6)
             assert split in panes()
             row = json.loads(cli("block", "inspect", split, "--json"))
@@ -157,7 +165,7 @@ def exercise(lab, stack, rexd):
             cli("do", "-b", split, action)
             until(lambda: split not in panes())
             print(f"{action} opened and closed its own pane.", flush=True)
-        ide = json.loads(cli("do", "-b", block, "rexstack_claude"))["block_id"]
+        ide = open_split("rexstack_claude")
         until(lambda: (home / "ide-probe").exists())
         name, active, port = (home / "ide-probe").read_text().splitlines()
         assert name == ide and active == "true" and int(port) > 0
