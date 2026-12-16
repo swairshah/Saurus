@@ -1,29 +1,5 @@
 import AppKit
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import SwiftUI
-
-struct PairCode: View {
-  let link: String
-  private func qr() -> CGImage? {
-    let generator = CIFilter.qrCodeGenerator()
-    generator.message = Data(link.utf8)
-    generator.correctionLevel = "M"
-    guard let image = generator.outputImage?.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
-    else { return nil }
-    return CIContext().createCGImage(image, from: image.extent)
-  }
-  var body: some View {
-    if let image = qr() {
-      Image(decorative: image, scale: 1).interpolation(.none).resizable()
-        .frame(width: 198, height: 198).padding(16).background(
-          .white, in: RoundedRectangle(cornerRadius: 10)
-        )
-        .accessibilityLabel(
-          link.hasPrefix("https://") ? "Server address QR code" : "Saurus pairing code")
-    }
-  }
-}
 
 struct ServerPanel: View {
   @ObservedObject var ws: Workspace
