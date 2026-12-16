@@ -119,6 +119,8 @@ In **Settings → Terminal → Typography**, click **Choose…** to search monos
 
 In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Click after the prompt in the preview to move the cursor. To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Style ignores cursor shape requests from terminal programs. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
+The theme picker and Lua actions accept display names and IDs. For example, `Buttercream Diner` and `buttercream-diner` refer to the same theme. Use `client.theme.change` with a `name` argument to match a fragment. For predictable light and dark selections use `client.setting.themes.light.palette` or `client.setting.themes.dark.palette` with a full name or ID in `value`.
+
 **Settings → Themes** has independent light and dark selections. The built-in rows contain 14 light and 27 dark themes. Click a swatch to apply it. Right-click to duplicate a theme or edit a custom one. Each row has its own extended palette switch for colors 16–255. Use **Import** for a Ghostty or iTerm color preset. Imports are assigned to light or dark mode by background luminance. The separate Ghostty menus offer additional schemes. **Settings → Interface → Tint with theme** controls the surrounding interface independently of the terminal. The interface and terminal preferences are separate from the server configuration.
 
 **Settings → Terminal → Selection** previews the foreground, background and corners of a selection. Under **Advanced font settings**, Font smoothing uses Ghostty’s font thickening option. Existing Thicken text preferences carry over.
@@ -190,6 +192,8 @@ A named action can pause for `rex.ui.input` or `rex.ui.pick`. Return submits inp
 [examples/hosts.lua](examples/hosts.lua) uses `rex.servers()` and `rex.server(label)` to browse sessions and tabs on connected hosts. Add it to your local configuration, reload and press ⌃⌘H. The Mac app routes calls from local configuration through connections it has already opened. A remote server cannot use this route to call a different host or This Mac. When a remote pane is focused, a local action's default session and block refer to that host.
 
 ### Shortcuts and key sequences
+
+The palette, shortcut editor and Settings search share action names and search terms. Try `quake` for Quick Terminal, `two finger` for the sidebar gesture or `wide gamut` for Display P3. A shortcut query such as `cmd+n` checks current assignments. The CLI exposes the action list and argument help through `saurus -C CLIENT_ID actions --json`.
 
 Open the command palette with **⇧⌘P**, select an action, then click **Change Shortcut…** or press **⌘Return**. Press **Escape** to return to the same search. In **Settings → Shortcuts**, press **⇧⌘F** to focus the filter.
 
