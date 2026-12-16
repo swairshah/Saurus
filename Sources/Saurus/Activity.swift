@@ -146,7 +146,7 @@ extension Workspace {
     }
     if !silentTabs.isEmpty && !isQuick {
       let stale = silentTabs.subtracting(current.map(\.id))
-      if !stale.isEmpty { muteTabs(Array(stale), on: host, muted: false) }
+      updateMute(stale, on: host, muted: false, windows: [self])
     }
     if unreadPanes.keys.contains(where: { $0.host == host.id && !live.contains($0.block) }) {
       unreadPanes = unreadPanes.filter { $0.key.host != host.id || live.contains($0.key.block) }

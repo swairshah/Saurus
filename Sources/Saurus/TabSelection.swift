@@ -68,19 +68,34 @@ extension Workspace {
 
   func muteTabs(_ ids: [String], on target: Host? = nil, muted value: Bool) {
     let h = target ?? host
-    var next = mutedByHost[h.id] ?? []
-    if value {
-      let live = Set(h.sessions.flatMap(\.tabs).map(\.id))
-      next.formUnion(ids.filter(live.contains))
-    } else {
-      next.subtract(ids)
+    var targets = Set(ids)
+    if value { targets.formIntersection(h.sessions.flatMap(\.tabs).map(\.id)) }
+    updateMute(targets, on: h, muted: value, windows: AppPresence.shared.relatedWindows(self))
+  }
+
+  // A user action applies to every window. Cleanup after a close is local
+  // until each window processes its own exit events. Only persist the
+  // changed IDs, since another window may already have seen other closes.
+  func updateMute(_ ids: Set<String>, on h: Host, muted value: Bool, windows: [Workspace]) {
+    guard !ids.isEmpty else { return }
+    func updated(_ prior: Set<String>?) -> Set<String>? {
+      let old = prior ?? []
+      let next = value ? old.union(ids) : old.subtracting(ids)
+      return next.isEmpty ? nil : next
     }
-    guard next != (mutedByHost[h.id] ?? []) else { return }
-    for ws in AppPresence.shared.relatedWindows(self) {
-      ws.mutedByHost[h.id] = next.isEmpty ? nil : next
-      ws.updateBadge()
+    for ws in windows {
+      let next = updated(ws.mutedByHost[h.id])
+      if next != ws.mutedByHost[h.id] {
+        ws.mutedByHost[h.id] = next
+        ws.updateBadge()
+      }
     }
-    hostPreferences.saveMutedTabs(mutedByHost)
+    var saved = hostPreferences.mutedTabs
+    let next = updated(saved[h.id])
+    if saved[h.id] != next {
+      saved[h.id] = next
+      hostPreferences.saveMutedTabs(saved)
+    }
   }
 
   func moveRange(_ range: TabSelection, to destination: String, before: String? = nil) {

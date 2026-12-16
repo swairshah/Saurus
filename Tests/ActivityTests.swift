@@ -421,4 +421,23 @@ extension WorkspaceInteractionTests {
   first.local.terminal("write", ["data": "finish\r"])
   try await wait([first, second, third], "done")
   #expect(tones == ["success"])
+
+  // Deliver the same clean auto-exit to the sound presenter last. Each
+  // window must see that this exit was muted, regardless of arrival order.
+  let windows = [first, second, third]
+  first.muteTabs([tab.id], muted: true)
+  first.local.terminal("write", ["data": "again\r"])
+  try await wait(windows, "working")
+  let presenter = try #require(windows.first {
+    AppPresence.shared.presentsActivity($0, for: $0.local.id)
+  })
+  for ws in windows.filter({ $0 !== presenter }) + [presenter] {
+    let old = ws.local.sessions
+    let exited = try #require(ws.block?.id)
+    ws.local.sessions = []
+    ws.activityChanges(old, ws.local, successfulExits: [exited])
+  }
+  #expect(tones == ["success"])
+  #expect(windows.allSatisfy { $0.muted.isEmpty })
+  #expect(first.hostPreferences.mutedTabs.isEmpty)
 }
