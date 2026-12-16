@@ -355,16 +355,9 @@ extension Preferences {
           ForEach(["Feature work", "Code review"], id: \.self) { name in
             HStack(spacing: 7) {
               TabIconStack(count: Int(ws.metric("interface.tabs.count"))) { index in
-                let theme = ws.option("interface.tabs.shell_icon_theme")
-                AppTile(
-                  program: ["zsh", "python", "node"][index], dark: ws.dark,
-                  shellTint: theme == "default" ? .green : theme == "theme" ? ws.ink : .accentColor,
-                  customShell: theme != "default"
-                )
-                .saturation(
-                  ws.option("interface.tabs.color") == "always"
-                    || name == "Feature work" && ws.option("interface.tabs.color") != "never"
-                    ? 1 : 0)
+                ProgramIcon(
+                  ws: ws, block: Block(["program": ["zsh", "python", "node"][index]]),
+                  selected: name == "Feature work", focused: index == 0)
               }
               Text(name)
               Spacer()
