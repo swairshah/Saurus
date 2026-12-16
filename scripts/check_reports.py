@@ -13,7 +13,9 @@ printf '\033]9;Build started\007\033]777;notify;Tests;done;2\033\\'
 printf '\033]9;4;1;12\007\033]9;4;1;24\007\033]9;4;1;80\007'
 sleep .4
 printf '\033]9;4;0\007'
-exec /bin/cat
+while read -r state; do
+    printf '\033]7501;state=%s:app=codex:kind=permission:progress=36:msg=dXBkYXRlZA\007' "$state"
+done
 """
 
 WATCH = r"""
@@ -43,6 +45,14 @@ local ended=receive("progress_report")
 assert(first.state=="set" and first.progress==12)
 assert(last.state=="set" and last.payload.progress==80)
 assert(ended.state=="remove" and ended.progress==nil)
+for _,state in ipairs({"working","blocked","done","idle","error"}) do
+  rex.block.call("com.superlogical.terminal","write",{data=state.."\r"})
+  local report=receive("program_status_changed").payload.record
+  assert(report.state==state and report.msg=="updated")
+  local active=state=="working" or state=="blocked"
+  assert(report.progress==(active and 36 or nil), state..": progress")
+  assert(report.kind==(state=="blocked" and "permission" or nil), state..": kind")
+end
 return 1
 """
 
@@ -58,7 +68,7 @@ def check(server):
                 env=lab.env, cwd=lab.home, capture_output=True, text=True, timeout=10,
             )
             assert result.returncode == 0 and result.stdout.strip() == "1", (result.stdout, result.stderr[:500])
-            print(f"{Path(client).name} received title, pwd, bell, clipboard, notifications and progress on {Path(server).name}.")
+            print(f"{Path(client).name} received terminal events and all five program states on {Path(server).name}.")
 
 
 if __name__ == "__main__":
