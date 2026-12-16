@@ -1647,18 +1647,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				var h *gridHandoff
 				h, mounting, err = d.watch(p)
 				sid := str(p, "prefetch_session_id")
-				if err == nil && mounting != nil && len(mounting.restoring) > 0 {
-					// Keep this session's other previews warm. Cancel the old
-					// session now, then add new previews after the mount so
-					// visible panes don't receive a second ticket.
-					if sid != d.previewSession {
+				if err == nil {
+					restoring := mounting != nil && len(mounting.restoring) > 0
+					// Cancel the old session now. Only read-ahead using tickets
+					// already in hand can overlap an unfinished mount.
+					if restoring && sid != d.previewSession {
 						if e := d.prefetch(""); e != nil {
 							return e
 						}
 					}
-				} else if err == nil {
-					if e := d.prefetch(sid); e != nil {
-						return e
+					d.startSiblingTabs(sid)
+					if !restoring {
+						if e := d.prefetch(sid); e != nil {
+							return e
+						}
 					}
 				}
 				if mounting != nil {

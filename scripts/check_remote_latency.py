@@ -639,11 +639,16 @@ def handoff(server):
             print(f"{Path(server).name} preserved both screens through eight foreground handoffs.")
 
 
-def prefetch_input(*, startup=False):
+def prefetch_input(*, startup=False, hold_opening=False):
     gate = threading.Event()
     gate.set()
+    opening = threading.Event()
     connections = []
-    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+
+    def replies():
+        return opening if hold_opening and len(connections) == 2 else gate
+
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=replies, connections=connections) as address:
         for n in range(3):
             args = ("new", "tabs") if not n else ("window", "new", f"tab{n}", "-s", "tabs")
             lab(*args, "--shell=none", "--", "/bin/sh", "-c",
@@ -669,16 +674,18 @@ def prefetch_input(*, startup=False):
                 gate.clear()
             try:
                 mount = send.start("saurus.watch", blocks=[first], sizes={first: grid}, prefetch_session_id=sid)
-                until(lambda m: m["type"] == "replay" and m["block_id"] == first)
                 deadline = time.monotonic() + 3
                 while len(connections) < 4 and time.monotonic() < deadline:
                     time.sleep(.025)
                 assert len(connections) == 4, connections
             finally:
                 gate.set()
+                opening.set()
             send.finish(mount)
+            until(lambda m: m["type"] == "replay" and m["block_id"] == first)
             if startup:
-                print("Sibling Rex tabs opened with startup tickets while control replies were held.")
+                held = "display upgrade and control replies" if hold_opening else "control replies"
+                print(f"Sibling Rex tabs opened with startup tickets while {held} were held.")
             owner = size(first)["owner"]
             assert owner
             for bid in (second, third):
@@ -1095,6 +1102,7 @@ if __name__ == "__main__":
     recover_stream()
     prefetch_input()
     prefetch_input(startup=True)
+    prefetch_input(startup=True, hold_opening=True)
     input_during_first_mount()
     input_during_resume()
     completed_session()

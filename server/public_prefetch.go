@@ -265,14 +265,9 @@ func (d *publicDesktop) completedSession(selected string) string {
 	return parked.session
 }
 
-// Only the desktop loop changes the prefetch set. Late ticket replies from
-// another session are ignored, even when a tab has already been revisited.
-func (d *publicDesktop) prefetch(sid string) error {
-	d.previewSession = sid
+func (d *publicDesktop) previewTargets(sid string) map[string]string {
 	wanted := map[string]string{}
-	var startup map[string]*controlQuery
 	if sid != "" && d.attached[sid] {
-		startup = d.takeStartupTabs(sid)
 		for _, w := range asMaps(d.views[sid], "windows") {
 			for _, layer := range asMaps(w, "layers") {
 				for _, b := range asMaps(layer, "blocks") {
@@ -285,6 +280,32 @@ func (d *publicDesktop) prefetch(sid string) error {
 			}
 		}
 	}
+	return wanted
+}
+
+// These tickets need no more control traffic. Start the other tabs even
+// while the mount worker is still reading the first pane's grid replies.
+func (d *publicDesktop) startSiblingTabs(sid string) {
+	if sid == "" || len(d.startupTabs.panes) == 0 {
+		return
+	}
+	tickets := d.takeStartupTabs(sid)
+	for bid := range d.previewTargets(sid) {
+		ticket := tickets[bid]
+		if ticket == nil || d.previews[bid] != nil || d.watched[bid] || d.restored[bid] != "" || d.background[bid].paused {
+			continue
+		}
+		p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), startup: ticket}
+		d.keepPreview(p)
+		go d.readAhead(p, str(ticket.result, "ticket"))
+	}
+}
+
+// Only the desktop loop changes the prefetch set. Late ticket replies from
+// another session are ignored, even when a tab has already been revisited.
+func (d *publicDesktop) prefetch(sid string) error {
+	d.previewSession = sid
+	wanted := d.previewTargets(sid)
 	if other := d.completedSession(sid); other != "" {
 		wanted[d.completedPane] = other
 	}
@@ -302,12 +323,6 @@ func (d *publicDesktop) prefetch(sid string) error {
 	}
 	for bid, session := range wanted {
 		if d.previews[bid] == nil {
-			if ticket := startup[bid]; ticket != nil && session == sid && d.restored[bid] == "" && !d.background[bid].paused {
-				p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), startup: ticket}
-				d.keepPreview(p)
-				go d.readAhead(p, str(ticket.result, "ticket"))
-				continue
-			}
 			if err := d.openPreview(session, bid); err != nil {
 				return err
 			}
