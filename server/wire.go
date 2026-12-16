@@ -179,6 +179,12 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 		default:
 		}
 	}
+	// A standalone script can wait for an event without registering a
+	// handler. Only the loaded configuration has fixed subscriptions.
+	toConfig := d.config.subscribed(name, data)
+	if !toConfig && len(d.scripts) == 0 {
+		return
+	}
 	// Local Lua handlers use the same fields as public session subscribers.
 	if str(frame, "type") == "session_event" && !strings.Contains(name, ".") {
 		payload := obj(obj(obj(frame, "payload"), "event"), "payload")
@@ -188,7 +194,7 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 	for r := range d.scripts {
 		r.publish(name, data)
 	}
-	if d.config != nil {
+	if toConfig {
 		d.config.publish(name, data)
 	}
 }

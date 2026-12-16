@@ -371,6 +371,11 @@ function rex.on(name,fn)
   if name=="terminal.ports_changed" or name=="com.superlogical.terminal.ports_changed" or name=="block_event" then meta.port_events=true end
   handlers[name]=handlers[name] or {};table.insert(handlers[name],fn)
 end
+function _subscriptions()
+  local names={}
+  for name in pairs(handlers) do names[name]=true end
+  return names
+end
 -- The public event has flattened fields as well as a distinct payload.
 -- A single terminal event has three subscription names.
 function _event(name,fields)

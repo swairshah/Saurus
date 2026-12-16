@@ -40,6 +40,7 @@ type Runtime struct {
 	keyPaths      map[string]bool
 	configVersion M
 	peer          *Peer
+	subscriptions M
 	events        luaEvents
 	stop          <-chan struct{}
 	cancel        context.CancelFunc
@@ -241,6 +242,10 @@ func (d *Server) reload() error {
 				err = r.readPlugins(file)
 			}
 		}
+		if err == nil {
+			v, err = r.invoke("_subscriptions")
+			r.subscriptions, _ = v.(M)
+		}
 	}
 	d.Lock()
 	defer func() {
@@ -274,11 +279,35 @@ func (d *Server) reload() error {
 	}
 	d.scanPrograms(true)
 	old.cancel()
-	go r.loop()
+	if len(r.subscriptions) != 0 {
+		go r.loop()
+	}
 	d.event("config_reloaded", M{"path": file, "generation": r.configVersion["generation"]})
 	d.event("keymap_changed", r.configVersion)
 	return nil
 }
+
+// Config handlers can only be registered during load. Check their names
+// without entering the VM or allocating a queue entry while the server is
+// locked. Match the aliases in _emit, including plugin-defined block events.
+func (r *Runtime) subscribed(name string, data M) bool {
+	if r == nil || len(r.subscriptions) == 0 {
+		return false
+	}
+	if r.subscriptions[name] != nil {
+		return true
+	}
+	if name == "block_event" {
+		return r.subscriptions[str(data, "creator_name")+"."+str(data, "name")] != nil
+	}
+	prefix, kind, ok := strings.Cut(name, ".")
+	if !ok {
+		return false
+	}
+	creator := first(str(data, "creator_name"), "com.superlogical."+prefix)
+	return r.subscriptions["block_event"] != nil || r.subscriptions[creator+"."+kind] != nil
+}
+
 func (r *Runtime) publish(name string, data M) {
 	if sid := str(data, "session_id"); sid != "" && r.eventSession != "" && r.eventSession != sid && name != "session_created" && name != "session_destroyed" {
 		return
