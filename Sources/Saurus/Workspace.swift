@@ -361,15 +361,13 @@ final class Workspace: ObservableObject {
     }
     let n = (retries[h.id] ?? 0) + 1
     retries[h.id] = n
-    let count = h.endpoints.count
-    if h === local || n <= max(4, count - 1) {
-      let delay = n < count ? 0.12 : Double(min(10, n))
+    if let delay = h.retryDelay(attempt: n, local: h === local) {
       DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak h] in
         guard let self, let h, self.monitor != nil, h.bridge == nil,
           h.connectionGeneration == failedGeneration,
           self.hosts.contains(where: { $0 === h })
         else { return }
-        if count > 1 { h.nextEndpoint() }
+        if h.endpoints.count > 1 { h.nextEndpoint() }
         self.connect(h)
       }
     }

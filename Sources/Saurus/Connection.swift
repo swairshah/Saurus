@@ -377,6 +377,18 @@ final class Host: Identifiable {
     return recoveryToken
   }
 
+  func retryDelay(attempt: Int, local: Bool, now: ContinuousClock.Instant = .now) -> Double? {
+    let count = endpoints.count
+    let delay = attempt < count ? 0.12 : Double(min(10, attempt))
+    if local || attempt <= max(4, count - 1) { return delay }
+    // Give a previously connected host the rest of its recovery window.
+    // Don't keep dialing a new host indefinitely or retry an expired token.
+    guard let deadline = recoveryDeadline, now.advanced(by: .seconds(delay)) < deadline else {
+      return nil
+    }
+    return delay
+  }
+
   func rememberConnection(_ message: Object) {
     let id = message.text("client_id")
     if id.isEmpty || id != controlID || message["resumed"] as? Bool != true {

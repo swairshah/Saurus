@@ -10,10 +10,15 @@ from check_remote_latency import delayed
 from compare import REX, ROOT, SAURUS, endpoint
 
 
-def run(lab, env, outage):
-    with ExitStack() as link:
+def run(lab, env, outage, offline_seconds):
+    with ExitStack() as stack, ExitStack() as link:
         if outage:
-            env["SAURUS_RECOVERY_ADDRESS"] = link.enter_context(delayed(lab, .006))
+            local = stack.enter_context(endpoint(SAURUS))
+            local("new", "desktop", "--shell=none", "--", "/bin/cat")
+            address = link.enter_context(delayed(lab, .006))
+            local("api", "call", "hosts.put", json.dumps({"host": {"label": "Lab", "endpoints": [address]}}))
+            env = dict(local.env, SAURUS_RECOVERY_ADDRESS=address,
+                       SAURUS_TEST_HELPER=env["SAURUS_TEST_HELPER"])
             env["SAURUS_RECOVERY_MARKER"] = str(lab.home / "cut-")
         proc = subprocess.Popen(
             ["swift", "test", "--skip-build", "--filter", "desktopConnectionRecovery"],
@@ -21,7 +26,7 @@ def run(lab, env, outage):
         try:
             for i in range(2 if outage else 0):
                 marker = lab.home / f"cut-{i}"
-                deadline = time.monotonic() + 20
+                deadline = time.monotonic() + 35
                 while not marker.exists() and proc.poll() is None and time.monotonic() < deadline:
                     time.sleep(.025)
                 if not marker.exists():
@@ -29,7 +34,7 @@ def run(lab, env, outage):
                 link.close()
                 (lab.home / "delayed.sock").unlink()
                 if i == 0:
-                    time.sleep(1.4)
+                    time.sleep(offline_seconds)
                 address = link.enter_context(delayed(lab, .006))
                 assert address == env["SAURUS_RECOVERY_ADDRESS"]
             output, _ = proc.communicate(timeout=35)
@@ -61,7 +66,8 @@ def exercise(lab, address, server, *, context=None, outage=False):
     env.update(SAURUS_RECOVERY_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
     if context:
         env["PATH"] += ":" + os.environ["PATH"]
-    run(lab, env, outage)
+    # Eleven seconds exceeds the four initial retries at 1, 3, 6 and 10s.
+    run(lab, env, outage, 11 if server == SAURUS else 1.4)
     assert pid() == before
     for _ in range(50):
         screen = json.loads(lab("block", "call", "format", "-b", bid))["content"]

@@ -7,9 +7,12 @@ import Testing
   let h = Saurus.Host("recovery", "Test", "https://example.test")
   let now = ContinuousClock.now
   let hello: Object = ["client_id": "client:test", "token": "fixture"]
+  #expect(h.retryDelay(attempt: 5, local: false, now: now) == nil)
   h.rememberConnection(hello)
   let original = h.undoScope
   h.endConnection(unexpected: true, now: now)
+  #expect(h.retryDelay(attempt: 5, local: false, now: now.advanced(by: .seconds(10))) == 5)
+  #expect(h.retryDelay(attempt: 10, local: false, now: now.advanced(by: .seconds(51))) == nil)
   h.address = "https://another.example.test"
   #expect(h.tokenForConnection(now: now) == "")
   h.address = "ssh://example.test"
@@ -38,15 +41,6 @@ import Testing
   let ws = Workspace(helperURL: helper)
   let address = try #require(env["SAURUS_RECOVERY_ADDRESS"])
   let marker = env["SAURUS_RECOVERY_MARKER"]
-  let h: Saurus.Host
-  if marker != nil {
-    h = ws.local
-    h.address = address
-  } else {
-    h = Saurus.Host("recovery", "Lab", address)
-    ws.hosts.append(h)
-    ws.host = h
-  }
   ws.prefs = ["interface.undo_close.time_limit": "30"]
   if let agent = env["SAURUS_SSH_AGENT_SOCKET"] {
     ws.prefs["remote_hosts.ssh.agent"] = "custom"
@@ -54,13 +48,24 @@ import Testing
   }
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<400 {
+    for _ in 0..<1100 {
       if condition() { return }
       try await Task.sleep(for: .milliseconds(20))
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+    throw NSError(domain: "\(step) \(ws.host.status) \(ws.notice)", code: 1)
   }
-  if marker == nil { ws.connect(h) } else { ws.start() }
+  let h: Saurus.Host
+  if marker == nil {
+    h = Saurus.Host("recovery", "Lab", address)
+    ws.hosts.append(h)
+    ws.connect(h)
+  } else {
+    ws.start()
+    try await waitFor("saved host") { ws.hosts.contains { $0.address == address } }
+    h = try #require(ws.hosts.first { $0.address == address })
+    try #require(h !== ws.local)
+  }
+  ws.host = h
   try await waitFor("connect") { h.connected && h.session?.tabs.count == 2 }
   let first = try #require(h.session?.tabs.first)
   let original = try #require(first.focused?.id)
