@@ -261,6 +261,8 @@ Check a trusted configuration with `./dist/saurus config check [PATH] --json`. I
 
 Press **⌃⇧⌘R** or choose **Reload** under **Settings → Developer → Configuration** with Developer Mode on to reload each connected server’s own `init.lua`. Errors and warnings include the host and source line. The Mac keeps the details in Settings until the next reload. Use `./dist/saurus config reload` to target one server. A Lua load failure keeps the previous runtime. Invalid individual settings or actions produce diagnostics, and valid declarations still apply. Use lowercase letters, digits and underscores for action names. Dotted names are reserved for clients and block types.
 
+Shortcuts keep the arguments you passed to `rex.bind`, even if you reuse that Lua table later. Use `rex.bindings{key="cmd+x"}` to inspect a shortcut. Editing a returned row leaves the binding unchanged. To remove that specific binding, pass the row to `rex.unbind`. If you define an action twice in the same file and the second declaration is invalid, the first one still works.
+
 List server actions with `./dist/saurus actions`. Use `./dist/saurus actions -C CLIENT` for the commands a connected app offers. The final column lists argument names. A trailing `?` marks an optional argument. Add `--json` to see the full schemas.
 
 ```sh
@@ -579,6 +581,8 @@ saurus hosts remove Build
 ```
 
 Lua can declare a host with `rex.host{label="Studio", endpoints={"unix:///tmp/studio.sock", "ssh://studio"}}`. An edit to a Lua host stores an override on the original server and leaves the Lua file untouched. Saved host records and the server identity survive `--restore=false`.
+
+For a single address, use `endpoint="ssh://studio"`. For fallback addresses, use only `endpoints` and list them in connection order. A typo or a malformed entry produces a warning for that host. Check `saurus config check --json` for declaration warnings and `saurus api call hosts.list '{}'` for conflicts with other declarations and saved records.
 
 Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in the row menu or sidebar. **Disconnect** pauses automatic retries on this Mac, including after relaunch, and closes its app-managed forwards to that host. Remote jobs keep running. **Reconnect** starts with the first address. The CLI's `hosts check` asks only the selected saved hosts for server status, or all saved hosts when no names are given. It remembers a successful address for subsequent commands until the address list changes.
 
