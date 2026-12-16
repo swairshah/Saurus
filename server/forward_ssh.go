@@ -22,7 +22,9 @@ func sshForwardSocket(host string, autostart bool, target *forwardTarget) (conte
 		return nil, "", nil, err
 	}
 	address := dest.user + dest.host
-	target.serverName = dest.host
+	if target != nil {
+		target.serverName = dest.host
+	}
 	args := []string{"whoami", "--json"}
 	if !autostart {
 		args = append(args, "--autostart=false")

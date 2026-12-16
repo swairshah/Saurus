@@ -412,7 +412,7 @@ func run(argv []string) error {
 		if agentPath != "" {
 			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
 		}
-		if shortcut == nil {
+		if shortcut == nil && verb != "drop-file" {
 			return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
 		}
 		ctx, endpoint, closeSocket, err := sshForwardSocket(host, options["--autostart"] != "false", shortcut)
@@ -519,6 +519,11 @@ func run(argv []string) error {
 	}
 	if verb == "preview-stream" {
 		return previewStream(c, host, sid, first(options["-b"], options["--block"]), cmd, os.Stdout)
+	}
+	if verb == "drop-file" {
+		ctx, stop := signal.NotifyContext(forwardContext, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return dropFile(ctx, c, host, sid, first(options["-b"], options["--block"]), options["--cwd"], cmd, public, os.Stdout)
 	}
 	if verb == "microphone" || verb == "speaker" {
 		if len(args) > 3 || len(cmd) > 0 {

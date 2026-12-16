@@ -14,6 +14,7 @@ import (
 type archiveEntry struct {
 	path   string
 	header *tar.Header
+	info   fs.FileInfo
 }
 type archivePlan struct {
 	entries []archiveEntry
@@ -29,13 +30,23 @@ func pathAt(dir, name string) string {
 	return filepath.Clean(name)
 }
 func planArchive(dir string, patterns []string, recursive bool) (*archivePlan, error) {
+	return planSources(dir, patterns, recursive, false)
+}
+
+// Finder hands us literal URLs. Never expand a name such as "notes[1]*"
+// into other files on the sender's machine.
+func planSources(dir string, patterns []string, recursive, literal bool) (*archivePlan, error) {
 	a := &archivePlan{}
 	roots := map[string]bool{}
 	for _, pattern := range patterns {
 		path := pathAt(dir, pattern)
-		matches, e := filepath.Glob(path)
-		if e != nil {
-			return nil, e
+		matches := []string{path}
+		if !literal {
+			var e error
+			matches, e = filepath.Glob(path)
+			if e != nil {
+				return nil, e
+			}
 		}
 		if len(matches) == 0 {
 			return nil, fmt.Errorf("no matches for %q", pattern)
@@ -92,7 +103,7 @@ func planArchive(dir string, patterns []string, recursive bool) (*archivePlan, e
 				h.Gid = 0
 				h.Uname = ""
 				h.Gname = ""
-				a.entries = append(a.entries, archiveEntry{path, h})
+				a.entries = append(a.entries, archiveEntry{path, h, info})
 				return nil
 			})
 			if e != nil {
@@ -106,7 +117,15 @@ func planArchive(dir string, patterns []string, recursive bool) (*archivePlan, e
 	return a, nil
 }
 func (a *archivePlan) send(w io.Writer) error {
+	return a.sendProgress(w, nil)
+}
+
+func (a *archivePlan) sendProgress(w io.Writer, progress io.Writer) error {
 	tw := tar.NewWriter(w)
+	var payload io.Writer = tw
+	if progress != nil {
+		payload = io.MultiWriter(tw, progress)
+	}
 	for _, entry := range a.entries {
 		if e := tw.WriteHeader(entry.header); e != nil {
 			return e
@@ -116,7 +135,12 @@ func (a *archivePlan) send(w io.Writer) error {
 			if e != nil {
 				return e
 			}
-			_, e = io.CopyN(tw, file, entry.header.Size)
+			current, err := file.Stat()
+			if err != nil || !os.SameFile(entry.info, current) || current.Size() != entry.header.Size {
+				file.Close()
+				return fmt.Errorf("file changed during upload: %s", entry.path)
+			}
+			_, e = io.CopyN(payload, file, entry.header.Size)
 			file.Close()
 			if e != nil {
 				return e

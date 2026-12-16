@@ -119,6 +119,21 @@ def exercise(remote, port, key, known, reference):
         assert captured.index("local file") < captured.index("also.txt")
         assert next((home / "state/uploads").rglob("local file")).read_bytes() == (home / "local file").read_bytes()
         print("SSH terminal upload inserted both files in order.")
+        dest = (home / "Work folder").resolve()
+        dest.mkdir()
+        source = home / "Folder [1]"
+        source.mkdir()
+        (source / "example.txt").write_bytes(b"test")
+        (dest / source.name).mkdir()
+        target = json.loads(remote("new", "drop-shell", "--cwd", str(dest),
+                                   "--json", "--shell=none", "--", "/bin/zsh", "-f"))
+        pane = target["initial_windows"][0]["block_ids"][0]
+        events = run("drop-file", "-s", target["session_id"], "-b", pane, "--cwd",
+                     str(dest), "--", str(source)).splitlines()
+        assert json.loads(events[-1]) == {"bytes": 4, "size": 4, "path": str(dest / "Folder [1] 2")}
+        assert not list((dest / source.name).iterdir())
+        assert (dest / "Folder [1] 2" / "example.txt").read_bytes() == b"test"
+        print("A dropped folder used the OpenSSH socket forward and kept the original directory.")
         run("cp", "local file", ":/a remote file")
         run("cp", ":/a remote file", "download")
         assert (home / "download").read_bytes() == (home / "local file").read_bytes()
