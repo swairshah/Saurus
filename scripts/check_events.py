@@ -97,12 +97,20 @@ def ownership(t):
         t.call("own_block", viewer=other, block_ids=[bid], mode="take")
         t.expect(owner(bid, "take", previous=first, owner=second), t.view())
 
-    # Rex retains a disconnected peer during a grace period. Compare through
-    # the handoff, independent of the time of final peer removal.
+    # A dropped connection hands over the terminal but leaves the original
+    # client visible and unavailable for actions during its recovery window.
     (kind, data), returned, changed = t.events(through="session_view_changed")
     assert kind == "client_connection_changed" and data["client_id"] == second
     assert data["connection_state"] == "lost" and data["connection_lost_at"] and data["principal"]
     assert returned == owner(bid, "lost", previous=second, owner=first) and changed == t.view()
+    client = t.send("client.inspect", client_id=second)["client"]
+    for key in ("connection_state", "connection_lost_at", "principal"):
+        assert client[key] == data[key]
+    for rows in (t.send("client.list"), t.call("list_clients")):
+        row, = [r for r in rows["clients"] if r["client_id"] == second]
+        assert row["connection_state"] == "lost" and row["connection_lost_at"] == data["connection_lost_at"]
+    attempt = t.send.start("client.perform", client_id=second, action="client.tab.next")
+    t.send.finish(attempt, "client_unavailable")
     assert t.call("view")["revision"] == t.revision
 
 
