@@ -424,6 +424,7 @@ final class Workspace: ObservableObject {
     case "state":
       h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
       h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
+      h.supportsSelectionRanges = msg["selection_ranges"] as? Bool == true
       let s = msg.object("state")
       let previous = h.sessions
       let priorTabs = Dictionary(previous.flatMap(\.tabs).map { ($0.id, $0) },

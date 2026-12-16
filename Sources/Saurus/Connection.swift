@@ -420,6 +420,7 @@ final class Host: Identifiable {
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
   var sizesOnWatch = false
+  var supportsSelectionRanges = false
   weak var workspace: Workspace?
   var pendingTabFocus: (token: String, tab: String)?
   var supportsTabPreparation = false
@@ -674,8 +675,8 @@ final class AccessibleTerminal: AppTerminalView {
   }
   override func mouseDragged(with event: NSEvent) {
     guard !linkPress else { return }
-    pointerGesture?.dragged = true
     super.mouseDragged(with: event)
+    pointerGesture?.drag(self, event)
     selectionCorners.update(self)
   }
   override func mouseUp(with event: NSEvent) {
