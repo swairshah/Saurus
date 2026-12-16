@@ -469,7 +469,7 @@ func (d *publicDesktop) watch(p M) error {
 // output and client prompts while an input acknowledgement is pending.
 func interactiveMethod(p M) bool {
 	switch str(p, "method") {
-	case "write", "input", "resize", "set_theme":
+	case "write", "input", "resize", "set_theme", "size":
 		return true
 	}
 	return false
@@ -645,7 +645,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				continue
 			}
 			var watched *terminalStream
-			if refreshed != nil && method == "block.method" && (str(p, "method") == "write" || str(p, "method") == "input") {
+			if refreshed != nil && method == "block.method" && (str(p, "method") == "write" || str(p, "method") == "input" || str(p, "method") == "size") {
 				if s := d.streams[str(p, "block_id")]; s != nil && first(str(p, "session_id"), s.sid) == s.sid {
 					watched = s
 				}
@@ -695,7 +695,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				pending[id] = msg["id"]
 				// A pre-mount theme can travel alongside the handshake. Keep
 				// writes and individual resizes ordered on all bridge versions.
-				if input && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
+				if input && str(p, "method") != "size" && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
 					writes[id] = pendingWrite{ordered, receipts}
 					barrier = !ordered
 					if stalled == nil {
