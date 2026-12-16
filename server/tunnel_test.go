@@ -1,12 +1,55 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestForwardListingWhileReplacing(t *testing.T) {
+	missing := errors.New("block disappeared")
+	for _, change := range []string{"replaced", "unchanged", "changed twice", "list failed"} {
+		t.Run(change, func(t *testing.T) {
+			lists := 0
+			rows, err := forwardRows("one", nil, func(method string, args M) (M, error) {
+				if method == "session.list_blocks" {
+					lists++
+					if lists > 2 {
+						t.Fatal("listing repeatedly retried")
+					}
+					key := "old"
+					if lists == 2 {
+						if change == "list failed" {
+							return nil, errors.New("listing failed")
+						}
+						if change != "unchanged" {
+							key = "new"
+						}
+					}
+					return M{"blocks": []any{
+						M{"creator_name": tunnel, "block_id": "other"},
+						M{"creator_name": tunnel, "block_id": key},
+					}}, nil
+				}
+				id := str(args, "block_id")
+				if id == "old" || id == "new" && change == "changed twice" {
+					return nil, missing
+				}
+				return M{"flavor": "listen"}, nil
+			})
+			if change == "replaced" {
+				if err != nil || len(rows) != 2 || str(rows[1], "block_id") != "new" {
+					t.Fatal(rows, err)
+				}
+			} else if err != missing || rows != nil {
+				t.Fatal("lost original lookup error", rows, err)
+			}
+		})
+	}
+}
 
 func TestTunnelConnectionLifetime(t *testing.T) {
 	f := setup(t)

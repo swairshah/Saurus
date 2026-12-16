@@ -71,26 +71,45 @@ func forwardRow(sid string, block, info M, clients map[string]M) M {
 }
 
 func sessionForwards(c *websocket.Conn, sid string, clients map[string]M) ([]M, error) {
-	a := M{"session_id": sid}
-	if _, err := rpc(c, "session.attach", a); err != nil {
+	if _, err := rpc(c, "session.attach", M{"session_id": sid}); err != nil {
 		return nil, err
 	}
-	view, err := rpc(c, "session.list_blocks", a)
+	return forwardRows(sid, clients, func(method string, args M) (M, error) {
+		return rpc(c, method, args)
+	})
+}
+
+func forwardRows(sid string, clients map[string]M, call func(string, M) (M, error)) ([]M, error) {
+	a := M{"session_id": sid}
+	view, err := call("session.list_blocks", a)
 	if err != nil {
 		return nil, err
 	}
-	var rows []M
-	for _, b := range asMaps(view, "blocks") {
-		if str(b, "creator_name") != tunnel {
-			continue
+listing:
+	for refreshed := false; ; refreshed = true {
+		var rows []M
+		for _, b := range asMaps(view, "blocks") {
+			if str(b, "creator_name") != tunnel {
+				continue
+			}
+			key := str(b, "block_id")
+			info, err := call(tunnel+".info", M{"session_id": sid, "block_id": key})
+			if err != nil {
+				// A replacement may close a listener between list and info.
+				// Retry once only if a fresh view confirms the ID disappeared.
+				if !refreshed {
+					fresh, e := call("session.list_blocks", a)
+					if e == nil && findRow(fresh, "blocks", "block_id", key) == nil {
+						view = fresh
+						continue listing
+					}
+				}
+				return nil, err
+			}
+			rows = append(rows, forwardRow(sid, b, info, clients))
 		}
-		info, err := rpc(c, tunnel+".info", M{"session_id": sid, "block_id": b["block_id"]})
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, forwardRow(sid, b, info, clients))
+		return rows, nil
 	}
-	return rows, nil
 }
 
 func forwardID(id string, short bool) string {
