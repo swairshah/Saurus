@@ -305,6 +305,14 @@ Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `-
 - Device pairing uses a Saurus-specific expiring link. On the other device use `saurus pair -`, paste the link and finish stdin. Compare the displayed codes before approving. Remove a pairing in Server settings. Revoking a pairing does not remove access independently granted to a same-account device. The pairing flow has been tested with simulated identities only.
 - The two Linux releases statically link libghostty-vt 1.1.0, including terminal snapshots and key encoding. The optional pure Go build has reduced snapshot support. The desktop app requires macOS.
 
+### Recovering port forwards
+
+On a native HTTPS or Unix socket connection, the forwarding helper registers the short hostname as its client label. If the control connection drops, the helper retries with the original session and forward IDs. Listeners keep their assigned ports. Reconnect any open connections to those ports. If the helper itself was killed, run the same fixed mapping again on that machine to reclaim the idle forward. Starting a new command with port 0 requests a new port.
+
+Use `./dist/saurus forward ls -A` to see all sessions. A disconnected helper appears as `away` while its client record exists. Saurus keeps that record for one minute. After expiry, `forward close -s SESSION --orphaned` removes abandoned forwards from that session. To close specific forwards, supply their short or full IDs. Use `forward close -s SESSION --all` to close every forward in that session, including live ones.
+
+For Unix sockets, use an absolute path or `~/` on the server. Quote the mapping so your shell leaves the server path intact. The local side also accepts relative paths such as `./dist/saurus forward new -L './client.sock:~/service.sock'`. Native recovery applies to Rex and Saurus servers. SSH forwards use the system SSH client and follow its connection lifetime.
+
 ### Saved hosts
 
 Use **Settings → Remote Hosts → Add Remote Host** to name a host, pick its icon, and order its addresses. Click the info button to edit a host. Use the plus next to Host Details for fallback addresses. Ports saved under Forwards open on this Mac when the host has a connected session. Clicking a localhost link in a remote terminal starts a forward on demand. If the local server only supports the older SSH host format, the app keeps new entries on this Mac. Those entries and the local Rex shortcut are private to the app profile. Use the full URL in the CLI. A host can have a local forwarded Unix socket, an SSH alias, or an HTTPS address. Label lookups ignore case. The CLI checks earlier endpoints before handing the command to one server. A failed command is never replayed on another machine.

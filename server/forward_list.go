@@ -19,9 +19,14 @@ const forwardHelp = `Manage session port forwards and Unix sockets.
 
 -L listens on this machine. -R listens on the server. Repeat either flag
 to manage several forwards together. Port 0 chooses an available listener.
-Use a loopback address or localhost for TCP. Either endpoint can also be an
-absolute Unix socket path. The helper reconnects to the original blocks if
-the native control connection drops. Existing connections are reset.
+Use a loopback address or localhost for TCP. For Unix sockets use absolute
+paths or ~/ paths on the server. Relative paths like ./app.sock work on
+the client. The helper reconnects to the original blocks if the native
+control connection drops. Existing connections are reset.
+
+After a crash, repeat a fixed mapping on the same machine to recover its
+idle forward. Native helpers publish the short hostname as their label.
+Port 0 requests a new listener each time the command starts.
 
 The list marks a disconnected client as away while its record is retained.
 --orphaned closes only forwards with no remaining client record. --all on
