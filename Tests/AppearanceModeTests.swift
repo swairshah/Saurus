@@ -99,3 +99,42 @@ import Testing
   #expect(
     surface.session.readViewportText()?.contains("retained across appearance changes") == true)
 }
+
+@Test @MainActor func changeThemeAcrossAppearances() throws {
+  _ = NSApplication.shared
+  let defaults = UserDefaults.standard
+  let saved = ["dayTheme", "nightTheme", "preferences"].map { ($0, defaults.object(forKey: $0)) }
+  defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+  let ws = Workspace()
+  ws.prefs = [:]
+  ws.dark = false
+  ws.dayTheme = "Coastal Linen"
+  ws.nightTheme = "Charcoal Atelier"
+  let light = "client.setting.themes.light.palette"
+  let dark = "client.setting.themes.dark.palette"
+  ws.perform(dark, ["value": "ink-meridian"], fromAPI: true)
+  #expect(ws.nightTheme == "Ink Meridian")
+  #expect(ws.appearanceMode == .system && !ws.dark && ws.theme == "Coastal Linen")
+  ws.perform("client.theme.change", ["name": "btrcrm"], fromAPI: true)
+  #expect(ws.appearanceMode == .system && ws.theme == "Buttercream Diner")
+  ws.perform("client.theme.change", ["name": "abyssal-trench"], fromAPI: true)
+  #expect(ws.appearanceMode == .dark && ws.dark && ws.theme == "Abyssal Trench")
+  #expect(ws.dayTheme == "Buttercream Diner")
+  #expect(ws.performThemeAction(light, ["value": "merino-dark"]) == false)
+  #expect(ws.performThemeAction(dark, ["value": "Coastal Linen"]) == false)
+  #expect(ws.performThemeAction("client.theme.change", ["name": "zzz"]) == false)
+  #expect(ws.dayTheme == "Buttercream Diner" && ws.nightTheme == "Abyssal Trench")
+  ws.perform(light, ["value": "coast"], fromAPI: true)
+  #expect(ws.dark && ws.dayTheme == "Coastal Linen")
+  ws.perform("client.theme.change")
+  let picker = try #require(ws.palette)
+  #expect(picker.choices.contains { $0.title == "Ink Meridian" })
+  let choice = try #require(picker.choices.first { $0.title == "Alpine Milk" })
+  choice.run()
+  ws.palette = nil
+  #expect(ws.appearanceMode == .light && !ws.dark && ws.theme == "Alpine Milk")
+  #expect(ws.nightTheme == "Abyssal Trench")
+  let restored = Workspace()
+  #expect(restored.appearanceMode == .light && restored.dayTheme == "Alpine Milk")
+  #expect(restored.nightTheme == "Abyssal Trench")
+}

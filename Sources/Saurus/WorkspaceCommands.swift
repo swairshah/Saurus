@@ -87,6 +87,10 @@ extension Workspace {
     let h = host
     let key = a.text("block_id").nonempty ?? block?.id ?? ""
     let wid = a.text("window_id").nonempty ?? tab?.id ?? ""
+    if let applied = performThemeAction(name, a) {
+      if !applied { show("Unknown theme " + (a.text("name").nonempty ?? a.text("value"))) }
+      return true
+    }
     if let item = preferences.first(where: { $0.action == name }) {
       change(item, a)
       return true
@@ -199,10 +203,6 @@ extension Workspace {
         self?.revealHeaders = false
       }
     case "client.theme.import": importTheme(path: a.text("path"))
-    case "client.theme.change":
-      chooseTheme(dark: dark, requested: a.text("name").nonempty ?? a.text("value"), fuzzy: true)
-    case "client.setting.themes.light.palette", "client.setting.themes.dark.palette":
-      chooseTheme(dark: name.contains(".dark."), requested: a.text("value"))
     case "client.appearance.switch_mode":
       let mode = a.text("mode")
       perform(

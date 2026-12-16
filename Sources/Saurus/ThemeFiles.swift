@@ -79,11 +79,10 @@ enum ThemeLookup {
       .lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
   }
 
-  // Direct setting assignments accept a name or ID. The Change Theme action
-  // also accepts fragments. Preserve the catalog order for equally good hits.
+  // Rank fragments independently of the window's current appearance.
+  // Prefer word starts, then substrings, then ordered abbreviations.
   static func resolve(
-    _ text: String, among names: [String], fuzzy: Bool,
-    preferred: (String) -> Bool = { _ in true }
+    _ text: String, among names: [String], fuzzy: Bool
   ) -> String? {
     if names.contains(text) { return text }
     let query = identifier(text)
@@ -96,17 +95,27 @@ enum ThemeLookup {
       guard fuzzy else { continue }
       let flat = id.filter { $0 != "-" }
       let score: Int
+      var span = 0
       if flat == needle { score = 0 }
       else if flat.hasPrefix(needle) { score = 1 }
-      else if flat.contains(needle) { score = 2 }
+      else if id.contains("-" + query) { score = 2 }
+      else if flat.contains(needle) { score = 3 }
       else {
-        guard needle.count >= 3 else { continue }
+        guard needle.count >= 2 else { continue }
         var rest = needle[...]
-        for letter in flat where rest.first == letter { rest.removeFirst() }
+        var first: Int?
+        for (index, letter) in flat.enumerated() where rest.first == letter {
+          if first == nil { first = index }
+          rest.removeFirst()
+          if rest.isEmpty {
+            span = index - (first ?? 0)
+            break
+          }
+        }
         guard rest.isEmpty else { continue }
-        score = 3
+        score = first == 0 ? 4 : 5
       }
-      let rank = (score, preferred(name) ? 0 : 1, flat.count)
+      let rank = (score, span, flat.count)
       if let best, best.rank <= rank { continue }
       best = (name, rank)
     }
@@ -189,34 +198,86 @@ extension Workspace {
         ], block: id)
     }
   }
-  func chooseTheme(dark: Bool, requested: String, fuzzy: Bool = false) {
-    let selected = dark ? nightTheme : dayTheme
-    func apply(_ name: String) {
-      guard themeNames.contains(name) else {
-        show("Unknown theme \(name)")
-        return
-      }
-      if dark { nightTheme = name } else { dayTheme = name }
-      commitAppearance()
+
+  // A setting only edits its own mode. Change Theme searches both modes,
+  // then activates the selected theme without replacing the opposite one.
+  func resolveTheme(_ requested: String, dark target: Bool?) -> String? {
+    let builtIns = TerminalSchemes.all.map(\.name)
+    let names = customThemes.keys.sorted() + builtIns
+    func accepts(_ name: String) -> Bool {
+      guard let target else { return true }
+      return (TerminalSchemes.byName[name]?.dark ?? colors(name).isDark) == target
     }
+    if customThemes[requested] != nil { return accepts(requested) ? requested : nil }
+    // Match globally first. For example, "merino" resolves to Merino Dark
+    // even when the requested setting only accepts a light theme.
+    let standard = requested.allSatisfy {
+      $0.isLetter || $0.isNumber || $0.isWhitespace || $0 == "-"
+    }
+    if standard, let exact = ThemeLookup.resolve(requested, among: names, fuzzy: false) {
+      return accepts(exact) ? exact : nil
+    }
+    // Additional Ghostty presets remain available by their full names.
+    if GhosttyThemeCatalog.theme(named: requested) != nil {
+      return accepts(requested) ? requested : nil
+    }
+    guard standard else { return nil }
+    if let match = ThemeLookup.resolve(requested, among: names, fuzzy: true) {
+      return accepts(match) ? match : nil
+    }
+    let extra = GhosttyThemeCatalog.search("").map(\.name)
+    guard let name = ThemeLookup.resolve(requested, among: extra, fuzzy: false), accepts(name)
+    else { return nil }
+    return name
+  }
+
+  private func selectTheme(_ name: String, dark target: Bool?) {
+    let useDark = target ?? colors(name).isDark
+    if useDark { nightTheme = name } else { dayTheme = name }
+    if target == nil && useDark != dark {
+      // Publish the new mode and palette together so other windows and
+      // remote PTYs never see the old theme for the newly active mode.
+      let mode = useDark ? AppearanceMode.dark : .light
+      prefs[AppearanceMode.key] = mode.rawValue
+      UserDefaults.standard.set(prefs, forKey: "preferences")
+      dark = useDark
+      window?.appearance = mode.windowAppearance
+      SettingsPanel.window?.appearance = mode.windowAppearance
+    }
+    commitAppearance()
+  }
+
+  @discardableResult
+  func chooseTheme(dark target: Bool?, requested: String) -> Bool {
     if !requested.isEmpty {
-      if let scheme = TerminalSchemes.byIdentifier[requested], customThemes[requested] == nil {
-        apply(scheme.name)
-      } else if let match = ThemeLookup.resolve(
-        requested, among: themeNames, fuzzy: fuzzy, preferred: { self.colors($0).isDark == dark })
-      {
-        apply(match)
-      } else {
-        show("Unknown theme \(requested)")
-      }
-      return
+      guard let match = resolveTheme(requested, dark: target) else { return false }
+      selectTheme(match, dark: target)
+      return true
     }
+    let selected = (target ?? dark) ? nightTheme : dayTheme
+    let title = target.map { $0 ? "Dark Theme" : "Light Theme" } ?? "Change Theme"
     palette = Palette(
-      title: dark ? "Dark Theme" : "Light Theme",
-      choices: themeNames.filter { colors($0).isDark == dark || $0 == selected }.map { name in
-        Choice(
-          id: name, title: name, icon: selected == name ? "checkmark" : "swatchpalette",
-          keywords: ThemeLookup.identifier(name), run: { apply(name) })
+      title: title,
+      choices: themeNames.compactMap { name in
+        let isDark = colors(name).isDark
+        if let target, isDark != target { return nil }
+        return Choice(
+          id: name, title: name, detail: target == nil ? (isDark ? "Dark" : "Light") : "",
+          icon: selected == name ? "checkmark" : "swatchpalette",
+          keywords: ThemeLookup.identifier(name),
+          run: { [weak self] in self?.selectTheme(name, dark: target) })
       })
+    return true
+  }
+
+  func performThemeAction(_ action: String, _ args: Object) -> Bool? {
+    switch action {
+    case "client.theme.change":
+      return chooseTheme(dark: nil, requested: args.text("name").nonempty ?? args.text("value"))
+    case "client.setting.themes.light.palette", "client.setting.themes.dark.palette":
+      return chooseTheme(dark: action.contains(".dark."), requested: args.text("value"))
+    default:
+      return nil
+    }
   }
 }

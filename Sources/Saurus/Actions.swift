@@ -532,7 +532,18 @@ extension Workspace {
       }
       return
     }
-    if let performed = performPaneLayout(action, args) {
+    if let applied = performThemeAction(action, args) {
+      if !applied {
+        if action == "client.theme.change" {
+          return decline("not_supported", "\"Change Theme…\" isn't available here right now.")
+        }
+        let mode = action.contains(".dark.") ? "dark" : "light"
+        let value = args.text("value")
+        return decline(
+          "invalid_value",
+          "\"\(value)\" isn't a value \(action) accepts. It takes the name of a \(mode) theme.")
+      }
+    } else if let performed = performPaneLayout(action, args) {
       guard performed else {
         let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
         return decline("not_supported", "\"\(title)\" isn't available here right now.")

@@ -44,12 +44,9 @@ import Testing
   #expect(ThemeLookup.resolve(" buttercream_DINER ", among: names, fuzzy: false) == "Buttercream Diner")
   #expect(ThemeLookup.resolve("butter", among: names, fuzzy: false) == nil)
   #expect(ThemeLookup.resolve("btrcrm", among: names, fuzzy: true) == "Buttercream Diner")
-  #expect(ThemeLookup.resolve("silver point", among: names, fuzzy: true) {
-    $0.hasSuffix("Light")
-  } == "Silver Point Light")
-  #expect(ThemeLookup.resolve("MÉRINO", among: names, fuzzy: true) {
-    $0.hasSuffix("Dark")
-  } == "Merino Dark")
+  #expect(ThemeLookup.resolve("silver point", among: names, fuzzy: true) == "Silver Point Dark")
+  #expect(ThemeLookup.resolve("spt", among: names, fuzzy: true) == "Silver Point Dark")
+  #expect(ThemeLookup.resolve("MÉRINO", among: names, fuzzy: true) == "Merino Dark")
   #expect(ThemeLookup.resolve("City Lights", among: ["City Lights 2", "City Lights"], fuzzy: true)
           == "City Lights")
   #expect(ThemeLookup.resolve("!!!", among: names, fuzzy: true) == nil)
