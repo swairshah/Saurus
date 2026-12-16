@@ -130,6 +130,8 @@ Use **Settings → Interface** to place the toolbar above, below, left or right.
 
 Swipe left with two fingers to hide the left sidebar and right to show it. A right-hand sidebar mirrors those directions. Settings supports Option-swipe and disabling gestures. Vertical scrolling still goes to the terminal. The canvas handles its own panning.
 
+Choose **System Settings → Appearance → Show scroll bars → Always** to keep a scroll bar beside each terminal and the sidebar in the development build. In overlay mode the terminal scroll bar appears as you scroll or resize the window. Incoming output leaves it hidden. Drag the thumb to move through terminal history or a frozen copy of the screen in Copy Mode.
+
 The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
 
 Click the filter button at the foot of the sidebar. Choose **Online Hosts** to follow connection changes, click a host name to show just that host, or tick several checkboxes. New windows inherit your last choice. **All Hosts** restores the full list. Open **Disconnected** at the bottom to connect a paused host. A failed connection stays under its host with a **Retry** button. Press ⌥⌘F to filter by session, title or path and Escape to return to the terminal.
@@ -160,7 +162,7 @@ In **Settings → Interface → Quick Terminal**, record a global shortcut and c
 
 Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
 
-⌘N creates a session on the current host. ⇧⌘N opens a new Mac window. ⌘T opens a tab in the current session.
+⌘N creates a session on the current host. ⌘T opens a tab in the current session. In the development build, ⇧⌘N opens a new Mac window on the same host, session and tab. You can switch tabs independently in each window. If no window has a current tab, Saurus tries your last session. Quick Terminal stays separate.
 
 Each Mac window remembers its own tab. You can keep typing there while another client switches tabs or opens a new one. If someone closes your tab, Saurus selects a surviving tab. When you move the selected tab to another session, the window follows it.
 
