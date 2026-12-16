@@ -236,6 +236,39 @@ import Testing
         timestamp: 1, windowNumber: single.windowNumber, context: nil, characters: " ",
         charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)))
   #expect(gallery.panel == nil)
+  // Use the same mouse position, now on the second row of a soft-wrapped
+  // pane link. No external URL handler or real clipboard is involved.
+  let target = try #require(h.sessions.first(where: { $0.label == "link-target" })?.tab?.focused)
+  let url = try #require(SessionLink(
+    session: target.session, window: target.window, block: target.id)?.url(.rex))
+  try #require(url.absoluteString.count > Int(grid.columns) + 4)
+  surface.session.receive("\u{1b}[2J\u{1b}[H" + url.absoluteString)
+  try await waitFor("wrapped pane link") {
+    surface.session.readViewportText()?.contains("rex://session/") == true
+  }
+  #expect(surface.session.readViewportText()?.contains(url.absoluteString) == false)
+  ws.installEventMonitor()
+  AppPresence.shared.register(ws)
+  func click(_ policy: String) throws {
+    ws.prefs["terminal.links.custom_schemes"] = policy
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let mouse = try #require(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 3, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+      if type == .leftMouseDown {
+        terminal.mouseDown(with: mouse)
+        #expect(terminal.linkPress)
+      } else {
+        terminal.mouseUp(with: mouse)
+        #expect(!terminal.linkPress)
+      }
+    }
+  }
+  try click("never")
+  #expect(ws.notice == "Link blocked" && ws.block?.id == source.block)
+  try click("always")
+  try await waitFor("session selected by link") { ws.block?.id == target.id }
   h.connectionGeneration += 1
   #expect(throws: PreviewFailure.disconnected) {
     try source.command(path: selection.links[0].value)

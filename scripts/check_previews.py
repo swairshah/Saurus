@@ -15,6 +15,7 @@ def check(lab, address=None, env=None):
     (folder / "Zoe's letter.txt").touch()
     activity = lab.home / "preview-temporary"
     activity.mkdir()
+    lab("new", "link-target", "--shell=none", "--", "/bin/cat")
     lab("new", "preview-lab", "--cwd", str(folder), "--shell=none", "--", "/bin/cat")
     settings = dict(lab.env, **(env or {}))
     settings.update(SAURUS_PREVIEW_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
@@ -26,6 +27,7 @@ def check(lab, address=None, env=None):
     assert run.returncode == 0 and "desktopPreview() passed" in run.stdout, run.stdout[-2600:]
     assert not list(activity.glob("Saurus-Preview-*"))
     print(f"Quick Look resolved paths, copied a link, navigated and cleaned up via {address or lab.address}.")
+    print("Command-click on a wrapped pane URL respected Never and switched sessions with Always.")
 
 
 if __name__ == "__main__":
