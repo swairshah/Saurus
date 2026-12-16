@@ -17,6 +17,9 @@ type focusHistory struct {
 }
 
 func (d *Server) noteFocus(peer *Peer, key string) {
+	if peer != nil {
+		peer.restoreSession = ""
+	}
 	owner := peer.principal()
 	if d.history == nil {
 		d.history = make(map[string]*focusHistory)

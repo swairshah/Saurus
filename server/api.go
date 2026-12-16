@@ -194,7 +194,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		peer.Info["kind"] = "mac"
 		peer.Label = str(p, "label")
-		peer.send(encoded(d.snapshot()))
+		peer.restoreSession, peer.restoreFrom = str(p, "preferred_session_id"), d.Active
+		peer.send(encoded(d.desktopState(d.desktopSession(peer))))
 		return M{"client_id": peer.ID}, nil
 	case "saurus.watch":
 		desired := map[string]*Block{}
@@ -227,7 +228,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.watch = desired
 		return ok, nil
 	case "saurus.state":
-		return d.snapshot(), nil
+		return d.desktopState(d.desktopSession(peer)), nil
 	case "server.apple.privacy_status":
 		exe, _ := os.Executable()
 		return M{"responsible_path": exe, "services": services()}, nil

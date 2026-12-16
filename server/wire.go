@@ -50,6 +50,8 @@ type Peer struct {
 	done           chan struct{}
 	watch          map[string]*Block
 	gui            bool
+	restoreSession string
+	restoreFrom    string
 	disableControl bool
 	joined         time.Time
 	attached       map[string]bool
@@ -73,7 +75,26 @@ func (p *Peer) send(data []byte) {
 	}
 }
 func (d *Server) snapshot() M {
+	return d.desktopState(d.Active)
+}
+
+// A reconnect must not move other clients to the returning Mac's session.
+// Keep that selection across metadata updates until focus changes.
+func (d *Server) desktopSession(p *Peer) string {
+	if p != nil && p.restoreSession != "" {
+		if p.restoreFrom == d.Active {
+			if s := d.session(p.restoreSession); s != nil && s.ID == p.restoreSession {
+				return s.ID
+			}
+		}
+		p.restoreSession = ""
+	}
+	return d.Active
+}
+
+func (d *Server) desktopState(active string) M {
 	state := d.State
+	state.Active = active
 	state.Hosts = d.book.desktop
 	config := M{"block_actions": localPaletteActions}
 	maps.Copy(config, d.config.meta)
@@ -102,13 +123,17 @@ func (d *Server) event(name string, data M) {
 	d.pluginEvent(name, data)
 	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report"
 	packet := encoded(M{"type": "event", "payload": wireEvent(name, data), "seq": d.seq})
-	var snap []byte
+	var snapshots map[string][]byte
 	for _, p := range d.peers {
 		if p.gui && !transient {
-			if snap == nil {
-				snap = encoded(d.snapshot())
+			active := d.desktopSession(p)
+			if snapshots == nil {
+				snapshots = map[string][]byte{}
 			}
-			p.send(snap)
+			if snapshots[active] == nil {
+				snapshots[active] = encoded(d.desktopState(active))
+			}
+			p.send(snapshots[active])
 		}
 		if p.wants(name, data) {
 			p.send(packet)
