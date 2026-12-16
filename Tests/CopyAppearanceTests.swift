@@ -103,8 +103,9 @@ import Testing
   var buffer = CopyBuffer("aabbccddeeff", columns: 2)
   buffer.page = 1
   let first = buffer.sample.coverage
-  buffer.openingPage = first
+  buffer.pendingStyles["opening"] = first
   #expect(!buffer.needsStyles(first))
+  buffer.pendingStyles.removeAll()
   for i in 0..<6 {
     buffer.top = i
     let page = buffer.sample
@@ -152,4 +153,86 @@ import Testing
     #expect(cell(3).foregroundColor == ink)
     #expect(cell(4).foregroundColor == Color(terminalHex: "010203", wide: ws.wideGamut))
   }
+}
+
+@Test func adjacentCopyStylesRespectTheGrid() throws {
+  let source = (0..<600).map { "line \($0)" }.joined(separator: "\n")
+  var buf = CopyBuffer(source, columns: 90)
+  buf.page = 30
+  buf.top = 570
+  #expect(buf.sample.screenOffset == nil)
+  let last = buf.sample(neighbors: true)
+  #expect(last.screenOffset == 540 && last.lines.count == 60)
+  buf.top = 115
+  let middle = buf.sample(neighbors: true)
+  #expect(middle.screenOffset == 85 && middle.lines.count == 90)
+  buf.remember(try #require(middle.decode("\u{1b}[31m" + middle.lines.joined(separator: "\r\n"))))
+  for top in 85...145 {
+    buf.top = top
+    #expect(!buf.needsStyles(buf.sample.coverage))
+    #expect(buf.spans(top).first?.style.ink == .index(1))
+  }
+  buf.top = 146
+  #expect(buf.needsStyles(buf.sample.coverage))
+  buf.resize(columns: 1024, rows: 60)
+  #expect(buf.sample(neighbors: true).lines.count <= 64)
+  buf.resize(columns: 80, rows: 400)
+  #expect(buf.sample(neighbors: true).lines.count <= 512)
+}
+
+@Test @MainActor func copyStylesCoalesceScrollAndRejectStaleReplies() async throws {
+  let ws = activityFixture()
+  let host = ws.local
+  host.bridge = Bridge("")
+  let text = (0..<100).map { "row \($0)" }.joined(separator: "\n")
+  var buf = CopyBuffer(text, columns: 80)
+  buf.page = 5
+  buf.top = 95
+  ws.copyBuffer = buf
+  ws.sampleCopyStyles()
+  let opening = try #require(ws.copyBuffer?.pendingStyles.keys.first)
+  // An incomplete capture retries only the active page, even if it fails again.
+  host.routes.removeValue(forKey: opening)?(["payload": ["id": 3, "eof": false]])
+  let exact = try #require(ws.copyBuffer?.pendingStyles.keys.first)
+  #expect(ws.copyBuffer?.pendingStyles[exact] == buf.sample.coverage)
+  host.routes.removeValue(forKey: exact)?(["error": ["message": "unavailable"]])
+  #expect(ws.copyBuffer?.pendingStyles.isEmpty == true)
+  ws.copyBuffer?.top = 0
+  ws.sampleCopyStyles()
+  let first = try #require(ws.copyBuffer?.pendingStyles.keys.first)
+  for row in 1...75 {
+    ws.copyBuffer?.top = row
+    ws.sampleCopyStyles()
+  }
+  #expect(ws.copyBuffer?.pendingStyles.count == 2 && host.routes.count == 2)
+  let original = try #require(ws.copyBuffer)
+  host.routes.removeValue(forKey: first)?(["error": ["message": "old page"]])
+  let latest = try #require(ws.copyBuffer?.pendingStyles.first { original.pendingStyles[$0.key] == nil })
+  let sample = original.sample(neighbors: true)
+  #expect(latest.value == sample.coverage)
+  #expect(host.routes.count == 2)
+  let content = "\u{1b}[34m" + sample.lines.joined(separator: "\r\n")
+  host.routes.removeValue(forKey: latest.key)?(["payload": ["content": content]])
+  for _ in 0..<100 where ws.copyBuffer?.styledPages.isEmpty == true {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(ws.copyBuffer?.spans(75).first?.style.ink == .index(4))
+  #expect(ws.copyBuffer?.top == 75)
+  let stale = try #require(host.routes.values.first)
+  ws.copyBuffer = CopyBuffer(text, columns: 80)
+  stale(["payload": ["content": content]])
+  #expect(ws.copyBuffer?.pendingStyles.isEmpty == true && ws.copyBuffer?.styledPages.isEmpty == true)
+}
+
+@Test func copyStylesMergeOverlappingRowsAfterResize() throws {
+  var buf = CopyBuffer("aabbccddeeff", columns: 2)
+  buf.page = 4
+  for top in [2, 0] {
+    buf.top = top
+    let sample = buf.sample
+    buf.remember(try #require(sample.decode("\u{1b}[31m" + sample.lines.joined(separator: "\r\n"))))
+  }
+  buf.resize(columns: 12, rows: 1)
+  #expect(!buf.needsStyles(buf.sample.coverage))
+  #expect(buf.spans(0).map(\.range) == [0..<2, 2..<4, 4..<6, 6..<8, 8..<10, 10..<12])
 }

@@ -322,6 +322,7 @@ private struct ScrollTestTabs: View {
   #expect(live.lines[live.cursor.row] == "workspace > completed")
   #expect(live.cursor.col == "workspace > completed".count - 1)
   #expect(live.page == Int(s.state.surfaceSize?.rows ?? 0))
+  let jump = ProcessInfo.processInfo.systemUptime
   try press("g", 5)
   #expect(ws.copyBuffer?.cursor.row == 0)
   try await wait("active colors") {
@@ -333,6 +334,28 @@ private struct ScrollTestTabs: View {
   }
   #expect(ws.copyBuffer?.cursor.row == 0)
   #expect(ws.copyBuffer?.styledPages.count == 2)
+  let history = ProcessInfo.processInfo.systemUptime
+  print("Jump to colored history in \((history - jump) * 1000) ms")
+  #expect(ws.copyScroll("client.scroll.pages", ["count": 1]))
+  let moved = try #require(ws.copyBuffer)
+  #expect(moved.top == live.page)
+  let next = moved.top + moved.page - 1
+  #expect(moved.spans(next).first?.style.ink == .index(1))
+  #expect(moved.pendingStyles.isEmpty)
+  print("Adjacent page already styled on the first scroll event")
+
+  // A replay can omit older rows. Screen-relative offsets then point to
+  // other text on the server, while the live page is still addressable.
+  var short = CopyBuffer(live.lines.suffix(live.page * 2).joined(separator: "\n"), columns: live.columns)
+  short.page = live.page
+  short.move("history_bottom")
+  ws.copyBuffer = short
+  ws.sampleCopyStyles()
+  try await wait("active colors after a shorter replay") {
+    ws.copyBuffer?.spans(short.cursor.row).first?.style.ink == .rgb(0x0c2238)
+  }
+  #expect(ws.copyBuffer?.lines == short.lines)
+  #expect(ws.copyBuffer?.styledPages.first?.coverage == short.sample.coverage)
   try press("q", 12)
   #expect(s.state.scrollToRow(5))
   try await wait("scrollbar") { s.state.scrollbar?.offset == 5 }

@@ -10,10 +10,10 @@ struct CopyStyles {
   let coverage: ClosedRange<CopyBuffer.Point>
   var rows = [Int: [Span]]()
 
-  func spans(at start: CopyBuffer.Point, length: Int) -> [Span] {
+  func spans(at start: CopyBuffer.Point, length: Int, skipping: Int = 0) -> [Span] {
     guard let row = rows[start.row] else { return [] }
     return row.compactMap { span in
-      let lo = max(0, span.range.lowerBound - start.col)
+      let lo = max(skipping, span.range.lowerBound - start.col)
       let hi = min(length, span.range.upperBound - start.col)
       return lo < hi ? Span(range: lo..<hi, style: span.style) : nil
     }
@@ -81,32 +81,50 @@ struct CopySample {
 }
 
 extension Workspace {
-  // Copy mode is already interactive when this bounded, read-only
-  // viewport request goes out. A server without VT formatting stays usable.
-  func sampleCopyStyles(_ snapshot: CopyBuffer, blockID: String) {
-    let sample = snapshot.sample
-    let id = snapshot.snapshotID
+  // Keep room for a jump before the opening frame arrives. When both
+  // requests are busy, their completions pick up only the latest viewport.
+  func sampleCopyStyles(neighbors: Bool = true) {
+    guard let snapshot = copyBuffer, let blockID = block?.id, let bridge = host.bridge,
+      snapshot.pendingStyles.count < 2, snapshot.needsStyles(snapshot.sample.coverage)
+    else { return }
+    let sample = snapshot.sample(neighbors: neighbors)
+    guard let args = sample.args else { return }
+    let viewport = snapshot.viewport
+    let expanded = sample.lines.count > viewport.page
     let owner = host
     let connection = owner.connectionGeneration
-    guard let bridge = owner.bridge, let args = sample.args else { return }
     let key = UUID().uuidString
-    owner.routes[key] = { [weak self, weak owner] msg in
-      let payload = msg.object("payload")
-      guard self?.copyBuffer?.snapshotID == id, payload["eof"] as? Bool != false,
-        payload["id"] == nil, let content = payload["content"] as? String
+    copyBuffer?.pendingStyles[key] = sample.coverage
+    let finish: (CopyStyles?) -> Void = { [weak self, weak owner] styles in
+      guard let self, let owner, self.host === owner, owner.connectionGeneration == connection,
+        self.block?.id == blockID, var current = self.copyBuffer, current.snapshotID == viewport.id,
+        current.pendingStyles.removeValue(forKey: key) != nil
       else { return }
-      Task { @MainActor [weak self, weak owner] in
+      if let styles { current.remember(styles) }
+      self.copyBuffer = current
+      if current.viewport != viewport {
+        self.sampleCopyStyles()
+      } else if styles == nil && expanded {
+        // A trimmed replay can have different absolute row numbers on the
+        // server. Retry just the visible rows, relative to the live screen
+        // at the bottom. Never substitute server text for the frozen copy.
+        self.sampleCopyStyles(neighbors: false)
+      }
+    }
+    owner.routes[key] = { [weak self] msg in
+      guard self?.copyBuffer?.snapshotID == viewport.id else { return }
+      let payload = msg.object("payload")
+      guard payload["eof"] as? Bool != false, payload["id"] == nil,
+        let content = payload["content"] as? String
+      else { finish(nil); return }
+      Task { @MainActor in
         let styles = await Task.detached(priority: .userInitiated) { sample.decode(content) }.value
-        guard let styles, let self, let owner,
-          self.host === owner, owner.connectionGeneration == connection, self.block?.id == blockID,
-          self.copyBuffer?.snapshotID == id
-        else { return }
-        self.copyBuffer?.remember(styles)
+        finish(styles)
       }
     }
     bridge.send("block.method", ["block_id": blockID, "method": "format", "args": args], id: key)
     DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak owner] in
-      owner?.routes.removeValue(forKey: key)
+      if owner?.routes.removeValue(forKey: key) != nil { finish(nil) }
     }
   }
 }

@@ -16,12 +16,26 @@ struct CopyBuffer {
   private var starts = [Point]()
   let snapshotID = UUID()
   private(set) var styledPages = [CopyStyles]()
-  var openingPage: ClosedRange<Point>?
-  var sample: CopySample {
+  struct Viewport: Equatable {
+    let id: UUID
+    let top, columns, page: Int
+  }
+  var viewport: Viewport { Viewport(id: snapshotID, top: top, columns: columns, page: page) }
+  var pendingStyles = [String: ClosedRange<Point>]()
+
+  var sample: CopySample { sample(neighbors: false) }
+
+  // Fetch the neighboring page in either direction in the same round trip.
+  // Keep large grids at their original viewport size and cap speculative work.
+  func sample(neighbors: Bool) -> CopySample {
     let visible = top..<min(lines.count, top + page)
+    let budget = min(512, 65_536 / max(1, columns))
+    let extra = neighbors ? min(page, max(0, budget - visible.count) / 2) : 0
+    let range = max(0, top - extra)..<min(lines.count, visible.upperBound + extra)
+    let active = visible.upperBound == lines.count && range == visible
     return CopySample(
-      lines: Array(lines[visible]), starts: Array(starts[visible]), columns: columns,
-      screenOffset: visible.upperBound == lines.count ? nil : top)
+      lines: Array(lines[range]), starts: Array(starts[range]), columns: columns,
+      screenOffset: active ? nil : range.lowerBound)
   }
   func spans(_ row: Int) -> [CopyStyles.Span] {
     let start = starts[row]
@@ -34,18 +48,36 @@ struct CopyBuffer {
     }) {
       return page.spans(at: start, length: length)
     }
-    return styledPages.flatMap { $0.spans(at: start, length: length) }
+    // After reflow, the same logical characters may be present in both
+    // replies. Clip their shared prefix, including any unstyled characters.
+    var result = [CopyStyles.Span]()
+    var covered = 0
+    for page in styledPages.sorted(by: { $0.coverage.lowerBound < $1.coverage.lowerBound })
+      where page.coverage.overlaps(start...end)
+    {
+      result += page.spans(at: start, length: length, skipping: covered)
+      let last = page.coverage.upperBound
+      if last >= end { break }
+      covered = max(covered, last.col - start.col + 1)
+    }
+    return result
   }
   mutating func remember(_ page: CopyStyles) {
-    if openingPage == page.coverage { openingPage = nil }
+    styledPages.removeAll {
+      page.coverage.contains($0.coverage.lowerBound) && page.coverage.contains($0.coverage.upperBound)
+    }
     if styledPages.count >= 4 { styledPages.removeFirst() }
     styledPages.append(page)
   }
   func needsStyles(_ region: ClosedRange<Point>) -> Bool {
-    guard openingPage != region else { return false }
-    return !styledPages.contains {
-      $0.coverage.contains(region.lowerBound) && $0.coverage.contains(region.upperBound)
+    let known = styledPages.map(\.coverage) + pendingStyles.values
+    var next = region.lowerBound
+    for range in known.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if range.lowerBound > next { break }
+      if range.upperBound >= region.upperBound { return false }
+      next = max(next, range.upperBound)
     }
+    return true
   }
   var cursor: Point
   var anchor: Point?
@@ -363,13 +395,12 @@ extension Workspace {
   func copyCommand(_ name: String, _ a: Object = [:]) {
     if name == "enter" {
       guard let target = block, !target.plugin else { return }
-      guard var snapshot = host.surfaces[target.id]?.copySnapshot() else {
+      guard let snapshot = host.surfaces[target.id]?.copySnapshot() else {
         show("Waiting for the terminal to appear")
         return
       }
-      snapshot.openingPage = snapshot.sample.coverage
       copyBuffer = snapshot
-      sampleCopyStyles(snapshot, blockID: target.id)
+      sampleCopyStyles()
       return
     }
     guard var buf = copyBuffer else { return }
@@ -534,16 +565,9 @@ struct CopyOverlay: View {
     .padding(.top, (ws.headers ? 4 : vertical) + anchor).padding(.bottom, vertical)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
     .foregroundStyle(colors.foreground).background(colors.background)
-    .task(id: buffer.top) {
-      // Only sample when scrolling stops. Moving within a page makes no
-      // requests, even while the host is still preparing the opening frame.
-      let id = buffer.snapshotID
-      do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-      guard let current = ws.copyBuffer, current.snapshotID == id,
-        current.top == buffer.top, let block = ws.block,
-        current.needsStyles(current.sample.coverage)
-      else { return }
-      ws.sampleCopyStyles(current, blockID: block.id)
+    .task(id: buffer.viewport) {
+      guard ws.copyBuffer?.viewport == buffer.viewport else { return }
+      ws.sampleCopyStyles()
     }
     .overlay(
       alignment: buffer.cursor.row - buffer.top < 2 && buffer.page > 4
