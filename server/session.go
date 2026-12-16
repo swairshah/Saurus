@@ -45,12 +45,18 @@ func (s *Session) detach(w *Window, b *Block) {
 	s.Detached = append(s.Detached, b)
 }
 
+// Session-wide own/disown and detach include both placed and detached
+// panes. Device and forwarding blocks have separate ownership rules.
+func (b *Block) sessionOwnable() bool {
+	return b.Creator == terminal || b.Creator == onboarding || b.plugin != nil
+}
+
 func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 	blocks := []*Block{}
 	ids := list(args, "block_ids")
 	if len(ids) == 0 {
 		for _, b := range s.allBlocks() {
-			if b.Creator == terminal || b.plugin != nil {
+			if b.sessionOwnable() {
 				blocks = append(blocks, b)
 			}
 		}
@@ -70,7 +76,7 @@ func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 			if b.forward.principal != p.principal() || (b.Owner != "" && b.Owner != p.ID) {
 				return nil, fmt.Errorf("forward belongs to a different client")
 			}
-		} else if b.plugin == nil && b.Creator != terminal && b.Creator != audio {
+		} else if !b.sessionOwnable() && b.Creator != audio {
 			return nil, fmt.Errorf("unknown block %q", key)
 		}
 		blocks = append(blocks, b)

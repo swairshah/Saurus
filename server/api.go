@@ -572,7 +572,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if peer.attached[sid] {
 			changes := ownershipChanges{}
 			for _, b := range s.allBlocks() {
-				if b.Creator == terminal || b.plugin != nil {
+				if b.sessionOwnable() {
 					d.releaseOwnership(peer, b, "disconnect", changes)
 				}
 			}

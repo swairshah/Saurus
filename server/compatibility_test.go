@@ -274,3 +274,35 @@ func TestSessionClaimsAll(t *testing.T) {
 		t.Fatal("duplicated ownership")
 	}
 }
+
+func TestOnboardingOwnershipFollowsAttachedClient(t *testing.T) {
+	f := setup(t)
+	created := f.call("session.create", M{"layout": layoutLeaf()})
+	sid, first := str(created, "session_id"), str(created, "block_id")
+	f.call("session.attach", M{"session_id": sid})
+	second := str(f.call("session.new_split", M{"anchor_id": first, "layout": layoutLeaf()}), "block_id")
+	third := str(f.call("session.new_block", M{"session_id": sid, "flavor": onboarding + ".onboarding"}), "block_id")
+	ids := []string{first, second, third}
+	check := func(want ...string) {
+		t.Helper()
+		for i, id := range ids {
+			if b := f.d.blocks[id]; b == nil || b.Owner != want[i] {
+				t.Fatalf("pane %s wanted owner %q, got %v", id, want[i], b)
+			}
+		}
+	}
+	check("", f.p.ID, f.p.ID)
+	f.call("session.own_block", M{"session_id": sid, "block_ids": []string{first}})
+	check(f.p.ID, f.p.ID, f.p.ID)
+	other := fixture{t, f.d, &Peer{ID: "client:other"}}
+	other.call("session.attach", M{"session_id": sid})
+	r := other.call("session.own_block", M{"session_id": sid, "mode": "request"})
+	if len(list(r, "blocks")) != 3 {
+		t.Fatalf("wrong number of panes: %v", r)
+	}
+	check(f.p.ID, f.p.ID, f.p.ID)
+	f.call("session.detach", M{"session_id": sid})
+	check(other.p.ID, other.p.ID, other.p.ID)
+	other.call("session.disown_block", M{"session_id": sid})
+	check("", "", "")
+}

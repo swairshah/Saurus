@@ -7,7 +7,7 @@ import "slices"
 func (d *Server) createdBlocks(s *Session, peer *Peer, ids []string, detached bool) {
 	for _, id := range ids {
 		b := d.blocks[id]
-		claim := b.Creator == terminal && peer.attached[s.ID]
+		claim := (b.Creator == terminal || b.Creator == onboarding) && peer.attached[s.ID]
 		if claim {
 			b.Owner = peer.ID
 		}

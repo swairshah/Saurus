@@ -4,6 +4,7 @@
 import json
 
 from compare import REX, SAURUS, endpoint
+from reverse import bridge
 
 CREATOR = "com.superlogical.onboarding"
 
@@ -64,6 +65,38 @@ def check(exe):
         )
 
 
+def ownership(exe):
+    """An open Mac client requests ownership even for the welcome screen."""
+    with endpoint(exe) as lab:
+        cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cmd, lab.env, raw=True) as (a, _), bridge(cmd, lab.env, raw=True) as (b, _):
+            spec = {"flavor": CREATOR + ".onboarding"}
+            layout = {"block": spec}
+            session = a("session.create", label="Guide", initial_windows=[{"layout": layout}])
+            sid = session["session_id"]
+            initial = session["initial_windows"][0]["block_ids"][0]
+            first = a("session.attach", session_id=sid)["client_id"]
+            second = b("session.attach", session_id=sid)["client_id"]
+            assert first and second and first != second
+            placed = a("session.new_split", session_id=sid, anchor_id=initial,
+                       direction="horizontal", side="after", layout=layout)["block_ids"][0]
+            detached = a("session.new_block", session_id=sid, **spec)["block_id"]
+            ids = [initial, placed, detached]
+
+            def owners(response):
+                return {pane["block_id"]: pane.get("owner") for pane in response["blocks"]}
+
+            assert owners(b("session.list_blocks", session_id=sid)) == {
+                initial: None, placed: first, detached: first}
+            assert owners(a("session.own_block", session_id=sid, block_ids=[initial])) == {initial: first}
+            assert owners(b("session.own_block", session_id=sid, mode="request")) == dict.fromkeys(ids, first)
+            a("session.detach", session_id=sid)
+            assert owners(b("session.list_blocks", session_id=sid)) == dict.fromkeys(ids, second)
+            assert owners(b("session.disown_block", session_id=sid)) == dict.fromkeys(ids)
+            print(f"{exe.split('/')[-1]} transferred placed and detached onboarding panes to a waiting client.")
+
+
 if __name__ == "__main__":
     for exe in (REX, SAURUS):
         check(exe)
+        ownership(exe)
