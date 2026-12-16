@@ -74,10 +74,38 @@ def check(server, reference):
                 return current and abs(current[0] - x) < .00001
 
             original = pid()
-            api("block.close", session_id=sid, block_id=last)
+
+            # Keep a real PTY in each layer to catch a server that reports
+            # the right zoom IDs while the desktop shows a different layout.
+            def columns(pane):
+                size = api("block.method", session_id=sid, block_id=pane, method="size", args={})
+                return size["columns"] if size.get("desired") else 0
+
+            layer = api("session.float_block", session_id=sid, block_id=last, bounds=[.2, .1, .4, .6])
             api("session.resize_pane", session_id=sid, before_block_id=first, after_block_id=middle,
                 direction="horizontal", ratio=.5)
             api("session.focus_block", session_id=sid, block_id=middle)
+            wait_for("tile widths", lambda: columns(first) > 0 and abs(columns(first) - columns(middle)) <= 1)
+            half = columns(middle)
+            wait_for("float width", lambda: half * .65 < columns(last) < half)
+            action("pane.zoom")
+            wait_for("maximized tile", lambda: columns(middle) > 1.8 * half)
+            full = columns(middle)
+            api("session.focus_block", session_id=sid, block_id=last)
+            api("session.resize_layer", session_id=sid, layer_id=layer["layer_id"], bounds=[.2, .1, .6, .6])
+            wait_for("resized floating terminal", lambda: half < columns(last) < full)
+            assert columns(middle) == full
+            action("pane.zoom")
+            wait_for("maximized floating terminal", lambda: abs(columns(last) - full) <= 1)
+            assert columns(middle) == full
+            api("session.focus_block", session_id=sid, block_id=middle)
+            wait_for("restored floating width", lambda: half < columns(last) < full)
+            assert columns(middle) == full
+            action("pane.zoom")
+            wait_for("restored split width", lambda: columns(middle) == half)
+            assert not view().get("tiled_zoomed_block_id")
+            print(label, "preserved the maximized tile underneath a resizable floating terminal.", flush=True)
+            api("block.close", session_id=sid, block_id=last)
             time.sleep(.25)
             action("pane.float")
             x, y, w, h = wait_for("floating on right", lambda: bounds(1))
