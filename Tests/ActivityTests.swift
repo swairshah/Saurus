@@ -213,7 +213,6 @@ extension WorkspaceInteractionTests {
     window.orderBack(nil)
     window.makeKey()
     defer { window.orderOut(nil) }
-    try await Task.sleep(for: .milliseconds(120))
     view.layoutSubtreeIfNeeded()
     func findField(_ v: NSView) -> NSTextField? {
       if let f = v as? SearchInput.Field { return f }
@@ -221,6 +220,12 @@ extension WorkspaceInteractionTests {
         if let f = findField(child) { return f }
       }
       return nil
+    }
+    // SearchInput asks for focus on the next main-queue turn after mounting.
+    // Wait for AppKit's editor without taking focus on the field's behalf.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while findField(view)?.currentEditor() == nil && .now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
     }
     let field = try #require(findField(view))
     let editor = try #require(field.currentEditor() as? NSTextView)
