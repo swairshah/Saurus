@@ -102,6 +102,10 @@ The integrated path browser lists files on the selected host. Use ↑ and ↓ to
 
 Right-click a tab to rename it, move it one position or send it to another session. Moving a background tab keeps the selected terminal in front. To restore the running program and directory, clear a custom tab or pane title and choose **Restore Default Title**. Clearing a session name recovers its original generated name.
 
+**Link to a running terminal.** Right-click a session, tab or pane header and choose **Copy Session Link**, **Copy Tab Link** or **Copy Pane Link**. Hold Option with the menu open to copy a Rex link instead. A link contains IDs only. The recipient needs access to the same server. Saurus looks on connected hosts, including saved hosts that connect at launch. It leaves paused hosts alone. If the tab has closed, Saurus opens a remaining tab in that session.
+
+macOS opens `saurus://` links in Saurus. Saurus leaves the system handler for `rex://` alone. Inside a Saurus terminal, ⌘-click either kind of session link or right-click to open or copy it. **Settings → Terminal → Links that open apps** controls whether opening it requires confirmation.
+
 To open the active tab in another Mac window, choose **Move Tab to New Window** from the command palette. For a floating pane, use ⌥⇧⌘ plus an arrow key to move its window, or drag its title. **Move Pane to Tab…** and **Move Pane to New Tab** preserve the floating pane’s size, position and running process.
 
 Press ⌘Y for Quick Look. It starts at the file or web link under the pointer and includes other visible links in the pane. Use ← and → to step through them. Space or Escape closes the window. For a single link, ⇧⌘-click it or choose **Quick Look** from its context menu. That menu also offers **Open Link** and **Copy Link**.
