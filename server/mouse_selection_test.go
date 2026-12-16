@@ -65,7 +65,7 @@ func TestMouseSelectionScope(t *testing.T) {
 	mouse(&a, "release", 3, 0, "")
 	mouse(&a, "press", 1, 0, "")
 	b.Exited = true // resize the fixture grid without a real PTY
-	if err := b.resize(23, 5); err != nil {
+	if err := b.resize(23, 5, 8, 16); err != nil {
 		t.Fatal(err)
 	}
 	b.Exited = false

@@ -323,10 +323,9 @@ func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) err
 	if b.Cols == cols && b.Rows == rows && b.cellWidth == size.width && b.cellHeight == size.height {
 		return nil
 	}
-	if err := b.resize(cols, rows); err != nil {
+	if err := b.resize(cols, rows, size.width, size.height); err != nil {
 		return err
 	}
-	b.cellWidth, b.cellHeight = size.width, size.height
 	if len(b.channels) > 0 {
 		b.publishMetadata(b.resizeMetadata(), true)
 	}

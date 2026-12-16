@@ -15,27 +15,45 @@ package main
 #include <stdlib.h>
 #include <string.h>
 
-// libghostty resolves program overrides, defaults and OSC terminators at
-// the exact point of each query. Keep only color replies. Other requests
-// are handled by the existing VT and must not be answered twice.
+// Resolve replies at the point of each query, including multiple changes
+// in one PTY read. Only live terminals register these callbacks.
 typedef struct {
+    GhosttySizeReportSize size;
+    GhosttyColorScheme scheme;
     size_t len;
     uint8_t bytes[8192]; // room for all 256 indexed colors and OSC 10-12
-} ColorReplies;
+} TerminalReplies;
 
-static void collect_colors(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
-    ColorReplies *r = ctx;
-    if (!r || len < 5 || len > sizeof(r->bytes) - r->len) return;
-    if (memcmp(data, "\033]4;", 4) && memcmp(data, "\033]10;", 5) &&
-        memcmp(data, "\033]11;", 5) && memcmp(data, "\033]12;", 5)) return;
+static void collect_replies(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
+    TerminalReplies *r = ctx;
+    if (!len || len > sizeof(r->bytes) - r->len) return;
     memcpy(r->bytes + r->len, data, len);
     r->len += len;
 }
-static ColorReplies *enable_color_replies(GhosttyTerminal t) {
-    ColorReplies *r = calloc(1, sizeof(ColorReplies));
+static bool report_size(GhosttyTerminal t, void *ctx, GhosttySizeReportSize *size) {
+    *size = ((TerminalReplies*)ctx)->size;
+    return true;
+}
+static bool report_scheme(GhosttyTerminal t, void *ctx, GhosttyColorScheme *scheme) {
+    *scheme = ((TerminalReplies*)ctx)->scheme;
+    return true;
+}
+static bool report_device(GhosttyTerminal t, void *ctx, GhosttyDeviceAttributes *attrs) {
+    attrs->primary.conformance_level = GHOSTTY_DA_CONFORMANCE_VT220;
+    attrs->primary.features[0] = GHOSTTY_DA_FEATURE_ANSI_COLOR;
+    attrs->primary.num_features = 1;
+    attrs->secondary.device_type = GHOSTTY_DA_DEVICE_TYPE_VT220;
+    return true;
+}
+static TerminalReplies *enable_replies(GhosttyTerminal t) {
+    TerminalReplies *r = calloc(1, sizeof(TerminalReplies));
     if (!r) return NULL;
+    r->scheme = GHOSTTY_COLOR_SCHEME_DARK;
     ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, r);
-    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void*)collect_colors);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void*)collect_replies);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SIZE, (const void*)report_size);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, (const void*)report_scheme);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES, (const void*)report_device);
     return r;
 }
 
@@ -266,7 +284,7 @@ import (
 
 type ghostScreen struct {
 	ptr         C.GhosttyTerminal
-	replies     *C.ColorReplies
+	replies     *C.TerminalReplies
 	mouse       nativeMouse
 	savedCursor bool
 	cursorStyle int
@@ -301,14 +319,8 @@ func (b *Block) alternateScreen() bool {
 func (b *Block) trackModes() {
 	g := b.ghost
 	if g.ptr != nil && g.replies == nil {
-		g.replies = C.enable_color_replies(g.ptr)
-		if g.replies != nil {
-			for _, code := range []int{10, 11, 12} {
-				b.vt.RegisterOscHandler(code, func(data []byte) bool {
-					return bytes.HasSuffix(data, []byte(";?"))
-				})
-			}
-		}
+		g.replies = C.enable_replies(g.ptr)
+		g.updateGeometry(b.Cols, b.Rows, b.cellWidth, b.cellHeight)
 	}
 	b.vt.RegisterEscHandler('7', func() bool { g.savedCursor = true; return false })
 	b.vt.RegisterCsiHandler('s', func(ansi.Params) bool { g.savedCursor = true; return false })
@@ -338,7 +350,14 @@ func (b *Block) trackModes() {
 func (g *ghostScreen) needsCursorReplay() bool { return g.savedCursor }
 func (g *ghostScreen) fallbackCursor() string  { return g.replayCursorShape() }
 
+func (g *ghostScreen) handlesReplies() bool { return g.replies != nil }
+
 func (b *Block) writeEmulator(data []byte) {
+	b.flushReplies()
+	_, _ = b.vt.Write(data)
+}
+
+func (b *Block) flushReplies() {
 	if r := b.ghost.replies; r != nil && r.len != 0 {
 		// A visible native surface already answers its own queries.
 		if b.responders.Load() == 0 {
@@ -346,7 +365,6 @@ func (b *Block) writeEmulator(data []byte) {
 		}
 		r.len = 0
 	}
-	_, _ = b.vt.Write(data)
 }
 
 func (g *ghostScreen) modeValue(id ansi.Mode) (bool, bool) {
@@ -358,6 +376,12 @@ func (g *ghostScreen) modeValue(id ansi.Mode) (bool, bool) {
 	return v == 1, v >= 0
 }
 func (g *ghostScreen) theme(t *terminalTheme) {
+	if r := g.replies; r != nil {
+		r.scheme = C.GHOSTTY_COLOR_SCHEME_DARK
+		if t.scheme == "light" {
+			r.scheme = C.GHOSTTY_COLOR_SCHEME_LIGHT
+		}
+	}
 	if g.ptr != nil {
 		C.terminal_theme(g.ptr, (*C.int32_t)(unsafe.Pointer(&t.colors[0])), (*C.int32_t)(unsafe.Pointer(&t.palette[0])))
 	}
@@ -636,9 +660,18 @@ func (g *ghostScreen) writeUntilGround(data []byte) (int, bool) {
 	ok := C.write_until_ground(g.ptr, (*C.uint8_t)(unsafe.Pointer(&data[0])), C.size_t(len(data)), &consumed)
 	return int(consumed), bool(ok)
 }
+func (g *ghostScreen) updateGeometry(cols, rows, width, height int) {
+	if r := g.replies; r != nil {
+		r.size = C.GhosttySizeReportSize{columns: C.uint16_t(cols), rows: C.uint16_t(rows), cell_width: C.uint32_t(width), cell_height: C.uint32_t(height)}
+	}
+}
 func (g *ghostScreen) resize(cols, rows int) {
+	g.resizeCells(cols, rows, 8, 16)
+}
+func (g *ghostScreen) resizeCells(cols, rows, width, height int) {
 	if g.ptr != nil {
-		C.ghostty_terminal_resize(g.ptr, C.uint16_t(cols), C.uint16_t(rows), 8, 16)
+		g.updateGeometry(cols, rows, width, height)
+		C.ghostty_terminal_resize(g.ptr, C.uint16_t(cols), C.uint16_t(rows), C.uint32_t(width), C.uint32_t(height))
 	}
 }
 func (g *ghostScreen) free() {

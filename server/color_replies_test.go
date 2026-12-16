@@ -4,16 +4,19 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/vt"
 )
 
-func TestTerminalColorReplies(t *testing.T) {
-	b := &Block{ghost: newScreen(80, 24), vt: vt.NewEmulator(80, 24), input: make(chan []byte, 10)}
-	defer b.ghost.free()
-	defer b.vt.Close()
+func replyFixture(t *testing.T) (*Block, func(string), func(string, string)) {
+	t.Helper()
+	b := &Block{Cols: 80, Rows: 24, cellWidth: 8, cellHeight: 16, Exited: true, ghost: newScreen(80, 24), vt: vt.NewEmulator(80, 24), input: make(chan []byte, 8)}
+	t.Cleanup(b.ghost.free)
+	t.Cleanup(func() { b.vt.Close() })
+	go io.Copy(io.Discard, b.vt)
 	write := terminalTestWriter(b)
 	check := func(query, want string) {
 		t.Helper()
@@ -26,6 +29,11 @@ func TestTerminalColorReplies(t *testing.T) {
 			t.Fatalf("query %q returned %q, want %q", query, got, want)
 		}
 	}
+	return b, write, check
+}
+
+func TestTerminalColorReplies(t *testing.T) {
+	b, write, check := replyFixture(t)
 	const query = "\x1b]4;20;?\a"
 	const normal = "\x1b]4;20;rgb:4545/6767/8989\a"
 	const override = "\x1b]4;20;rgb:1212/3434/5656\a"
@@ -57,4 +65,28 @@ func TestTerminalColorReplies(t *testing.T) {
 	if len(b.input) != 1 || strings.Count(string(<-b.input), "rgb:") != 256 {
 		t.Fatal("incomplete palette")
 	}
+}
+
+func TestTerminalDeviceReplies(t *testing.T) {
+	b, _, check := replyFixture(t)
+	check("\x1b[5n\x1b[6n\x1b[?6n\x1b[?25$p", "\x1b[0n\x1b[1;1R\x1b[?1;1;1R\x1b[?25;1$y")
+	check("\x1b[c\x1b[>c\x1b[=c", "\x1b[?62;22c\x1b[>1;0;0c\x1bP!|00000000\x1b\\")
+	check("\x1b[14t\x1b[16t\x1b[18t\x1b[19t", "\x1b[4;384;640t\x1b[6;16;8t\x1b[8;24;80t\x1b[9;24;80t")
+	check("\x1b[?996n", "\x1b[?997;1n")
+	theme, err := parseTheme(M{"scheme": "light"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.applyTheme(theme)
+	check("\x1b[?996n", "\x1b[?997;2n")
+	if err := b.resize(80, 24, 11, 23); err != nil {
+		t.Fatal(err)
+	}
+	check("\x1b[16t\x1b[?2048h", "\x1b[6;23;11t\x1b[48;24;80;552;880t")
+	if err := b.resize(85, 30, 10, 20); err != nil {
+		t.Fatal(err)
+	}
+	check("", "\x1b[48;30;85;600;850t")
+	b.responders.Store(1)
+	check("\x1b[5n\x1b[6n\x1b[18t\x1b[?996n", "")
 }

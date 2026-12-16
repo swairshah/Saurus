@@ -30,15 +30,18 @@ func newScreen(cols, rows int) *ghostScreen {
 	g.resetModes()
 	return g
 }
-func (g *ghostScreen) write(data []byte)                       {}
-func (g *ghostScreen) atGround() bool                          { return true }
-func (g *ghostScreen) writeUntilGround([]byte) (int, bool)     { return 0, true }
-func (g *ghostScreen) resize(cols, rows int)                   {}
-func (g *ghostScreen) free()                                   {}
-func (g *ghostScreen) render(mode int) []byte                  { return nil }
-func (g *ghostScreen) replay() []byte                          { return nil }
-func (*ghostScreen) capturePosition() (int, int, int, bool)    { return 0, 0, 0, false }
-func (*ghostScreen) captureArea(captureOptions) (string, bool) { return "", false }
+func (g *ghostScreen) write(data []byte)                         {}
+func (g *ghostScreen) atGround() bool                            { return true }
+func (g *ghostScreen) writeUntilGround([]byte) (int, bool)       { return 0, true }
+func (g *ghostScreen) handlesReplies() bool                      { return false }
+func (b *Block) flushReplies()                                   {}
+func (g *ghostScreen) resizeCells(cols, rows, width, height int) {}
+func (g *ghostScreen) resize(cols, rows int)                     {}
+func (g *ghostScreen) free()                                     {}
+func (g *ghostScreen) render(mode int) []byte                    { return nil }
+func (g *ghostScreen) replay() []byte                            { return nil }
+func (*ghostScreen) capturePosition() (int, int, int, bool)      { return 0, 0, 0, false }
+func (*ghostScreen) captureArea(captureOptions) (string, bool)   { return "", false }
 
 func (b *Block) followOutput() { b.ghost.viewportRow = 0 }
 

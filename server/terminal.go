@@ -129,22 +129,23 @@ func (b *Block) write(data []byte) error {
 		return fmt.Errorf("terminal input queue full")
 	}
 }
-func (b *Block) resize(cols, rows int) error {
+func (b *Block) resize(cols, rows, width, height int) error {
 	if cols < 1 || rows < 1 || cols > 1024 || rows > 512 {
 		return fmt.Errorf("invalid terminal size")
 	}
-	if b.Cols == cols && b.Rows == rows {
-		return nil
-	}
-	if !b.Exited {
-		if err := pty.Setsize(b.pty, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}); err != nil {
-			return err
+	if b.Cols != cols || b.Rows != rows {
+		if !b.Exited {
+			if err := pty.Setsize(b.pty, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}); err != nil {
+				return err
+			}
 		}
+		b.Cols = cols
+		b.Rows = rows
+		b.vt.Resize(cols, rows)
 	}
-	b.Cols = cols
-	b.Rows = rows
-	b.vt.Resize(cols, rows)
-	b.ghost.resize(cols, rows)
+	b.cellWidth, b.cellHeight = width, height
+	b.ghost.resizeCells(cols, rows, width, height)
+	b.flushReplies()
 	return nil
 }
 func (b *Block) format(ansi, active bool) string {
@@ -662,7 +663,9 @@ func (d *Server) spawn(b *Block, o M) error {
 			}
 		}
 	}()
-	// Always drain the headless parser's reply pipe. Only visible Ghostty surfaces can send replies.
+	// Always drain the secondary parser. Only portable builds need its
+	// replies when there is no native desktop answering the terminal.
+	primaryReplies := b.ghost.handlesReplies()
 	go func() {
 		buf := make([]byte, 4096)
 		for {
@@ -670,7 +673,7 @@ func (d *Server) spawn(b *Block, o M) error {
 			if e != nil {
 				return
 			}
-			if b.responders.Load() == 0 {
+			if !primaryReplies && b.responders.Load() == 0 {
 				b.writeReply(buf[:n])
 			}
 		}
