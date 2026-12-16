@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestNativeCaptureWhitespace(t *testing.T) {
+	b := Block{Cols: 12, Rows: 8, ghost: newScreen(12, 8)}
+	defer b.ghost.free()
+	b.ghost.write([]byte("word  \r\n\r\nnext  \r\n  \r\n "))
+	for _, tc := range []struct {
+		opts M
+		want string
+	}{
+		{M{}, "word  \n\nnext  \n  \n "},
+		{M{"trim": false}, "word  \n\nnext  \n  \n "},
+		{M{"trim": true}, "word\n\nnext\n\n"},
+		{M{"format": "vt", "trim": true}, "word  \r\n\r\nnext  \r\n  \r\n "},
+	} {
+		got, err := b.captureRequest(tc.opts)
+		if text := str(got, "content"); err != nil || text != tc.want {
+			t.Errorf("%v got %q, %v, want %q", tc.opts, text, err, tc.want)
+		}
+	}
+}
+
 func TestNativeSelection(t *testing.T) {
 	block := Block{Cols: 10, Rows: 4, ghost: newScreen(10, 4)}
 	defer block.ghost.free()

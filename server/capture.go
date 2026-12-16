@@ -131,7 +131,7 @@ func (b *Block) captureRequest(a M) (M, error) {
 	}
 	opts.selected = area["from"] != nil || area["to"] != nil || flag(a, "active", false)
 	opts.rect = flag(area, "rectangle", false)
-	opts.trim = flag(a, "trim", false) || opts.mode != 1
+	opts.trim = flag(a, "trim", false)
 	opts.unwrap = flag(a, "unwrap", false)
 	text, ok := b.ghost.captureArea(opts)
 	if !ok {
@@ -139,10 +139,12 @@ func (b *Block) captureRequest(a M) (M, error) {
 			return nil, badRequest("could not format this area")
 		}
 		text = b.portableSelection(opts)
+		if opts.trim {
+			text = strings.TrimRight(text, " \t\r\n")
+		}
 	}
-	if flag(a, "trim", false) {
-		text = strings.TrimRight(text, " \t\r\n")
-	}
+	// Ghostty distinguishes printed spaces from untouched cells. A second
+	// trim here would drop rows and change the byte offsets for blob_read.
 	result, err := b.capture(text, a)
 	if err != nil {
 		return nil, badRequest(err.Error())
