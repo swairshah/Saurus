@@ -8,6 +8,14 @@ import Testing
 // where the pointer stays still and the original row has left the viewport.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_LONG_REORDER_LAB"] == "1"))
 @MainActor func scrollingSidebarReorder() async throws {
+  // Let AppKit make its native scroller in the user's "Always" configuration.
+  // This domain belongs to the test process only.
+  let defaults = UserDefaults.standard
+  let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+  var args = original
+  args["AppleShowScrollBars"] = "Always"
+  defaults.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+  defer { defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
@@ -55,6 +63,8 @@ import Testing
     return nil
   }
   let scroll = try #require(scrollingView(view))
+  #expect(scroll.hasVerticalScroller)
+  #expect(scroll.scrollerStyle == .legacy && ws.scrollerStyle == .legacy)
   func event(_ type: NSEvent.EventType, _ y: CGFloat, x: CGFloat = 55) async throws {
     let event = try #require(
       NSEvent.mouseEvent(
@@ -109,4 +119,27 @@ import Testing
   try await event(.leftMouseUp, firstCenter)
   try await waitFor("back at start") { host.sessions.first?.tabs.first?.id == first[1].id }
   #expect(host.tab?.id == first[0].id)
+
+  // The permanent gutter must not alter row or drag geometry.
+  try await Task.sleep(for: .milliseconds(250))
+  view.layoutSubtreeIfNeeded()
+  let fixed = try #require(scroll.verticalScroller)
+  #expect(!fixed.isHiddenOrHasHiddenAncestor && fixed.isEnabled && fixed.alphaValue > 0)
+  #expect(fixed.scrollerStyle == .legacy && fixed.frame.width > 0 && fixed.knobProportion < 1)
+  #expect(scroll.contentView.bounds.width + fixed.frame.width <= scroll.bounds.width)
+  let middle = fixed.rect(for: .knob)
+  let point = fixed.convert(NSPoint(x: middle.midX, y: middle.midY), to: view)
+  let hitsKnob = view.hitTest(point) === fixed
+  #expect(hitsKnob)
+  #expect(maximum() == contentHeight - viewportHeight)
+  // AppKit on macOS 26 draws the native knob in its own layer, excluded
+  // from cacheDisplay. Check its geometry without relying on a private type.
+  if #available(macOS 26, *) {
+    let layers = fixed.layer?.sublayers ?? []
+    let visibleThumb = layers.contains {
+      !$0.isHidden && $0.opacity > 0 && abs($0.frame.height - middle.height) < 1
+        && ($0.backgroundColor?.alpha ?? 0) > 0
+    }
+    #expect(visibleThumb)
+  }
 }

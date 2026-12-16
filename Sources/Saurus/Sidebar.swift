@@ -541,12 +541,16 @@ struct Sidebar: View {
           }.padding(.horizontal, 10)
         }
         .mask {
-          VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(
-              height: 6)
+          if ws.scrollerStyle == .legacy {
             Rectangle()
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(
-              height: 12)
+          } else {
+            VStack(spacing: 0) {
+              LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(
+                height: 6)
+              Rectangle()
+              LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(
+                height: 12)
+            }
           }
         }
         .coordinateSpace(name: "sidebarList")
@@ -585,7 +589,7 @@ struct Sidebar: View {
           }
         }
         .accessibilityLabel(ws.activity ? "Activity" : "Tabs")
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.automatic, axes: .vertical)
         .onChange(of: ws.tab?.id) { _, key in
           if !ws.activity, let key { proxy.scrollTo(key) }
         }
