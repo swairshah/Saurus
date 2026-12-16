@@ -300,7 +300,9 @@ In a `saurus do` script, callbacks run one at a time. Events that arrive during 
 
 A successful configuration reload cancels actions still running in the previous `init.lua`. If the replacement fails to load, those actions keep running. Separate `saurus do` listeners keep running in either case.
 
-For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
+For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. If a handler waits for a subprocess, you can still run a shortcut while it waits. The next event handler waits for the current one to return.
+
+A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
 
 Saurus also reports [terminal mouse events](https://www.superlogical.com/rex/docs/reference/events). Run this inside Saurus to watch selection sizes in the current session for 30 seconds.
 
@@ -487,7 +489,16 @@ The [protocol notes](docs/PLUGINS.md) cover lifecycle messages, recovery, and co
 
 ### Capture and shell completion
 
-Use `saurus capture --unwrap --trim` to join soft-wrapped lines. The choices for `--format` are `text`, `vt` and `html`. Add `--active` for just the live rows. The block method also accepts inclusive zero-based coordinates for a linear or rectangular selection.
+Use `-s` for a session, `-w` for a tab and `-b` for a pane. Tab numbers start at 1 in each session. For example, if two tabs in the same session have a pane called `logs`, these commands address the one in the second tab.
+
+```sh
+saurus capture -s build -w 2 -b logs --unwrap --trim
+saurus block inspect -s build -w 2 logs --json
+```
+
+The same selection works for `send` and `send-key`. If the selection is ambiguous, the CLI lists the candidates and exits with status 3 before sending input. Inside a local pane, `saurus capture` uses the calling pane by default.
+
+Use `--unwrap` to join soft-wrapped lines and `--trim` to remove trailing blank rows. Printed spaces are preserved. Plain CLI output ends with a newline. Use `--json` for the original content without an added newline. The choices for `--format` are `text`, `vt` and `html`. Add `--active` for just the live rows. The block method also accepts inclusive zero-based coordinates for a linear or rectangular selection.
 
 ```sh
 saurus block call format '{"area":{"from":{"tag":"active","x":0,"y":0},"to":{"tag":"active","x":12,"y":2},"rectangle":true},"trim":true}'
