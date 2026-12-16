@@ -138,6 +138,9 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 	if owner == "" || str(obj(attached, "view"), "session_id") != g.sid {
 		return fmt.Errorf("inconsistent forward session attachment")
 	}
+	if _, err := labelForwardClient(c); err != nil {
+		return errForwardTransport
+	}
 	blocks, err := rpc(c, "session.list_blocks", a)
 	if err != nil {
 		return errForwardTransport

@@ -82,6 +82,38 @@ func isNetTimeout(err error) bool {
 	return ok && e.Timeout()
 }
 
+func TestForwardRestartSelection(t *testing.T) {
+	info := M{"flavor": "listen", "address": "/home/server/app.sock", "requested_path": "~/app.sock",
+		"client_target": "localhost:4000", "last_owner": "client:gone"}
+	owner := func(state, label string) M {
+		return M{"connection_state": state, "info": M{"label": label}}
+	}
+	for _, c := range []M{owner("lost", "other"), owner("connected", "local"), owner("lost", "")} {
+		if _, ok := previousMapping(info, c, "local"); ok {
+			t.Fatalf("should leave this client alone: %v", c)
+		}
+	}
+	for _, c := range []M{owner("lost", "local"), nil} {
+		got, ok := previousMapping(info, c, "local")
+		if !ok || got != (forwardMapping{true, "~/app.sock", "127.0.0.1:4000"}) {
+			t.Fatalf("missed matching forward for %v: %v", c, got)
+		}
+		for _, mismatch := range []forwardMapping{
+			{false, "~/app.sock", "127.0.0.1:4000"},
+			{true, "/home/server/app.sock", "127.0.0.1:4000"},
+			{true, "~/app.sock", "127.0.0.1:4001"},
+		} {
+			if got == mismatch {
+				t.Fatal("matched different mapping", mismatch)
+			}
+		}
+	}
+	info["ssh_agent"] = true
+	if _, ok := previousMapping(info, nil, "local"); ok {
+		t.Fatal("treated agent forwarding as an ordinary socket")
+	}
+}
+
 func TestForwardSockets(t *testing.T) {
 	tmp, err := os.MkdirTemp("/tmp", "fwd-")
 	if err != nil {

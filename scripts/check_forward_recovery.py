@@ -1,4 +1,4 @@
-"""Drop the network underneath live loopback forwards without killing either CLI."""
+"""Exercise live control outages and killed forwarding helpers on private servers."""
 
 from contextlib import ExitStack, contextmanager
 import json
@@ -86,15 +86,20 @@ def wait_for(lab, proc, predicate):
         result = rows(lab)
         if predicate(result):
             return result
-        if proc.poll() is not None:
+        if proc is not None and proc.poll() is not None:
             raise AssertionError((proc.returncode, proc.stderr.read()[-500:]))
         time.sleep(.07)
     raise AssertionError(result)
 
 
 def pair(dest, address, stack):
-    host, port = address.rsplit(":", 1)
-    src = stack.enter_context(socket.create_connection((host, int(port)), timeout=4))
+    if dest.family == socket.AF_UNIX:
+        src = stack.enter_context(socket.socket(socket.AF_UNIX))
+        src.settimeout(4)
+        src.connect(address)
+    else:
+        host, port = address.rsplit(":", 1)
+        src = stack.enter_context(socket.create_connection((host, int(port)), timeout=4))
     dst = stack.enter_context(dest.accept()[0])
     dst.settimeout(4)
     src.sendall(b"request")
@@ -109,6 +114,51 @@ def disconnected(sock):
         assert sock.recv(1) == b""
     except (ConnectionResetError, BrokenPipeError):
         pass
+
+
+def restart(server, first, second):
+    with endpoint(server) as lab, socket.socket() as tcp, socket.socket(socket.AF_UNIX) as unix:
+        lab("new", "links", "--shell=none", "--", "/bin/cat")
+        tcp.bind(("127.0.0.1", 0))
+        unix.bind(str(lab.home / "echo.sock"))
+        for dest in (tcp, unix):
+            dest.listen()
+            dest.settimeout(4)
+        with socket.socket() as left, socket.socket() as right:
+            for sock in (left, right):
+                sock.bind(("127.0.0.1", 0))
+            local, remote = left.getsockname()[1], right.getsockname()[1]
+        target = f"127.0.0.1:{tcp.getsockname()[1]}"
+        fixed = ["-L", f"{local}:{target}", "-R", f"{remote}:{target}",
+                 "-L", f"{lab.home}/local.sock:{lab.home}/echo.sock",
+                 "-R", f"{lab.home}/remote.sock:{lab.home}/echo.sock"]
+        args = [*fixed, "-R", f"0:{target}"]
+        with process(first, lab, lab.address, *args) as proc:
+            before = wait_for(lab, proc, lambda r: len(r) == 5)
+            assert all(b["state"] == "active" for b in before)
+            proc.kill()
+            proc.wait(timeout=5)
+        wait_for(lab, None, lambda r: len(r) == 5 and all(b["state"] == "away" for b in r))
+        if second == SAURUS:
+            # A partial failure must not delete a previously detached block.
+            saurus(lab, "new", "-s", "links", *fixed, "-R", f"{remote}:{target}", fail=True)
+            assert {b["block_id"] for b in rows(lab)} == {b["block_id"] for b in before}
+        with process(second, lab, lab.address, *args) as proc:
+            after = wait_for(lab, proc, lambda r: len(r) == 6 and sum(b["state"] == "active" for b in r) == 5)
+            old = {b["block_id"]: b["listen"] for b in before}
+            current = {b["block_id"]: b["listen"] for b in after if b["state"] == "active"}
+            assert len(old.keys() & current.keys()) == 4
+            leftover, = old.keys() - current.keys()
+            assert old[leftover].startswith("127.0.0.1:") and old[leftover] not in current.values()
+            with ExitStack() as active:
+                for key, addr in current.items():
+                    assert old.get(key, addr) == addr
+                    pair(unix if "/" in addr else tcp, addr, active)
+        left, = rows(lab)
+        assert left["block_id"] == leftover and left["state"] == "away"
+        saurus(lab, "close", "-s", "links", leftover)
+        assert not rows(lab)
+    print(f"{Path(first).name} restarted by {Path(second).name} on {Path(server).name} preserved fixed TCP and Unix forwards and allocated a fresh dynamic listener.", flush=True)
 
 
 def recover(client, server):
@@ -183,6 +233,8 @@ if __name__ == "__main__":
         for server in (REX, SAURUS):
             recover(client, server)
     for server in (REX, SAURUS):
+        for first, second in ((SAURUS, SAURUS), (REX, SAURUS), (SAURUS, REX)):
+            restart(server, first, second)
         management(server)
         for destroy in (False, True):
             removed_during_outage(server, destroy)

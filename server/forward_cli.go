@@ -165,17 +165,27 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	if sid == "" || owner == "" {
 		return fmt.Errorf("missing session or client ID for forward")
 	}
+	label, e := labelForwardClient(c)
+	if e != nil {
+		return e
+	}
+	available, e := idleForwards(c, sid, label)
+	if e != nil {
+		return e
+	}
 	g := &forwardGroup{
 		host: host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
 		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
 	}
 	ready := false
+	created := map[string]forwardRequest{}
+	var reuse []string
 	defer func() {
 		for _, l := range g.listeners {
 			l.Close()
 		}
 		if !ready {
-			closeForwardBlocks(c, sid, g.blocks, nil)
+			closeForwardBlocks(c, sid, created, nil)
 		}
 	}()
 	for _, spec := range specs {
@@ -197,17 +207,41 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			}
 			opts["client_address"] = l.Addr().String()
 		}
-		res, e := rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd " + kind + " " + spec.spec, "flavor": flavor, "options": opts})
-		if e != nil {
-			if l != nil {
-				l.Close()
+		// Match the requested listener before port 0 was assigned. An
+		// explicit new dynamic request always gets its own block.
+		mapping := forwardMatch(spec.reverse, addr, dst, str(opts, "path"))
+		k, found := available[mapping]
+		if found {
+			delete(available, mapping)
+			reuse = append(reuse, k)
+		} else {
+			res, err := rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd " + kind + " " + spec.spec, "flavor": flavor, "options": opts})
+			if err != nil {
+				if l != nil {
+					l.Close()
+				}
+				return err
 			}
-			return e
+			k = str(res, "block_id")
 		}
-		k := str(res, "block_id")
 		g.blocks[k] = forwardRequest{block: k, network: dstNet, address: dst}
+		if !found {
+			created[k] = g.blocks[k]
+		}
 		if l != nil {
 			g.listeners[k] = l
+		}
+	}
+	// Only claim previous blocks after the entire group is ready.
+	if len(reuse) != 0 {
+		reply, err := rpc(c, "session.own_block", M{"session_id": sid, "block_ids": reuse, "mode": "request"})
+		if err != nil {
+			return err
+		}
+		for _, key := range reuse {
+			if str(findRow(reply, "blocks", "block_id", key), "owner") != owner {
+				return fmt.Errorf("forward %s is already in use", key)
+			}
 		}
 	}
 	ready = true
