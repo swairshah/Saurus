@@ -79,9 +79,14 @@ import Testing
   }
   let bottom = height - SidebarGrid.footer - 13
   let top = SidebarGrid.top + 13
-  let start: CGFloat = 154
+  let grid = ws.sidebarGrid
+  let firstCenter = SidebarGrid.top + grid.host + grid.gap + grid.pitch + grid.row / 2
+  let start = firstCenter + grid.pitch
+  // One machine, two session headings and 23 tabs. No inter-host spacer.
+  let contentHeight = grid.host + (2 + 23) * grid.pitch
+  let viewportHeight = height - SidebarGrid.top - SidebarGrid.footer
   #expect(abs(offset()) < 1)
-  #expect(maximum() == 508)
+  #expect(maximum() == contentHeight - viewportHeight)
   try await event(.leftMouseDown, start)
   try await event(.leftMouseDragged, start + 6)
   try await event(.leftMouseDragged, bottom)
@@ -100,8 +105,8 @@ import Testing
   try await waitFor("scroll up") { offset() < 1 }
   try await Task.sleep(for: .milliseconds(250))
   try proof("held-at-top")
-  try await event(.leftMouseDragged, 122)
-  try await event(.leftMouseUp, 122)
+  try await event(.leftMouseDragged, firstCenter)
+  try await event(.leftMouseUp, firstCenter)
   try await waitFor("back at start") { host.sessions.first?.tabs.first?.id == first[1].id }
   #expect(host.tab?.id == first[0].id)
 }
