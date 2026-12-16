@@ -126,6 +126,9 @@ func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes owne
 	} else if old == p.ID {
 		b.Owner = ""
 	}
+	if own && b.Owner == p.ID && (old != p.ID || !request) {
+		b.claimEpoch++
+	}
 	d.reassign(b, old, reason, changes)
 }
 
@@ -171,23 +174,24 @@ func (d *Server) reassign(b *Block, old, reason string, changes ownershipChanges
 }
 
 func (d *Server) releaseOwnership(p *Peer, b *Block, reason string, changes ownershipChanges) {
-	delete(b.desired, p.ID)
-	delete(b.themes, p.ID)
+	if reason != "lost" {
+		delete(b.desired, p.ID)
+		delete(b.themes, p.ID)
+	}
 	b.waiters = remove(b.waiters, p.ID)
 	if b.Owner != p.ID {
 		return
-	}
-	if f := b.forward; f != nil {
-		f.away = p.summary()
-		f.away["connection_state"] = "lost"
-		f.away["connection_lost_at"] = time.Now().UTC()
 	}
 	b.Owner = ""
 	d.reassign(b, p.ID, reason, changes)
 }
 
 func (d *Server) releasePeer(p *Peer) {
-	d.clearUndo(func(u undoItem) bool { return u.owner == p.ID })
+	reason := "lost"
+	if d.lost[p.ID] == nil {
+		reason = "disconnect"
+		d.clearUndo(func(u undoItem) bool { return u.owner == p.ID })
+	}
 	d.dropPrompt(p, promptResult{reason: "no_client"})
 	for _, q := range p.performing {
 		d.endPerform(p, q, nil, &requestError{"client_unavailable", "client disconnected", 503})
@@ -200,7 +204,7 @@ func (d *Server) releasePeer(p *Peer) {
 	d.releaseTransientBlocks(p)
 	changes := ownershipChanges{}
 	for _, b := range d.blocks {
-		d.releaseOwnership(p, b, "lost", changes)
+		d.releaseOwnership(p, b, reason, changes)
 	}
 	changes.publish(d)
 }

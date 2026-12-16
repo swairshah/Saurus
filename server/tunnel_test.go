@@ -75,14 +75,14 @@ func TestTunnelConnectionLifetime(t *testing.T) {
 	f.call("data.connect", M{"session_id": sid, "block_id": b, "data_ref_id": "conn:old", "subprotocol": byteProtocol})
 	f.d.Lock()
 	old := f.d.blocks[b].forward.ctx
-	delete(f.d.peers, f.p.ID)
-	f.d.releasePeer(f.p)
+	f.d.disconnect(f.p, true, time.Now())
 	tickets := len(f.d.tickets)
 	now := time.Now()
-	lost := f.d.awayForwards(sid, now)
-	expired := f.d.awayForwards(sid, now.Add(time.Minute))
+	lost := f.d.clients(sid)
+	f.d.expireClients(now.Add(time.Minute))
+	expired := f.d.clients(sid)
 	f.d.Unlock()
-	if len(lost) != 1 || str(lost[f.p.ID], "connection_state") != "lost" || len(expired) != 0 {
+	if len(lost) != 1 || str(lost[0], "connection_state") != "lost" || len(expired) != 0 {
 		t.Fatal("expected one away client for both tunnels, expiring after one minute")
 	}
 	if old.Err() == nil || tickets != 0 {

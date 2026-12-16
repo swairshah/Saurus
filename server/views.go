@@ -62,8 +62,10 @@ func (d *Server) clients(sid string) []M {
 			result = append(result, p.summary())
 		}
 	}
-	for _, client := range d.awayForwards(sid, time.Now()) {
-		result = append(result, client)
+	for _, old := range d.lost {
+		if sid == "" || old.attached[sid] {
+			result = append(result, maps.Clone(old.summary))
+		}
 	}
 	slices.SortStableFunc(result, func(a, b M) int { return a["connected_at"].(time.Time).Compare(b["connected_at"].(time.Time)) })
 	return result

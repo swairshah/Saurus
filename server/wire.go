@@ -31,6 +31,8 @@ func socketPath() string {
 }
 
 type Peer struct {
+	reconnectKey   [32]byte
+	origin         string
 	revision       int
 	serial         uint64
 	question       *prompt
@@ -220,16 +222,27 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 	c.SetReadDeadline(time.Time{})
 	p := &Peer{revision: int(num(hello, "api_revision", 0)), joined: time.Now().UTC(), remote: remote(r), ID: id("client"), Info: obj(hello, "client"), out: make(chan []byte, 512), conn: c, done: make(chan struct{}), watch: map[string]*Block{}}
+	p.origin = r.Header.Get("Origin")
 	p.offerActions(asMaps(hello, "actions"))
 	d.Lock()
 	p.local, _ = r.Context().Value(localConnectionKey{}).(M)
+	old := d.resume(p, str(hello, "reconnect_token"), time.Now())
+	client := M{"client_id": p.ID, "id": p.ID, "reconnect_token": p.issueReconnectToken()}
+	if old != nil {
+		client["resumed"] = true
+	}
 	d.peers[p.ID] = p
-	p.send(encoded(M{"type": "welcome", "client": M{"client_id": p.ID, "id": p.ID}, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true}, "seq": d.seq}))
-	d.event("client_joined", M{"client": p.summary()})
+	p.send(encoded(M{"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true}, "seq": d.seq}))
+	if old != nil {
+		d.restorePeer(p, old)
+	} else {
+		d.event("client_joined", M{"client": p.summary()})
+	}
+	abrupt := true
 	d.Unlock()
 	defer func() {
 		d.Lock()
-		delete(d.peers, p.ID)
+		d.disconnect(p, abrupt, time.Now().UTC())
 		if d.opts.exitEmpty && len(d.peers) == 0 {
 			d.updateIdleDeadline(time.Now())
 			select {
@@ -237,18 +250,6 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			default:
 			}
 		}
-		for sid := range p.attached {
-			if d.session(sid) != nil {
-				d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "lost", "connection_lost_at": time.Now().UTC()})
-			}
-		}
-		d.releasePeer(p)
-		for sid := range p.attached {
-			if d.session(sid) != nil {
-				d.event("client_disconnected", M{"session_id": sid, "client_id": p.ID, "principal": p.summary()["principal"]})
-			}
-		}
-		d.event("client_left", M{"client_id": p.ID})
 		for k, t := range d.tickets {
 			if t.owner == p {
 				delete(d.tickets, k)
@@ -293,7 +294,8 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 	var previous string
 	for {
 		var msg M
-		if c.ReadJSON(&msg) != nil {
+		if err := c.ReadJSON(&msg); err != nil {
+			abrupt = !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway)
 			return
 		}
 		method := str(msg, "method")

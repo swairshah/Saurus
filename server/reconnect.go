@@ -1,0 +1,191 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"maps"
+	"slices"
+	"time"
+)
+
+const reconnectWindow = time.Minute
+const maxLostClients = 256
+
+// Keep only a resumable identity. Sockets, pending calls, streams, tickets,
+// uploads and action validators all belong to a single live connection.
+type lostClient struct {
+	key       [32]byte
+	principal string
+	origin    string
+	summary   M
+	attached  map[string]bool
+	scope     string
+	disabled  bool
+	owners    map[string]uint64
+	waiting   map[string]bool
+	until     time.Time
+}
+
+func (p *Peer) issueReconnectToken() string {
+	var raw [16]byte
+	rand.Read(raw[:])
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	p.reconnectKey = sha256.Sum256([]byte(token))
+	return token
+}
+
+// The transport has already authenticated the new connection. A token can
+// only restore its own principal, once, after the previous transport ended.
+func (d *Server) resume(p *Peer, token string, now time.Time) *lostClient {
+	d.expireClients(now)
+	if len(token) != 22 {
+		return nil
+	}
+	key := sha256.Sum256([]byte(token))
+	for id, old := range d.lost {
+		if key != old.key || p.principal() != old.principal || p.origin != old.origin || d.peers[id] != nil {
+			continue
+		}
+		delete(d.lost, id)
+		p.ID, p.joined = id, old.summary["connected_at"].(time.Time)
+		p.attached, p.scope, p.disableControl = old.attached, old.scope, old.disabled
+		return old
+	}
+	return nil
+}
+
+func (d *Server) restorePeer(p *Peer, old *lostClient) {
+	for sid := range p.attached {
+		d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "connected"})
+	}
+	changes := ownershipChanges{}
+	for id, epoch := range old.owners {
+		b := d.blocks[id]
+		if b == nil || b.held {
+			continue
+		}
+		if b.forward != nil && (b.forward.lastOwner != p.ID || b.forward.principal != p.principal()) {
+			continue
+		}
+		if b.Owner != "" && b.claimEpoch != epoch {
+			// Another viewer deliberately took control during this outage.
+			// Rejoin its queue without changing its terminal grid.
+			if b.Creator == terminal {
+				b.waiters = append(b.waiters, p.ID)
+			}
+			continue
+		}
+		previous := b.Owner
+		if previous != "" {
+			b.waiters = append([]string{previous}, remove(b.waiters, previous)...)
+		}
+		b.Owner = p.ID
+		d.reassign(b, previous, "restore", changes)
+	}
+	for id := range old.waiting {
+		if b := d.blocks[id]; b != nil && !b.held && b.Creator == terminal {
+			b.waiters = append(b.waiters, p.ID)
+			d.reassign(b, b.Owner, "restore", changes)
+		}
+	}
+	changes.publish(d)
+	if !bytes.Equal(encoded(p.summary()["info"]), encoded(old.summary["info"])) {
+		d.event("client_changed", M{"client": p.summary()})
+	}
+}
+
+func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
+	delete(d.peers, p.ID)
+	if abrupt && !d.stopping && (p.remote == nil || p.remote.ctx == nil || p.remote.ctx.Err() == nil) &&
+		(len(p.attached) > 0 || p.scope != "" || p.gui) {
+		if d.lost == nil {
+			d.lost = make(map[string]*lostClient)
+		}
+		if len(d.lost) >= maxLostClients {
+			var first string
+			for id, c := range d.lost {
+				if first == "" || c.until.Before(d.lost[first].until) {
+					first = id
+				}
+			}
+			d.forgetClient(first)
+		}
+		summary := p.summary()
+		// Keep a bounded description even when a client supplied large or
+		// unrecognized hello fields. Never retain its action schemas.
+		info := M{}
+		for _, k := range []string{"kind", "name", "platform", "version", "label"} {
+			if v, ok := obj(summary, "info")[k].(string); ok && len(v) <= 1024 {
+				info[k] = v
+			}
+		}
+		summary["info"] = info
+		summary["connection_state"], summary["connection_lost_at"] = "lost", now
+		old := &lostClient{
+			key: p.reconnectKey, principal: p.principal(), origin: p.origin, summary: summary,
+			attached: maps.Clone(p.attached), scope: p.scope, disabled: p.disableControl,
+			owners: map[string]uint64{}, waiting: map[string]bool{}, until: now.Add(reconnectWindow),
+		}
+		d.lost[p.ID] = old
+		for id, b := range d.blocks {
+			if b.Owner == p.ID {
+				old.owners[id] = b.claimEpoch
+			} else if slices.Contains(b.waiters, p.ID) {
+				old.waiting[id] = true
+			}
+		}
+		for sid := range p.attached {
+			if d.session(sid) != nil {
+				d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "lost", "connection_lost_at": now})
+			}
+		}
+	}
+	d.releasePeer(p)
+	if d.lost[p.ID] == nil {
+		d.clientLeft(p.ID, p.identity(), p.attached)
+	}
+}
+
+func (d *Server) clientLeft(id string, principal M, attached map[string]bool) {
+	for sid := range attached {
+		if d.session(sid) != nil {
+			d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": principal})
+		}
+	}
+	d.event("client_left", M{"client_id": id})
+}
+
+func (d *Server) expireClients(now time.Time) {
+	for id, old := range d.lost {
+		if !now.Before(old.until) {
+			d.forgetClient(id)
+		}
+	}
+}
+func (d *Server) forgetClient(id string) {
+	old := d.lost[id]
+	delete(d.lost, id)
+	d.clearUndo(func(u undoItem) bool { return u.owner == id })
+	for _, b := range d.blocks {
+		delete(b.desired, id)
+		delete(b.themes, id)
+	}
+	d.clientLeft(id, obj(old.summary, "principal"), old.attached)
+}
+
+func (d *Server) detachLostClients(sid string) {
+	for id, old := range d.lost {
+		if !old.attached[sid] {
+			continue
+		}
+		delete(old.attached, sid)
+		if len(old.attached) == 0 {
+			delete(old.summary, "session_ids")
+		} else {
+			old.summary["session_ids"] = slices.Sorted(maps.Keys(old.attached))
+		}
+		d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": old.summary["principal"]})
+	}
+}

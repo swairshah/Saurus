@@ -54,6 +54,12 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 	q.timeout = time.Duration(min(ms, 30000)) * time.Millisecond
 	target := d.client(caller, id)
 	if target == nil {
+		if old := d.lost[id]; old != nil {
+			label := first(str(obj(old.summary, "info"), "label"), id)
+			q.payload = M{"action": name, "requester": fields(caller.summary(), "client_id info principal")}
+			d.endPerform(&Peer{ID: id}, q, nil, &requestError{"client_unavailable", fmt.Sprintf("%q is waiting to reconnect", label), 409})
+			return q
+		}
 		return fail("not_found", "no connected client", 404)
 	}
 	q.payload = fields(a, "action args session_id block_id origin")
@@ -175,8 +181,8 @@ func (d *Server) inspectClient(id string) (M, error) {
 	}
 	p := d.peers[id]
 	if p == nil {
-		if v := d.awayForwards("", time.Now())[id]; v != nil {
-			return M{"client": v}, nil
+		if old := d.lost[id]; old != nil {
+			return M{"client": old.summary}, nil
 		}
 		return nil, &requestError{"not_found", "no connected client", 404}
 	}

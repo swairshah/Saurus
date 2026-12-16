@@ -54,6 +54,7 @@ type Block struct {
 	resumeView                      M
 	Placement                       string `json:"placement"`
 	waiters                         []string
+	claimEpoch                      uint64
 	desired                         map[string]terminalSizeRequest
 	ID                              string              `json:"block_id"`
 	Session                         string              `json:"session_id"`

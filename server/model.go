@@ -283,6 +283,7 @@ type Server struct {
 	State
 	blocks       map[string]*Block
 	peers        map[string]*Peer
+	lost         map[string]*lostClient
 	seq          uint64
 	config       *Runtime
 	configError  string

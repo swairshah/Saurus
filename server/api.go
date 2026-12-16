@@ -701,6 +701,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				delete(client.attached, sid)
 			}
 		}
+		d.detachLostClients(sid)
 		d.event("session_destroyed", M{"session_id": sid})
 		return ok, nil
 	}

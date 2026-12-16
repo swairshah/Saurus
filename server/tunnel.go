@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -23,7 +22,6 @@ const tunnel = "com.superlogical.tunnel"
 
 type forwarding struct {
 	agent                    *agentRoute
-	away                     M
 	pending                  sync.Map
 	ctx                      context.Context
 	cancel                   context.CancelFunc
@@ -32,28 +30,6 @@ type forwarding struct {
 	clientAddr, clientTarget string
 	lastOwner, principal     string
 	connections              atomic.Int32
-}
-
-// A dropped forwarding CLI stays visible to "forward ls" during the
-// reconnect window. Keep only its public record, never a live *Peer.
-func (d *Server) awayForwards(sid string, now time.Time) map[string]M {
-	var lost map[string]M
-	for _, b := range d.blocks {
-		f := b.forward
-		if f == nil || f.away == nil || (sid != "" && b.Session != sid) {
-			continue
-		}
-		at, _ := f.away["connection_lost_at"].(time.Time)
-		if now.Sub(at) >= time.Minute {
-			f.away = nil
-			continue
-		}
-		if lost == nil {
-			lost = map[string]M{}
-		}
-		lost[f.lastOwner] = maps.Clone(f.away)
-	}
-	return lost
 }
 
 // Resolve a destination on the dialing side, including names that only
@@ -182,7 +158,6 @@ func (d *Server) changeForwardOwner(b *Block) {
 		}
 	}
 	if b.Owner != "" {
-		f.away = nil
 		f.lastOwner = b.Owner
 		f.ctx, f.cancel = context.WithCancel(context.Background())
 	}
