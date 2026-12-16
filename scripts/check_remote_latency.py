@@ -597,6 +597,23 @@ def first_visit(helper=SAURUS):
         assert proc.returncode == 0 and "firstRemoteTabVisit() passed" in proc.stdout, proc.stdout[:1500]
 
 
+def return_visits(server):
+    with endpoint(server) as lab, delayed(lab, .12) as address:
+        for index in range(12):
+            name = f"Session{index // 3}"
+            args = ("new", name) if index % 3 == 0 else ("window", "new", f"tab{index}", "-s", name)
+            lab(*args, "--shell=none", "--", "/bin/sh", "-c",
+                'stty raw -echo; printf "%s" "$1"; exec /bin/cat', "pane", f"tab-{index}>")
+        env = dict(lab.env, SAURUS_RETURN_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "returnToVisitedTerminals"],
+                              cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=65)
+        for line in proc.stdout.splitlines():
+            if line.startswith("Visited "):
+                print(Path(server).name, line, flush=True)
+        assert proc.returncode == 0 and "returnToVisitedTerminals() passed" in proc.stdout, proc.stdout[-1800:]
+
+
 def split_switch(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for name in ("first", "second"):
@@ -705,3 +722,4 @@ if __name__ == "__main__":
         fullscreen(server, after_attach=True)
         fullscreen(server, after_attach=True, split_focus=True)
         split_switch(server)
+        return_visits(server)

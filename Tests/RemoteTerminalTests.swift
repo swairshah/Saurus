@@ -110,7 +110,7 @@ import Testing
   ws.select(h, try #require(second.tab))
   try await waitFor("focus before reconnect") { h.pendingTabFocus == nil }
   h.detach("Reconnect test")
-  #expect(h.surfaces.isEmpty && h.previousRemoteTab == nil)
+  #expect(h.surfaces.isEmpty && h.parkedTabs.isEmpty && h.visibleTabAddress == nil)
   let reconnect = ContinuousClock.now
   ws.connect(h)
   try await waitFor("reconnect") { h.connected && h.sessions.count == 2 }
@@ -324,4 +324,107 @@ private struct RemoteTabsView: View {
     // Allow the background connections initiated by the first mount to finish.
     if i == 3 { try await Task.sleep(for: .milliseconds(750)) }
   }
+}
+
+// Return to the oldest of several sessions. Only a live parser can show a
+// background write immediately, before the next network reply.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RETURN_ADDRESS"] != nil))
+@MainActor func returnToVisitedTerminals() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let h = Host("visits", "Lab", try #require(env["SAURUS_RETURN_ADDRESS"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<1000 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  ws.connect(h)
+  try await waitFor("connect") { h.connected && h.sessions.count == 4 }
+  let tabs = h.sessions.sorted { $0.label < $1.label }.flatMap(\.tabs)
+  try #require(tabs.count == 12)
+  var views = [String: ObjectIdentifier]()
+  for (i, tab) in tabs.enumerated() {
+    let id = try #require(tab.focused?.id)
+    #expect(h.surfaces[id] == nil)
+    ws.select(h, tab)
+    let surface = try #require(h.surfaces[id])
+    try await waitFor("opening tab \(i)") {
+      surface.state.attachedPlatformView?.window === window
+        && surface.session.readViewportText()?.contains("tab-\(i)>") == true
+    }
+    views[id] = surface.state.attachedPlatformView.map(ObjectIdentifier.init)
+  }
+  let visits = [0, 4, 8, 1]
+  var receipts = 0
+  for i in visits {
+    let id = try #require(tabs[i].focused?.id)
+    h.terminal("write", ["data": "hidden-\(i)"], block: id) { _ in receipts += 1 }
+  }
+  try await waitFor("background writes") { receipts == visits.count }
+  try await Task.sleep(for: .milliseconds(240))
+  print("Visited views \(h.surfaces.count) of \(tabs.count)")
+  for i in visits {
+    let id = try #require(tabs[i].focused?.id)
+    #expect(h.surfaces[id]?.output.enabled == false)
+    #expect(h.surfaces[id]?.session.readViewportText()?.contains("hidden-\(i)") == true)
+    let start = ContinuousClock.now
+    ws.select(h, tabs[i])
+    let surface = try #require(h.surfaces[id])
+    func screen() -> String { surface.session.readViewportText() ?? "" }
+    try await waitFor("return \(i)") {
+      surface.state.attachedPlatformView?.window === window && screen().contains("hidden-\(i)")
+    }
+    let visible = start.duration(to: .now)
+    #expect(surface.state.attachedPlatformView.map(ObjectIdentifier.init) == views[id])
+    try #require(surface.state.paste(text: "typed-\(i)"))
+    try await waitFor("echo \(i)") { screen().contains("tab-\(i)>hidden-\(i)typed-\(i)") }
+    print("Visited tab \(i) to viewport \(visible), to echo \(start.duration(to: .now))")
+    #expect(screen().components(separatedBy: "hidden-").count == 2)
+    #expect(screen().components(separatedBy: "typed-").count == 2)
+    #expect(h.surfaces.values.filter { $0.output.enabled }.count == 1)
+  }
+  let selected = try #require(ws.block?.id)
+  let moved = try #require(tabs[0].focused?.id)
+  var opened: WindowTarget?
+  ws.openTabWindow = { opened = $0 }
+  ws.moveToNewWindow(h, tabs[0].id)
+  #expect(opened?.tab == tabs[0].id && opened?.host == h.id)
+  #expect(h.surfaces[moved] == nil && h.surfaces.count == 11)
+  let closed = try #require(tabs[4].focused?.id)
+  ws.closeItem(h, tab: tabs[4].id)
+  try await waitFor("close hidden tab") { !h.hasPane(closed) && h.surfaces[closed] == nil }
+  #expect(h.surfaces.count == 10 && ws.block?.id == selected)
+
+  // Exercise the same eviction path as a macOS memory warning, without
+  // putting any other application under pressure.
+  h.releaseParkedTabs()
+  ws.refresh()
+  #expect(h.parkedTabs.isEmpty && Set(h.surfaces.keys) == [selected])
+  let cold = try #require(tabs[8].focused?.id)
+  ws.select(h, tabs[8])
+  try await waitFor("recover evicted pane") {
+    h.surfaces[cold]?.session.readViewportText()?.contains("tab-8>hidden-8typed-8") == true
+  }
+  #expect(h.surfaces[cold]?.state.paste(text: "after-release") == true)
+  try await waitFor("input after release") {
+    h.surfaces[cold]?.session.readViewportText()?.contains("typed-8after-release") == true
+  }
+  #expect(ws.notice.isEmpty)
 }

@@ -170,6 +170,53 @@ def check_last_tab(server, reference):
         print(f"{'Rex' if reference else 'Saurus'}.app resumed the previous split on {Path(server).name}.")
 
 
+def check_visited_tabs(server, reference, remote=False):
+    """Check real ownership on a primary server or a saved secondary host."""
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        local = lab
+        if remote:
+            local = stack.enter_context(endpoint(SAURUS))
+            local("new", "Local", "--shell=none", "--", "/bin/cat")
+            host = {"label": "Remote", "endpoints": [lab.address]}
+            local("api", "call", "hosts.put", json.dumps({"host": host}))
+        visits = []
+        for index in range(4):
+            name = f"Session{index}"
+            lab("new", name, "--shell=none", "--", "/bin/cat")
+            for tab in range(2):
+                lab("window", "new", f"tab{tab}", "-s", name, "--shell=none", "--", "/bin/cat")
+            tree = json.loads(lab("session", "inspect", name, "--json"))
+            visits.extend((tree["session_id"], w["window_id"], w["focused_block_id"])
+                          for w in tree["windows"])
+
+        def owner(block):
+            return json.loads(lab("block", "call", "size", "-b", block))["owner"]
+
+        with desktop(local, reference) as client:
+            def attached():
+                if not reference and not remote:
+                    # Native saurus.subscribe sends every session in one
+                    # snapshot and does not register separate public attaches.
+                    actions = json.loads(local("-C", client, "actions", "--json"))
+                    return any(a["kind"] == "client" for a in actions.get("actions") or [])
+                ids = {sid for sid, _, _ in visits}
+                return any(ids.issubset(row.get("session_ids") or [])
+                           for row in json.loads(lab("client", "ls", "--json"))["clients"])
+            wait_for("all four sessions attached", attached)
+            for sid, wid, block in visits:
+                local("-C", client, "do", "session.select", "session_id=" + sid, "window_id=" + wid)
+                wait_for("visit tab " + wid, lambda: owner(block))
+            last = owner(visits[-1][-1])
+            assert last and all(owner(block) == last for _, _, block in visits)
+            if remote:
+                local("-C", client, "do", "client.tab.goto", "index=1")
+                wait_for("release after switching hosts",
+                         lambda: not any(owner(block) for _, _, block in visits))
+            print(f"{'Rex' if reference else 'Saurus'}.app retained 12 visited grids across four "
+                  f"sessions on {'secondary' if remote else 'primary'} {Path(server).name}.")
+
+
 def check(server, reference):
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(server))
@@ -294,7 +341,7 @@ def check(server, reference):
                          view()["windows"][1]["focused_block_id"] == target)
                 verify(key, second, third, left)
             if local is not lab:
-                # A third tab must release the oldest grid, then returning
+                # A third tab should keep both visited splits ready. Returning
                 # to the local machine must release every remote grid.
                 perform("session.select", session_id=sid, window_id=third)
                 wait_for("third tab", lambda: owns(other_left) == owner and owns(other_right) == owner)
@@ -303,13 +350,11 @@ def check(server, reference):
                 time.sleep(.3)
                 perform("session.select", session_id=sid, window_id=fourth["window_id"])
                 last = fourth["focused_block_id"]
-                wait_for("oldest tab released", lambda:
-                         owns(last) == owner and owns(other_left) == owner
-                         and not owns(left) and not owns(right))
+                visited = (last, other_left, other_right, left, right)
+                wait_for("earlier splits still live", lambda: all(owns(b) == owner for b in visited))
                 perform("client.tab.goto", index=1)
-                wait_for("remote host released", lambda:
-                         not any(owns(b) for b in (last, other_left, other_right)))
-                print("Saurus.app retained one remote tab and released the remaining grids on host switch.")
+                wait_for("remote host released", lambda: not any(owns(b) for b in visited))
+                print("Saurus.app retained the visited splits and released all grids on host switch.")
         print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed all 15 input and focus checks.")
         return offered
 
@@ -319,11 +364,14 @@ if __name__ == "__main__":
     parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
     options = parser.parse_args()
     if options.reference:
+        check_visited_tabs(REX, True)
         check_last_tab(REX, True)
         check_last_tab(SAURUS, True)
         baseline = check(REX, True)
         on_saurus = check(SAURUS, True)
         assert baseline == on_saurus
+    check_visited_tabs(SAURUS, False)
+    check_visited_tabs(REX, False, remote=True)
     check_last_tab(SAURUS, False)
     current = check(SAURUS, False)
     on_rex = check(REX, False)
