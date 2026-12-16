@@ -726,6 +726,8 @@ python3 scripts/check_diagnostics.py
 python3 scripts/compare.py
 python3 scripts/check_lua.py
 python3 scripts/check_do.py
+python3 scripts/check_events.py
+python3 scripts/check_shared_grid.py
 python3 scripts/check_lua_events.py
 python3 scripts/check_resume.py
 python3 scripts/check_config_reload.py
