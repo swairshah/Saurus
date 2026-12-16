@@ -25,12 +25,15 @@ func TestRetryAndBootstrap(t *testing.T) {
 	if str(right, "block_id") == k {
 		t.Fatal("key shared across methods")
 	}
-	ids := []string{"missing", str(s, "session_id"), str(s, "session_id")}
-	boot := f.call("session.bootstrap", M{"attach_session_ids": ids, "data_tickets": []M{{"data_ref_id": "terminal", "creator_name": terminal}}})
+	ids := []string{id("session"), str(s, "session_id"), str(s, "session_id")}
+	boot := f.call("session.bootstrap", M{"event_scope": "all", "attach_session_ids": ids, "data_tickets": []M{{"data_ref_id": "terminal", "creator_name": terminal}}})
 	if len(list(boot, "attached_sessions")) != 1 || len(list(boot, "data_tickets")) != 2 {
 		t.Fatal("missing or duplicate bootstrap data")
 	}
-	window := list(obj(obj(boot, "selected_session"), "view"), "windows")[0].(M)
+	if selected, ok := boot["selected_session"]; !ok || selected != nil {
+		t.Fatal("explicit attachment list unexpectedly selected a session")
+	}
+	window := list(obj(asMaps(boot, "attached_sessions")[0], "view"), "windows")[0].(M)
 	if str(window, "focused_block_id") != k {
 		t.Fatal("split default changed focus")
 	}

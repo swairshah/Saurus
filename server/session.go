@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func (s *Session) detached(key string) *Block {
@@ -194,21 +196,51 @@ func (d *Server) attachClient(peer *Peer, sid string) {
 	}
 }
 func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
-	attach, _ := d.request(peer, "session.attach_all", M{"event_scope": first(str(p, "event_scope"), "session")})
-	status, _ := d.request(peer, "server.status", M{})
-	result := M{"attach_all": attach, "server_status": status, "client_id": peer.ID}
 	requests := list(p, "data_tickets")
 	if len(requests) > 8 {
-		return nil, fmt.Errorf("too many data ticket requests")
+		return nil, badRequest("too many data ticket requests")
 	}
-	ids, specified := p["attach_session_ids"].([]any)
-	if !specified {
-		key := str(p, "preferred_session_id")
-		if d.session(key) == nil {
-			key = d.Active
+	for i, v := range requests {
+		req, _ := v.(M)
+		if str(req, "creator_name") == "" || str(req, "data_ref_id") == "" {
+			return nil, badRequest(fmt.Sprintf("data_tickets[%d] requires a creator_name and data_ref_id", i))
 		}
-		ids = []any{key}
 	}
+	// Omitted and null select a single session. An explicit list, even
+	// an empty one, requests only those attachments and no selection.
+	ids, specified := p["attach_session_ids"].([]any)
+	if p["attach_session_ids"] != nil && !specified {
+		return nil, badRequest("expected an array of session IDs")
+	}
+	validID := func(id string) bool {
+		key, ok := strings.CutPrefix(id, "session:")
+		return ok && uuid.Validate(key) == nil
+	}
+	preferred := str(p, "preferred_session_id")
+	if preferred != "" && !validID(preferred) {
+		return nil, badRequest("invalid preferred session ID")
+	}
+	for _, v := range ids {
+		id, _ := v.(string)
+		if !validID(id) {
+			return nil, badRequest("invalid session ID in attach_session_ids")
+		}
+	}
+	if !specified {
+		if d.session(preferred) == nil && len(d.Sessions) > 0 {
+			preferred = d.Sessions[0].ID
+		}
+		ids = []any{preferred}
+	}
+	attach, err := d.request(peer, "session.attach_all", M{"event_scope": p["event_scope"]})
+	if err != nil {
+		return nil, err
+	}
+	status, err := d.request(peer, "server.status", M{})
+	if err != nil {
+		return nil, err
+	}
+	result := M{"attach_all": attach, "server_status": status, "client_id": peer.ID, "selected_session": nil}
 	attached, tickets := []M{}, []M{}
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -220,8 +252,9 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 		seen[key] = true
 		d.attachClient(peer, s.ID)
 		entry := M{"session": M{"session_id": s.ID, "label": s.Label}, "view": d.view(s)}
-		attached = append(attached, entry)
-		if len(attached) == 1 || key == str(p, "preferred_session_id") {
+		if specified {
+			attached = append(attached, entry)
+		} else {
 			result["selected_session"] = entry
 		}
 		if w := s.window(s.Active); w != nil {
@@ -256,8 +289,12 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 			}
 		}
 	}
-	result["attached_sessions"] = attached
-	result["data_tickets"] = tickets
+	if len(attached) > 0 {
+		result["attached_sessions"] = attached
+	}
+	if len(tickets) > 0 {
+		result["data_tickets"] = tickets
+	}
 	return result, nil
 }
 func (d *Server) complete(p M) M {

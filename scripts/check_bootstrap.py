@@ -1,0 +1,71 @@
+"""Check desktop startup selection and stream ticket ownership in private profiles."""
+
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from check_routes import cli, run
+from compare import REX, SAURUS, endpoint
+from reverse import bridge
+
+TERMINAL = {"creator_name": "com.superlogical.terminal", "data_ref_id": "terminal"}
+
+
+def check(exe):
+    with endpoint(exe) as lab:
+        with bridge(cli(lab), lab.env, raw=True) as (send, _):
+            empty = send("session.bootstrap", event_scope="all")
+            assert empty["selected_session"] is None and not empty["attach_all"]["sessions"]
+            assert "attached_sessions" not in empty and "data_tickets" not in empty
+        made = [json.loads(run(lab, "new", f"group{i}", "--shell=none", "--json", "--", "/bin/cat"))
+                for i in range(3)]
+        ids = [v["session_id"] for v in made]
+        panes = [v["block_id"] for v in made]
+        missing = "session:" + str(uuid4())
+        # Each row contains the options, the selected index (if any), and
+        # the expected explicit attachments in the client's requested order.
+        cases = [
+            ({}, 0, []),
+            ({"preferred_session_id": ids[1]}, 1, []),
+            ({"preferred_session_id": missing}, 0, []),
+            ({"attach_session_ids": None}, 0, []),
+            ({"attach_session_ids": []}, None, []),
+            ({"attach_session_ids": [missing]}, None, []),
+            ({"attach_session_ids": [ids[2], missing, ids[0], ids[2]],
+              "preferred_session_id": ids[0]}, None, [2, 0]),
+            ({"attach_session_ids": [ids[1]], "preferred_session_id": ids[0]}, None, [1]),
+        ]
+        for options, selected, expected in cases:
+            with bridge(cli(lab), lab.env, raw=True) as (send, _):
+                result = send("session.bootstrap", event_scope="all", data_tickets=[TERMINAL], **options)
+                assert [s["session_id"] for s in result["attach_all"]["sessions"]] == ids
+                one = result["selected_session"]
+                assert (one is None) == (selected is None)
+                assert ("attached_sessions" in result) == bool(expected)
+                attachments = result.get("attached_sessions", []) if one is None else [one]
+                order = expected if selected is None else [selected]
+                for field in ("view", "session"):
+                    assert [a[field]["session_id"] for a in attachments] == [ids[i] for i in order]
+                assert ("data_tickets" in result) == bool(order)
+                tickets = result.get("data_tickets", [])
+                assert [(t["session_id"], t["block_id"]) for t in tickets] == [
+                    (ids[i], panes[i]) for i in order
+                ]
+                assert len({t["ticket"] for t in tickets}) == len(order)
+        invalid = [
+            {}, {"event_scope": "other"}, {"event_scope": "all", "attach_session_ids": ["bad"]},
+            {"event_scope": "all", "preferred_session_id": "session:bad"},
+            {"event_scope": "all", "data_tickets": [{}]},
+            {"event_scope": "all", "data_tickets": [TERMINAL] * 9},
+        ]
+        with bridge(cli(lab), lab.env, raw=True) as (send, _):
+            for options in invalid:
+                send.finish(send.start("session.bootstrap", **options), error="bad_request")
+        print(f"{Path(exe).name} passed empty startup, {len(cases)} selections and {len(invalid)} invalid requests.")
+
+
+if __name__ == "__main__":
+    check(SAURUS)
+    if os.access(REX, os.X_OK):
+        check(REX)

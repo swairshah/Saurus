@@ -301,9 +301,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			sessions = append(sessions, M{"session_id": s.ID, "label": s.Label})
 		}
 		if method != "session.list" {
-			scope := first(str(p, "event_scope"), "session")
+			scope := str(p, "event_scope")
 			if scope != "all" && scope != "session" {
-				return nil, fmt.Errorf("expected all or session event scope")
+				return nil, badRequest("expected all or session event scope")
 			}
 			peer.scope = scope
 		}
