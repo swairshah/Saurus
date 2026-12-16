@@ -43,6 +43,8 @@ type target struct {
 	Kind    string `json:"kind"`
 	Session string `json:"session_id,omitempty"`
 	Window  string `json:"window_id,omitempty"`
+	Layer   string `json:"layer_id,omitempty"`
+	Ordinal int    `json:"ordinal,omitempty"`
 	Block   string `json:"block_id,omitempty"`
 	Client  string `json:"client_id,omitempty"`
 	Where   string `json:"where,omitempty"`
@@ -68,10 +70,12 @@ func (d *Server) targets(query, scope string, kinds []any) []target {
 		for _, b := range s.Detached {
 			add(target{Kind: "block", Session: s.ID, Block: b.ID, Label: b.Label})
 		}
-		for _, w := range s.Windows {
-			add(target{Kind: "window", Session: s.ID, Window: w.ID, Label: w.Label})
-			for _, k := range w.keys() {
-				add(target{Kind: "block", Session: s.ID, Window: w.ID, Block: k, Label: d.blocks[k].Label})
+		for i, w := range s.Windows {
+			add(target{Kind: "window", Session: s.ID, Window: w.ID, Label: w.Label, Ordinal: i + 1})
+			for _, l := range w.Layers {
+				for _, k := range l.Root.leaves() {
+					add(target{Kind: "block", Session: s.ID, Window: w.ID, Layer: l.ID, Block: k, Label: d.blocks[k].Label})
+				}
 			}
 		}
 	}
@@ -346,31 +350,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			peer.scope = scope
 		}
 		return M{"sessions": sessions}, nil
-	case "target.complete":
-		return d.complete(p), nil
-	case "target.resolve":
-		results := []M{}
-		for _, v := range list(p, "queries") {
-			q, _ := v.(string)
-			hits := d.query(q, p)
-			r := M{"query": q, "status": "not_found"}
-			if len(hits) == 1 {
-				r["status"] = "resolved"
-				r["target"] = hits[0]
-			} else if len(hits) > 1 {
-				r["status"] = "ambiguous"
-				r["candidates"] = hits
-			}
-			if kinds := list(p, "kinds"); q == "" && len(kinds) == 1 && kinds[0] == "client" {
-				if len(hits) == 0 {
-					r["reason"] = "no app client is connected"
-				} else if len(hits) > 1 {
-					r["reason"] = "multiple app clients are connected"
-				}
-			}
-			results = append(results, r)
-		}
-		return M{"results": results}, nil
+	case "target.complete", "target.resolve":
+		return d.targetRequest(method, p)
 	case "hosts.list", "hosts.put", "hosts.remove":
 		return d.hostRequest(method, p)
 	case "client.keymap":

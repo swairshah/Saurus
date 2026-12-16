@@ -37,7 +37,16 @@ func (d *Server) waitTarget(peer *Peer, a M) (M, error) {
 		defer timer.Stop()
 		timeout = timer.C
 	}
-	hits := d.query(key, a)
+	scope := obj(a, "scope")
+	kinds := []string{"session", "window", "block"}
+	if str(scope, "session") != "" {
+		kinds = kinds[1:]
+	}
+	if str(scope, "window") != "" {
+		kinds = []string{"block"}
+	}
+	set := d.selectTargets(kinds, obj(a, "context"), scope)
+	hits := set.resolve(key).hits
 	if len(hits) > 1 {
 		return nil, fmt.Errorf("ambiguous target %s", key)
 	}

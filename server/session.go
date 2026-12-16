@@ -488,16 +488,3 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	}
 	return result, nil
 }
-func (d *Server) complete(p M) M {
-	entries := []M{}
-	prefix := str(p, "prefix")
-	for _, t := range d.targets("*", str(obj(p, "scope"), "session"), list(p, "kinds")) {
-		key := first(t.Block, t.Window, t.Session)
-		for form, v := range map[string]string{"id": key, "label": t.Label, "short_id": key[max(0, len(key)-6):]} {
-			if v != "" && strings.HasPrefix(v, prefix) {
-				entries = append(entries, M{"form": form, "target": t, "value": v})
-			}
-		}
-	}
-	return M{"completions": entries}
-}
