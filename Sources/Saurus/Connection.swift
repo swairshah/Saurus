@@ -456,6 +456,7 @@ final class Host: Identifiable {
   private var splitMountDeadline: DispatchWorkItem?
   var placement = [String: PanePlacement]()
   var closingBlocks = Set<String>()
+  var uploads = [String: PaneUploads]()
   var surfaces = [String: Surface]() {
     didSet {
       for (id, prior) in oldValue where surfaces[id] !== prior {
@@ -472,6 +473,9 @@ final class Host: Identifiable {
   }
   func markClosing(_ ids: Set<String>, pending: Bool) {
     if pending { closingBlocks.formUnion(ids) } else { closingBlocks.subtract(ids) }
+    if pending {
+      for id in ids { uploads.removeValue(forKey: id)?.stop() }
+    }
     for id in ids { surfaces[id]?.output.enabled = !pending && watching.contains(id) }
   }
   var session: Session? {

@@ -13,6 +13,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
   private let generation: UInt64
   private let address: String
   private var directory: URL?
+  var confirmUpload: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
   init(_ ws: Workspace, host h: Host, session sid: String, block bid: String) {
     workspace = ws
     host = h
@@ -32,7 +33,8 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       else { return false }
       // A clipboard producer can offer arbitrary file URLs. Always ask
       // before reading files from disk on its behalf.
-      submit(urls, confirm: true)
+      let pane = host?.dropPane(session: session, block: block)
+      submit(urls, confirm: true, toShell: drop && pane?.acceptsShellDrop == true)
       return true
     }
     do {
@@ -136,15 +138,10 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       self.directory = nil
     }
   }
-  func submit(_ urls: [URL], confirm: Bool = false) {
-    guard let ws = workspace, let h = host, h.connected,
+  func submit(_ urls: [URL], confirm: Bool = false, toShell: Bool = false) {
+    guard let ws = workspace, let h = host,
       h.connectionGeneration == generation, h.activeAddress == address,
-      h.sessions.contains(where: {
-        $0.id == session
-          && $0.tabs.contains(where: {
-            $0.layers.contains(where: { $0.blocks.contains(where: { $0.id == block }) })
-          })
-      })
+      let pane = h.dropPane(session: session, block: block)
     else {
       removeExports()
       workspace?.show("The original pane is no longer connected.")
@@ -171,14 +168,40 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     }
     if confirm {
       let alert = NSAlert()
-      alert.messageText =
-        "Upload \(urls.count == 1 ? "1 file" : "\(urls.count) files") to \(h.label)?"
-      alert.informativeText =
-        "The files will be stored on the server and their paths inserted in this terminal.\n\n"
-        + paths.prefix(5).joined(separator: "\n") + (paths.count > 5 ? "\n…" : "")
+      let count = urls.count == 1 ? "1 item" : "\(urls.count) items"
+      alert.messageText = "Upload \(count) to \(h.label)?"
+      let detail = toShell
+        ? "Copy to \(pane.cwd) and insert the paths in this terminal. Folders include their contents. Existing names get a number."
+        : "The files will be stored on the server and their paths inserted in this terminal."
+      alert.informativeText = detail + "\n\n" + paths.prefix(5).joined(separator: "\n")
+        + (paths.count > 5 ? "\n…" : "")
       alert.addButton(withTitle: "Upload")
       alert.addButton(withTitle: "Cancel")
-      if alert.runModal() == .alertFirstButtonReturn { submit(urls) } else { removeExports() }
+      guard confirmUpload(alert) else { removeExports(); return }
+      guard !toShell || h.dropPane(session: session, block: block)?.cwd == pane.cwd else {
+        ws.show("The original shell or folder changed.")
+        return
+      }
+      submit(urls, toShell: toShell)
+      return
+    }
+    if toShell {
+      guard pane.acceptsShellDrop else {
+        ws.show("Drop files at a shell prompt.")
+        return
+      }
+      if let queue = h.uploads[block], queue.busy {
+        guard queue.directory == pane.cwd else {
+          ws.show("Wait for uploads to the previous folder to finish.")
+          return
+        }
+        queue.enqueue(urls)
+      } else {
+        let queue = PaneUploads(ws, host: h, pane: pane)
+        h.uploads[block] = queue
+        ws.objectWillChange.send()
+        queue.enqueue(urls)
+      }
       return
     }
     let task = Process()

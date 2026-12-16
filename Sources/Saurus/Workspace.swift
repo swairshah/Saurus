@@ -482,6 +482,10 @@ final class Workspace: ObservableObject {
         }
         return session
       }
+      for (block, queue) in h.uploads where !queue.attached {
+        queue.stop()
+        h.uploads[block] = nil
+      }
       if !h.closingBlocks.isEmpty {
         let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
         h.closingBlocks.formIntersection(live)

@@ -277,7 +277,18 @@ struct Pane: View {
       if hover && !ws.headers && !ws.revealHeaders && !layer.floating
         && ws.option("interface.panes.headers") == "on_hover"
       {
-        header.background(.regularMaterial)
+        header.padding(.trailing, ws.host.uploads[block.id] == nil ? 0 : 28)
+          .background(.regularMaterial)
+      }
+    }
+    .overlay(alignment: .topTrailing) {
+      // Keep the target in place as the hover-only toolbar appears and
+      // disappears, including when the pointer enters the popover.
+      if !ws.headers && !ws.revealHeaders && !layer.floating,
+        let uploads = ws.host.uploads[block.id]
+      {
+        UploadsButton(uploads: uploads).background(.regularMaterial, in: Circle())
+          .padding(.top, ws.compactPanes ? 2 : 5).padding(.trailing, 7)
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -360,6 +371,9 @@ struct Pane: View {
       }
       Status(block: block)
       Spacer(minLength: 0)
+      if ws.headers || ws.revealHeaders || layer.floating, let uploads = ws.host.uploads[block.id] {
+        UploadsButton(uploads: uploads)
+      }
       HStack(spacing: 0) {
         IconButton("rectangle.split.2x1", ws.shortcutHelp("Split Right", "pane.split.right")) {
           ws.perform("pane.split.right", ["block_id": block.id])
