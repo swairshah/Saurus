@@ -9,11 +9,13 @@ struct TerminalSchemes {
   let dark: Bool
   let accent: String
   let button, raised, sidebar, stroke: String
+  let tab: String?
   private let standard: GhosttyThemeDefinition
   private let wide: GhosttyThemeDefinition
 
   private struct Record: Decodable {
     let name, colors, p3, accent, button, raised, sidebar, stroke: String
+    let tab: String?
     let dark: Bool
     func decode(_ source: String) -> GhosttyThemeDefinition {
       let bytes = Array(source.utf8)
@@ -36,7 +38,7 @@ struct TerminalSchemes {
     return records.map {
       TerminalSchemes(
         name: $0.name, dark: $0.dark, accent: $0.accent, button: $0.button, raised: $0.raised,
-        sidebar: $0.sidebar, stroke: $0.stroke,
+        sidebar: $0.sidebar, stroke: $0.stroke, tab: $0.tab,
         standard: $0.decode($0.colors), wide: $0.decode($0.p3))
     }
   }()
@@ -71,6 +73,12 @@ extension Workspace {
     return chrome.mix(with: ink, by: dark ? 0.02 : 0.04)
   }
   var selectedTab: Color {
+    if tinted, let fill = TerminalSchemes.byName[theme]?.tab {
+      return Color(terminalHex: fill, wide: true)
+    }
+    return raisedSurface
+  }
+  var raisedSurface: Color {
     if tinted, let scheme = TerminalSchemes.byName[theme] {
       return Color(terminalHex: scheme.raised, wide: true)
     }

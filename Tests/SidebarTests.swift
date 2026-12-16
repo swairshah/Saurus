@@ -107,6 +107,22 @@ import Testing
   #expect(zip(strip, [243, 237, 218]).allSatisfy { abs($0 - $1) <= 2 }, "strip \(strip)")
   #expect(zip(fill, [252, 248, 234]).allSatisfy { abs($0 - $1) <= 2 }, "selected \(fill)")
   #expect(try pixel(86, 35) == fill)
+  let selected = try #require(dark.tab)
+  let charcoal = ImageRenderer(
+    content: TabRow(ws: dark, h: dark.local, tab: selected).appearance
+      .padding(10).frame(width: 167).background(dark.tabStrip).environment(\.colorScheme, .dark))
+  charcoal.scale = 2
+  let bitmap = NSBitmapImageRep(cgImage: try #require(charcoal.cgImage))
+  func gray(_ y: Int) -> Int {
+    var samples = Array(repeating: 0, count: bitmap.samplesPerPixel)
+    bitmap.getPixel(&samples, atX: 170, y: y)
+    return samples[0]
+  }
+  // The Charcoal selection has a dark edge and a one-level lift, with no white rim.
+  #expect(gray(0) == 18)
+  #expect(gray(28) == 19)
+  let edge = (17...22).map(gray)
+  #expect(edge.contains { $0 < 18 } && edge.allSatisfy { $0 <= 19 }, "dark tab edge \(edge)")
   light.hostFilter = .only(["local"])
   #expect(light.tabOrder.count == 6)
   light.isQuick = true

@@ -157,7 +157,7 @@ struct ActivityRow: View {
     .padding(.horizontal, 9).padding(.vertical, 6)
     .foregroundStyle(ws.ink)
     .background(
-      (popup ? highlighted : current) ? ws.selectedTab : ws.ink.opacity(hover ? 0.06 : 0),
+      (popup ? highlighted : current) ? ws.raisedSurface : ws.ink.opacity(hover ? 0.06 : 0),
       in: RoundedRectangle(cornerRadius: 10, style: .continuous)
     )
   }

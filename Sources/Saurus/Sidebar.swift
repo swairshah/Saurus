@@ -213,7 +213,7 @@ struct TabRow: View {
           }
         }
       Color.clear.frame(height: 22 * grid.scale).overlay(alignment: .leading) {
-        (Text(title.name).foregroundColor(ws.ink.opacity(selected ? 1 : 0.72))
+        (Text(title.name).foregroundColor(ws.ink.opacity(selected ? 1 : 0.70))
           + Text(title.path.isEmpty ? "" : " " + title.path).foregroundColor(
             ws.ink.opacity(selected ? 0.60 : 0.42)))
           .fixedSize(horizontal: true, vertical: false)
@@ -253,9 +253,15 @@ struct TabRow: View {
     .background {
       if selected || lifted {
         Capsule().fill(ws.selectedTab)
-          .shadow(color: .black.opacity(ws.dark ? 0.23 : 0.078), radius: 6, y: 2)
-          .overlay(Capsule().stroke(ws.tabStroke.opacity(0.72), lineWidth: 0.6))
-          .overlay(Capsule().strokeBorder(.white.opacity(ws.dark ? 0.10 : 0.68), lineWidth: 0.9))
+          .shadow(color: .black.opacity(ws.dark ? 0.04 : 0.078), radius: 6, y: 2)
+          .overlay {
+            if ws.dark {
+              Capsule().stroke(.black.opacity(0.38), lineWidth: 0.6)
+            } else {
+              Capsule().stroke(ws.tabStroke.opacity(0.72), lineWidth: 0.6)
+              Capsule().strokeBorder(.white.opacity(0.68), lineWidth: 0.9)
+            }
+          }
           .overlay {
             if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: grid.row / 2) }
           }
@@ -368,7 +374,7 @@ struct GroupLine: View {
       }
     }
     .padding(.horizontal, 10).frame(height: icon.isEmpty ? grid.row : grid.host)
-    .foregroundStyle(ink.opacity(icon.isEmpty ? 0.5 : 0.74))
+    .foregroundStyle(ink.opacity(icon.isEmpty ? 0.5 : 0.70))
     .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hovering = $0 }
     .accessibilityElement(children: .contain).accessibilityLabel(label)
     .accessibilityActions {

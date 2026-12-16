@@ -252,7 +252,7 @@ struct TabTooltipCard: View {
     }
     .font(.system(size: 11, weight: .medium)).foregroundStyle(ws.ink)
     .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, count == 0 ? 6 : 10)
-    .background(ws.selectedTab, in: shape)
+    .background(ws.raisedSurface, in: shape)
     .overlay(shape.strokeBorder(ws.ink.opacity(0.12), lineWidth: 0.6))
     .compositingGroup()
     .shadow(color: .black.opacity(ws.dark ? 0.30 : 0.14), radius: 7, y: 3)
