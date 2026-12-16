@@ -198,7 +198,7 @@ extension Preferences {
       if ws.enabled("terminal.cursor.shaders") {
         Divider()
         row("terminal.cursor.shader")
-        CursorSample(ws: ws, showTrail: true)
+        CursorSample(ws: ws, showTrail: true).padding(.bottom, 6)
       }
     }
   }

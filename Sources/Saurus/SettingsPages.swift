@@ -83,12 +83,19 @@ extension Preferences {
           )
           .labelsHidden().controlSize(.small)
         } else if let range = item.limits {
-          Slider(
-            value: Binding(
-              get: { Double(value.wrappedValue) ?? 0 },
-              set: { value.wrappedValue = String(Int($0.rounded())) }),
-            in: Double(range.lowerBound)...Double(range.upperBound), step: 1
-          ).frame(width: 155).accessibilityLabel(item.title)
+          let number = Binding<Double>(
+            get: { Double(value.wrappedValue) ?? 0 },
+            set: { value.wrappedValue = String(Int($0.rounded())) })
+          let bounds = Double(range.lowerBound)...Double(range.upperBound)
+          Group {
+            // AppKit draws one tick per step. The 1,901 cursor intervals
+            // would blend into a solid second track at this width.
+            if range.count > 32 {
+              Slider(value: number, in: bounds)
+            } else {
+              Slider(value: number, in: bounds, step: 1)
+            }
+          }.frame(width: 155).accessibilityLabel(item.title)
           Text(value.wrappedValue + (id == "terminal.cursor.thickness" ? " px" : ""))
             .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 20)
           if id == SidebarGrid.key {
