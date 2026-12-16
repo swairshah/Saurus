@@ -203,6 +203,33 @@ def desktop(server):
             print(f"Native Mac Ghostty displayed consecutive commands and prompts across a resize on {Path(server).name}.")
 
 
+def handoff(server):
+    with endpoint(server) as lab:
+        lab("new", "active", "--shell=none", "--", "/bin/sh", "-c",
+            r"""stty raw -echo; printf '\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[Hstate-A'; exec /bin/cat""")
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env) as (a, read_a), bridge(cli, lab.env) as (b, read_b):
+            def size():
+                return a("block.method", block_id=bid, method="size", args={})
+
+            for send, read, width, height in ((a, read_a, 143, 36), (b, read_b, 127, 32)):
+                send("saurus.subscribe", label=f"viewer {width}")
+                send("block.method", block_id=bid, method="resize", args={"cols": width, "rows": height})
+                send("saurus.watch", blocks=[bid])
+                read(lambda m: m["type"] == "replay")
+            assert size()["columns"] == 143
+            for _ in range(4):
+                for send, read, width in ((b, read_b, 127), (a, read_a, 143)):
+                    send("saurus.watch", blocks=[bid], interactive=bid)
+                    data = b64decode(read(lambda m: m["type"] == "replay")["data"])
+                    assert b"state-A" in data and b"primary>" in data
+                    assert size()["columns"] == width
+                    send("saurus.watch", blocks=[bid], interactive=bid)
+                    assert size()["columns"] == width
+            print(f"{Path(server).name} preserved both screens through eight foreground handoffs.")
+
+
 def fullscreen(server):
     # Keep a larger client attached. A TUI emits full-width colored rows, then
     # scrolls only its table body. One wrapped cell corrupts all following rows.
@@ -264,4 +291,5 @@ if __name__ == "__main__":
     ordered_input()
     for server in (REX, SAURUS):
         desktop(server)
+        handoff(server)
         fullscreen(server)

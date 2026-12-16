@@ -434,15 +434,16 @@ func (d *publicDesktop) watch(p M) error {
 			}
 			d.prepared = ""
 		}
+		if prior != nil {
+			// Rex permits one terminal data channel per client and block.
+			// Retire the old reader before presenting a replacement ticket.
+			delete(d.streams, bid)
+			prior.c.Close()
+		}
 		stream, e := d.connectTerminal(sid, bid, mode, resize, dial)
 		if e != nil {
-			if prior == nil {
-				d.release(sid, bid)
-			}
+			d.release(sid, bid)
 			return e
-		}
-		if prior != nil {
-			prior.c.Close()
 		}
 		stream.size = size
 		d.streams[bid] = stream
