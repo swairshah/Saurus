@@ -71,16 +71,21 @@ func (b *Block) capture(text string, a M) (M, error) {
 		result["eof"] = true
 	}
 	if len(chunk) != len(text) {
-		b.nextBlob++
-		b.blobs = append(b.blobs, blob{b.nextBlob, text})
-		for len(b.blobs) > 3 {
-			b.blobs[0] = blob{}
-			b.blobs = b.blobs[1:]
-		}
-		result["id"] = b.nextBlob
+		result["id"] = b.storeBlob(text)
 	}
 	return result, nil
 }
+
+func (b *Block) storeBlob(text string) int {
+	b.nextBlob++
+	b.blobs = append(b.blobs, blob{b.nextBlob, text})
+	for len(b.blobs) > 3 {
+		b.blobs[0] = blob{}
+		b.blobs = b.blobs[1:]
+	}
+	return b.nextBlob
+}
+
 func (b *Block) readBlob(a M) (M, error) {
 	id, offset, limit := int(num(a, "id", 0)), int(num(a, "offset", 0)), int(num(a, "max_bytes", 0))
 	if limit == 0 {

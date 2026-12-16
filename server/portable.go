@@ -68,3 +68,10 @@ func (g *ghostScreen) render(mode int) []byte                  { return nil }
 func (g *ghostScreen) replay() []byte                          { return nil }
 func (*ghostScreen) capturePosition() (int, int, int, bool)    { return 0, 0, 0, false }
 func (*ghostScreen) captureArea(captureOptions) (string, bool) { return "", false }
+
+func (b *Block) mouseLink(at captureCell) string {
+	if c := b.vt.CellAt(at.x, at.y); c != nil {
+		return c.Link.URL
+	}
+	return ""
+}

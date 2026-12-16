@@ -8,7 +8,7 @@ import (
 
 // block.event acknowledges delivery without the byte count of terminal.write.
 // Focus starts inside the terminal and only transitions are reported to the PTY.
-func (b *Block) terminalEvent(event M) error {
+func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 	payload := obj(event, "payload")
 	var data []byte
 	var err error
@@ -34,7 +34,7 @@ func (b *Block) terminalEvent(event M) error {
 		b.focusOut = action == "out"
 		return nil
 	case "mouse":
-		return b.mouseEvent(payload)
+		return b.mouseEvent(payload, &peer.pointer, d.terminalEvents(b))
 	default:
 		return badRequest(fmt.Sprintf("event type %q is not supported by this server", kind))
 	}

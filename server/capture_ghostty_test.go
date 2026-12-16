@@ -43,3 +43,21 @@ func TestNativeSelection(t *testing.T) {
 		t.Fatal(r, e)
 	}
 }
+
+func TestMouseSelectionUsesActiveGhosttyGrid(t *testing.T) {
+	b := Block{Cols: 10, Rows: 3, ghost: newScreen(10, 3)}
+	defer b.ghost.free()
+	b.ghost.write([]byte("history\r\n0123456789XYZ\r\n\x1b]8;;https://example.org/\x1b\\link\x1b]8;;\x1b\\"))
+	var p mouseSelection
+	var got []string
+	emit := func(name string, m M) {
+		got = append(got, name+":"+str(m, "text")+str(m, "url"))
+	}
+	p.handle(&b, captureCell{7, 0}, false, emit)
+	p.handle(&b, captureCell{2, 1}, true, emit)
+	p.handle(&b, captureCell{0, 2}, false, emit)
+	p.handle(&b, captureCell{0, 2}, true, emit)
+	if strings.Join(got, " ") != "selection_copied:789XYZ url_clicked:https://example.org/" {
+		t.Fatal(got)
+	}
+}

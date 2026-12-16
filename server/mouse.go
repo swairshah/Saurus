@@ -16,7 +16,7 @@ var wireButtons = map[string]ansi.MouseButton{
 	"ten": ansi.MouseButton10, "eleven": ansi.MouseButton11,
 }
 
-func (b *Block) mouseEvent(p M) error {
+func (b *Block) mouseEvent(p M, pointer *mouseSelection, emit func(string, M)) error {
 	for _, k := range []string{"x", "y"} {
 		if p[k] != nil {
 			v, ok := p[k].(float64)
@@ -29,9 +29,6 @@ func (b *Block) mouseEvent(p M) error {
 		return badRequest("expected a mouse button name")
 	}
 	x, y := int(num(p, "x", 0)), int(num(p, "y", 0))
-	if x < 0 || y < 0 || x >= b.Cols || y >= b.Rows {
-		return nil
-	}
 	action := str(p, "action")
 	motion, release := action == "motion", action == "release"
 	button := wireButtons[str(p, "button")]
@@ -40,7 +37,26 @@ func (b *Block) mouseEvent(p M) error {
 	}
 	mode := func(n int) bool { on, _ := b.ghost.mode(n); return on }
 	anyMotion, drag, x10 := mode(1003), mode(1002), mode(9)
-	if !(anyMotion || drag || x10 || mode(1000)) {
+	tracking := anyMotion || drag || x10 || mode(1000)
+	mods := wireMods(str(p, "mods"))
+	// A terminal application may change mouse modes while the button is
+	// down. A selection that started outside the PTY stays outside it.
+	selecting := pointer.held && pointer.screen == b.ghost
+	if button == ansi.MouseLeft && !motion {
+		if !release {
+			// Rex continues a selection on this screen even when the app
+			// subsequently enables mouse reporting. Don't carry it into a new job.
+			selecting = !tracking || mods&shiftMod != 0 || pointer.sameScreen(b)
+			if !selecting {
+				*pointer = mouseSelection{}
+			}
+		}
+		if selecting {
+			pointer.handle(b, captureCell{x, y}, release, emit)
+			return nil
+		}
+	}
+	if !tracking || motion && selecting || x < 0 || y < 0 || x >= b.Cols || y >= b.Rows {
 		return nil
 	}
 	if x10 && (release || motion || button > ansi.MouseRight) {
@@ -51,7 +67,6 @@ func (b *Block) mouseEvent(p M) error {
 	if motion && ((!pixels && cell == b.lastMouseCell) || !anyMotion && (!drag || button == ansi.MouseNone)) {
 		return nil
 	}
-	mods := wireMods(str(p, "mods"))
 	if x10 {
 		mods = 0
 	}

@@ -69,10 +69,32 @@ static GhosttyTerminal restore_vt(const uint8_t *bytes, size_t count) {
     ghostty_snapshot_decoder_free(decoder);
     return terminal;
 }
+static int link_at(GhosttyTerminal t, uint16_t x, uint16_t y, uint8_t *buf, size_t len, size_t *n) {
+    GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_ACTIVE,.value={.coordinate={.x=x,.y=y}}};
+    GhosttyGridRef ref;
+    if(ghostty_terminal_grid_ref(t,p,&ref)!=GHOSTTY_SUCCESS) return -1;
+    return ghostty_grid_ref_hyperlink_uri(&ref,buf,len,n);
+}
+
+static bool expand_click(GhosttyTerminal t, int clicks, GhosttyGridRef *ref, bool end) {
+    GhosttySelection range={0};
+    if(clicks == 2) {
+        GhosttyTerminalSelectWordOptions opts=GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
+        opts.ref=*ref;
+        if(ghostty_terminal_select_word(t,&opts,&range)!=GHOSTTY_SUCCESS) return false;
+    } else {
+        GhosttyTerminalSelectLineOptions opts=GHOSTTY_INIT_SIZED(GhosttyTerminalSelectLineOptions);
+        opts.ref=*ref;
+        if(ghostty_terminal_select_line(t,&opts,&range)!=GHOSTTY_SUCCESS) return false;
+    }
+    *ref=end ? range.end : range.start;
+    return true;
+}
+
 // Convert an API selection to untracked grid references immediately before
 // formatting. No reference escapes this call or survives a terminal write.
 static int capture_vt(GhosttyTerminal terminal, int mode, bool trim, bool unwrap, GhosttyFormatterExtras extras,
-    bool selected, bool rectangle, uint16_t x0,uint32_t y0,uint16_t x1,uint32_t y1,
+    bool selected, bool rectangle, int clicks, uint16_t x0,uint32_t y0,uint16_t x1,uint32_t y1,
     uint8_t **data, size_t *len) {
     GhosttyFormatter formatter;
     if(ghostty_formatter_terminal_new(NULL,&formatter,terminal)!=GHOSTTY_SUCCESS)return -1;
@@ -88,6 +110,8 @@ static int capture_vt(GhosttyTerminal terminal, int mode, bool trim, bool unwrap
         GhosttySelection sel={.rectangle=rectangle};
         if(ghostty_terminal_grid_ref(terminal,a,&sel.start)!=GHOSTTY_SUCCESS ||
            ghostty_terminal_grid_ref(terminal,z,&sel.end)!=GHOSTTY_SUCCESS ||
+           (clicks>1 && (!expand_click(terminal,clicks,&sel.start,false) ||
+                         !expand_click(terminal,clicks,&sel.end,true))) ||
            ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_SELECTION,&sel)!=GHOSTTY_SUCCESS) goto done;
     }
     rc=ghostty_formatter_format_alloc(formatter,NULL,data,len);
@@ -261,13 +285,26 @@ func (g *ghostScreen) capturePosition() (history, x, y int, valid bool) {
 	C.capture_position(g.ptr, &lines, &col, &row)
 	return int(lines), int(col), int(row), true
 }
+
+func (b *Block) mouseLink(at captureCell) string {
+	var n C.size_t
+	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint16_t(at.y), nil, 0, &n) != C.GHOSTTY_OUT_OF_SPACE || n == 0 || n > 1<<20 {
+		return ""
+	}
+	buf := make([]byte, int(n))
+	if C.link_at(b.ghost.ptr, C.uint16_t(at.x), C.uint16_t(at.y), (*C.uint8_t)(&buf[0]), n, &n) != C.GHOSTTY_SUCCESS {
+		return ""
+	}
+	return string(buf[:n])
+}
+
 func (g *ghostScreen) captureArea(opts captureOptions) (string, bool) {
 	if g == nil || g.ptr == nil {
 		return "", false
 	}
 	var data *C.uint8_t
 	var n C.size_t
-	if C.capture_vt(g.ptr, C.int(opts.mode), C.bool(opts.trim), C.bool(opts.unwrap), C.GhosttyFormatterExtras(opts.extras), C.bool(opts.selected), C.bool(opts.rect),
+	if C.capture_vt(g.ptr, C.int(opts.mode), C.bool(opts.trim), C.bool(opts.unwrap), C.GhosttyFormatterExtras(opts.extras), C.bool(opts.selected), C.bool(opts.rect), C.int(opts.clicks),
 		C.uint16_t(opts.start.x), C.uint32_t(opts.start.y), C.uint16_t(opts.end.x), C.uint32_t(opts.end.y), &data, &n) != 0 {
 		return "", false
 	}

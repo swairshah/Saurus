@@ -1305,7 +1305,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		}
 		return M{"bytes_written": len(data)}, b.write(data)
 	case "block.event":
-		return M{}, b.terminalEvent(a)
+		return M{}, d.terminalEvent(peer, b, a)
 	case "write":
 		text := first(str(a, "data"), str(a, "text"))
 		if raw := str(a, "base64"); raw != "" {

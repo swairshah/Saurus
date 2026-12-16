@@ -32,6 +32,7 @@ func socketPath() string {
 }
 
 type Peer struct {
+	pointer        mouseSelection
 	reconnectKey   [32]byte
 	origin         string
 	revision       int
@@ -127,7 +128,9 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 		}
 	}
 	d.pluginEvent(name, data)
-	transient := intermediate || strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report" || name == "terminal.ports_changed"
+	transient := intermediate || strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" ||
+		name == "terminal.progress_report" || name == "terminal.ports_changed" ||
+		name == "terminal.selection_copied" || name == "terminal.url_clicked"
 	if !intermediate && name == "block_owner_changed" {
 		// A placed owner change is followed by one complete view per session.
 		b := d.blocks[str(data, "block_id")]

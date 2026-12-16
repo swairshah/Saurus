@@ -10,6 +10,7 @@ import (
 
 type captureCell struct{ x, y int }
 type captureOptions struct {
+	clicks                       int
 	mode                         int
 	extras                       uint32
 	selected, trim, unwrap, rect bool
