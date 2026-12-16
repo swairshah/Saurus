@@ -23,11 +23,13 @@ def check(server, binary):
         # SetFallbackRoots is process-wide. Confine trust in the fixture's
         # certificate to this single test process, never the Mac keychain.
         env["GODEBUG"] = "x509usefallbackroots=1"
-        probe = subprocess.run([binary, "-test.run=^TestFirstInputOverTLS$",
-                                "-test.timeout=15s", "-test.v"], env=env, cwd=lab.home,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
-        assert not probe.returncode and "--- PASS: TestFirstInputOverTLS" in probe.stdout, probe.stdout[-1500:]
-        print(f"The desktop bridge typed on {Path(server).name} before the HTTPS data upgrade and replayed the echo once.")
+        for launch, case in (("0", "existing pane"), ("1", "new tab")):
+            probe = subprocess.run([binary, "-test.run=^TestFirstInputOverTLS$",
+                                    "-test.timeout=15s", "-test.v"], cwd=lab.home,
+                                   env=dict(env, SAURUS_TEST_TLS_LAUNCH=launch),
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
+            assert not probe.returncode and "--- PASS: TestFirstInputOverTLS" in probe.stdout, probe.stdout[-1500:]
+            print(f"{Path(server).name} {case} accepted keys during the HTTPS upgrade and echoed them once.")
 
 
 if __name__ == "__main__":

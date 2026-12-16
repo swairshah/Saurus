@@ -302,11 +302,53 @@ func TestFirstInputOverTLS(t *testing.T) {
 	send("start", "saurus.subscribe", M{})
 	for read()["id"] != "start" {
 	}
-	send("prepare", "saurus.prepare_tab", M{"block_id": bid})
+	launch := os.Getenv("SAURUS_TEST_TLS_LAUNCH") == "1"
+	if launch {
+		// Leave the creation reply unread. net.Pipe holds the desktop loop
+		// at that reply, before it can refresh or receive a watch.
+		options := M{"shell": "none", "login": false, "command": []string{"/bin/sh", "-c", "stty raw -echo; printf 'TLS>'; exec /bin/cat"}}
+		send("launch", "session.new_window", M{"session_id": sid, "focus": true,
+			"layout": M{"block": M{"flavor": terminal + ".shell", "options": options}}})
+	} else {
+		send("prepare", "saurus.prepare_tab", M{"block_id": bid})
+	}
 	select {
 	case <-waiting:
 	case <-time.After(2 * time.Second):
 		t.Fatal("no data upgrade during layout")
+	}
+	if launch {
+		for {
+			reply := read()
+			if reply["id"] == "launch" {
+				bid = str(obj(reply, "payload"), "block_id")
+				if bid == "" {
+					t.Fatal("missing created block")
+				}
+				break
+			}
+		}
+		for {
+			state := obj(read(), "state")
+			if windowFor(findRow(state, "sessions", "session_id", sid), bid) != nil {
+				break
+			}
+		}
+		for {
+			send("check", "block.method", M{"session_id": sid, "block_id": bid, "method": "format", "args": M{"trim": true}})
+			var line string
+			for {
+				msg := read()
+				if msg["id"] == "check" {
+					line = str(obj(msg, "payload"), "content")
+					break
+				}
+			}
+			if strings.Contains(line, "TLS>") {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	send("mount", "saurus.watch", M{"blocks": []string{bid}, "interactive": bid, "prefetch_session_id": sid,
 		"sizes": M{bid: M{"cols": 87, "rows": 31, "cell_width_px": 9, "cell_height_px": 18}}})
