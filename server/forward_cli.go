@@ -150,8 +150,8 @@ func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forward
 	}
 }
 
-func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error {
-	if len(specs) == 0 {
+func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string) error {
+	if len(specs) == 0 && agent == "" {
 		return fmt.Errorf("specify -L or -R and a port mapping")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -169,13 +169,21 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 	if e != nil {
 		return e
 	}
-	available, e := idleForwards(c, sid, label)
-	if e != nil {
-		return e
-	}
 	g := &forwardGroup{
 		host: host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
 		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
+	}
+	if agent != "" {
+		key, err := agentBlock(c, sid, owner, agent)
+		if err != nil {
+			return err
+		}
+		g.blocks[key] = forwardRequest{block: key, network: "unix", address: agent}
+		return g.run(ctx, c)
+	}
+	available, e := idleForwards(c, sid, label)
+	if e != nil {
+		return e
 	}
 	ready := false
 	created := map[string]forwardRequest{}

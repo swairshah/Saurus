@@ -70,6 +70,7 @@ const usage = `Saurus • persistent terminals
     [--tailscale-allow-tailnet-members] [--tailscale-auth-key-file FILE|-]
     [--tailscale-advertise-tag TAG] [--tailscale-control-url URL]
   saurus forward new -L localPort:localhost:port | -R remotePort:localhost:port
+  saurus forward ssh-agent [-s SESSION] [--agent PATH]
   saurus forward ls [-A] [-q | --json] | forward close ID... | forward close --orphaned
   saurus -S https://host.tailnet.ts.net ls
   saurus -S ssh://host ls | cp file host:path | forward localPort:host:port -S host
@@ -205,6 +206,10 @@ func run(argv []string) error {
 		}
 		switch topic {
 		case "forward", "fwd":
+			if sub == "ssh-agent" || (verb == "help" && arg(2) == "ssh-agent") {
+				fmt.Println(forwardAgentHelp)
+				return nil
+			}
 			fmt.Println(forwardHelp)
 		case "do":
 			fmt.Println(doHelp)
@@ -323,6 +328,19 @@ func run(argv []string) error {
 		paths, host, upload, err = transferArgs(args, host)
 		if err != nil {
 			return err
+		}
+	}
+	var agentPath string
+	if (verb == "forward" || verb == "fwd") && sub == "ssh-agent" {
+		if len(args) != 2 || len(cmd) > 0 || len(forwards) != 0 {
+			fmt.Fprintln(os.Stderr, "usage: saurus forward ssh-agent [-s SESSION] [--agent PATH]")
+			return exitStatus(2)
+		}
+		var err error
+		agentPath, err = selectedAgentSocket(options)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitStatus(2)
 		}
 	}
 	host = normalizeHostEndpoint(host)
@@ -463,7 +481,7 @@ func run(argv []string) error {
 		if strings.Contains(sub, ":") {
 			forwards = append(forwards, forwardSpec{false, sub})
 		}
-		if sub == "new" || len(forwards) > 0 {
+		if sub == "new" || len(forwards) > 0 || agentPath != "" {
 			if public {
 				target, err := cliTarget(c, sid, "session", "", "")
 				if err != nil {
@@ -471,10 +489,10 @@ func run(argv []string) error {
 				}
 				sid = str(target, "session_id")
 			}
-			return forwardCLI(c, host, sid, forwards)
+			return forwardCLI(c, host, sid, forwards, agentPath)
 		}
 		if sub == "" {
-			return fmt.Errorf("expected forward new, ls or close")
+			return fmt.Errorf("expected forward new, ssh-agent, ls or close")
 		}
 		return showForward(c, sid, sub, args[2:], options)
 	}

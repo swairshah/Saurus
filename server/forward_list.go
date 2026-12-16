@@ -14,6 +14,7 @@ const forwardHelp = `Manage session port forwards and Unix sockets.
 
   saurus forward new [-s SESSION] -L [LOOPBACK:]PORT:HOST:PORT
   saurus forward new [-s SESSION] -R [LOOPBACK:]PORT:HOST:PORT
+  saurus forward ssh-agent [-s SESSION] [--agent PATH]
   saurus forward ls [-s SESSION | -A] [--json | -q] [--short=false]
   saurus forward close [-s SESSION] (ID... | --orphaned | --all)
 
@@ -102,7 +103,7 @@ func forwardID(id string, short bool) string {
 func showForward(c *websocket.Conn, sid, sub string, ids []string, options map[string]string) error {
 	closeBlocks := sub == "close"
 	if !closeBlocks && sub != "ls" && sub != "list" {
-		return fmt.Errorf("expected forward new, ls or close")
+		return fmt.Errorf("expected forward new, ssh-agent, ls or close")
 	}
 	all := options["--all"] == "true"
 	orphaned := options["--orphaned"] == "true"

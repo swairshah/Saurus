@@ -17,7 +17,7 @@ var completionWords = map[string]string{
 	"window focus":     "next prev",
 	"block":            "ls list inspect focus close types call send send-key capture zoom move swap",
 	"client":           "ls list inspect",
-	"forward":          "new ls list close",
+	"forward":          "new ssh-agent ls list close",
 	"fwd":              "new ls list close",
 	"api":              "list describe call",
 	"server":           "run start status stop logs install uninstall pairing tailscale",
@@ -71,6 +71,7 @@ var completionFlags = map[string]string{
 	"server uninstall":      "--user --dry-run",
 	"cp":                    "--recursive",
 	"forward new":           "--local --remote --session",
+	"forward ssh-agent":     "--agent --session",
 	"forward ls":            "--session --all --json --quiet --short",
 	"forward list":          "--session --all --json --quiet --short",
 	"forward close":         "--session --all --orphaned",
@@ -90,6 +91,9 @@ func suggestions(previous []string) []string {
 				continue
 			}
 			values, known := completionValues[word]
+			if path == "forward ssh-agent" && word == "--agent" {
+				values = ""
+			}
 			if known || slices.Contains(strings.Fields("-S --server -C --client -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args"), word) {
 				i++
 				if i == len(previous) {
