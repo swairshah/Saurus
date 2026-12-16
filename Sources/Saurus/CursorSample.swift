@@ -41,9 +41,7 @@ struct CursorSample: View {
     let delay = CursorTiming.delay(
       ws.option("terminal.cursor.blink"), ws.metric("terminal.cursor.interval"))
     let size = min(ws.size, 36)
-    let font =
-      NSFont(name: ws.previewFace, size: size)
-      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    let font = ws.typeface.preview(size: size)
     let width = max(
       1, ("0" as NSString).size(withAttributes: [.font: font]).width + ws.previewCharacterSpacing)
     let height = ceil(

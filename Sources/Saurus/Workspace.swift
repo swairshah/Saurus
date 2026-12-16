@@ -221,10 +221,12 @@ final class Workspace: ObservableObject {
     ][option("terminal.keyboard.option")] {
       config = config.custom("macos-option-as-alt", alt)
     }
-    if let chosen = option("terminal.typography.style").nonempty {
-      config = config.custom("font-style", chosen)
-    } else if font.hasPrefix("Iosevka") {
-      config = config.custom("font-style", "Medium")
+    let selectedFace = typeface
+    if option("terminal.typography.style").nonempty != nil || font.hasPrefix("Iosevka") {
+      config = config.custom("font-style", selectedFace.style)
+    }
+    if let weight = selectedFace.weightOverride {
+      config = config.custom("font-variation", "wght=\(weight)")
     }
     for face in option("terminal.advanced_fonts.fallback_fonts").split(separator: ",") {
       let family = face.trimmingCharacters(in: .whitespacesAndNewlines)

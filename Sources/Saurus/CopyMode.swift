@@ -516,9 +516,7 @@ struct CopyOverlay: View {
     let colors = TerminalSelectionColors(ws)
     let grid = ws.surface?.surfaceSize
     let size = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
-    let font =
-      NSFont(name: ws.previewFace, size: size)
-      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    let font = ws.typeface.preview(size: size)
     let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
     let tracking =
       grid.map { CGFloat($0.cellWidthPixels) / scale - advance } ?? ws.previewCharacterSpacing

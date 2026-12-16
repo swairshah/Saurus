@@ -7,11 +7,13 @@ extension Workspace {
     return ["IosevkaTerm Nerd Font Mono", "Iosevka Slab", "Menlo"].first(where: available.contains)
       ?? "Menlo"
   }()
-  var previewFace: String {
-    let style = option("terminal.typography.style").nonempty
-      ?? (font.hasPrefix("Iosevka") ? "Medium" : "Regular")
-    let members = NSFontManager.shared.availableMembers(ofFontFamily: font) ?? []
-    return members.first { $0.count > 1 && $0[1] as? String == style }?.first as? String ?? font
+  var typeface: TerminalTypeface {
+    TerminalTypeface(family: font, style: option("terminal.typography.style"), size: size, prefs: prefs)
+  }
+  func setFontWeight(_ value: Int) {
+    let face = typeface
+    guard let bounds = face.range else { return }
+    setPreference(face.weightPreference, String(max(bounds.lowerBound, min(bounds.upperBound, value))))
   }
   var customCursor: Bool { enabled("terminal.cursor.smooth") || enabled("terminal.cursor.corners") }
   var textContrast: Double {
@@ -24,9 +26,7 @@ extension Workspace {
   var previewCharacterSpacing: Double {
     let value = metric("terminal.advanced_fonts.character_spacing")
     if option("terminal.advanced_fonts.character_spacing_unit") == "%" {
-      let face =
-        NSFont(name: font, size: size)
-        ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+      let face = typeface.preview(size: size)
       return value * ("0" as NSString).size(withAttributes: [.font: face]).width / 100
     }
     return value / (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)

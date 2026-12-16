@@ -331,7 +331,7 @@ private struct SelectionSample: View {
           in: RoundedRectangle(
             cornerRadius: ws.enabled("terminal.selection.corners") ? 4 : 0))
       Text(" -5")
-    }.font(.custom(ws.previewFace, size: ws.size)).tracking(ws.previewCharacterSpacing).lineLimit(1)
+    }.font(Font(ws.typeface.preview(size: ws.size))).tracking(ws.previewCharacterSpacing).lineLimit(1)
       .foregroundStyle(colors.foreground).padding(12).frame(maxWidth: .infinity, alignment: .leading)
       .background(colors.background, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, -4)
       .accessibilityElement(children: .ignore).accessibilityLabel("Selection preview")
@@ -344,27 +344,13 @@ private struct FontSettings: View {
   @State private var filter = ""
   private var style: Binding<String> {
     Binding(
-      get: {
-        ws.option("terminal.typography.style").nonempty
-          ?? (ws.font.hasPrefix("Iosevka") ? "Medium" : "Regular")
-      },
+      get: { ws.typeface.style },
       set: { p in ws.perform("client.setting.terminal.typography.style", ["value": p]) })
   }
   private var height: Binding<Int> {
     Binding(
       get: { Int(ws.metric("terminal.typography.line_height")) },
       set: { n in ws.perform("client.setting.terminal.typography.line_height", ["value": n]) })
-  }
-  private var members: [(name: String, style: String, weight: Int)] {
-    (NSFontManager.shared.availableMembers(ofFontFamily: ws.font) ?? []).compactMap { row in
-      guard row.count > 2, let post = row[0] as? String, let face = row[1] as? String,
-        let weight = row[2] as? NSNumber
-      else { return nil }
-      return (post, face, weight.intValue)
-    }
-  }
-  private var face: String {
-    members.first { $0.style == style.wrappedValue }?.name ?? members.first?.name ?? ws.font
   }
   private var preview: some View {
     let theme = ws.definition(dark: ws.dark)
@@ -389,7 +375,7 @@ private struct FontSettings: View {
           Text("Build complete! ").bold().foregroundStyle(color(2))
           Text("(1.24 sec)").italic().opacity(0.6)
         }
-      }.font(.custom(face, size: ws.size)).tracking(
+      }.font(Font(ws.typeface.preview(size: ws.size))).tracking(
         ws.previewCharacterSpacing
       )
       .lineLimit(1).fixedSize(horizontal: true, vertical: true).padding(10)
@@ -408,7 +394,7 @@ private struct FontSettings: View {
       HStack {
         Text("Terminal font")
         Spacer()
-        Text(ws.font).font(.custom(face, size: 13)).lineLimit(1)
+        Text(ws.font).font(Font(ws.typeface.preview(size: 13))).lineLimit(1)
         Button("Choose…") { showing = true }
           .buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 10)
           .background(.primary.opacity(0.07), in: Capsule())
@@ -441,8 +427,7 @@ private struct FontSettings: View {
         VStack(alignment: .leading, spacing: 7) {
           Text("Font style").foregroundStyle(.secondary)
           Picker("Font style", selection: style) {
-            let styles = Set(members.map { $0.style } + [style.wrappedValue])
-            ForEach(styles.sorted(), id: \.self) { v in Text(v).tag(v) }
+            ForEach(ws.typeface.styles, id: \.self) { v in Text(v).tag(v) }
           }.labelsHidden()
         }.frame(maxWidth: .infinity)
         Divider().frame(height: 49)
@@ -462,14 +447,23 @@ private struct FontSettings: View {
         Divider().frame(height: 49)
         VStack(alignment: .leading, spacing: 7) {
           Text("Weight").foregroundStyle(.secondary)
-          let weight = members.first { $0.style == style.wrappedValue }?.weight ?? 5
-          Text(
-            String(
-              [2: 100, 3: 200, 4: 300, 5: 400, 6: 500, 7: 500, 8: 600, 9: 700, 10: 800, 11: 900][
-                weight] ?? 400)
-          )
-          .monospacedDigit().frame(width: 65, height: 22).background(
-            .quaternary, in: RoundedRectangle(cornerRadius: 4))
+          let face = ws.typeface
+          if let bounds = face.range {
+            let weight = Binding(get: { ws.typeface.weight }, set: { ws.setFontWeight($0) })
+            HStack(spacing: 4) {
+              TextField("Font weight", value: weight, format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder).frame(width: 52)
+              Stepper("Font weight", value: weight, in: bounds).labelsHidden()
+            }
+            .help("Available weights \(bounds.lowerBound)–\(bounds.upperBound)")
+            .contextMenu {
+              Button("Reset Weight") { ws.setFontWeight(face.defaultWeight) }
+            }
+          } else {
+            Text(String(face.weight)).monospacedDigit().frame(width: 65, height: 22)
+              .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+              .help("Choose a variable font to adjust the weight.")
+          }
         }
         Divider().frame(height: 49)
         VStack(alignment: .leading, spacing: 7) {
