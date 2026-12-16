@@ -176,6 +176,10 @@ extension Workspace {
     case "pane.insert_file", "pane.insert_photo":
       chooseFiles(key, photos: name == "pane.insert_photo")
     case "pane.send_key":
+      if let launch = h.terminalLaunch, a.text("block_id").isEmpty {
+        launch.send(a.text("key"))
+        return true
+      }
       h.terminal("input", ["parts": [["key": a.text("key")]]], block: key)
     case "client.navigate.forward": stepThroughPanes(forward: true)
     case "client.scroll.pages":

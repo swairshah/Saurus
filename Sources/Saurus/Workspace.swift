@@ -64,7 +64,11 @@ final class Workspace: ObservableObject {
   let serverSettings = LocalServerSettings()
   @Published var showingPairDevice = false
   @Published var hostEditor: HostDraft?
-  var host: Host
+  var host: Host {
+    didSet {
+      if oldValue !== host, oldValue.terminalLaunch != nil { oldValue.cancelSelectionRequest() }
+    }
+  }
   var tab: Tab? {
     // An absent or closed quick session must never display another session's shell.
     if isQuick { return host.sessions.first(where: { $0.id == host.active })?.tab }
@@ -321,7 +325,10 @@ final class Workspace: ObservableObject {
         self.dismissListIfOutside(event)
         return self.handleTitlebarClick(event) ? nil : event
       }
-      if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
+      if event.type == .keyUp {
+        return self.releaseForwardedKey(event) || self.host.terminalLaunch?.release(event) == true
+          ? nil : event
+      }
       if event.type != .keyDown { return self.handleSidebarGesture(event) ? nil : event }
       guard self.handle(event) else { return event }
       return nil
@@ -653,6 +660,7 @@ final class Workspace: ObservableObject {
       search = false
       focus()
     }
+    host.deliverLaunchInput()
     updateTitle()
   }
   func updateTitle() {
@@ -767,7 +775,7 @@ final class Workspace: ObservableObject {
     host = h
     revealHost(h)
     collapsed.remove(h.id)
-    h.openTab(
+    h.openTerminal(
       "session.create",
       [
         "label": label,
@@ -783,8 +791,8 @@ final class Workspace: ObservableObject {
     pendingTarget = nil
     host = h
     collapsed.remove(s.id)
-    h.openTab("session.new_window", ["session_id": s.id, "focus": true, "layout": layout],
-              completion: completion)
+    h.openTerminal("session.new_window", ["session_id": s.id, "focus": true, "layout": layout],
+                   completion: completion)
   }
   func input(
     _ title: String, value: String = "", confirm: String = "Continue",

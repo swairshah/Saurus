@@ -51,6 +51,7 @@ extension Host {
   func cancelSelectionRequest() {
     selectionGeneration &+= 1
     pendingSelection = nil
+    terminalLaunch = nil
   }
 
   // Only follow a create/move issued by this window. A manual switch made
@@ -69,6 +70,10 @@ extension Host {
 
   func selectResult(_ result: Object, session: String) {
     cancelSelectionRequest()
+    followCreatedTab(result, session: session)
+  }
+
+  func followCreatedTab(_ result: Object, session: String) {
     let sid = result.text("session_id").nonempty ?? session
     let wid = result.text("window_id").nonempty ?? result.rows("initial_windows").first?.text("window_id")
     guard !sid.isEmpty || wid != nil else { return }

@@ -441,6 +441,7 @@ final class Host: Identifiable {
   var supportsTabPreparation = false
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?
+  var terminalLaunch: TerminalLaunchInput?
   var pendingSplitRatios = [String: Double]()
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   struct TabAddress: Hashable {
@@ -687,6 +688,7 @@ final class Host: Identifiable {
       }
       let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
       subscribeReadyPanes(activating: active, sizes: sizes)
+      deliverLaunchInput()
     }
   }
   // Ghostty's IO threads can finish a few milliseconds apart. Let the

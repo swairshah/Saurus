@@ -252,7 +252,10 @@ extension Workspace {
     let resolved = shortcuts.resolve(
       key, physical: physical, modes: copyBuffer != nil ? modes + [("copy", false)] : modes,
       sequence: sequence, searching: search)
-    return handleShortcut(resolved, key: key, event: event, inList: false)
+    if handleShortcut(resolved, key: key, event: event, inList: false) { return true }
+    guard let launch = host.terminalLaunch, !canvas, !filtering, !search, copyBuffer == nil,
+      !(window?.firstResponder is NSTextView) else { return false }
+    return launch.press(event)
   }
 
   private func handleShortcut(
@@ -661,7 +664,7 @@ extension Workspace {
         return
       }
       guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
-      h.call(
+      h.openTerminal(
         "session.new_split",
         [
           "anchor_id": key, "direction": horizontalSplit ? "horizontal" : "vertical",
@@ -705,7 +708,11 @@ extension Workspace {
         guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
         request["layout"] = layout
       }
-      h.call(create ? "session.new_layer" : "session.float_block", request)
+      if create {
+        h.openTerminal("session.new_layer", request)
+      } else {
+        h.call("session.float_block", request)
+      }
     case "pane.minimize_floating", "pane.minimize_all_floating":
       for layer in w?.layers ?? []
       where layer.floating
@@ -728,6 +735,10 @@ extension Workspace {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(key, forType: .string)
     case "pane.paste":
+      if let launch = h.terminalLaunch, a.text("block_id").isEmpty {
+        launch.paste()
+        return
+      }
       if !fromAPI, let view = surface?.attachedPlatformView as? AccessibleTerminal {
         view.paste(nil)
       } else {
