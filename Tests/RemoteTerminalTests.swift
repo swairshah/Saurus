@@ -426,5 +426,39 @@ private struct RemoteTabsView: View {
   try await waitFor("input after release") {
     h.surfaces[cold]?.session.readViewportText()?.contains("typed-8after-release") == true
   }
+
+  // A noisy agent on another session should finish without streaming its
+  // entire log. Its status comes from the control channel, even after the
+  // data channel pauses. Reuse the original view and race input with replay.
+  var tones = [String]()
+  ws.playActivitySound = { name, _ in tones.append(name) }
+  ws.prefs["notifications.activity.system_notifications"] = "false"
+  let agent = try #require(h.surfaces[cold])
+  func log() -> String { agent.session.readViewportText() ?? "" }
+  func job() -> Saurus.Tab? { h.sessions.flatMap(\.tabs).first { $0.focused?.id == cold } }
+  ws.select(h, tabs[1])
+  try await waitFor("foreground before log") { h.surfaces[selected]?.output.enabled == true }
+  h.terminal("write", ["data": "\u{1b}]7501;state=working:app=codex\u{7}"], block: cold)
+  try await waitFor("working") { job()?.focused?.state == "working" }
+  let burst = String(repeating: "logging in another session\r\n", count: 1024)
+  h.terminal("write", ["data": burst + "LOG-END\u{1b}]7501;state=done:app=codex\u{7}"], block: cold)
+  try await waitFor("background completion") { job()?.focused?.state == "done" }
+  let done = try #require(job())
+  #expect(tones == ["success"])
+  #expect(ws.tabIndicator(h, done) == .program("done"))
+  #expect(ws.trailingActivity(h, done) == nil)
+  h.subscribeReadyPanes()
+  try await Task.sleep(for: .milliseconds(300))
+  #expect(!log().contains("LOG-END"))
+  let resumed = ContinuousClock.now
+  ws.select(h, done)
+  #expect(h.surfaces[cold] === agent)
+  #expect(!ws.tabUnread(h, done))
+  try #require(agent.state.paste(text: "-NEXT"))
+  try await waitFor("resumed terminal") { log().contains("LOG-END-NEXT") }
+  print("Visited busy pane to fresh viewport and echo \(resumed.duration(to: .now))")
+  #expect(log().components(separatedBy: "LOG-END").count == 2)
+  #expect(log().components(separatedBy: "-NEXT").count == 2)
+  #expect(tones == ["success"])
   #expect(ws.notice.isEmpty)
 }

@@ -18,14 +18,14 @@ from reverse import bridge
 
 
 @contextmanager
-def delayed(lab, rtt, *, reply_gate=None, connections=None):
+def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
     # Schedule bytes independently, so a burst pays one round trip rather
     # than an artificial sleep per packet. This covers both control and data.
     path = lab.home / "delayed.sock"
     stop = threading.Event()
     sockets = []
 
-    def forward(src, dst, gate=None):
+    def forward(src, dst, gate=None, downstream=False):
         queued = deque()
         try:
             while not stop.is_set():
@@ -46,6 +46,8 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None):
                                 return
                             dst.sendall(chunk)
                         break
+                    if downstream and meter is not None:
+                        meter.record(len(data))
                     queued.append((time.monotonic() + rtt / 2, data))
             dst.shutdown(socket.SHUT_WR)
         except (OSError, ValueError):
@@ -63,8 +65,10 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None):
             remote.connect(str(lab.home / "server.sock"))
             if connections is not None:
                 connections.append(time.monotonic())
+            if meter is not None:
+                meter.accept(client)
             sockets.extend([client, remote])
-            for pair in [(client, remote), (remote, client, reply_gate)]:
+            for pair in [(client, remote), (remote, client, reply_gate, True)]:
                 threading.Thread(target=forward, args=pair, daemon=True).start()
 
     with socket.socket(socket.AF_UNIX) as listener:

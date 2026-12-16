@@ -49,7 +49,7 @@ def saurus_copy(home, env):
 
 
 @contextmanager
-def desktop(lab, reference):
+def desktop(lab, reference, *, relay_pids=None):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -93,6 +93,11 @@ def desktop(lab, reference):
             if (row.get("info") or {}).get("kind") != "app" or row.get("connection_state") != "connected":
                 continue
             pid = row["principal"]["pid"]
+            if reference and relay_pids is not None and pid == os.getpid():
+                # The private metering relay sees the actual desktop PID.
+                if any(app in relay_pids for app in ours()):
+                    return row["client_id"]
+                continue
             # Saurus connects via its bundled CLI child. Rex connects directly.
             if not reference:
                 pid = int(output("ps", "-p", str(pid), "-o", "ppid="))

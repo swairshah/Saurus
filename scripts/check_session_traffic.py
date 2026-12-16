@@ -1,0 +1,127 @@
+"""Measure only bytes sent over disposable lab sockets. No terminal contents are logged."""
+import argparse
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import threading
+import time
+
+from check_remote_latency import delayed
+from check_rex_desktop import desktop, wait_for
+from compare import REX, SAURUS, endpoint
+
+
+class Meter:
+    def __init__(self):
+        self.peers = set()
+        self.total = 0
+        self.lock = threading.Lock()
+
+    def accept(self, client):
+        # macOS LOCAL_PEERPID on the fixture's own Unix socket.
+        with self.lock:
+            self.peers.add(client.getsockopt(0, 2))
+
+    def __contains__(self, pid):
+        with self.lock:
+            return pid in self.peers
+
+    @property
+    def bytes(self):
+        with self.lock:
+            return self.total
+
+    def record(self, size):
+        with self.lock:
+            self.total += size
+
+
+def measured(server, reference):
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        meter = Meter()
+        address = stack.enter_context(delayed(lab, 0, meter=meter))
+        if reference:
+            # Isolate Rex discovery from the test's own unmetered CLI calls.
+            def local(*args):
+                return lab(*args)
+            root = lab.home / "client"
+            root.mkdir()
+            (root / "server.sock").symlink_to(address.removeprefix("unix://"))
+            (root / "init.lua").touch()
+            local.home, local.address = root, address
+            local.env = {k: v.replace(str(lab.home), str(root)) for k, v in lab.env.items()}
+        else:
+            local = stack.enter_context(endpoint(SAURUS))
+            local("new", "Local", "--shell=none", "--", "/bin/cat")
+            local("api", "call", "hosts.put",
+                  json.dumps({"host": {"label": "Metered", "endpoints": [address]}}))
+
+        def create(name):
+            # The unmetered CLI checks the marker even while the client is idle.
+            script = (r"stty -echo; while read -r id; do i=0; while [ $i -lt 64 ]; do "
+                      r"head -c 8192 /dev/zero | tr '\000' 'X'; i=$((i+1)); sleep 0.01; "
+                      r'''done; printf '\r\nDONE-%s\r\n' "$id"; done''')
+            result = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c", script))
+            return result["session_id"], result["initial_windows"][0]["block_ids"][0]
+
+        other, first = create("Other")
+        current, second = create("Current")
+        client = stack.enter_context(desktop(local, reference, relay_pids=meter))
+
+        def attached():
+            for row in json.loads(lab("client", "ls", "--json"))["clients"]:
+                if server == SAURUS:
+                    # A native subscription includes the entire state tree.
+                    if (row.get("info") or {}).get("kind") == "app":
+                        return True
+                elif {other, current}.issubset(row.get("session_ids") or []):
+                    return True
+            return False
+
+        wait_for("attached", attached)
+
+        def owner(block):
+            return json.loads(lab("block", "call", "size", "-b", block))["owner"]
+
+        def select(sid, block):
+            local("-C", client, "do", "session.select", "session_id=" + sid)
+            wait_for("sizing selected terminal", lambda: owner(block))
+            time.sleep(.5)
+
+        def burst(tag):
+            start = meter.bytes
+            lab("send", "-b", first, "--submit", tag)
+            wait_for("output completed", lambda: "DONE-" + tag in lab("capture", "-b", first, "--trim"))
+            time.sleep(.25)
+            return meter.bytes - start
+
+        select(other, first)
+        initial = owner(first)
+        visible = burst("active")
+        select(current, second)
+        inactive = burst("hidden")
+        assert owner(first) == initial
+        select(other, first)
+        again = burst("returned")
+        print(f"{'Rex' if reference else 'Saurus'} on {Path(server).name}: "
+              f"active {visible}, hidden {inactive}, returned {again} bytes", flush=True)
+        assert min(visible, again) >= 512 * 1024, (visible, again)
+        # Allow for desktop state and process events, framing and in-flight output.
+        assert inactive < 64 * 1024, inactive
+        if not reference:
+            select(current, second)
+            assert burst("parked") < 64 * 1024
+            assert owner(first) == initial
+            local("-C", client, "do", "client.tab.goto", "index=1")
+            wait_for("release of both parked and active grids on host switch",
+                     lambda: not owner(first) and not owner(second))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", action="store_true", help="also measure a private Rex.app")
+    if parser.parse_args().reference:
+        measured(REX, True)
+    for executable in (REX, SAURUS):
+        measured(executable, False)
