@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -36,6 +37,40 @@ func selectedAgentSocket(options map[string]string) (string, error) {
 		return "", fmt.Errorf("invalid agent socket path")
 	}
 	return filepath.Abs(expand(path))
+}
+
+// Use a dedicated SSH channel. ForwardAgent selects the relay independently
+// of the login identity. The local path is never part of the remote command.
+func sshAgentForward(host, sid, path string) error {
+	target, opts, err := sshConnection(host, false)
+	if err != nil {
+		return err
+	}
+	// Starting a daemon under this connection would give it the temporary
+	// agent as its default for every session. Only use an existing daemon.
+	args := []string{"forward", "ssh-agent", "--autostart=false", "--watch-stdin"}
+	if sid != "" {
+		args = append(args, "--session", sid)
+	}
+	opts = append(opts, "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ForwardAgent=$SAURUS_FORWARD_SOCKET", "--", target.user+target.host, remoteCommand(args))
+	cmd := exec.Command("ssh", opts...)
+	cmd.Env = append(os.Environ(), "SAURUS_FORWARD_SOCKET="+path)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// Hold an empty pipe open for the remote helper's lifetime, even when
+	// the local application's stdin is redirected from /dev/null.
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if err := cmd.Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() > 0 {
+			return exitStatus(exit.ExitCode())
+		}
+		return err
+	}
+	return nil
 }
 
 // The server has one agent listener per session. Keep the disconnected

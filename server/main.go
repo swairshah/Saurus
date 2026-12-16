@@ -377,6 +377,9 @@ func run(argv []string) error {
 		}
 	}
 	if host != "" && !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "unix://") {
+		if agentPath != "" {
+			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
+		}
 		return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
 	}
 	var invocation *doInvocation
@@ -489,7 +492,7 @@ func run(argv []string) error {
 				}
 				sid = str(target, "session_id")
 			}
-			return forwardCLI(c, host, sid, forwards, agentPath)
+			return forwardCLI(c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true")
 		}
 		if sub == "" {
 			return fmt.Errorf("expected forward new, ssh-agent, ls or close")

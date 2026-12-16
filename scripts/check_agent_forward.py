@@ -32,7 +32,8 @@ def exchange(name, listener):
         local.sendall(b"test-request")
         with listener.accept()[0] as remote:
             remote.settimeout(3)
-            assert remote.recv(12, socket.MSG_WAITALL) == b"test-request"
+            request = remote.recv(12, socket.MSG_WAITALL)
+            assert request == b"test-request", request
             remote.sendall(b"test-response")
             assert local.recv(13, socket.MSG_WAITALL) == b"test-response"
 

@@ -71,29 +71,36 @@ func remoteCommand(args []string) string {
 	}
 	return cmd.String()
 }
-func sshRun(host, verb, sub string, argv, paths []string, recursive, upload bool, forwards []forwardSpec) error {
+func sshConnection(host string, batch bool) (sshAddress, []string, error) {
 	target, e := parseSSH(host)
 	if e != nil {
-		return e
+		return target, nil, e
 	}
 	opts, e := tailSSHOptions(target.host, target.port)
 	if e != nil {
-		return e
+		return target, nil, e
 	}
 	if path := os.Getenv("SAURUS_SSH_AGENT_SOCKET"); path != "" {
 		if !filepath.IsAbs(path) || strings.ContainsAny(path, "\r\n") {
-			return fmt.Errorf("invalid SSH agent socket path")
+			return target, nil, fmt.Errorf("invalid SSH agent socket path")
 		}
 		if e := os.Setenv("SSH_AUTH_SOCK", path); e != nil {
-			return e
+			return target, nil, e
 		}
 		opts = append(opts, "-o", "IdentityAgent=SSH_AUTH_SOCK")
 	}
-	if verb == "bridge" || os.Getenv("SAURUS_SSH_BATCH") == "1" {
+	if batch || os.Getenv("SAURUS_SSH_BATCH") == "1" {
 		opts = append(opts, "-o", "BatchMode=yes")
 	}
 	if target.port != "" {
 		opts = append(opts, "-o", "Port="+target.port)
+	}
+	return target, opts, nil
+}
+func sshRun(host, verb, sub string, argv, paths []string, recursive, upload bool, forwards []forwardSpec) error {
+	target, opts, err := sshConnection(host, verb == "bridge")
+	if err != nil {
+		return err
 	}
 	dest := target.user + target.host
 	switch verb {
@@ -114,6 +121,9 @@ func sshRun(host, verb, sub string, argv, paths []string, recursive, upload bool
 		}
 		return external("scp", opts...)
 	case "forward", "fwd":
+		if sub == "ls" || sub == "list" || sub == "close" {
+			return external("ssh", append(opts, "-T", "--", dest, remoteCommand(argv))...)
+		}
 		opts = append(opts, "-o", "ExitOnForwardFailure=yes", "-N")
 		if len(forwards) == 0 && strings.Contains(sub, ":") {
 			forwards = append(forwards, forwardSpec{false, sub})

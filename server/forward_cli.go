@@ -150,7 +150,7 @@ func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forward
 	}
 }
 
-func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string) error {
+func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool) error {
 	if len(specs) == 0 && agent == "" {
 		return fmt.Errorf("specify -L or -R and a port mapping")
 	}
@@ -179,6 +179,14 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent 
 			return err
 		}
 		g.blocks[key] = forwardRequest{block: key, network: "unix", address: agent}
+		if watchStdin {
+			// The SSH channel closes its stdin when the invoking client goes away.
+			go func() {
+				var buf [1]byte
+				_, _ = os.Stdin.Read(buf[:])
+				stop()
+			}()
+		}
 		return g.run(ctx, c)
 	}
 	available, e := idleForwards(c, sid, label)

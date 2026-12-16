@@ -15,6 +15,7 @@ import sys
 import time
 
 import asyncssh
+from check_agent_forward import shell
 from compare import endpoint, SAURUS, REX, ROOT
 from reverse import bridge
 
@@ -121,6 +122,59 @@ def exercise(remote, port, key, known, reference):
         subprocess.run([sys.executable, str(ROOT / "scripts/check_forwards.py"), "--test-ssh", address, SAURUS],
                        env=env, check=True, timeout=24)
 
+        # Authentication uses the disposable login key. The relay must use
+        # a different fixture, even if its path contains spaces.
+        _, terminal = shell(remote, "agent-path", "new", "agent-test")
+        relay = str(home / "relay fixture.sock")
+        def agent_rows():
+            return json.loads(remote("forward", "ls", "-s", "agent-test", "--json"))["forwards"]
+
+        # OpenSSH negotiates a session binding before sending application
+        # traffic. Use a real, empty agent which handles that exchange.
+        empty = subprocess.Popen(["/usr/bin/ssh-agent", "-D", "-a", relay],
+                                 cwd=home, stdout=subprocess.DEVNULL, env=env)
+        try:
+            for _ in range(100):
+                if Path(relay).is_socket():
+                    break
+                time.sleep(.02)
+            assert Path(relay).is_socket()
+            for end in ("close", "disconnect"):
+                forward = subprocess.Popen(
+                    [*cmd, "forward", "ssh-agent", "-s", "agent-test", "--agent", relay],
+                    env=env, cwd=home, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    for _ in range(100):
+                        if forward.poll() is not None:
+                            raise RuntimeError(forward.communicate()[1][:350])
+                        if agent_rows():
+                            break
+                        time.sleep(.025)
+                    row, = json.loads(run("forward", "ls", "-s", "agent-test", "--json"))["forwards"]
+                    assert row["connect"] != relay
+                    test = subprocess.run(["/usr/bin/ssh-add", "-l"], timeout=5,
+                                          env=dict(env, SSH_AUTH_SOCK=terminal),
+                                          capture_output=True)
+                    assert test.returncode == 1 and b"no identities" in test.stdout, test.stderr
+                    if end == "close":
+                        run("forward", "close", "-s", "agent-test", row["block_id"])
+                    else:
+                        forward.terminate()
+                    forward.wait(timeout=5)
+                    for _ in range(100):
+                        if not agent_rows():
+                            break
+                        time.sleep(.025)
+                    assert not agent_rows()
+                finally:
+                    if forward.poll() is None:
+                        forward.kill()
+                        forward.wait()
+            print("OpenSSH used the selected relay socket and cleaned up on close and disconnect.")
+        finally:
+            empty.terminate()
+            empty.wait(timeout=4)
+
         if os.environ.get("SAURUS_TEST_DESKTOP_PASTE") == "1":
             from check_image_paste import check as check_paste
             from check_previews import check as check_preview
@@ -196,14 +250,20 @@ async def main(remote, reference):
         args = shlex.split(proc.command or "")
         if args == ["tic","-x","-o","$HOME/.terminfo","-"]:
             command = ["/usr/bin/tic", "-x", "-o", str(remote.home/".terminfo"), "-"]
-        elif len(args) < 2 or args[0] != "saurus" or args[1] not in {"bridge", "new", "ls", "send", "capture", "run", "insert-stream", "preview-stream"}:
+        elif len(args) < 2 or args[0] != "saurus" or args[1] not in {"bridge", "new", "ls", "send", "capture", "run", "insert-stream", "preview-stream", "forward"}:
             proc.exit(127)
             return
         else:
             command = [SAURUS, *args[1:]]
         pipe = asyncio.subprocess.PIPE
+        child_env = dict(remote.env)
+        child_env.pop("SSH_AUTH_SOCK", None)
+        relay_path = proc.channel.get_agent_path()
+        if relay_path:
+            assert args[1:3] == ["forward", "ssh-agent"]
+            child_env["SSH_AUTH_SOCK"] = relay_path
         child = await asyncio.create_subprocess_exec(
-            *command, cwd=remote.home, env=remote.env,
+            *command, cwd=remote.home, env=child_env,
             stdin=pipe, stdout=pipe, stderr=pipe)
         try:
             await proc.redirect(stdin=child.stdin, stdout=child.stdout, stderr=child.stderr)
