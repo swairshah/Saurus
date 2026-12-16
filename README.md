@@ -1,21 +1,8 @@
-# Saurus
 
-Saurus is an independent macOS terminal modeled on Rex. Manage local and remote sessions in one sidebar, split tabs into panes, and automate your workspace with Lua. Your shells keep running when you quit the app.
+Saurus is a macOS terminal modeled on Rex. Compatible with Rex server and plugins written in Lua. 
 
-## Homebrew
-
-**Mac app** · macOS 15 or later, Apple Silicon or Intel. The app starts its own server.
-
-```sh
-brew install --cask swairshah/tap/saurus
-open -a Saurus
-```
-
-**Optional CLI and standalone server** · macOS or Linux, arm64 or x86-64.
-
-```sh
-brew install swairshah/tap/saurus-server
-```
+Install : `brew install --cask swairshah/tap/saurus`
+Optional CLI and standalone server · macOS or Linux, arm64 or x86-64. `brew install swairshah/tap/saurus-server`
 
 [Run](#run) · [Lua plugins](#three-lua-plugins-to-try) · [Themes](#terminal-settings) · [Hosts](#saved-hosts)
 
