@@ -165,6 +165,11 @@ def check(rex):
             read("replay", bid)
             second("saurus.watch", blocks=[])
             assert dimensions()["owner"] == owner
+            # The returning owner reflows the 93-column snapshot on the
+            # resize marker. Check that replay here so the zoom assertion
+            # below reads the fresh snapshot from the next attachment.
+            assert dimensions()["columns"] == 110
+            assert "live-π".encode() in read("replay", bid)
         print("Two desktop clients handed off terminal ownership and applied deferred sizes.")
         spec = {"block": {"options": {"shell": "none", "login": False, "command": ["/bin/cat"]}}}
         split = send("session.new_split", anchor_id=bid, layout=spec, direction="horizontal",
