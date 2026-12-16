@@ -511,14 +511,18 @@ private struct RemoteTabsView: View {
   try await waitFor("initial prompt") { screen().contains("lab>") }
   for action in ["client.tab.new", "pane.split.right", "session.new"] {
     let old = try #require(ws.block?.id)
+    let start = ContinuousClock.now
     ws.perform(action)
     let launch = try #require(h.terminalLaunch)
     #expect(try ws.handle(key(.keyDown)))
     #expect(try ws.handle(key(.keyDown, repeatKey: true)))
     #expect(try launch.release(key(.keyUp)))
-    try await waitFor(action) {
-      ws.block?.id != old && h.terminalLaunch == nil && screen().contains("lab>aa")
+    try await waitFor(action + " prompt") {
+      ws.block?.id != old && screen().contains("lab>")
     }
+    let prompt = start.duration(to: .now)
+    try await waitFor(action) { h.terminalLaunch == nil && screen().contains("lab>aa") }
+    print("New terminal \(action) to viewport \(prompt), to echo \(start.duration(to: .now))")
     #expect(launch.pane == ws.block?.id)
   }
 }

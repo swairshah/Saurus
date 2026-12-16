@@ -96,6 +96,10 @@ def native(server):
             ["swift", "test", "--skip-build", "--filter", "remoteLaunchTyping"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
         assert run.returncode == 0 and "remoteLaunchTyping() passed" in run.stdout, run.stdout[-2000:]
+        measurements = [line for line in run.stdout.splitlines() if line.startswith("New terminal ")]
+        assert len(measurements) == 3, run.stdout[-1200:]
+        for line in measurements:
+            print(Path(server).name, line, flush=True)
         sessions = json.loads(lab("ls", "--json"))["sessions"]
         blocks = [block for s in sessions
                   for block in json.loads(lab("block", "ls", "-s", s["session_id"], "--json"))["blocks"]]
@@ -103,6 +107,48 @@ def native(server):
         assert all("lab>" in s for s in screens), screens
         assert sorted(s.split("lab>")[-1] for s in screens) == ["", "aa", "aa", "aa"], screens
         print(f"{Path(server).name} received one press and repeat only in each new terminal.")
+
+
+def fullscreen(server):
+    """A second viewer takes the new terminal before its first measured watch."""
+    with endpoint(server) as lab, delayed(lab, .080) as address:
+        sid = json.loads(lab("new", "start", "--json", "--shell=none", "--", "/bin/cat"))["session_id"]
+        cmd = [SAURUS, "-S", address, "--autostart=false"]
+        other = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cmd, lab.env) as (send, until), bridge(other, lab.env, raw=True) as (second, _):
+            send("saurus.subscribe")
+            until(lambda m: m["type"] == "state")
+            owner = second("session.attach", session_id=sid)["client_id"]
+            script = r"stty raw -echo; printf '\033[?1049h\033[2J\033[HGRID>'; exec /bin/cat"
+            options = dict(shell="none", login=False, command=["/bin/sh", "-c", script])
+            layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+            bid = send("session.new_window", session_id=sid, focus=True, layout=layout)["block_id"]
+            until(lambda m: m["type"] == "state" and any(
+                w.get("focused_block_id") == bid for s in m["state"]["sessions"] for w in s["windows"]))
+            pane = dict(session_id=sid, block_id=bid)
+            second("session.own_block", session_id=sid, block_ids=[bid], mode="take")
+            second("block.method", **pane, method="resize",
+                   args=dict(columns=143, rows=36, cell_width_px=10, cell_height_px=20))
+            assert second("block.method", **pane, method="modes", args={})["screen"] == "alternate"
+            assert second("block.method", **pane, method="size", args={})["owner"] == owner
+            grid = dict(cols=87, rows=31, cell_width_px=9, cell_height_px=18)
+            mount = send.start("saurus.watch", prefetch_session_id=sid, blocks=[bid],
+                               visible_blocks=[bid], interactive=bid, sizes={bid: grid})
+            key = send.start("block.method", **pane, method="write", args={"data": "abc"})
+            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            data = b64decode(replay["data"])
+            send.finish(mount)
+            assert send.finish(key)["bytes_written"] == 3
+            final = second("block.method", **pane, method="size", args={})
+            assert final["owner"] != owner and final["columns"] == 87 and final["rows"] == 31, final
+            send("block.method", **pane, method="write", args={"data": "!"})
+            while b"!" not in data:
+                msg = until(lambda m: m["type"] in ("replay", "output") and m["block_id"] == bid)
+                assert msg["type"] == "output", "a provisional screen reached the desktop"
+                data += b64decode(msg["data"])
+            assert data.count(b"GRID>") == data.count(b"abc") == 1, data[-200:]
+            assert lab("capture", "-b", bid, "--trim").strip() == "GRID>abc!"
+            print(f"{Path(server).name} handed off a new full-screen tab at 87x31 with one replay and one echo.")
 
 
 def packaged():
@@ -180,6 +226,8 @@ if __name__ == "__main__":
     if args.baseline:
         check(args.baseline)
     check(SAURUS)
+    for server in (REX, SAURUS):
+        fullscreen(server)
     if args.packaged:
         packaged()
     if args.native:
