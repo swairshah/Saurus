@@ -52,6 +52,8 @@ int main(int n, char **argv) {
             raise AssertionError(label + "\n" + result.stdout[-1600:])
         print(f"{label} switched through Pi, Codex, Claude Code, Antigravity, Neovim with a nested status and a Python script, "
               "returning to the shell tile each time.", flush=True)
+        if not legacy:
+            print(f"{label} chimed once per agent return and stayed quiet for the editor and script.")
 
 
 if __name__ == "__main__":

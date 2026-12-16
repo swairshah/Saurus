@@ -200,6 +200,9 @@ import Testing
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
   let root = try #require(env["SAURUS_PROGRAM_LAB"])
   let ws = Workspace(helperURL: helper)
+  ws.prefs = [:]
+  var sounds = [String]()
+  ws.playActivitySound = { name, _ in sounds.append(name) }
   ws.start()
   defer { ws.stop() }
   let h = ws.local
@@ -220,8 +223,10 @@ import Testing
     ("pi", "pi"), ("codex", "codex"), ("claude", "claude-code"),
     ("agy", "antigravity"), ("nvim", "neovim"),
   ] {
+    sounds.removeAll()
     h.terminal("write", ["data": "\(root)/\(exe)\r"])
     try await wait(slug)
+    #expect(sounds.isEmpty)
     if exe == "codex" {
       for _ in 0..<60 {
         if h.block?.app == "codex" { break }
@@ -242,6 +247,15 @@ import Testing
     #expect(h.block?.id == id)
     h.terminal("write", ["data": "\r"])
     try await wait("shell")
+    if env["SAURUS_LEGACY_LAB"] != "1" {
+      let tab = try #require(h.tab)
+      let agent = exe != "nvim"
+      #expect(sounds == (agent ? ["success"] : []), "Exited \(exe)")
+      #expect(ws.tabIndicator(h, tab) == (agent ? .program("done") : nil), "Exited \(exe)")
+      #expect(ws.trailingActivity(h, tab) == nil)
+      ws.select(h, tab)
+      #expect(!ws.tabUnread(h, tab))
+    }
   }
   if env["SAURUS_LEGACY_LAB"] != "1" {
     let python = try #require(env["SAURUS_PYTHON"])
@@ -250,6 +264,7 @@ import Testing
     #expect(h.block?.program == "workbench.py")
     h.terminal("write", ["data": "\r"])
     try await wait("shell")
+    #expect(sounds.isEmpty)
   }
   #expect(h.block?.id == id)
 }
