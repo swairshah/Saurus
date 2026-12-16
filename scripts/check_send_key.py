@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Compare CLI key actions, Lua interception and direct input on private PTYs."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from check_input import COLLECT
+from compare import REX, SAURUS, endpoint
+from reverse import bridge
+
+
+def exercise(cli, server, mode):
+    with endpoint(server) as lab:
+        output = lab.home / "received"
+        info = json.loads(lab("new", "keyboard", "--json", "--shell=none", "--",
+                              sys.executable, "-c", COLLECT, str(output), mode))
+        sid = info["session_id"]
+        bid = info["initial_windows"][0]["block_ids"][0]
+        for _ in range(200):
+            if output.exists():
+                break
+            time.sleep(.01)
+        assert output.exists()
+        (lab.home / "init.lua").write_text("""
+rex.bind("ctrl+g", function() return true end)
+rex.bind("alt+[KeyY]", function() return true end)
+rex.bind("ctrl+u", function() return false end)
+""")
+        lab("config", "reload")
+        prefix = ["-S", lab.address, "--autostart=false"]
+        records = {}
+        with bridge([SAURUS, *prefix], lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+
+            def direct(parts):
+                return send("block.method", session_id=sid, block_id=bid,
+                            method="input", args={"parts": parts})
+
+            def collect(label):
+                # A marker lets us assert even a release or a consumed key
+                # wrote zero bytes, without relying on a sleep after each key.
+                marker = b"|boundary|"
+                direct([dict(text=marker.decode())])
+                for _ in range(200):
+                    data = output.read_bytes()[start:]
+                    if data.endswith(marker):
+                        records[label] = data[:-len(marker)]
+                        return
+                    time.sleep(.01)
+                raise AssertionError((label, data[-100:]))
+
+            def keys(label, *args, error=False, target=("-b", bid), command=("send-key",)):
+                nonlocal start
+                start = output.stat().st_size
+                result = subprocess.run([cli, *prefix, *command, *target, *args], cwd=lab.home,
+                                        env=lab.env, capture_output=True, timeout=10)
+                assert result.returncode == (2 if error else 0), (args, result.stderr[:300])
+                collect(label)
+                if error:
+                    assert not records[label], (label, records[label])
+                    records[label] = result.stderr.splitlines()[0]
+
+            start = 0
+            keys("bound", "ctrl+g")
+            keys("physical binding", "alt+y")
+            keys("declined", "ctrl+u")
+            for action in ("press", "repeat", "release"):
+                keys(action, "--action", action, "shift+1", "ctrl+[KeyQ]", "numpad_enter")
+                keys("bound " + action, "--action=" + action, "ctrl+g")
+            keys("physical", "[Slash]", "[Digit1]", "shift+[KeyA]", "[Numpad4]",
+                 "numpad_add", "alt+shift+a", "plus", ">", "shift+space", "f25")
+            keys("separator", "a", "--", "-")
+            keys("session", "b", target=("-s", "keyboard"))
+            keys("block alias", "--action", "press", "a", "b", command=("block", "send-key"))
+            keys("bad batch", "a", "[Nope]", error=True)
+            keys("bad action", "--action", "both", "a", error=True)
+            keys("empty action", "--action=", "a", error=True)
+            start = output.stat().st_size
+            parts = [dict(key=k) for k in ("ctrl+g", "alt+[KeyY]", "shift+1", "ctrl+[KeyQ]",
+                                           "alt+shift+a", "numpad_add", "plus", "[Slash]")]
+            count = direct(parts)["bytes_written"]
+            collect("direct")
+            assert len(records["direct"]) == count
+            start = output.stat().st_size
+            try:
+                direct([dict(text="partial"), dict(key="ctrl+[Nope]")])
+            except ValueError as error:
+                records["rejection"] = str(error)
+            else:
+                raise AssertionError("invalid direct input accepted")
+            collect("atomic")
+            assert not records["atomic"]
+            assert records["bound press"] == records["bound repeat"] == b""
+            if mode == "plain":
+                assert records["bound"] == records["physical binding"] == b""
+                assert records["direct"].startswith(b"\x07\x1by")
+                assert records["declined"] == b"\x15"
+            else:
+                assert records["release"] and records["press"] != records["repeat"]
+                assert records["bound"] == records["bound release"] != b""
+        return records
+
+
+if __name__ == "__main__":
+    for mode in ("plain", "kitty"):
+        reference = exercise(REX, REX, mode)
+        for cli, server in ((REX, SAURUS), (SAURUS, REX), (SAURUS, SAURUS)):
+            actual = exercise(cli, server, mode)
+            for label, expected in reference.items():
+                assert actual[label] == expected, (mode, label, actual[label], expected)
+            print(f"{Path(cli).name} → {Path(server).name} matched {len(reference)} {mode} checks.")
