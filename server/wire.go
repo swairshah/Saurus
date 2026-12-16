@@ -102,7 +102,10 @@ func (d *Server) desktopState(active string) M {
 	state.Hosts = d.book.desktop
 	config := M{"block_actions": localPaletteActions}
 	maps.Copy(config, d.config.meta)
-	return M{"type": "state", "extended_status": true, "live_programs": true, "state": state, "config": config, "config_error": d.configError, "seq": d.seq}
+	return M{
+		"type": "state", "extended_status": true, "selection_ranges": true, "live_programs": true,
+		"state": state, "config": config, "config_error": d.configError, "seq": d.seq,
+	}
 }
 func closedEvent(sid string, b *Block, reason string) M {
 	return M{"session_id": sid, "block_id": b.ID, "reason": reason, "creator_name": b.Creator, "label": b.Label, "flavor": b.Flavor}
@@ -190,6 +193,10 @@ func (d *Server) output(b *Block, data []byte) {
 // user prompt. Replies and read-only calls can always use this connection.
 func orderedRPC(method string, args M) bool {
 	switch method {
+	case "saurus.selection", "saurus.watch":
+		// Resolve a completed drag before the next watch drops its pane.
+		// Both operate on the peer's current view, in socket read order.
+		return false
 	case "block.method":
 		// The desktop writes ordinary text through block.method while
 		// shortcuts arrive as client.key or block.event on the same socket.

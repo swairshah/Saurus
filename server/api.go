@@ -252,6 +252,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.watch = desired
 		changes.publish(d)
 		return ok, nil
+	case "saurus.selection":
+		d.desktopSelection(peer, p)
+		return ok, nil
 	case "saurus.state":
 		return d.desktopState(d.desktopSession(peer)), nil
 	case "server.apple.privacy_status":

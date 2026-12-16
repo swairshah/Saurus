@@ -64,14 +64,7 @@ func (p *mouseSelection) handle(b *Block, at captureCell, release bool, emit fun
 		}
 	}
 	opts := captureOptions{selected: true, start: start, end: end, clicks: p.clicks, trim: true, unwrap: true}
-	_, _, _, native := b.ghost.capturePosition()
-	var text string
-	if native {
-		text, _ = b.ghost.captureArea(opts)
-	} else {
-		text = b.portableMouseText(opts)
-	}
-	if text = strings.TrimRight(text, " \t\r\n"); text != "" {
+	if text := b.selectionText(opts); text != "" {
 		emit("selection_copied", b.selectionPayload(text))
 	}
 }
@@ -124,10 +117,10 @@ func (b *Block) portableMouseText(o captureOptions) string {
 	var out strings.Builder
 	for y := o.start.y; y <= o.end.y; y++ {
 		from, to := 0, b.Cols-1
-		if y == o.start.y {
+		if o.rect || y == o.start.y {
 			from = o.start.x
 		}
-		if y == o.end.y {
+		if o.rect || y == o.end.y {
 			to = o.end.x
 		}
 		var row strings.Builder
