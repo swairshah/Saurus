@@ -194,6 +194,16 @@ import Testing
   try await waitFor("second echo") { screen().contains("next$ ls") }
   let after = screen().components(separatedBy: "\n")
   let first = try #require(after.firstIndex { $0.contains("user@server:~/play$ ls") })
-  #expect(after.firstIndex { $0.contains("next$ ls") } == first + 1)
+  let last = try #require(after.firstIndex { $0.contains("next$ ls") })
+  try #require(last > first)
+  let rendered = after[first...last].map { $0.trimmingCharacters(in: .whitespaces) }
+  if env["SAURUS_BASH_REFLOW"] == "1" {
+    // The parent test compares these exact rows with both the PTY bytes
+    // and the server grid, including any diagnostics printed by the shell.
+    let encoded = try JSONEncoder().encode(rendered)
+    print("Bash rows " + String(decoding: encoded, as: UTF8.self))
+  } else {
+    #expect(rendered == ["user@server:~/play$ ls", "next$ ls"])
+  }
   #expect(!ws.notice.contains("cell pixel metrics"))
 }
