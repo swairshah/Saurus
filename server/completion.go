@@ -17,8 +17,8 @@ var completionWords = map[string]string{
 	"window focus":     "next prev",
 	"block":            "ls list inspect focus close types call send send-key capture zoom move swap",
 	"client":           "ls list inspect",
-	"forward":          "new ssh-agent ls list close",
-	"fwd":              "new ls list close",
+	"forward":          "new open share ssh-agent ls list close",
+	"fwd":              "new open share ssh-agent ls list close",
 	"api":              "list describe call",
 	"server":           "run start status stop logs install uninstall pairing tailscale",
 	"server pairing":   "open close confirm reject remove",
@@ -70,6 +70,8 @@ var completionFlags = map[string]string{
 	"server install":        "--user --dry-run",
 	"server uninstall":      "--user --dry-run",
 	"cp":                    "--recursive",
+	"forward open":          "--session --bind --port --url-only",
+	"forward share":         "--session --bind --port",
 	"forward new":           "--local --remote --session",
 	"forward ssh-agent":     "--agent --session",
 	"forward ls":            "--session --all --json --quiet --short",
@@ -94,13 +96,16 @@ func suggestions(previous []string) []string {
 			if path == "forward ssh-agent" && word == "--agent" {
 				values = ""
 			}
-			if known || slices.Contains(strings.Fields("-S --server -C --client -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args"), word) {
+			if known || slices.Contains(strings.Fields("-S --server -C --client -p --port --bind -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args"), word) {
 				i++
 				if i == len(previous) {
 					return strings.Fields(values)
 				}
 			}
 			continue
+		}
+		if path == "" && word == "fwd" {
+			word = "forward"
 		}
 		path = strings.TrimSpace(path + " " + word)
 	}

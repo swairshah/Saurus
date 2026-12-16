@@ -70,6 +70,8 @@ const usage = `Saurus • persistent terminals
     [--tailscale-allow-tailnet-members] [--tailscale-auth-key-file FILE|-]
     [--tailscale-advertise-tag TAG] [--tailscale-control-url URL]
   saurus forward new -L localPort:localhost:port | -R remotePort:localhost:port
+  saurus forward open [--url-only] URL|HOST:PORT|PORT|BLOCK
+  saurus forward share URL|HOST:PORT|PORT
   saurus forward ssh-agent [-s SESSION] [--agent PATH]
   saurus forward ls [-A] [-q | --json] | forward close ID... | forward close --orphaned
   saurus -S https://host.tailnet.ts.net ls
@@ -129,7 +131,7 @@ func run(argv []string) error {
 		pos := i
 		k, val, has := strings.Cut(v, "=")
 		switch k {
-		case originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
+		case "-p", "--port", "--bind", "--color", originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
 			if !has {
 				i++
 				if i == len(argv) {
@@ -206,7 +208,17 @@ func run(argv []string) error {
 		}
 		switch topic {
 		case "forward", "fwd":
-			if sub == "ssh-agent" || (verb == "help" && arg(2) == "ssh-agent") {
+			if verb == "help" {
+				sub = arg(2)
+			}
+			switch sub {
+			case "open":
+				fmt.Println(forwardOpenHelp)
+				return nil
+			case "share":
+				fmt.Println(forwardShareHelp)
+				return nil
+			case "ssh-agent":
 				fmt.Println(forwardAgentHelp)
 				return nil
 			}
@@ -328,6 +340,20 @@ func run(argv []string) error {
 		paths, host, upload, err = transferArgs(args, host)
 		if err != nil {
 			return err
+		}
+	}
+	var shortcut *forwardTarget
+	if (verb == "forward" || verb == "fwd") && (sub == "open" || sub == "share") {
+		targets := append(args[2:], cmd...)
+		if len(targets) != 1 || len(forwards) != 0 {
+			fmt.Fprintf(os.Stderr, "usage: saurus forward %s [options] TARGET\n", sub)
+			return exitStatus(2)
+		}
+		var err error
+		shortcut, err = parseForwardTarget(sub, targets[0], options)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitStatus(2)
 		}
 	}
 	var agentPath string
@@ -484,18 +510,26 @@ func run(argv []string) error {
 		if strings.Contains(sub, ":") {
 			forwards = append(forwards, forwardSpec{false, sub})
 		}
-		if sub == "new" || len(forwards) > 0 || agentPath != "" {
-			if public {
+		if sub == "new" || len(forwards) > 0 || agentPath != "" || shortcut != nil {
+			// A named pane can belong to any session when -s is omitted.
+			if sid != "" || public && (shortcut == nil || shortcut.block == "") {
 				target, err := cliTarget(c, sid, "session", "", "")
 				if err != nil {
 					return err
 				}
 				sid = str(target, "session_id")
 			}
-			return forwardCLI(c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true")
+			if shortcut != nil {
+				sid, e = shortcut.resolve(c, sid)
+				if e != nil {
+					return e
+				}
+				forwards = []forwardSpec{{reverse: shortcut.share, spec: shortcut.bind + ":" + shortcut.address}}
+			}
+			return forwardCLI(c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true", shortcut)
 		}
 		if sub == "" {
-			return fmt.Errorf("expected forward new, ssh-agent, ls or close")
+			return fmt.Errorf("expected forward new, open, share, ssh-agent, ls or close")
 		}
 		return showForward(c, sid, sub, args[2:], options)
 	}

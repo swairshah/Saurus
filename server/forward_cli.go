@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -168,7 +169,7 @@ func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forward
 	}
 }
 
-func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool) error {
+func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool, shortcut *forwardTarget) error {
 	if len(specs) == 0 && agent == "" {
 		return fmt.Errorf("specify -L or -R and a port mapping")
 	}
@@ -279,6 +280,39 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent 
 		for _, key := range reuse {
 			if str(findRow(reply, "blocks", "block_id", key), "owner") != owner {
 				return fmt.Errorf("forward %s is already in use", key)
+			}
+		}
+	}
+	if shortcut != nil {
+		// open and share each manage one listener. Port 0 is only known
+		// after creation. Ask the listening side for its assigned address.
+		for key := range g.blocks {
+			var address string
+			if l := g.listeners[key]; l != nil {
+				address = l.Addr().String()
+			} else {
+				info, err := rpc(c, tunnel+".info", M{"session_id": sid, "block_id": key})
+				if err != nil {
+					return err
+				}
+				address = str(info, "address")
+				if u, err := url.Parse(host); err == nil && u.Scheme == "https" {
+					shortcut.serverName = u.Hostname()
+				}
+			}
+			link, err := shortcut.published(address)
+			if err != nil {
+				return err
+			}
+			if _, err = fmt.Println(link); err != nil {
+				return err
+			}
+			if shortcut.open {
+				go func() {
+					if err := launchForwardURL(ctx, link); err != nil && ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "Could not open the URL automatically.", err)
+					}
+				}()
 			}
 		}
 	}

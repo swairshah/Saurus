@@ -14,14 +14,16 @@ const forwardHelp = `Manage session port forwards and Unix sockets.
 
   saurus forward new [-s SESSION] -L [LOOPBACK:]PORT:HOST:PORT
   saurus forward new [-s SESSION] -R [LOOPBACK:]PORT:HOST:PORT
+  saurus forward open [--url-only] [-s SESSION] URL|HOST:PORT|PORT|BLOCK
+  saurus forward share [-s SESSION] URL|HOST:PORT|PORT
   saurus forward ssh-agent [-s SESSION] [--agent PATH]
   saurus forward ls [-s SESSION | -A] [--json | -q] [--short=false]
   saurus forward close [-s SESSION] (ID... | --orphaned | --all)
 
 -L listens on this machine. -R listens on the server. Repeat either flag
 to manage several forwards together. Port 0 chooses an available listener.
-Use a loopback address or localhost for TCP. For Unix sockets use absolute
-paths or ~/ paths on the server. Relative paths like ./app.sock work on
+Listeners default to loopback. Use '*' for all interfaces. For Unix
+sockets use absolute paths or ~/ paths on the server. Relative paths like ./app.sock work on
 the client. The helper reconnects to the original blocks if the native
 control connection drops. Existing connections are reset.
 
@@ -122,7 +124,7 @@ func forwardID(id string, short bool) string {
 func showForward(c *websocket.Conn, sid, sub string, ids []string, options map[string]string) error {
 	closeBlocks := sub == "close"
 	if !closeBlocks && sub != "ls" && sub != "list" {
-		return fmt.Errorf("expected forward new, ssh-agent, ls or close")
+		return fmt.Errorf("expected forward new, open, share, ssh-agent, ls or close")
 	}
 	all := options["--all"] == "true"
 	orphaned := options["--orphaned"] == "true"
