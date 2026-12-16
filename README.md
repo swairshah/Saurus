@@ -168,11 +168,16 @@ List server actions with `./dist/saurus actions`. Use `./dist/saurus actions -C 
 ./dist/saurus do -e 'return rex.args' --args '{"word":"007","count":3}'
 ./dist/saurus do -s work examples/jobs.lua --json
 ./dist/saurus do --all --for 30s -e 'rex.on("session_created", function(c,e) print(e.session.label) end)'
+./dist/saurus do --all --for 30s -e 'rex.on("terminal.ports_changed", function(c,e) print(c.block_id, #e.ports) end)'
 ```
 
 Pass a configured action name after `do`, or use `do file.lua -a NAME` to call an action declared in a script. For a declaration such as `args={word="string",flag="boolean?"}`, `word=123 flag=yes` passes a string and a boolean to `run(ctx,args)`. Explicit JSON preserves the supplied types. Use `--args @input.json` for a file or `--args -` for stdin. A script can also come from stdin via `do -`. Only one source can read stdin per invocation.
 
 On Unix sockets and HTTPS connections, the CLI runs inline and file scripts in its own process. Configured actions run on the server. A script receives `rex.args` and any selected session, block or client IDs. It prints the return value before its timers and event handlers run. Use `--for` to limit the listener phase or `--fail-fast` to stop on a callback error. Press Control-C to stop a listener.
+
+For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
+
+Use `session_view_changed` to refresh the layout once after an edit, even when several panes changed owners. Closing a tab can leave the session empty. Check for an absent window ID on `active_window_changed` before looking up a pane.
 
 In scripts, `print` goes to stdout and `rex.log` goes to stderr. Add `-v` to show debug messages. Use `rex.exec` for processes. The Lua runtime rejects `io.popen` and `os.execute`.
 
