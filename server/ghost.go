@@ -282,6 +282,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+const supportsTerminalReplies = true
+
 type ghostScreen struct {
 	ptr         C.GhosttyTerminal
 	replies     *C.TerminalReplies

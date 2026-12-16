@@ -141,7 +141,7 @@ final class TerminalDisplay {
     reveal()
     let output = stream.render(data)
     if stream.cursorColor != priorColor { updateColor() }
-    // Public servers already answer terminal queries. Use Ghostty's
+    // When the server answers terminal queries, use Ghostty's
     // reply-suppressed write without resetting live cursor or stream state.
     if replay || serverReplies {
       session.receiveReplay(output)

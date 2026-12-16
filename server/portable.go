@@ -4,6 +4,8 @@ package main
 
 import "github.com/charmbracelet/x/ansi"
 
+const supportsTerminalReplies = false
+
 // The standalone, pure Go build runs without a platform-specific VT archive.
 type ghostScreen struct {
 	afterCSI                   []byte

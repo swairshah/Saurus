@@ -6,6 +6,7 @@ mixed client/server combinations. The test uses separate disposable profiles.
 """
 import argparse
 import json
+import re
 import sys
 
 from check_rex_desktop import desktop, wait_for
@@ -27,13 +28,14 @@ while True:
     (dest / "ask").unlink()
     if (dest / "single").exists():
         # The server and viewer must not both answer a single request.
-        os.write(1, b"\033[6n\033]4;75;?\007")
+        (dest / "single").unlink()
+        os.write(1, b"\033[6n\033]4;75;?\007\033[?996n\033[c\033[>c")
         data = b""
         while select.select([0], [], [], .25)[0]:
             data += os.read(0, 8192)
         (dest / "sample").write_bytes(data)
         (dest / "sample").replace(dest / "answers")
-        break
+        continue
     colors = {}
     for i in range(0, len(keys), 32):
         data = b""
@@ -49,7 +51,6 @@ while True:
                 break
     (dest / "sample").write_text(json.dumps(colors))
     (dest / "sample").replace(dest / "colors")
-time.sleep(10)
 """
 
 
@@ -121,12 +122,20 @@ def samples(reference, server):
                 else:
                     raise AssertionError((mode, invalid))
             record(("unchanged", "light"))
-            (lab.home / "single").touch()
-            (lab.home / "ask").touch()
-            answers = lab.home / "answers"
-            wait_for("cursor and color reports", answers.exists)
-            data = answers.read_bytes()
-            assert data.count(b"\033[") == data.count(b"\033]4;75;") == 1, data[:300]
+            for name, mode in (("coastal-linen", 2), ("abyssal-trench", 1)):
+                perform("theme.change", name=name)
+                expected = result[("colors", name, True)]
+                wait_for(name, lambda: read() == expected)
+                answers = lab.home / "answers"
+                answers.unlink(missing_ok=True)
+                (lab.home / "single").touch()
+                (lab.home / "ask").touch()
+                wait_for("cursor, color and device reports", answers.exists)
+                data = answers.read_bytes()
+                assert len(re.findall(rb"\033\[\d+;\d+R", data)) == 1, data[:300]
+                assert data.count(b"\033]4;75;") == 1, data[:300]
+                assert data.count(b"\033[?997;") == 1 and f"\033[?997;{mode}n".encode() in data, data
+                assert data.count(b"\033[?62;22c") == data.count(b"\033[>1;0;0c") == 1, data
     return result
 
 

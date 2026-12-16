@@ -268,8 +268,12 @@ func TestDesktopWatchMeasurements(t *testing.T) {
 	a := f.create()
 	b := str(f.call("session.new_split", M{"anchor_id": a, "layout": leaf("/bin/cat")}), "block_id")
 	f.call("saurus.subscribe", M{})
-	if !flag(f.call("saurus.state", M{}), "sizes_on_watch", false) {
+	state := f.call("saurus.state", M{})
+	if !flag(state, "sizes_on_watch", false) {
 		t.Fatal("desktop cannot discover measured watches")
+	}
+	if state["terminal_replies"] != supportsTerminalReplies {
+		t.Fatal("desktop must only delegate terminal queries to a capable server")
 	}
 	grid := func(cols float64) M {
 		return M{"cols": cols, "rows": 29.0, "cell_width_px": 10.0, "cell_height_px": 19.0}

@@ -497,6 +497,7 @@ final class Host: Identifiable {
   weak var workspace: Workspace?
   var pendingTabFocus: (token: String, tab: String)?
   var usesPublicBridge = false
+  var serverReplies = false
   var supportsTabPreparation = false
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?
@@ -711,8 +712,11 @@ final class Host: Identifiable {
     deferredRelease?.cancel()
     deferredRelease = nil
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
+    // The public bridge uses visibility to manage its streams. Native
+    // servers use this list to identify views that answer VT queries.
+    let responders = serverReplies && !usesPublicBridge ? [] : ready.filter { watching.contains($0) }
     var request: Object = [
-      "blocks": ready, "notify_paused": true, "visible_blocks": ready.filter { watching.contains($0) },
+      "blocks": ready, "notify_paused": true, "visible_blocks": responders,
     ]
     if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
