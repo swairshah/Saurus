@@ -45,6 +45,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_shortcut_export.py
   python3 scripts/check_copy.py
   python3 scripts/check_mac_actions.py
+  python3 scripts/check_rex_desktop.py
   python3 scripts/check_image_paste.py
   python3 scripts/check_previews.py
   dist/saurus microphone install --dry-run

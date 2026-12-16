@@ -34,14 +34,16 @@ def wait_for(description, probe, seconds=8):
     raise TimeoutError(description)
 
 
-def saurus_copy(home, env):
+def desktop_copy(home, env, reference):
     # A separate bundle ID prevents window restoration or shared defaults.
-    app = home / "Saurus Lab.app"
-    output("ditto", ROOT / "dist/Saurus.app", app)
+    name = "Rex Lab" if reference else "Saurus Lab"
+    app = home / (name + ".app")
+    origin = Path("/Applications/Rex.app") if reference else ROOT / "dist/Saurus.app"
+    output("ditto", origin, app)
     info = app / "Contents/Info.plist"
     props = plistlib.loads(info.read_bytes())
     props.update(CFBundleIdentifier="local.saurus.lab." + uuid.uuid4().hex,
-                 CFBundleName="Saurus Lab", CFBundleDisplayName="Saurus Lab", LSEnvironment=env)
+                 CFBundleName=name, CFBundleDisplayName=name, LSEnvironment=env)
     info.write_bytes(plistlib.dumps(props))
     output("codesign", "-fs", "-", app)
     output("codesign", "--verify", "--deep", "--strict", app)
@@ -49,7 +51,7 @@ def saurus_copy(home, env):
 
 
 @contextmanager
-def desktop(lab, reference, *, relay_pids=None):
+def desktop(lab, reference, *, relay_pids=None, fresh=False):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -57,7 +59,7 @@ def desktop(lab, reference, *, relay_pids=None):
     env.update(REX_HOME=lab.address, CFFIXED_USER_HOME=str(root), XDG_RUNTIME_DIR=str(root),
                TMPDIR=str(root))
     if reference:
-        app = Path("/Applications/Rex.app")
+        app = desktop_copy(root, env, True) if fresh else Path("/Applications/Rex.app")
         for path in ("rex", "Library/Application Support/rex", ".local/state/rex", ".local/state/rex/run"):
             directory = root / path
             directory.mkdir(parents=True, exist_ok=True)
@@ -69,7 +71,7 @@ def desktop(lab, reference, *, relay_pids=None):
         if [s["session_id"] for s in sessions] != [s["session_id"] for s in private]:
             raise RuntimeError("Rex default address does not point to the lab")
     else:
-        app = saurus_copy(root, env)
+        app = desktop_copy(root, env, False)
 
     executable = app / "Contents/MacOS" / ("Rex" if reference else "Saurus")
 
@@ -107,9 +109,14 @@ def desktop(lab, reference, *, relay_pids=None):
     args = ["/usr/bin/open", "-ngj"]
     for key, value in env.items():
         args.extend(["--env", f"{key}={value}"])
+    # Only the disposable Saurus client used for action tests opts in.
+    # This launch argument has no effect on the installed app or Rex.
+    options = []
+    if not reference and not fresh:
+        options = ["-preferences", '{ "general.client.remote_control" = "true"; }']
     try:
         output(*args, app, "--args", marker, root, "-ApplePersistenceIgnoreState", "YES",
-               "-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+               "-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO", *options)
         yield wait_for("no identified lab desktop on the private socket", client, 15)
     finally:
         for pid in ours():
@@ -118,6 +125,28 @@ def desktop(lab, reference, *, relay_pids=None):
             except ProcessLookupError:
                 pass
         wait_for("lab app did not exit", lambda: not list(ours()))
+
+
+def check_default_control(server, reference):
+    """A new profile advertises actions but refuses to run external ones."""
+    with endpoint(server) as lab:
+        row = json.loads(lab("new", "Primary", "--json", "--shell=none", "--", "/bin/cat"))
+        block = row["initial_windows"][0]["block_ids"][0]
+        with desktop(lab, reference, fresh=True) as client:
+            def registered():
+                entries = json.loads(lab("-C", client, "actions", "--json"))["actions"]
+                return any(a["name"] == "pane.send_key" for a in entries)
+
+            wait_for("action catalog on a fresh profile", registered)
+            for cli in (REX, SAURUS):
+                proc = subprocess.run([cli, "-S", lab.address, "--autostart=false", "-C", client,
+                                       "do", "pane.send_key", "key=a"], env=lab.env, cwd=lab.home,
+                                      capture_output=True, text=True, timeout=8)
+                assert proc.returncode and "remote control" in proc.stderr.lower(), proc.stderr
+            assert not lab("capture", "-b", block, "--trim").strip()
+            assert not json.loads(lab("api", "call", "hosts.list", "{}"))["hosts"]
+        print(f"Fresh {'Rex' if reference else 'Saurus'}.app on {Path(server).name} "
+              "listed actions and rejected both external key requests.")
 
 
 def check_catalog(reference, actual):
@@ -368,7 +397,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
     options = parser.parse_args()
+    check_default_control(SAURUS, False)
     if options.reference:
+        check_default_control(REX, True)
         check_visited_tabs(REX, True)
         check_last_tab(REX, True)
         check_last_tab(SAURUS, True)
