@@ -162,6 +162,21 @@ func TestStatusLifetime(t *testing.T) {
 		t.Fatal(b.records)
 	}
 }
+func TestProgramStatusFieldsByState(t *testing.T) {
+	b := Block{records: map[string]M{}}
+	for _, state := range []string{"working", "blocked", "done", "idle", "error"} {
+		if !b.status("state=" + state + ":kind=permission:progress=36:msg=dXBkYXRlZA") {
+			t.Fatalf("rejected %s", state)
+		}
+		record := b.statusRecord("")
+		active := state == "working" || state == "blocked"
+		if (record["kind"] == "permission") != (state == "blocked") ||
+			(record["progress"] == 36) != active || (b.Progress != nil) != active || b.Message != "updated" {
+			t.Fatalf("unexpected report for %s: %v", state, record)
+		}
+	}
+}
+
 func TestProgramStatusEvents(t *testing.T) {
 	b := Block{records: map[string]M{}}
 	var reports []M

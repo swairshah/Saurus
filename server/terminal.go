@@ -319,6 +319,14 @@ func (b *Block) reportStatus(body string, emit func(string, M)) bool {
 			}
 		}
 	case "idle", "blocked", "done", "working", "error":
+		// Progress belongs to active work. Only a blocked program has
+		// an outstanding permission, question or authentication prompt.
+		if m["state"] != "blocked" {
+			delete(m, "kind")
+			if m["state"] != "working" {
+				delete(m, "progress")
+			}
+		}
 		if len(b.records) >= 256 && b.records[key] == nil {
 			oldest := ""
 			age := ""
