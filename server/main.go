@@ -602,13 +602,13 @@ func run(argv []string) error {
 			return fmt.Errorf("use client inspect [CLIENT]")
 		}
 		label := first(arg(2), options["-C"], options["--client"], os.Getenv("SAURUS_CLIENT"))
-		id, err := clientTarget(c, label)
+		id, err := clientTarget(c, label, false)
 		if err != nil {
 			return err
 		}
 		p = M{"client_id": id}
 	} else if v := first(options["-C"], options["--client"]); v != "" && verb != "do" {
-		id, err := clientTarget(c, v)
+		id, err := clientTarget(c, v, false)
 		if err != nil {
 			return err
 		}

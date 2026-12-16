@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func clientTarget(c *websocket.Conn, query string) (string, error) {
+func clientTarget(c *websocket.Conn, query string, liveOnly bool) (string, error) {
 	if strings.HasPrefix(query, "client:") {
 		return query, nil
 	}
@@ -24,8 +24,17 @@ func clientTarget(c *websocket.Conn, query string) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return matchClient(asMaps(response, "clients"), query, liveOnly)
+}
+
+func matchClient(clients []M, query string, liveOnly bool) (string, error) {
 	var matches []string
-	for _, row := range asMaps(response, "clients") {
+	for _, row := range clients {
+		// Both servers list resumable clients during the recovery window.
+		// They can be inspected, but cannot receive an open request.
+		if liveOnly && str(row, "connection_state") == "lost" {
+			continue
+		}
 		info := obj(row, "info")
 		id := str(row, "client_id")
 		if query == "" || query == first(str(row, "label"), str(info, "label")) || len(query) >= 4 && strings.HasSuffix(id, query) {

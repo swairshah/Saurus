@@ -25,6 +25,22 @@ func TestOpenPaths(t *testing.T) {
 		}
 	}
 }
+func TestOpenClientDuringRecovery(t *testing.T) {
+	lost := M{"client_id": "client:old", "info": M{"label": "Studio"}, "connection_state": "lost"}
+	active := M{"client_id": "client:new", "info": M{"label": "Studio"}, "connection_state": "connected"}
+	for _, query := range []string{"", "Studio"} {
+		if got, err := matchClient([]M{lost, active}, query, true); err != nil || got != "client:new" {
+			t.Fatal(got, err)
+		}
+		if _, err := matchClient([]M{lost}, query, true); err == nil {
+			t.Fatal("addressed a lost client")
+		}
+		if got, err := matchClient([]M{lost}, query, false); err != nil || got != "client:old" {
+			t.Fatal("lost client became uninspectable", got, err)
+		}
+	}
+}
+
 func TestClientTargets(t *testing.T) {
 	f := setup(t)
 	key := f.create()

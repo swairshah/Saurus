@@ -4,6 +4,7 @@ from compare import REX, SAURUS, endpoint
 from reverse import bridge
 from pathlib import Path
 import subprocess
+import time
 
 
 def verify(server, binary):
@@ -39,7 +40,15 @@ def verify(server, binary):
                 if binary == SAURUS:
                     p=subprocess.run([binary,*flags,"open",urls[0]],cwd=s.home,env=s.env,capture_output=True,timeout=4)
                     assert p.returncode!=0
-            if server == SAURUS and binary == SAURUS:
+            if binary == SAURUS:
+                # The departed desktop remains inspectable during recovery.
+                # It must not make the sole live recipient ambiguous.
+                for _ in range(100):
+                    rows = send("client.list", kinds=["app"])["clients"]
+                    if any(row.get("connection_state") == "lost" for row in rows):
+                        break
+                    time.sleep(.02)
+                assert sorted(row["connection_state"] for row in rows) == ["connected", "lost"]
                 check([str(Path(SAURUS).with_name("saurus-open")),urls[0]],urls[:1])
             print(f"{Path(binary).name} → {Path(server).name} passed link, file and explicit client routing.")
 

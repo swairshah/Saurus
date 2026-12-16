@@ -50,7 +50,7 @@ func openURL(raw string) (string, error) {
 
 func openClient(c *websocket.Conn, explicit, block string) (string, error) {
 	if explicit != "" {
-		return clientTarget(c, explicit)
+		return clientTarget(c, explicit, true)
 	}
 	// A terminal's current owner is more specific than an application label.
 	if block != "" {
@@ -66,7 +66,7 @@ func openClient(c *websocket.Conn, explicit, block string) (string, error) {
 	if resolved, err := cliTarget(c, "", "client", "", ""); err == nil && str(resolved, "client_id") != "" {
 		return str(resolved, "client_id"), nil
 	}
-	return clientTarget(c, "")
+	return clientTarget(c, "", true)
 }
 
 func openItems(c *websocket.Conn, host string, paths []string, options map[string]string) error {
