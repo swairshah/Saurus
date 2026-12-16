@@ -129,13 +129,18 @@ def packaged():
             expected = {first_id: "lab>"}
             for action, key in (("client.tab.new", "k"), ("pane.split.right", "j"), ("session.new", "m")):
                 perform(action)
+                # Type during the simulated round trip, before the client can
+                # know the new pane ID. The old shell must never see this key.
+                perform("pane.send_key", key=key)
                 new = wait_for("creation " + action, lambda: set(panes()) - expected.keys())
                 assert len(new) == 1, new
                 bid = new.pop()
                 wait_for("ownership " + action, lambda: grid(bid))
-                wait_for("prompt " + action, lambda: capture(bid) == "lab>")
-                perform("pane.send_key", key=key)
+                assert {b: capture(b) for b in expected} == expected, action
                 expected[bid] = "lab>" + key
+                wait_for("early input " + action, lambda: capture(bid) == expected[bid])
+                perform("pane.send_key", key="x")
+                expected[bid] += "x"
                 wait_for("input " + action, lambda: capture(bid) == expected[bid])
                 locations = panes()
                 actual = {b: capture(b) for b in locations}
