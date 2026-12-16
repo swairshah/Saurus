@@ -39,7 +39,8 @@ import Testing
   #expect(map.export.contains("rex.bind(\"ctrl+cmd+n\", \"session.new\")"))
   #expect(map.problem("cmd+t", for: "pane.zoom") != nil)
   #expect(map.problem("a", for: "pane.zoom") != nil)
-  #expect(map.problem("shift+cmd+n", for: "pane.zoom") == nil)
+  #expect(map.problem("cmd+n", for: "pane.zoom") == nil)
+  #expect(map.problem("shift+cmd+n", for: "pane.zoom") != nil)
   #expect(map.problem("ctrl+cmd+n", for: "session.new") == nil)
 }
 
@@ -94,7 +95,7 @@ import Testing
   #expect(exported.contains("remote action \"my_action\""))
   #expect(exported.contains("available from other apps"))
   #expect(exported.contains(#"rex.bind("ctrl+esc", "client.visibility.toggle")"#))
-  #expect(exported.contains(#"rex.unbind("shift+cmd+n", "session.new")"#))
+  #expect(exported.contains(#"rex.unbind("cmd+n", "session.new")"#))
   #expect(exported.contains(#"rex.bind("ctrl+cmd+n", "session.new")"#))
   #expect(exported.components(separatedBy: "rex.bind(").count == 3)
 }

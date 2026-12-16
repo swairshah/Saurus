@@ -28,7 +28,7 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 
 | Mac shortcut | Action |
 | --- | --- |
-| ⌘N · ⌘T · ⇧⌘N | New window · tab · session |
+| ⌘N · ⌘T · ⇧⌘N | New session · tab · window |
 | ⌘D · ⇧⌘D | Split right · down |
 | ⌘[ · ⌘] | Previous · next pane |
 | ⌥⌘[ · ⌥⌘] | Go Back · Go Forward across panes and hosts |
@@ -95,7 +95,7 @@ In **Settings → Interface → Quick Terminal**, record a global shortcut and c
 
 Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
 
-By default ⌘N and ⇧⌘N follow the installed Rex app’s observed shortcut assignments. They differ from the public action reference.
+⌘N creates a session on the current host. ⇧⌘N opens a new Mac window.
 
 **Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions when `SAURUS_BLOCK` is set and ignore the prompt. Some clients require separate trust approval before they run hooks.
 

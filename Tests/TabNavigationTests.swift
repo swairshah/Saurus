@@ -172,6 +172,17 @@ import Testing
   directory = ""
   h.terminal("process") { p in directory = p.object("child").text("cwd") }
   try await waitFor("actual shell directory after fallback") { directory == folder }
+
+  let existing = Set(h.sessions.map(\.id))
+  var windowsRequested = 0
+  ws.newWindow = { windowsRequested += 1 }
+  try press("n", 45, .command)
+  try await waitFor("new session on current host") {
+    h.sessions.count == existing.count + 1 && !existing.contains(h.active) && ws.block != nil
+  }
+  #expect(windowsRequested == 0)
+  try press("N", 45, [.command, .shift])
+  #expect(windowsRequested == 1)
 }
 
 private final class SidebarScroll: NSEvent {

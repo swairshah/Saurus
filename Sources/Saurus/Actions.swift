@@ -12,7 +12,7 @@ struct Command {
 }
 let baseCommands: [Command] = [
   Command("client.palette.toggle", "Command Palette…", "shift+cmd+p", "command"),
-  Command("session.new", "New Session", "shift+cmd+n", "rectangle.stack.badge.plus"),
+  Command("session.new", "New Session", "cmd+n", "rectangle.stack.badge.plus"),
   Command("session.switch", "Change Session…", "cmd+k", "rectangle.stack"),
   Command("session.rename", "Rename Session…", "", "pencil"),
   Command("session.close", "Close Session", "", "xmark"),

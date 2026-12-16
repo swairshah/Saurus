@@ -13,7 +13,7 @@ let workspaceCommands: [Command] = [
   Command("client.setting.themes.dark.palette", "Dark Theme…", "", "moon"),
   Command("client.onboarding", "Open Onboarding Session…", "", "hand.wave"),
   Command("client.tab.move_to_new_window", "Move Tab to New Window", "", "macwindow.on.rectangle"),
-  Command("client.window.new", "New Window", "cmd+n", "macwindow.badge.plus"),
+  Command("client.window.new", "New Window", "shift+cmd+n", "macwindow.badge.plus"),
   Command("client.window.close", "Close Window", "shift+cmd+w", "xmark"),
   Command("client.visibility.toggle", "Toggle Visibility", "", "eye"),
   Command("client.quick_terminal.toggle", "Toggle Quick Terminal", "", "terminal"),
