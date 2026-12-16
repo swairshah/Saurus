@@ -34,19 +34,26 @@ enum TerminalLink: Equatable {
 
 extension Workspace {
   func activateLink(_ raw: String) {
+    func open(_ url: URL) {
+      if let link = SessionLink(url) {
+        AppPresence.shared.openSessionLink(link)
+      } else {
+        NSWorkspace.shared.open(url)
+      }
+    }
     switch TerminalLink.decision(raw, policy: option("terminal.links.custom_schemes")) {
     case .ignore: show("Link blocked")
-    case .open(let url): NSWorkspace.shared.open(url)
+    case .open(let url): open(url)
     case .confirm(let url):
       let alert = NSAlert()
-      let name =
+      let name = SessionLink(url) != nil ? "Saurus" :
         NSWorkspace.shared.urlForApplication(toOpen: url)?.deletingPathExtension().lastPathComponent
         ?? "another app"
       alert.messageText = "Open this link in \(name)?"
       alert.informativeText = url.absoluteString
       alert.addButton(withTitle: "Cancel")
       alert.addButton(withTitle: "Open Link")
-      if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
+      if alert.runModal() == .alertSecondButtonReturn { open(url) }
     }
   }
 }

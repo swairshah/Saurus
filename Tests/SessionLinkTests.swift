@@ -57,6 +57,35 @@ private func linkedSession() -> Session {
   }
 }
 
+@Test @MainActor func sessionLinkInTerminalText() throws {
+  let link = try #require(SessionLink(session: sid, window: first, block: left))
+  let url = try #require(link.url())
+  let rex = try #require(link.url(.rex))
+  let printed = "🚀 ('" + url.absoluteString + "')"
+  for text in ["🚀 (" + url.absoluteString + ").", "🚀 \"" + url.absoluteString + "\"",
+               "🚀 '" + url.absoluteString + "'", printed] {
+    let pointer = (text as NSString).range(of: left).location
+    #expect(VisibleLinks.sessionURL(in: text, pointer: pointer, hovered: nil) == url)
+    #expect(VisibleLinks.sessionURL(in: text, pointer: 0, hovered: nil) == nil)
+    #expect(VisibleLinks.sessionURL(in: text, pointer: pointer, hovered: "https://example.org") == nil)
+    #expect(VisibleLinks.sessionURL(in: text, pointer: pointer, hovered: rex.absoluteString) == rex)
+  }
+  #expect(VisibleLinks.sessionURL(in: "rex://session/work", pointer: 3, hovered: nil) == nil)
+  #expect(TerminalLink.decision(url.absoluteString, policy: "never") == .ignore)
+  #expect(TerminalLink.decision(rex.absoluteString, policy: "ask") == .confirm(rex))
+  #expect(TerminalLink.decision(url.absoluteString, policy: "always") == .open(url))
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  var opened = false
+  let actions = LinkMenu(value: url.absoluteString, clipboard: board, open: { opened = true })
+  let menu = actions.build()
+  #expect(menu.items.map(\.title) == ["Open Link", "Copy Link"])
+  menu.performActionForItem(at: 1)
+  #expect(!opened && board.string(forType: .string) == url.absoluteString)
+  menu.performActionForItem(at: 0)
+  #expect(opened)
+}
+
 @Test @MainActor func sessionLinkResolvesTheRightHostAndPane() throws {
   let ws = activityFixture()
   let other = Host("remote", "Studio", "unix:///tmp/unused")

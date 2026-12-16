@@ -84,6 +84,28 @@ extension PreviewSource {
   }
 }
 
+extension VisibleLinks {
+  // An explicit OSC 8 destination takes precedence over its displayed text.
+  // Session links are navigation targets, never Quick Look candidates.
+  static func sessionURL(in text: String, pointer: Int, hovered: String?) -> URL? {
+    let raw: String
+    if let hovered {
+      raw = hovered
+    } else {
+      guard text.range(of: "://session/", options: .caseInsensitive) != nil else { return nil }
+      let source = text as NSString
+      let range = NSRange(location: 0, length: source.length)
+      guard let match = token.matches(in: text, range: range).first(where: {
+        NSLocationInRange(pointer, $0.range)
+      }) else { return nil }
+      raw = unwrapped(source.substring(with: match.range))
+        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+    }
+    guard let url = URL(string: raw), SessionLink(url) != nil else { return nil }
+    return url
+  }
+}
+
 extension AccessibleTerminal {
   func pointerCell(_ event: NSEvent?) -> TerminalViewportCell? {
     guard let window, let grid = terminalState?.surfaceSize, grid.cellWidthPixels > 0,
@@ -104,6 +126,27 @@ extension AccessibleTerminal {
       in: text, row: cell.row, column: cell.column, columns: Int(grid.columns))
   }
 
+  private func sessionURL(in text: String, pointer: Int, hovered: String?, event: NSEvent) -> URL? {
+    if let hovered {
+      return VisibleLinks.sessionURL(in: text, pointer: pointer, hovered: hovered)
+    }
+    // The viewport reader separates every physical row. Ghostty's screen
+    // reader preserves hard breaks and joins only the soft wraps. Restrict
+    // matching to the visible text and reject a stale scrollbar offset.
+    let visible = text.replacingOccurrences(of: "\n", with: "")
+    guard visible.range(of: "://session/", options: .caseInsensitive) != nil else { return nil }
+    guard let state = terminalState,
+      let screen = state.surface?.readScreenText(fromRow: Int(state.scrollbar?.offset ?? 0))
+    else { return VisibleLinks.sessionURL(in: text, pointer: pointer, hovered: nil) }
+    let lines = String(screen.prefix(text.utf16.count))
+    guard lines.replacingOccurrences(of: "\n", with: "").hasPrefix(visible),
+      let offset = linkOffset(in: lines, event: event),
+      let url = VisibleLinks.sessionURL(in: lines, pointer: offset, hovered: nil),
+      visible.contains(url.absoluteString)
+    else { return nil }
+    return url
+  }
+
   func handleLink(_ event: NSEvent, menu: Bool) -> Bool {
     let mods = event.modifierFlags.intersection([.command, .shift, .control, .option])
     guard
@@ -115,6 +158,19 @@ extension AccessibleTerminal {
       let text = session?.readViewportText(), let pointer = linkOffset(in: text, event: event)
     else { return false }
     let hovered = linkSurface?.hoveredLink
+    if let url = sessionURL(in: text, pointer: pointer, hovered: hovered, event: event) {
+      func open() {
+        guard workspace.host === source.host, source.connected else { return }
+        workspace.activateLink(url.absoluteString)
+      }
+      if menu {
+        let actions = LinkMenu(value: url.absoluteString, clipboard: clipboard(), open: open)
+        actions.popUp(at: event, in: self)
+      } else if mods == .command {
+        open()
+      }
+      return true
+    }
     if let hovered, PreviewLink.explicit(hovered) == nil { return false }
     let matches = VisibleLinks.scan(text).filter { NSLocationInRange(pointer, $0.range) }
     guard !matches.isEmpty || hovered != nil else { return false }
@@ -131,11 +187,7 @@ extension AccessibleTerminal {
       }
       if menu {
         let actions = LinkMenu(link, source: source, clipboard: self.clipboard())
-        let popup = actions.build()
-        _ = withExtendedLifetime(actions) {
-          popup.popUp(
-            positioning: nil, at: self.convert(event.locationInWindow, from: nil), in: self)
-        }
+        actions.popUp(at: event, in: self)
       } else if mods.contains(.shift) {
         source.preview(link)
       } else {
@@ -147,29 +199,41 @@ extension AccessibleTerminal {
 }
 
 @MainActor final class LinkMenu: NSObject {
-  let source: PreviewSource
-  let link: PreviewLink
-  let clipboard: NSPasteboard
-  init(_ link: PreviewLink, source: PreviewSource, clipboard: NSPasteboard) {
-    self.link = link
-    self.source = source
+  private let value: String
+  private let clipboard: NSPasteboard
+  private let openAction: () -> Void
+  private let previewAction: (() -> Void)?
+  init(value: String, clipboard: NSPasteboard, open: @escaping () -> Void,
+       preview: (() -> Void)? = nil) {
+    self.value = value
     self.clipboard = clipboard
+    self.openAction = open
+    self.previewAction = preview
+  }
+  convenience init(_ link: PreviewLink, source: PreviewSource, clipboard: NSPasteboard) {
+    self.init(value: link.value, clipboard: clipboard,
+      open: { source.open(link) }, preview: { source.preview(link) })
+  }
+  func popUp(at event: NSEvent, in view: NSView) {
+    let menu = build()
+    _ = withExtendedLifetime(self) {
+      menu.popUp(positioning: nil, at: view.convert(event.locationInWindow, from: nil), in: view)
+    }
   }
   func build() -> NSMenu {
     let menu = NSMenu()
-    for (label, action) in [
-      ("Open Link", #selector(open)), ("Quick Look", #selector(preview)),
-      ("Copy Link", #selector(copyLink)),
-    ] {
-      let item = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
-      item.target = self
+    func add(_ title: String, _ action: Selector) {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
     }
+    add("Open Link", #selector(open))
+    if previewAction != nil { add("Quick Look", #selector(preview)) }
+    add("Copy Link", #selector(copyLink))
     return menu
   }
   @objc private func copyLink() {
     clipboard.clearContents()
-    clipboard.setString(link.value, forType: .string)
+    clipboard.setString(value, forType: .string)
   }
-  @objc private func preview() { source.preview(link) }
-  @objc private func open() { source.open(link) }
+  @objc private func preview() { previewAction?() }
+  @objc private func open() { openAction() }
 }
