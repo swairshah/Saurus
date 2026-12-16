@@ -660,6 +660,7 @@ final class Workspace: ObservableObject {
       h.watch(next, controller: controller, workspace: self)
       sendTheme(h, to: added)
     }
+    for pane in panes { host.surfaces[pane.id]?.display.setExited(pane.exited) }
     objectWillChange.send()
     let key = block?.id ?? ""
     let address = PaneAddress(host: host.id, block: key)

@@ -82,6 +82,47 @@ private final class CursorTestWindow: NSWindow {
   #expect(cursor.isHidden && !display.blinking)
   display.receive(Data("\u{1b}[?25h".utf8), replay: false)
   try await wait("application restores cursor") { filled() }
+  let original = try #require(cursor.backgroundColor)
+  display.receive(Data("\u{1b}[2 q\u{1b}]12;#36".utf8), replay: false)
+  display.receive(Data("CC72\u{7}".utf8), replay: false)
+  let green = NSColor(Color(terminalHex: "36CC72", wide: ws.wideGamut)).cgColor
+  try await wait("steady block in the application color") {
+    !display.blinking && cursor.frame.width > bar.width && cursor.backgroundColor == green
+  }
+  ws.prefs["terminal.cursor.force"] = "true"
+  surface.preferences(ws)
+  try await wait("force only changes the shape") {
+    cursor.frame.width == bar.width && !display.blinking && cursor.backgroundColor == green
+  }
+  display.receive(Data("\u{1b}[?12h\u{1b}]112\u{1b}\\".utf8), replay: false)
+  try await wait("blink and reset color") { filled() && cursor.backgroundColor == original }
+  display.receive(Data("\u{1b}[?12l".utf8), replay: false)
+  #expect(!display.blinking)
+  display.receive(Data("\u{1b}[3 q".utf8), replay: false)
+  try await wait("blinking underline request") { filled() }
+  display.setExited(true)
+  display.receive(Data("\u{1b}cfinal output\u{1b}[?25h".utf8), replay: true)
+  display.focusChanged()
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(cursor.isHidden && !display.blinking)
+  #expect(surface.session.readViewportText()?.contains("final output") == true)
+  display.setExited(false)
+  try await wait("restarted pane") { filled() }
   window.contentView = nil
   try await wait("detach") { !display.blinking && cursor.isHidden }
+}
+
+@Test @MainActor func cometGlowsAroundShortMovesAndCleansUp() async throws {
+  let parent = CALayer()
+  let cell = CGRect(x: 40, y: 40, width: 10, height: 22)
+  for delta in [CGPoint(x: 10, y: 0), CGPoint(x: 0, y: -22)] {
+    TerminalDisplay.trail(
+      from: cell.offsetBy(dx: delta.x, dy: delta.y), to: cell, on: parent, style: "comet")
+    let glow = try #require(parent.sublayers?.last as? CAGradientLayer)
+    #expect(glow.type == .radial && glow.frame.contains(cell.insetBy(dx: -4, dy: -4)))
+    #expect(glow.position == CGPoint(x: cell.midX, y: cell.midY))
+    #expect(glow.animation(forKey: "fade") != nil)
+  }
+  try await Task.sleep(for: .milliseconds(350))
+  #expect(parent.sublayers?.isEmpty != false)
 }

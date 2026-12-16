@@ -131,3 +131,66 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
     #expect(stream.alternateScreen && stream.visible)
   }
 }
+
+@Test func cursorRequestsSurviveFragmentsAndModeRestore() {
+  let changes = sgr + "?12;25s" + sgr + "?12;25l" + sgr + "?12;25r"
+  for chunk in 1...changes.utf8.count {
+    var stream = DisplayStream()
+    stream.customBlink = true
+    for n in 0...6 {
+      _ = fragments(sgr + "\(n) q", into: &stream, size: chunk)
+      #expect(stream.wantsBlink == (n == 0 || n % 2 == 1))
+      #expect(stream.effectiveStyle == n + n % 2)
+    }
+    stream.forcedStyle = 6
+    _ = fragments(sgr + "2 q", into: &stream, size: chunk)
+    #expect(!stream.wantsBlink && stream.effectiveStyle == 6)
+    #expect(fragments(sgr + "?12h", into: &stream, size: chunk).isEmpty)
+    #expect(stream.wantsBlink)
+    #expect(fragments(changes, into: &stream, size: chunk) == changes)
+    #expect(stream.visible && stream.wantsBlink)
+    #expect(fragments(sgr + "?12;25;1049h", into: &stream, size: chunk) == sgr + "?25;1049h")
+    #expect(stream.alternateScreen && stream.visible && stream.wantsBlink)
+    _ = fragments(sgr + "?12;25l", into: &stream, size: chunk)
+    #expect(!stream.visible && !stream.wantsBlink)
+    _ = fragments(sgr + "!p", into: &stream, size: chunk)
+    #expect(stream.visible && stream.wantsBlink && stream.requestedStyle == 0)
+  }
+}
+
+@Test func programCursorColorsFollowTheStream() {
+  let osc = esc + "]"
+  let st = esc + "\\"
+  for chunk in [1, 2, 5, 15, 65536] {
+    var stream = DisplayStream()
+    for (spec, color) in [
+      ("#f83", "FF8833"), ("#124ABC", "124ABC"), ("rgb:1/80/ffff", "1180FF"),
+      ("rgbi:1/0.5/0", "FF7F00"), ("medium spring green", "00FA9A"), ("OrAnGe", "FFA500"),
+    ] {
+      for end in [st, "\u{7}"] {
+        let raw = osc + "12;" + spec + end
+        #expect(fragments(raw, into: &stream, size: chunk) == raw)
+        #expect(stream.cursorColor == color)
+      }
+    }
+    for bad in [
+      osc + "12;?" + st, osc + "12;not-a-color" + st, osc + "12;#123\u{18}",
+      osc + "12;rgbi:nan/0/1" + st, esc + "P12;#fff" + st,
+      osc + "12;" + String(repeating: " ", count: 300) + "red" + st,
+      osc + "52;c;YWJj" + st, osc + "2;cursor" + st,
+    ] {
+      #expect(fragments(bad, into: &stream, size: chunk) == bad)
+      #expect(stream.cursorColor == "FFA500")
+    }
+    _ = fragments(osc + "10;?;?;#369" + st, into: &stream, size: chunk)
+    #expect(stream.cursorColor == "336699")
+    _ = fragments(osc + "112" + st, into: &stream, size: chunk)
+    #expect(stream.cursorColor == nil)
+    _ = fragments(osc + "12;#fff" + st + esc + "c", into: &stream, size: chunk)
+    #expect(stream.cursorColor == nil)
+    _ = fragments(osc + "12;#fff" + st + osc + "12;#123", into: &stream, size: chunk)
+    stream.beginReplay()
+    _ = stream.render(Data(st.utf8))
+    #expect(stream.cursorColor == nil && stream.atBoundary)
+  }
+}

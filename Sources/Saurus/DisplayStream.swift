@@ -88,6 +88,11 @@ struct DisplayStream {
   enum Mode { case normal, escape, csi, string, stringEscape, passthrough }
   private var mode = Mode.normal
   private var osc = false
+  private var oscBytes: [UInt8]?
+  private(set) var cursorColor: String?
+  private(set) var wantsBlink = true
+  private var savedBlink = true
+  private var savedVisible = true
   private var sequence = [UInt8]()
   private var partialUTF8 = 0
   private(set) var visible = true
@@ -95,6 +100,7 @@ struct DisplayStream {
   private(set) var requestedStyle = 0
   var forcedStyle: Int?
   var palette: TextPalette?
+  // The Mac app owns all blink timing, including the Off preference.
   var customBlink = false
   var atBoundary: Bool { mode == .normal && partialUTF8 == 0 }
   var effectiveStyle: Int {
@@ -108,6 +114,32 @@ struct DisplayStream {
     case "underline": return 4
     case "bar": return 6
     default: return 2
+    }
+  }
+  private mutating func resetCursor() {
+    visible = true
+    requestedStyle = 0
+    wantsBlink = true
+  }
+  private mutating func resetTerminal() {
+    resetCursor()
+    savedBlink = true
+    savedVisible = true
+    cursorColor = nil
+    alternateScreen = false
+  }
+  private mutating func finishOSC() {
+    guard let oscBytes, !oscBytes.isEmpty else { return }
+    let fields = String(decoding: oscBytes, as: UTF8.self).split(
+      separator: ";", omittingEmptySubsequences: false)
+    guard let first = fields.first else { return }
+    if first == "112" {
+      cursorColor = nil
+    } else if let code = Int(first), (10...12).contains(code),
+      fields.indices.contains(13 - code), let rgb = CursorColor.parse(fields[13 - code])
+    {
+      // OSC 10 and 11 can set the following colors in the same command.
+      cursorColor = rgb
     }
   }
   private mutating func finish() -> Data? {
@@ -125,18 +157,38 @@ struct DisplayStream {
         (0...6).contains(style)
       else { return nil }
       requestedStyle = style
+      wantsBlink = style == 0 || style % 2 == 1
       if effectiveStyle != requestedStyle { return styleSequence }
     }
-    if last == 0x68 || last == 0x6c, sequence.count >= 6, sequence[2] == 63 {
+    if last == 0x70 && sequence.elementsEqual("\u{1b}[!p".utf8) { resetCursor() }
+    if last == 0x68 || last == 0x6c || last == 0x73 || last == 0x72,
+      sequence.count >= 6, sequence[2] == 63
+    {
       let enabled = last == 0x68
-      for mode in sequence.dropFirst(3).dropLast().split(separator: 59) {
+      let save = last == 0x73
+      let restore = last == 0x72
+      let modes = sequence.dropFirst(3).dropLast().split(separator: 59)
+      var omitBlink = false
+      for mode in modes {
         switch mode.count {
-        case 2 where mode.elementsEqual("25".utf8): visible = enabled
+        case 2 where mode.elementsEqual("12".utf8):
+          if save { savedBlink = wantsBlink } else { wantsBlink = restore ? savedBlink : enabled }
+          omitBlink = enabled && customBlink
+        case 2 where mode.elementsEqual("25".utf8):
+          if save { savedVisible = visible } else { visible = restore ? savedVisible : enabled }
         case 2 where mode.elementsEqual("47".utf8),
           4 where mode.elementsEqual("1047".utf8) || mode.elementsEqual("1049".utf8):
-          alternateScreen = enabled
+          if !save && !restore { alternateScreen = enabled }
         default: break
         }
+      }
+      if omitBlink {
+        let rest = modes.filter { !$0.elementsEqual("12".utf8) }
+        if rest.isEmpty { return Data() }
+        var control = Data([27, 91, 63])
+        control.append(contentsOf: rest.joined(separator: [59]))
+        control.append(last)
+        return control
       }
     }
     return nil
@@ -147,11 +199,10 @@ struct DisplayStream {
   mutating func beginReplay() {
     mode = .normal
     osc = false
+    oscBytes = nil
     sequence.removeAll(keepingCapacity: true)
     partialUTF8 = 0
-    visible = true
-    alternateScreen = false
-    requestedStyle = 0
+    resetTerminal()
   }
 
   // A bounded streaming scanner. Leave OSC, DCS, APC and unknown sequences alone.
@@ -179,6 +230,7 @@ struct DisplayStream {
         let byte = bytes[i]
         i += 1
         if byte == 24 || byte == 26 {
+          oscBytes = nil
           sequence.removeAll(keepingCapacity: true)
           mode = .normal
           partialUTF8 = 0
@@ -186,8 +238,19 @@ struct DisplayStream {
         }
         if mode == .string || mode == .stringEscape {
           if (mode == .stringEscape && byte == 92) || (osc && byte == 7) {
+            finishOSC()
+            oscBytes = nil
             mode = .normal
           } else {
+            // Bound the mirror independently of the real parser. Stop as soon
+            // as a string cannot be a dynamic color command (including OSC 52).
+            if byte != 27, let count = oscBytes?.count {
+              if count == 256 || (count == 0 && byte != 49) || mode == .stringEscape {
+                oscBytes = nil
+              } else {
+                oscBytes?.append(byte)
+              }
+            }
             mode = byte == 27 ? .stringEscape : .string
           }
           continue
@@ -210,14 +273,11 @@ struct DisplayStream {
           if [93, 80, 88, 94, 95].contains(byte) {
             mode = .string
             osc = byte == 93
+            oscBytes = osc ? [] : nil
           } else if (0x20...0x2f).contains(byte) {
             mode = .passthrough
           } else {
-            if byte == 99 {
-              visible = true
-              alternateScreen = false
-              requestedStyle = 0
-            }
+            if byte == 99 { resetTerminal() }
             mode = .normal
           }
         case .csi:

@@ -30,7 +30,10 @@ final class TerminalDisplay {
   private var smooth = false
   private var thickness: CGFloat = 1
   private var defaultShape = 2
+  private(set) var exited = false
   let cursor = CALayer()
+  private var wide = false
+  private var themeColor = NSColor.textColor.cgColor
   private var color = NSColor.textColor.cgColor
   var blinking: Bool { tick != nil }
   private var custom: Bool { rounded || smooth }
@@ -76,9 +79,11 @@ final class TerminalDisplay {
       defaultShape = shape
       pendingStyle = true
     }
-    let colors = ws.colors(ws.theme)
-    color = NSColor(Color(terminalHex: colors.cursorColor ?? colors.foreground, wide: ws.wideGamut))
+    let colors = ws.definition(dark: ws.dark)
+    wide = ws.wideGamut
+    themeColor = NSColor(Color(terminalHex: colors.cursorColor ?? colors.foreground, wide: wide))
       .cgColor
+    updateColor()
     if !custom { cursor.removeFromSuperlayer() }
     stream.palette =
       ws.enabled("terminal.colors.palette")
@@ -86,13 +91,13 @@ final class TerminalDisplay {
     let newDelay = CursorTiming.delay(
       ws.option("terminal.cursor.blink"), ws.metric("terminal.cursor.interval"))
     let force = ws.enabled("terminal.cursor.force") ? DisplayStream.shape(ws.style) : nil
+    stream.customBlink = true
     if newDelay != delay || stream.forcedStyle != force {
       tick?.cancel()
       tick = nil
       reveal()
       delay = newDelay
       stream.forcedStyle = force
-      stream.customBlink = delay > 0
       pendingStyle = true
       applyStyle()
       scheduleBlink()
@@ -101,8 +106,31 @@ final class TerminalDisplay {
     applyStyle()
     if style.isEmpty && !custom { previous = nil } else { sampleAfterOutput() }
   }
+  private func updateColor() {
+    color = stream.cursorColor.map { NSColor(Color(terminalHex: $0, wide: wide)).cgColor } ?? themeColor
+  }
+  func setExited(_ value: Bool) {
+    guard exited != value else { return }
+    exited = value
+    if value {
+      tick?.cancel()
+      tick = nil
+      previous = nil
+      cursor.removeAllAnimations()
+      cursor.isHidden = true
+      hideAfterExit()
+    } else {
+      focusChanged()
+    }
+  }
+  private func hideAfterExit() {
+    guard exited && !hidden && stream.visible && stream.atBoundary else { return }
+    surface?.session.receiveReplay(Data("\u{1b}[?25l".utf8))
+    hidden = true
+  }
   func receive(_ data: Data, replay: Bool) {
     guard let session = surface?.session else { return }
+    let priorColor = stream.cursorColor
     if replay {
       if !stream.atBoundary { session.receiveReplay(Data([0x18])) }
       stream.beginReplay()
@@ -112,15 +140,23 @@ final class TerminalDisplay {
     }
     reveal()
     let output = stream.render(data)
+    if stream.cursorColor != priorColor { updateColor() }
     if replay { session.receiveReplay(output) } else if !output.isEmpty { session.receive(output) }
     applyStyle()
+    // The final PTY bytes and a replacement snapshot can arrive after the
+    // process exit notification and can themselves contain a show-cursor.
+    if exited {
+      hidden = false
+      hideAfterExit()
+      return
+    }
     if delay > 0 { scheduleBlink(reset: true) }
     if !style.isEmpty || custom { sampleAfterOutput() }
   }
   // The PTY never receives these display-only control sequences. Insert only at
   // a full character boundary outside control strings. Respect hidden cursors.
   private func reveal() {
-    if hidden {
+    if hidden && !exited && stream.atBoundary {
       surface?.session.receiveReplay(Data("\u{1b}[?25h".utf8))
       hidden = false
     }
@@ -138,11 +174,12 @@ final class TerminalDisplay {
       tick?.cancel()
       tick = nil
     }
-    guard delay > 0, tick == nil, stream.visible, stream.atBoundary, active != nil else { return }
+    guard delay > 0, tick == nil, !exited, stream.wantsBlink, stream.visible,
+      stream.atBoundary, active != nil else { return }
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.tick = nil
-      guard self.stream.visible, self.stream.atBoundary else { return }
+      guard !self.exited, self.stream.wantsBlink, self.stream.visible, self.stream.atBoundary else { return }
       if self.hidden {
         self.reveal()
       } else if self.active != nil {
@@ -164,7 +201,7 @@ final class TerminalDisplay {
       let scroll = self.surface?.state.scrollbar
       let scrolled = scroll.map { $0.offset + $0.len < $0.total } ?? false
       guard let view = self.surface?.state.attachedPlatformView, let window = view.window,
-        let layer = view.layer, self.stream.visible, !self.hidden, !scrolled,
+        let layer = view.layer, !self.exited, self.stream.visible, !self.hidden, !scrolled,
         !view.isHiddenOrHasHiddenAncestor
       else {
         self.cursor.isHidden = true
@@ -305,9 +342,27 @@ final class TerminalDisplay {
     parent.addSublayer(shape)
     shape.add(decay, forKey: "fade")
     shape.add(taper, forKey: "collapse")
+    // Keep the glow centered on the destination, even for a one-cell move.
+    // The directional trail collapses independently behind it.
+    let glow: CAGradientLayer? = style == "comet" ? CAGradientLayer() : nil
+    if let glow {
+      glow.type = .radial
+      glow.frame = to.insetBy(dx: -to.height * 0.65, dy: -to.height * 0.5)
+      glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+      glow.endPoint = CGPoint(x: 1, y: 1)
+      glow.colors = [
+        NSColor.white.withAlphaComponent(0.85).cgColor,
+        NSColor.systemIndigo.withAlphaComponent(0.55).cgColor,
+        NSColor.systemPurple.withAlphaComponent(0).cgColor,
+      ]
+      glow.opacity = 0
+      parent.addSublayer(glow)
+      glow.add(decay, forKey: "fade")
+    }
     CATransaction.commit()
     DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.02) {
       shape.removeFromSuperlayer()
+      glow?.removeFromSuperlayer()
     }
   }
 }
