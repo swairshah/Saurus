@@ -655,6 +655,47 @@ def background_output(server):
             assert median(samples) < 3 * rtt, samples
 
 
+def input_during_first_mount():
+    """Hold the first terminal upgrade while the original control channel works."""
+    gate = threading.Event()
+    sockets = []
+    with endpoint(REX) as lab, delayed(
+            lab, .04, connections=sockets,
+            reply_gate=lambda: gate if len(sockets) > 1 else None) as address:
+        job = json.loads(lab("new", "Cold", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                             "stty raw -echo; printf 'ready>'; exec /bin/cat"))
+        sid = job["session_id"]
+        bid = job["initial_windows"][0]["block_ids"][0]
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe")
+            send("saurus.prepare_tab", block_id=bid)
+            grid = {"cols": 87, "rows": 31, "cell_width_px": 9, "cell_height_px": 18}
+            started = time.monotonic()
+            watch = send.start("saurus.watch", blocks=[bid], visible_blocks=[bid],
+                               prefetch_session_id=sid, sizes={bid: grid}, interactive=bid)
+            keys = [send.start("block.method", session_id=sid, block_id=bid,
+                               method="write", args={"data": c}) for c in "xyz"]
+            try:
+                while "ready>xyz" not in lab("capture", "-b", bid, "--trim"):
+                    assert time.monotonic() - started < 2, "first keys waited for the display socket"
+                    time.sleep(.015)
+                elapsed = time.monotonic() - started
+                assert len(sockets) == 2, sockets
+                size = json.loads(lab("block", "call", "size", "-b", bid))
+                assert size["columns"] == 87 and size["rows"] == 31 and size["owner"], size
+                for key in keys:
+                    assert send.finish(key)["bytes_written"] == 1
+            finally:
+                gate.set()
+            send.finish(watch)
+            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            assert b64decode(replay["data"]).count(b"ready>xyz") == 1
+            send("block.method", block_id=bid, method="write", args={"data": "!"})
+            output = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
+            assert b64decode(output["data"]) == b"!"
+            print(f"Cold Rex pane received three keys within {elapsed*1000:.0f} ms while the display socket was held.")
+
+
 def input_during_resume():
     """A paused data socket must not delay typing on the existing control socket."""
     gate = threading.Event()
@@ -925,6 +966,7 @@ if __name__ == "__main__":
     input_during_handoff()
     recover_stream()
     prefetch_input()
+    input_during_first_mount()
     input_during_resume()
     completed_session()
     completed_session(during_upgrade=True)
