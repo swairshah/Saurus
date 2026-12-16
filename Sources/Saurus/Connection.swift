@@ -21,7 +21,7 @@ struct Block: Identifiable {
   let statusTitle: String
   let statusRows: [Object]
   let onboarding, plugin: Bool
-  let flavor: String
+  let creator, flavor: String
   let methods: [String]
   let step: String
   let exited: Bool
@@ -37,7 +37,7 @@ struct Block: Identifiable {
   var path: String { name.contains(cwd.shortPath) || !label.isEmpty ? "" : cwd.shortPath }
   init(_ o: Object) {
     id = o.text("block_id")
-    let creator = o.text("creator_name")
+    creator = o.text("creator_name")
     onboarding = creator == "com.superlogical.onboarding"
     plugin = !creator.isEmpty && !creator.hasPrefix("com.superlogical.")
     flavor = o.text("flavor")

@@ -4,7 +4,7 @@ extension Workspace {
   // These actions require a key event or an active copy buffer. Keep them
   // searchable in Settings without adding inert entries to the palette.
   func shortcutChoices() -> [Choice] {
-    var rows = choices()
+    var rows = choices(forShortcuts: true)
     rows.append(Choice(id: "client.key.forward", title: "Send Key to Server", run: {}))
     rows += CopyShortcut.all.map { item in
       Choice(id: item.id, title: item.title, detail: "Copy Mode", keywords: item.action, run: {})

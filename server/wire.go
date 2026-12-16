@@ -75,7 +75,9 @@ func (p *Peer) send(data []byte) {
 func (d *Server) snapshot() M {
 	state := d.State
 	state.Hosts = d.book.desktop
-	return M{"type": "state", "extended_status": true, "live_programs": true, "state": state, "config": d.config.meta, "config_error": d.configError, "seq": d.seq}
+	config := M{"block_actions": localPaletteActions}
+	maps.Copy(config, d.config.meta)
+	return M{"type": "state", "extended_status": true, "live_programs": true, "state": state, "config": config, "config_error": d.configError, "seq": d.seq}
 }
 func closedEvent(sid string, b *Block, reason string) M {
 	return M{"session_id": sid, "block_id": b.ID, "reason": reason, "creator_name": b.Creator, "label": b.Label, "flavor": b.Flavor}

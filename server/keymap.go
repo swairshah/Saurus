@@ -296,6 +296,20 @@ var blockActions = func() []M {
 	return rows
 }()
 
+// The desktop only needs search metadata for commands that can run
+// directly from the palette. Keep full schemas out of state updates.
+func paletteActions(actions []M) M {
+	items := M{}
+	for _, a := range actions {
+		if str(a, "kind") == "block" && str(a, "title") != "" && a["args"] == nil {
+			items[str(a, "name")] = fields(a, "title category keywords description")
+		}
+	}
+	return items
+}
+
+var localPaletteActions = paletteActions(blockActions)
+
 func (d *Server) keymap(peer *Peer, p M) (M, error) {
 	if id := str(p, "client_id"); id != "" && id != peer.ID {
 		return nil, badRequest("expected this client's ID")

@@ -24,7 +24,10 @@ struct ShortcutOverlay: View {
         && (ws.explicitHints || ws.enabled("terminal.keyboard.sequence_hints"))
       {
         let options = ws.shortcuts.hints(
-          in: ws.sequence, actions: ws.local.config.object("actions"))
+          in: ws.sequence,
+          actions: ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
+            local, _ in local
+          })
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 5) {
             if !ws.sequence.mode.isEmpty { Text(ws.sequence.mode).foregroundStyle(.secondary) }

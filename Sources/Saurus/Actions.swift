@@ -266,6 +266,7 @@ extension Workspace {
       endSequence()
       let remoteName = action.hasPrefix("host:") ? remoteAction(action) : nil
       let metadata = (remoteName == nil ? local : host).config.object("actions")[remoteName ?? action]
+        ?? host.config.object("block_actions")[action]
       let repeats = (metadata as? Object).map { $0["repeats"] as? Bool == true }
         ?? (ClientActions.repeatable.contains(action) || !Self.offeredNames.contains(action))
       if !repeats {
@@ -337,7 +338,7 @@ extension Workspace {
     if canvas { return !event.modifierFlags.contains(.command) }
     return false
   }
-  func choices() -> [Choice] {
+  func choices(forShortcuts: Bool = false) -> [Choice] {
     let bindings = shortcuts.shortcuts
     var items = commands.map { c in
       Choice(
@@ -345,6 +346,27 @@ extension Workspace {
         detail: c.id.components(separatedBy: ".").first?.capitalized ?? "", icon: c.icon,
         keywords: c.id, shortcut: pretty(bindings[c.id] ?? ""),
         run: { [weak self] in self?.perform(c.id) })
+    }
+    let target = host
+    let generation = target.connectionGeneration
+    let pane = block?.id
+    let blockActions = target.config.object("block_actions")
+    for name in blockActions.keys.sorted() {
+      guard name.hasPrefix("com.superlogical."),
+        forShortcuts || canPerformBlockAction(name) else { continue }
+      let action = blockActions.object(name)
+      items.append(
+        Choice(
+          id: name, title: action.text("title"), detail: action.text("category"),
+          icon: name.hasSuffix(".reset") ? "arrow.counterclockwise" : "eraser",
+          keywords: name + " " + action.text("keywords") + " " + action.text("description"),
+          shortcut: pretty(bindings[name] ?? "")
+        ) { [weak self, weak target] in
+          guard let self, let target, self.host === target,
+            target.connectionGeneration == generation, self.block?.id == pane,
+            target.config.object("block_actions")[name] != nil else { return }
+          self.perform(name)
+        })
     }
     items.append(
       Choice(
@@ -489,8 +511,25 @@ extension Workspace {
     }
     source.call("client.reply", ["call_id": id, "result": NSNull()])
   }
+  private func canPerformBlockAction(_ name: String) -> Bool {
+    guard let block, host.connected, !host.closingBlocks.contains(block.id),
+      !block.session.isEmpty, !block.id.isEmpty else { return false }
+    return name.hasPrefix(block.creator + ".")
+  }
+
   func perform(_ name: String, _ a: Object = [:], origin: String = "palette", fromAPI: Bool = false)
   {
+    // A block method belongs to the focused pane's server. Routing it through
+    // the local Lua runtime breaks remote panes and no-argument commands.
+    if name.hasPrefix("com.superlogical.") {
+      guard let block, canPerformBlockAction(name) else { return }
+      var params: Object = [
+        "action": name, "origin": origin, "session_id": block.session, "block_id": block.id,
+      ]
+      if !a.isEmpty { params["args"] = a }
+      host.call("client.action", params)
+      return
+    }
     if name.hasPrefix("client.update.") {
       updateAction(name, a)
       return

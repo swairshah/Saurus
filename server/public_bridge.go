@@ -308,7 +308,8 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 func (d *publicDesktop) readActions(v M) {
 	actions := M{}
 	d.orderedWrites = false
-	for _, a := range asMaps(v, "actions") {
+	rows := asMaps(v, "actions")
+	for _, a := range rows {
 		if str(a, "kind") == "block" && str(a, "name") == terminal+".write" {
 			d.orderedWrites = true
 		}
@@ -316,7 +317,7 @@ func (d *publicDesktop) readActions(v M) {
 			actions[str(a, "name")] = a
 		}
 	}
-	d.config = M{"actions": actions}
+	d.config = M{"actions": actions, "block_actions": paletteActions(rows)}
 }
 func (d *publicDesktop) refreshSoon() {
 	d.mu.Lock()

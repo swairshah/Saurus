@@ -428,6 +428,55 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     remote.tab?.blocks.first?.label == "Local to Remote complete"
   }
   #expect(ws.host === ws.local && ws.block?.label == "Local key 1")
+
+  // Run server-owned actions through the same event path as a Lua action.
+  // Capture on both machines so dispatch to the wrong host fails the test.
+  let clear = "com.superlogical.terminal.clear"
+  let reset = "com.superlogical.terminal.reset"
+  ws.shortcutOverrides[reset] = "ctrl+r"
+  func key(_ text: String, _ code: UInt16, repeated: Bool = false) throws {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 5, windowNumber: 0,
+      context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeated,
+      keyCode: code))
+    try #require(ws.handle(event))
+  }
+  func expectScreen(_ host: Saurus.Host, _ expected: String) async throws {
+    var content: String?
+    for _ in 0..<40 {
+      content = nil
+      host.terminal("format", ["trim": true]) {
+        content = ($0["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+      try await waitFor("capture \(host.label)") { content != nil }
+      if content == expected { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try #require(content == expected)
+  }
+  try await expectScreen(ws.local, "old\nLocal prompt")
+  try await expectScreen(remote, "old\nRemote prompt")
+  let localClear = try #require(ws.choices().first { $0.id == clear })
+  #expect(localClear.detail == "Pane" && localClear.keywords.contains("scrollback"))
+  #expect(localClear.shortcut == "⌃L")
+  ws.select(remote, try #require(remote.tab))
+  let remoteReset = try #require(ws.shortcutChoices().first { $0.id == reset })
+  #expect(remoteReset.title == "Reset Terminal" && remoteReset.shortcut == "⌃R")
+  localClear.run()
+  try key("l", 37, repeated: true)
+  try await expectScreen(remote, "old\nRemote prompt")
+  try key("l", 37)
+  try await expectScreen(remote, "Remote prompt")
+  try key("w", 13)
+  try await expectScreen(remote, "Remote prompthello")
+  try await expectScreen(ws.local, "old\nLocal prompt")
+  try key("r", 15)
+  try await expectScreen(remote, "")
+  ws.select(ws.local, try #require(ws.local.tab))
+  remoteReset.run()
+  try await expectScreen(ws.local, "old\nLocal prompt")
+  try #require(ws.choices().first { $0.id == clear }).run()
+  try await expectScreen(ws.local, "Local prompt")
 }
 
 @Test func shortcutsSharedSearchKey() {

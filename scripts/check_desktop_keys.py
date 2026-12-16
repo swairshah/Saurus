@@ -128,6 +128,8 @@ rex.action{name="job_here",title="Run in the active session",run=function(ctx)
     label=here.stdout.." to "..there.output})
 end}
 rex.bind("ctrl+e>j","job_here")
+rex.bind("ctrl+l","com.superlogical.terminal.clear")
+rex.bind("ctrl+w","com.superlogical.terminal.write",{data="hello"})
 """
             folder = lab.home / "project folder"
             folder.mkdir()
@@ -135,7 +137,8 @@ rex.bind("ctrl+e>j","job_here")
             (folder / "identity").write_text(name)
             (lab.home / "init.lua").write_text(script)
             lab("config", "reload")
-            lab("new", "keys", "-c", str(folder), "--shell=none", "--", "/bin/cat")
+            lab("new", "keys", "-c", str(folder), "--shell=none", "--", "/bin/sh", "-c",
+                r"""printf 'old\n%s prompt' "$1"; exec /bin/cat""", "fixture", name)
         local("api", "call", "hosts.put",
               json.dumps({"host": {"label": "Studio", "endpoints": [remote.address]}}))
         project = remote.home / "project folder"
@@ -148,7 +151,9 @@ rex.bind("ctrl+e>j","job_here")
         assert not (local.home / "project folder" / "started").exists()
         for lab in (local, remote):
             assert len(json.loads(lab("block", "ls", "--json"))["blocks"]) == 1
-        print(f"Shortcuts, palette actions and a session job across tab switches passed with {Path(server).name}.")
+        assert local("capture", "-s", "keys", "--trim").strip() == "Local prompt"
+        assert not remote("capture", "-s", "keys", "--trim").strip()
+        print(f"Shortcuts, terminal edits, palette actions and a session job across tab switches passed with {Path(server).name}.")
 
 
 if __name__ == "__main__":

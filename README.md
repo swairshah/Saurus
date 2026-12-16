@@ -184,6 +184,8 @@ Use **Settings → Shortcuts** to record a key or look up its current action. Se
 
 To give a key back to the focused terminal, use `rex.unbind("cmd+t", "client.tab.new")`. If you also recorded a shortcut for that action, use **Restore Default** in the recorder to remove the override.
 
+Search for **Clear Terminal** or **Reset Terminal** in the palette or **Settings → Shortcuts**. Clear moves the current line to the top and removes scrollback. It leaves full-screen programs on the alternate screen alone. Reset erases the display and scrollback and restores terminal modes. Both commands act on the selected pane, including on a remote host that advertises them. To assign a shortcut in Lua, try `rex.bind("ctrl+k>l", "com.superlogical.terminal.clear")`.
+
 To bind an action on another server, select a tab on that server before opening Shortcuts. The binding applies only when that server is selected and the action is available. **Copy Shortcuts as Lua** includes a comment for each host-specific assignment. Record these again on the destination Mac. For **Toggle Visibility** and **Toggle Quick Terminal**, use the recorder to make the shortcut work while another app is active.
 
 Shortcuts set in the app take priority over your Lua configuration, which takes priority over the defaults. Keys follow the active keyboard layout. Brackets select a physical position. For example, `ctrl+[KeyK]` uses the K position on a US keyboard. A later binding decides whether the first key starts a sequence or immediately performs an action.
