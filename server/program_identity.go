@@ -197,6 +197,7 @@ func (d *Server) scanForeground(now time.Time) {
 			continue
 		}
 		b.Foreground = &next
+		b.ports.next, b.ports.interval = time.Time{}, 0
 		b.processGeneration++
 		event := fields(process, "foreground ancestors")
 		event["session_id"], event["block_id"], event["creator_name"] = b.Session, b.ID, terminal

@@ -368,6 +368,7 @@ function rex.ui.pick(opts) return _prompt("pick",opts) end
 function rex.on(name,fn)
   loadOnly("on")
   if name=="terminal.process_changed" or name=="com.superlogical.terminal.process_changed" or name=="block_event" then meta.process_events=true end
+  if name=="terminal.ports_changed" or name=="com.superlogical.terminal.ports_changed" or name=="block_event" then meta.port_events=true end
   handlers[name]=handlers[name] or {};table.insert(handlers[name],fn)
 end
 -- The public event has flattened fields as well as a distinct payload.
@@ -392,6 +393,10 @@ function _event(name,fields)
     ev.creator_name=fields.creator_name or "com.superlogical."..creator
     ev.name=kind
     ev.type="block_event"
+    if name=="terminal.ports_changed" then
+      ev.source="session"
+      payload.session_id,payload.block_id,payload.creator_name=nil,nil,nil
+    end
   else ev.type=name end
   ev.payload=payload
   return ev

@@ -151,3 +151,17 @@ func terminalListeners(ctx context.Context, pid int) ([]terminalListener, string
 	}
 	return listeners, status
 }
+
+// The kernel tables are per network namespace. Look up only sockets owned
+// by processes in the requested job tree, even when several PTYs share a host.
+func readTerminalListeners(ctx context.Context, pids []int) map[int]listenerResult {
+	results := make(map[int]listenerResult, len(pids))
+	for _, pid := range pids {
+		if ctx.Err() != nil {
+			break
+		}
+		listeners, status := terminalListeners(ctx, pid)
+		results[pid] = listenerResult{listeners, status}
+	}
+	return results
+}

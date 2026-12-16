@@ -4,4 +4,4 @@ package main
 
 import "context"
 
-func terminalListeners(context.Context, int) ([]terminalListener, string) { return nil, "unsupported" }
+func readTerminalListeners(context.Context, []int) map[int]listenerResult { return nil }

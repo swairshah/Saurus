@@ -38,7 +38,7 @@ type Block struct {
 	clip                            clip
 	focusOut                        bool
 	lastMouseCell                   [2]int
-	ports                           map[string]time.Time
+	ports                           portWatch
 	theme                           *terminalTheme
 	themes                          map[string]*terminalTheme
 	Progress                        *int   `json:"progress,omitempty"`
@@ -561,6 +561,7 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.desired = map[string]terminalSizeRequest{}
 	b.cellWidth, b.cellHeight = 8, 16
 	b.pty = f
+	b.ports = portWatch{}
 	b.ghost = newScreen(b.Cols, b.Rows)
 	b.vt = vt.NewEmulator(b.Cols, b.Rows)
 	b.vt.SetScrollbackSize(10000)

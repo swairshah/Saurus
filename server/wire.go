@@ -121,7 +121,7 @@ func (d *Server) event(name string, data M) {
 		}
 	}
 	d.pluginEvent(name, data)
-	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report"
+	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report" || name == "terminal.ports_changed"
 	packet := encoded(M{"type": "event", "payload": wireEvent(name, data), "seq": d.seq})
 	var snapshots map[string][]byte
 	for _, p := range d.peers {
@@ -428,6 +428,9 @@ func serve(opts serverOptions) error {
 	pluginDone := make(chan struct{})
 	defer close(pluginDone)
 	go d.monitorPlugins(pluginDone)
+	portContext, cancelPorts := context.WithCancel(context.Background())
+	defer cancelPorts()
+	go d.monitorPorts(portContext)
 	slog.Info("server started", "pid", os.Getpid(), "socket", sock)
 	defer slog.Info("server stopped", "pid", os.Getpid())
 	mux := d.mux()
@@ -699,6 +702,8 @@ func wireEvent(name string, data M) M {
 			payload = fields(data, "id ids record reason")
 		case "terminal.desktop_notification":
 			payload = fields(data, "title body")
+		case "terminal.ports_changed":
+			payload = fields(data, "status ports processes truncated")
 		case "terminal.progress_report":
 			payload = fields(data, "state progress")
 		}

@@ -19,6 +19,7 @@ import (
 var bootstrap string
 
 type Runtime struct {
+	watchPorts   bool
 	resume       resumeBook
 	loading      bool
 	plugins      map[string]pluginSpec
@@ -225,6 +226,8 @@ func (d *Server) reload() error {
 		var v any
 		v, err = r.invoke("_metadata")
 		r.meta, _ = v.(M)
+		r.watchPorts = flag(r.meta, "port_events", false)
+		delete(r.meta, "port_events")
 		if err == nil {
 			r.finishSettings()
 			err = r.readKeys()
