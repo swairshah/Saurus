@@ -611,6 +611,8 @@ Each window keeps up to 48 background panes on its selected host. Saurus release
 
 On Rex Server, Saurus also reads up to 16 other terminals in the selected session in the background. It opens up to eight streams at once and leaves their sizes and ownership alone. Each terminal can buffer a 4 MiB snapshot and 1 MiB of later output. When you visit a tab, Saurus waits for Ghostty to apply the pane’s size before showing the prompt. If a stream breaks, a buffer fills, the remote grid changes or a full-screen app needs a different size, Saurus requests a fresh screen.
 
+When you reconnect to Rex Server or the native Saurus server, long commands still wrap as you resize the window. Copying a wrapped command keeps it on one line. If another viewer controls the terminal size, you can change your font size without losing the current prompt.
+
 You can keep typing while Saurus checks the size of a shared full-screen app on Rex Server. If both viewers have the same grid, switching control leaves the current screen in place. For different sizes, Saurus uses resize messages to apply each part of the output at the size it was written for. A small full-screen snapshot can serve multiple switches. Saurus requests a fresh screen if it loses track of a resize or reaches the replay limits.
 
 A Lua `session.select` action can give the selected full-screen pane control of the grid even when its window is in the background. Automatic background refreshes leave control with the current viewer.
