@@ -46,12 +46,12 @@ import SwiftUI
     task.standardOutput = FileHandle.nullDevice
     let errors = Pipe()
     task.standardError = errors
-    task.terminationHandler = { [weak self, weak ws] child in
-      let error = String(
-        decoding: errors.fileHandleForReading.readDataToEndOfFile().suffix(512), as: UTF8.self)
-      DispatchQueue.main.async {
-        guard let self, let i = self.items.firstIndex(where: { $0.id == entry.id }) else { return }
-        self.items.remove(at: i)
+    let diagnostics = HelperDiagnostics(errors, limit: 512)
+    let entryID = entry.id
+    task.terminationHandler = { [weak self, weak ws] _ in
+      diagnostics.onFinish { [weak self, weak ws] error in
+        guard let self, let i = self.items.firstIndex(where: { $0.id == entryID }) else { return }
+        let entry = self.items.remove(at: i)
         ws?.show(
           error.trimmingCharacters(in: .whitespacesAndNewlines).nonempty
             ?? "Closed \(entry.mapping)")

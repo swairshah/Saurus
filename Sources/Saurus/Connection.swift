@@ -126,6 +126,40 @@ struct Session: Identifiable {
   }
 }
 
+// A helper can write diagnostics while it is still serving requests. Read
+// continuously so a full stderr pipe cannot block stdout or process exit.
+final class HelperDiagnostics {
+  private let finished = DispatchGroup()
+  private var tail = Data()
+
+  init(_ pipe: Pipe, limit: Int = 4096) {
+    let handle = pipe.fileHandleForReading
+    let queue = DispatchQueue(label: "saurus.diagnostics")
+    let stream = DispatchIO(type: .stream, fileDescriptor: handle.fileDescriptor, queue: queue) {
+      _ in try? handle.close()
+    }
+    finished.enter()
+    stream.setLimit(lowWater: 1)
+    stream.setLimit(highWater: 16384)
+    stream.read(offset: 0, length: .max, queue: queue) { [self] done, data, _ in
+      if let data {
+        tail.append(contentsOf: data)
+        if tail.count > limit { tail.removeFirst(tail.count - limit) }
+      }
+      if done {
+        stream.close()
+        finished.leave()
+      }
+    }
+  }
+
+  func onFinish(_ completion: @escaping @MainActor (String) -> Void) {
+    finished.notify(queue: .main) { [self] in
+      MainActor.assumeIsolated { completion(String(decoding: tail, as: UTF8.self)) }
+    }
+  }
+}
+
 final class Bridge: @unchecked Sendable {
   let process = Process()
   private let writeQueue = DispatchQueue(label: "saurus.writer")
@@ -166,7 +200,7 @@ final class Bridge: @unchecked Sendable {
       throw error
     }
     let stdout = output.fileHandleForReading
-    let stderr = errors.fileHandleForReading
+    let diagnostics = HelperDiagnostics(errors)
     DispatchQueue.global(qos: .userInitiated).async {
       var buffer = Data()
       var first = true
@@ -184,9 +218,10 @@ final class Bridge: @unchecked Sendable {
           buffer.removeSubrange(...i)
         }
       }
-      let issue = String(decoding: stderr.readDataToEndOfFile(), as: UTF8.self)
-      trace.close(traceID, failed: !issue.isEmpty)
-      DispatchQueue.main.async { ended(issue) }
+      diagnostics.onFinish { issue in
+        trace.close(traceID, failed: !issue.isEmpty)
+        ended(issue)
+      }
     }
   }
   func send(_ method: String, _ args: Object?, id: String = "") {
