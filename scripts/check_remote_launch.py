@@ -3,13 +3,15 @@
 import argparse
 from base64 import b64decode
 import json
+import os
 from pathlib import Path
 from statistics import median
+import subprocess
 import time
 
 from check_remote_latency import delayed
 from check_rex_desktop import desktop, wait_for
-from compare import REX, SAURUS, endpoint
+from compare import REX, ROOT, SAURUS, endpoint
 from reverse import bridge
 
 
@@ -83,6 +85,26 @@ def check(helper, rtt=.120, repeats=3):
         print(f"{Path(helper).name} {method} median ms for reply, layout and echo {times}, runs {timings}")
 
 
+def native(server):
+    """Exercise key-down, repeat and release through the native view."""
+    with endpoint(server) as lab, delayed(lab, .120) as address:
+        setup = "stty raw -echo; printf 'lab>'; exec /bin/cat"
+        (lab.home / ".zshrc").write_text(setup + "\n")
+        lab("new", "test", "--shell=none", "--", "/bin/sh", "-c", setup)
+        env = dict(lab.env, SAURUS_EARLY_INPUT=address, SAURUS_TEST_HELPER=os.path.abspath(SAURUS))
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "remoteLaunchTyping"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+        assert run.returncode == 0 and "remoteLaunchTyping() passed" in run.stdout, run.stdout[-2000:]
+        sessions = json.loads(lab("ls", "--json"))["sessions"]
+        blocks = [block for s in sessions
+                  for block in json.loads(lab("block", "ls", "-s", s["session_id"], "--json"))["blocks"]]
+        screens = [lab("capture", "-b", b["block_id"], "--trim").strip() for b in blocks]
+        assert all("lab>" in s for s in screens), screens
+        assert sorted(s.split("lab>")[-1] for s in screens) == ["", "aa", "aa", "aa"], screens
+        print(f"{Path(server).name} received one press and repeat only in each new terminal.")
+
+
 def packaged():
     """Drive the actions behind the Mac shortcuts, using only disposable profiles."""
     with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120) as address:
@@ -153,9 +175,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", help="Also measure a previous desktop helper")
     parser.add_argument("--packaged", action="store_true", help="Also launch an isolated Mac app")
+    parser.add_argument("--native", action="store_true", help="Also run the built Swift UI test on both servers")
     args = parser.parse_args()
     if args.baseline:
         check(args.baseline)
     check(SAURUS)
     if args.packaged:
         packaged()
+    if args.native:
+        for server in (REX, SAURUS):
+            native(server)

@@ -468,3 +468,57 @@ private struct RemoteTabsView: View {
   #expect(tones == ["success"])
   #expect(ws.notice.isEmpty)
 }
+
+// Send physical press, repeat and release before a round trip to the
+// server. Exercise the real Ghostty view, including its input method.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_EARLY_INPUT"] != nil))
+@MainActor func remoteLaunchTyping() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Host("launch", "Lab", try #require(env["SAURUS_EARLY_INPUT"]))
+  ws.hosts = [h]
+  ws.host = h
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func waitFor(_ step: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<1000 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  func key(_ type: NSEvent.EventType, repeatKey: Bool = false) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
+      context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: repeatKey, keyCode: 0))
+  }
+  func screen() -> String {
+    h.surfaces[ws.block?.id ?? ""]?.session.readViewportText() ?? ""
+  }
+  ws.connect(h)
+  try await waitFor("initial prompt") { screen().contains("lab>") }
+  for action in ["client.tab.new", "pane.split.right", "session.new"] {
+    let old = try #require(ws.block?.id)
+    ws.perform(action)
+    let launch = try #require(h.terminalLaunch)
+    #expect(try ws.handle(key(.keyDown)))
+    #expect(try ws.handle(key(.keyDown, repeatKey: true)))
+    #expect(try launch.release(key(.keyUp)))
+    try await waitFor(action) {
+      ws.block?.id != old && h.terminalLaunch == nil && screen().contains("lab>aa")
+    }
+    #expect(launch.pane == ws.block?.id)
+  }
+}

@@ -65,3 +65,57 @@ import Testing
     #expect(h.sessions.count == 3)
   }
 }
+
+@Test @MainActor func terminalLaunchWaitsForItsOwnPane() throws {
+  let ws = activityFixture()
+  let h = ws.local
+  let launch = TerminalLaunchInput()
+  h.terminalLaunch = launch
+  func event(_ type: NSEvent.EventType, repeatKey: Bool = false) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+      context: nil, characters: "a", charactersIgnoringModifiers: "a",
+      isARepeat: repeatKey, keyCode: 0))
+  }
+  #expect(try ws.handle(event(.keyDown)))
+  #expect(try ws.handle(event(.keyDown, repeatKey: true)))
+  #expect(try launch.release(event(.keyUp)))
+  #expect(try !launch.release(event(.keyUp)))
+  ws.perform("pane.send_key", ["key": "b"])
+  ws.perform("pane.send_key", ["block_id": "build", "key": "c"])
+  #expect(launch.events.count == 4)
+  ws.search = true
+  #expect(try !ws.handle(event(.keyDown)))
+  ws.search = false
+  let paste = try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 2, windowNumber: 0,
+    context: nil, characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+  #expect(ws.handle(paste))
+  guard case .paste(let change, false) = launch.events.last else {
+    Issue.record("Paste must wait for the confirmed pane")
+    return
+  }
+  #expect(change == NSPasteboard.general.changeCount)
+  launch.confirm(["initial_windows": [["block_ids": ["new"]]]])
+  #expect(launch.pane == "new")
+  h.deliverLaunchInput()
+  #expect(h.terminalLaunch === launch)
+  ws.select(h, try #require(h.session?.tab))
+  #expect(h.terminalLaunch == nil)
+
+  h.terminalLaunch = TerminalLaunchInput()
+  ws.host = Host("other", "Lab", "")
+  #expect(h.terminalLaunch == nil)
+  h.terminalLaunch = TerminalLaunchInput()
+  h.detach("Disconnected")
+  #expect(h.terminalLaunch == nil)
+}
+
+@Test @MainActor func terminalLaunchDiscardsOverflow() {
+  let launch = TerminalLaunchInput()
+  launch.confirm(["block_ids": ["split"]])
+  #expect(launch.pane == "split")
+  for _ in 0..<600 { launch.send("x") }
+  launch.send("enter")
+  #expect(launch.overflow && launch.events.isEmpty)
+}
