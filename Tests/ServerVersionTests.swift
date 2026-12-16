@@ -52,3 +52,10 @@ private func build(
   #expect(menu.item(withTitle: "Offline") != nil)
   #expect(menu.items.filter { $0.title == "Open Saurus" }.count == 1)
 }
+
+@Test func serverBuildDatePrecision() throws {
+  let coarse = try #require(serverDate("2026-12-15T14:18:01Z"))
+  let fine = try #require(serverDate("2026-12-15T14:18:01.762880131Z"))
+  #expect(abs(fine.timeIntervalSince(coarse) - 0.762880131) < 0.001)
+  #expect(serverDate("invalid") == nil)
+}

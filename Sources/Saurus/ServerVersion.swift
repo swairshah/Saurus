@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+// Go uses RFC 3339 with up to nine optional fractional digits.
+func serverDate(_ value: String) -> Date? {
+  try? Date(
+    value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains(".")))
+}
+
 struct ServerBuild: Equatable {
   let version: String
   let revision: String
@@ -26,7 +32,7 @@ struct ServerBuild: Equatable {
     revision = (7...64).contains(commit.count) && commit.allSatisfy(\.isHexDigit) ? commit : ""
     modified = value["dirty"] as? Bool == true
     let date = value.text("built_at")
-    timestamp = ISO8601DateFormatter().date(from: date) == nil ? "" : date
+    timestamp = serverDate(date) == nil ? "" : date
     let lower = (value["api_min_revision"] ?? 0) as? Int
     if let lower, let min = UInt32(exactly: lower),
       let upper = value["api_revision"] as? Int, let max = UInt32(exactly: upper), min <= max
@@ -117,8 +123,7 @@ struct ServerVersionSection: View {
       if version.connected {
         LabeledContent("Build", value: version.source)
         LabeledContent("Compatibility", value: version.compatibility)
-        if let date = try? Date(started, strategy: .iso8601.time(includingFractionalSeconds: true))
-        {
+        if let date = serverDate(started) {
           LabeledContent(
             "Running since", value: date.formatted(date: .abbreviated, time: .shortened))
         }
@@ -134,7 +139,7 @@ struct ServerVersionSection: View {
       VStack(alignment: .trailing, spacing: 3) {
         Text(value?.label ?? placeholder)
         if let stamp = value?.timestamp.nonempty,
-          let date = ISO8601DateFormatter().date(from: stamp)
+          let date = serverDate(stamp)
         {
           Text(date.formatted(date: .abbreviated, time: .standard)).font(.caption)
         }
