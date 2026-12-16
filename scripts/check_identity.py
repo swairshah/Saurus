@@ -55,6 +55,28 @@ def check_label_events(server):
         assert changes == [label, None], changes
 
 
+def check_default_target(server):
+    cmd = [SAURUS, "-S", server.address, "--autostart=false"]
+    with bridge(cmd, server.env, raw=True) as (query, _):
+        def resolve(**context):
+            return query("target.resolve", queries=[""], kinds=["client"], context=context)["results"][0]
+
+        assert resolve()["reason"] == "no app client is connected"
+        with bridge(cmd, server.env) as (first, _), bridge(cmd, server.env) as (second, _):
+            session = json.loads(server("new", "Target", "--json", "--shell=none", "--", "/bin/cat"))
+            sid = session["session_id"]
+            block = session["initial_windows"][0]["block_ids"][0]
+            first_id = first("session.attach", session_id=sid)["client_id"]
+            second_id = second("session.attach", session_id=sid)["client_id"]
+            first("session.own_block", session_id=sid, block_ids=[block])
+            assert first("session.list_blocks", session_id=sid)["blocks"][0]["owner"] == first_id
+            for context in ({}, dict(session_id=sid), dict(block_id=block), dict(client_id="client:" + str(uuid.uuid4()))):
+                result = resolve(**context)
+                assert result["status"] == "ambiguous" and result["reason"] == "multiple app clients are connected"
+                assert {c["client_id"] for c in result["candidates"]} == {first_id, second_id}
+            assert resolve(client_id=second_id, block_id=block)["target"]["client_id"] == second_id
+
+
 def query(binary, server, local=False, structured=True):
     args = [binary, "--autostart=false"]
     if not local:
@@ -101,4 +123,5 @@ for executable in (SAURUS, REX):
         assert "block_id" not in query(SAURUS, server)
         text = query(SAURUS, server, local=True, structured=False)
         assert "listener: " + server.address in text and "block: " + local["block_id"] in text
+        check_default_target(server)
         print(f"Both clients reported the correct peer and server on {executable.split('/')[-1]}.")

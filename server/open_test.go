@@ -53,7 +53,15 @@ func TestClientTargets(t *testing.T) {
 		t.Fatal("ambiguous selector picked a target")
 	}
 	f.d.blocks[key].Owner = other.ID
-	for _, query := range []string{"", "other", "Second", other.ID} {
+	for _, ctx := range []M{{}, {"block_id": key}, {"client_id": "client:gone"}} {
+		if len(f.d.clientQuery("", ctx)) != 2 {
+			t.Fatal("pane ownership should not choose a default app", ctx)
+		}
+	}
+	if hits := f.d.clientQuery("", M{"client_id": f.p.ID}); len(hits) != 1 || hits[0].Client != f.p.ID {
+		t.Fatal("ignored caller's client", hits)
+	}
+	for _, query := range []string{"other", "Second", other.ID} {
 		hits := f.d.clientQuery(query, M{"block_id": key})
 		if len(hits) != 1 || hits[0].Client != other.ID {
 			t.Fatal(query, hits)

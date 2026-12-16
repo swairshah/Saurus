@@ -361,6 +361,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				r["status"] = "ambiguous"
 				r["candidates"] = hits
 			}
+			if kinds := list(p, "kinds"); q == "" && len(kinds) == 1 && kinds[0] == "client" {
+				if len(hits) == 0 {
+					r["reason"] = "no app client is connected"
+				} else if len(hits) > 1 {
+					r["reason"] = "multiple app clients are connected"
+				}
+			}
 			results = append(results, r)
 		}
 		return M{"results": results}, nil

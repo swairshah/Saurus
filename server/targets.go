@@ -77,39 +77,26 @@ func (d *Server) query(q string, p M) []target {
 	return hits
 }
 
-// An empty client selector names the pane owner, then the focused pane's
-// owner, then a single app. Never choose arbitrarily between two apps.
+// An empty client selector names the caller's client when it is known.
+// Owning the focused PTY does not grant priority over another app here.
 func (d *Server) clientQuery(q string, ctx M) []target {
-	if q == "" {
-		q = str(ctx, "client_id")
-		if q == "" {
-			if b := d.blocks[str(ctx, "block_id")]; b != nil {
-				q = b.Owner
-			}
-		}
-		if q == "" {
-			if s := d.session(first(str(ctx, "session_id"), d.Active)); s != nil {
-				if w := s.window(first(str(ctx, "window_id"), s.Active)); w != nil {
-					if b := d.blocks[w.Focus]; b != nil {
-						q = b.Owner
-					}
-				}
-			}
-		}
-	}
 	var hits []target
 	for _, row := range d.clients("") {
 		info := obj(row, "info")
 		id := str(row, "client_id")
 		label := first(str(row, "label"), str(info, "label"))
+		candidate := target{Kind: "client", Client: id, Label: label, Where: strings.TrimSpace(str(info, "name") + " " + str(info, "version"))}
 		if q == "" {
+			if id == str(ctx, "client_id") {
+				return []target{candidate}
+			}
 			if str(info, "kind") != "app" {
 				continue
 			}
 		} else if q != id && q != label && !(len(q) >= 4 && strings.HasSuffix(id, q)) {
 			continue
 		}
-		hits = append(hits, target{Kind: "client", Client: id, Label: label, Where: strings.TrimSpace(str(info, "name") + " " + str(info, "version"))})
+		hits = append(hits, candidate)
 	}
 	return hits
 }
