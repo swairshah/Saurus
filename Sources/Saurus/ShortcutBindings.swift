@@ -301,14 +301,7 @@ struct ShortcutBindings {
     if filter.query.isEmpty { return key }
     if filter.matches(key) { return key }
     if let hit = alternatives[item.id]?.first(where: filter.matches) { return hit }
-    if CopyShortcut.byID[item.id] != nil,
-      item.detail.localizedCaseInsensitiveContains(filter.query)
-        || item.keywords.localizedCaseInsensitiveContains(filter.query)
-    {
-      return key
-    }
-    return item.title.localizedCaseInsensitiveContains(filter.query)
-      || item.id.localizedCaseInsensitiveContains(filter.query) ? key : nil
+    return filter.matches(item) ? key : nil
   }
 
   private func find(_ key: String, _ physical: String, in scope: ShortcutSequence) -> Match? {

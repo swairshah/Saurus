@@ -193,6 +193,11 @@ extension ClientActions {
 
   static func descriptor(_ name: String, _ title: String) -> Object {
     var row: Object = ["name": name, "title": title, "kind": "client", "category": category(name)]
+    if let entry = ActionSearch.byName[name] {
+      if let label = entry.title { row["title"] = label }
+      row["keywords"] = entry.keywords
+      row["description"] = entry.help
+    }
     if let spec = parameters[name] { row["args"] = spec.schema }
     if repeatable.contains(name) { row["repeats"] = true }
     return row

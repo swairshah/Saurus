@@ -60,7 +60,7 @@ extension Palette {
     return confirm.nonempty ?? "Use \"\(value)\""
   }
   func visibleChoices(_ text: String) -> [Choice] {
-    let query = text.lowercased().split(separator: " ")
+    let query = text.lowercased().split(whereSeparator: \.isWhitespace)
     var matches = choices
     if !query.isEmpty {
       let needle = query.joined(separator: " ")
@@ -71,8 +71,8 @@ extension Palette {
       matches = choices.filter { item in
         let haystack = [item.title, item.subtitle, item.detail, item.keywords].joined(
           separator: " "
-        ).lowercased()
-        return query.allSatisfy { haystack.contains($0) }
+        )
+        return ActionSearch.matches(query, in: haystack)
       }
       if requestID.isEmpty { matches.sort { rank($0.title) < rank($1.title) } }
     }

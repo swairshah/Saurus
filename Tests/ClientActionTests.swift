@@ -157,3 +157,39 @@ import Testing
   }
   Issue.record("Timed out waiting for the action fixture \(ws.local.status) \(ws.notice)")
 }
+
+@Test @MainActor func actionDiscoveryUsesTheSameSearchTermsAcrossViews() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  let catalog = Workspace.offeredActions
+  let names = catalog.map { $0.text("name") }
+  #expect(names == ActionSearch.entries.map(\.name))
+  #expect(catalog.allSatisfy { !$0.text("keywords").isEmpty })
+  let palette = Palette(title: "Commands", choices: ws.choices())
+  let rows = ws.shortcutChoices()
+  for (query, id) in [
+    ("quake", "client.quick_terminal.toggle"),
+    ("tunnel localhost", "client.host.forward_port"),
+    ("restore split", "session.undo_close"),
+    ("NEOVIM header", "client.setting.interface.pane_padding.program_background"),
+    ("wide gamut", "client.setting.terminal.colors.display_p3"),
+    ("two finger", "client.setting.interface.window.sidebar_swipe"),
+    ("Fira Code", "client.setting.terminal.advanced_fonts.ligatures"),
+  ] {
+    let match = try #require(palette.visibleChoices(query).first(where: { $0.id == id }))
+    let action = try #require(catalog.first { $0.text("name") == id })
+    #expect(action.text("title") == match.title)
+    let shortcut = try #require(rows.first { $0.id == id })
+    #expect(ws.shortcuts.matchingKey(ShortcutFilter(query), for: shortcut) != nil)
+    if let setting = preferences.first(where: { $0.action == id }) {
+      #expect(setting.matchesSearch(query))
+    }
+  }
+  #expect(palette.visibleChoices("undo close").first?.id == "session.undo_close")
+  #expect(palette.visibleChoices("reopen closed pane").first?.id == "session.undo_close")
+  #expect(palette.visibleChoices("new session").first?.id == "session.new")
+  let reassigned = ShortcutBindings(config: [:], overrides: ["session.new": "cmd+alt+y"])
+  let item = Choice(id: "session.new", title: "New Session", keywords: "cmd+n", run: {})
+  #expect(reassigned.matchingKey(ShortcutFilter("cmd+n"), for: item) == nil)
+  #expect(reassigned.matchingKey(ShortcutFilter("cmd+alt+y"), for: item) == "alt+cmd+y")
+}

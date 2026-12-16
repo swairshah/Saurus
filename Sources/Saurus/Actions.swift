@@ -324,9 +324,9 @@ extension Workspace {
     let bindings = shortcuts.shortcuts
     var items = commands.map { c in
       Choice(
-        id: c.id, title: c.title,
-        detail: c.id.components(separatedBy: ".").first?.capitalized ?? "", icon: c.icon,
-        keywords: c.id, shortcut: pretty(bindings[c.id] ?? ""),
+        id: c.id, title: ActionSearch.byName[c.id]?.title ?? c.title,
+        detail: ClientActions.category(c.id), icon: c.icon,
+        keywords: ActionSearch.terms(c.id, label: c.title), shortcut: pretty(bindings[c.id] ?? ""),
         run: { [weak self] in self?.perform(c.id) })
     }
     let target = host
@@ -357,9 +357,10 @@ extension Workspace {
       ) { [weak self] in self?.openPlugin() })
     items += preferences.map { p in
       Choice(
-        id: p.action, title: p.id == SidebarGrid.key ? "Change Sidebar Text Size" : p.title,
+        id: p.action, title: p.id == SidebarGrid.key ? "Change Sidebar Text Size"
+          : ActionSearch.byName[p.action]?.title ?? p.title,
         detail: p.group, icon: "slider.horizontal.3",
-        keywords: p.action, shortcut: pretty(bindings[p.action] ?? ""),
+        keywords: ActionSearch.terms(p.action, label: p.title), shortcut: pretty(bindings[p.action] ?? ""),
         run: { [weak self] in self?.change(p, [:]) })
     }
     for (key, v) in local.config.object("actions") {
@@ -435,12 +436,14 @@ extension Workspace {
       choices: items)
     if unified, let id = palette?.id { appendPrograms(to: id) }
   }
-  static let offeredActions: [Object] =
-    commands.map { ClientActions.descriptor($0.id, $0.title) }
-    + preferences.map { ClientActions.descriptor($0.action, $0.title) }
-    + ClientActions.contextual.sorted { $0.key < $1.key }.map {
+  static let offeredActions: [Object] = {
+    let actions = commands.map { ClientActions.descriptor($0.id, $0.title) }
+    let settings = preferences.map { ClientActions.descriptor($0.action, $0.title) }
+    let contextual = ClientActions.contextual.sorted { $0.key < $1.key }.map {
       ClientActions.descriptor($0.key, $0.value)
     }
+    return ActionSearch.ordered(actions + settings + contextual)
+  }()
 
   private static let offeredNames = Set(offeredActions.map { $0.text("name") })
 

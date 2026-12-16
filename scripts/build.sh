@@ -13,8 +13,8 @@ if [[ "${1:-}" == --swift-run ]]; then
     if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then destination="$destination/Test"; fi
     executable="$destination/Saurus.app/Contents/MacOS/Saurus"
     if [[ -x "$executable" && ! "$products/Saurus" -nt "$executable" ]] &&
-       cmp -s "$products/Saurus_Saurus.bundle/Contents/Resources/ColorSchemes.json" \
-         "$destination/Saurus.app/Contents/Resources/Saurus_Saurus.bundle/Contents/Resources/ColorSchemes.json" &&
+       diff -qr "$products/Saurus_Saurus.bundle/Contents/Resources" \
+         "$destination/Saurus.app/Contents/Resources/Saurus_Saurus.bundle/Contents/Resources" >/dev/null &&
        [[ -z "$(find server audio scripts -type f ! -name '*.pyc' ! -name '*.py' -newer "$executable" -print -quit)" ]] &&
        codesign --verify --strict --deep "$destination/Saurus.app" 2>/dev/null; then
         echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."

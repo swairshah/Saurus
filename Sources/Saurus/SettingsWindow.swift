@@ -247,7 +247,7 @@ struct Preferences: View {
     )
     let showAPI = matches("Local API URL copy server address endpoint unix socket path")
     let hits = settingsPreferences.filter {
-      matches($0.title + " " + $0.id + " " + $0.group)
+      $0.matchesSearch(filter)
         || ($0.id == AppearanceMode.key && matches("Auto System Theme Follow macOS Light Dark Color scheme"))
     }
     var pages = PageHistory.pages.filter(matches)

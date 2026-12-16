@@ -5,9 +5,12 @@ extension Workspace {
   // searchable in Settings without adding inert entries to the palette.
   func shortcutChoices() -> [Choice] {
     var rows = choices(forShortcuts: true)
-    rows.append(Choice(id: "client.key.forward", title: "Send Key to Server", run: {}))
+    let forward = "client.key.forward"
+    rows.append(Choice(id: forward, title: "Send Key to Server",
+                       keywords: ActionSearch.terms(forward, label: ""), run: {}))
     rows += CopyShortcut.all.map { item in
-      Choice(id: item.id, title: item.title, detail: "Copy Mode", keywords: item.action, run: {})
+      Choice(id: item.id, title: item.title, detail: "Copy Mode",
+             keywords: ActionSearch.terms(item.action, label: item.title), run: {})
     }
     return rows
   }
@@ -380,7 +383,8 @@ extension Preferences {
   private func shortcutRow(_ item: Choice, key: String) -> some View {
     let title = item.id == "pane.close" ? "Close" : item.title
     return HStack {
-      Text(title).lineLimit(1).help(item.id)
+      Text(title).lineLimit(1).help(
+        ActionSearch.byName[item.id]?.help.map { $0 + "\n" + item.id } ?? item.id)
       Spacer()
       if !key.isEmpty {
         let origin = ws.recordedShortcuts.origin(item.id, key: key)

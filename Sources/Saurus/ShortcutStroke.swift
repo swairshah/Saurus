@@ -80,6 +80,14 @@ struct ShortcutFilter {
     }
   }
 
+  func matches(_ item: Choice) -> Bool {
+    // A key query refers to a current binding. Old shortcut aliases in
+    // command descriptions should not resurrect a removed assignment.
+    guard stroke == nil else { return false }
+    let terms = [item.id, item.title, item.detail, item.keywords].joined(separator: " ")
+    return ActionSearch.matches(query.lowercased().split(whereSeparator: \.isWhitespace), in: terms)
+  }
+
   func matches(_ key: String) -> Bool {
     guard !key.isEmpty else { return false }
     if let stroke {
