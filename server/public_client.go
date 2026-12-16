@@ -32,6 +32,7 @@ type publicClient struct {
 	refreshList bool
 	metadata    map[string]bool
 	foregrounds map[string]foregroundChange
+	work        map[string]workReport
 	exits       map[string]M
 	exitOrder   []string
 	script      *Runtime
@@ -102,6 +103,9 @@ func (r *publicClient) event(e M) {
 	case "session_created", "session_destroyed", "session_moved", "session_label_changed", "session_state_changed":
 		r.refreshList = true
 	case "window_created", "window_closed", "window_label_changed", "block_created", "block_closed", "block_label_changed", "active_window_changed", "session_view_changed":
+		if name == "block_closed" {
+			delete(r.work, bid)
+		}
 		if sid != "" {
 			r.revisions[sid] = true
 		}
@@ -138,7 +142,11 @@ func (r *publicClient) event(e M) {
 				r.signal()
 				return
 			}
-		case "title_changed", "pwd_changed", "program_status_changed", "program_status_removed":
+		case "program_status_changed", "program_status_removed":
+			if r.work != nil && str(p, "creator_name") == terminal {
+				r.trackWork(bid, obj(p, "payload"))
+			}
+		case "title_changed", "pwd_changed":
 			// These fields come from the block itself. Re-reading the
 			// window tree first would stall a foreground handoff for an
 			// extra round trip. Layout events still invalidate that tree.

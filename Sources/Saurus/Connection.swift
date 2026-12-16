@@ -19,6 +19,7 @@ struct Block: Identifiable {
   let progress: Int?
   let statusCount: Int
   let statusTitle: String
+  let workStarted: String
   let statusRows: [Object]
   let onboarding, plugin: Bool
   let creator, flavor: String
@@ -48,6 +49,7 @@ struct Block: Identifiable {
     progress = o["progress"] as? Int
     statusCount = o["status_count"] as? Int ?? 0
     statusTitle = o.text("status_title")
+    workStarted = o.text("work_started")
     statusRows = o.rows("status_rows")
     app = o.text("app")
     let identity = ProgramArtwork.identity(o)

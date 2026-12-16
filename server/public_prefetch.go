@@ -159,10 +159,12 @@ func (p *prefetchedPane) activate(size terminalSizeRequest) (*terminalStream, []
 func (d *publicDesktop) noteCompletion(bid string, details M) {
 	prior := d.details[bid]
 	before, after := str(prior, "state"), str(details, "state")
-	if prior == nil || before == after {
+	started := str(details, "work_started")
+	newTurn := started != "" && started != str(prior, "work_started")
+	if prior == nil || before == after && !newTurn {
 		return
 	}
-	if after == "done" || after == "idle" && (before == "working" || before == "running") {
+	if after == "done" || after == "idle" && (newTurn || before == "working" || before == "running") {
 		d.completedPane = bid
 		d.completedAt = time.Now()
 	} else if bid == d.completedPane {

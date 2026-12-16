@@ -89,6 +89,18 @@ func TestCompletedSessionPrefetch(t *testing.T) {
 		t.Fatal("missed idle after working")
 	}
 	d.details[bid] = done
+	another := M{"state": "done", "work_started": "new"}
+	d.completedPane = ""
+	d.noteCompletion(bid, another)
+	if d.completedSession("main") != sid {
+		t.Fatal("missed another job finishing between desktop refreshes")
+	}
+	d.details[bid] = another
+	d.completedAt = time.Now().Add(-time.Minute)
+	d.noteCompletion(bid, another)
+	if d.completedSession("main") != "" {
+		t.Fatal("a repeated report triggered another preview")
+	}
 	d.noteCompletion(bid, working)
 	if d.completedSession("main") != "" {
 		t.Fatal("kept buffering after work restarted")

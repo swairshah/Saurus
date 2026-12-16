@@ -39,7 +39,11 @@ def completions(server):
         lab("new", "job", "--shell=none", "--", "/bin/sh", "-c", "read -r command")
         lab("new", "agent", "--shell=none", "--", "/bin/sh", "-c",
             r"printf '\033]7501;state=working:app=codex\007'; read -r command; "
-            r"printf '\033]7501;state=done:app=codex\007'; read -r command")
+            r"printf '\033]7501;state=done:app=codex\007'; "
+            r"while read -r command; do case $command in "
+            r"exit) break ;; repeat) printf '\033]7501;state=done:app=codex:msg=dXBkYXRlZA:progress=99\007' ;; "
+            r"*) printf '\033]7501;state=working:app=codex\007\033]7501;state=%s:app=codex\007' "
+            r'''"$command" ;; esac; done''')
         env = dict(lab.env, SAURUS_COMPLETION_LAB=lab.address,
                    SAURUS_AUDIBLE_COMPLETION=os.environ.get("SAURUS_AUDIBLE_COMPLETION", ""),
                    SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
@@ -49,7 +53,7 @@ def completions(server):
             text=True, timeout=45)
         assert result.returncode == 0 and "desktopCompletionEvents() passed" in result.stdout, (
             result.stdout[-2000:])
-        print(f"{Path(server).name} delivered one agent chime, cleared its dot, and signaled one clean exit.")
+        print(f"{Path(server).name} chimed once per job including two fast jobs and one clean exit.")
 
 
 def mute_windows(server):

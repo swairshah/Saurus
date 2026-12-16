@@ -13,10 +13,18 @@ extension Block {
   ]
   var isAgent: Bool { Self.agents.contains(iconName) }
 
+  // Public servers can report both working and completion before the
+  // desktop receives its next snapshot. Repeated final reports for the
+  // same task keep the same start marker.
+  func completedNewWork(since prior: Block) -> Bool {
+    (state == "done" || state == "idle") && !workStarted.isEmpty && workStarted != prior.workStarted
+  }
+
   func finishes(_ prior: Block) -> Bool {
     if exited {
       return !prior.exited && exitCode == 0 && prior.state != "error" && state != "error"
     }
+    if completedNewWork(since: prior) { return true }
     if state == "done" { return prior.state != state }
     if state == "idle" && prior.state == "working" { return true }
     // Some agents exit directly to the shell without a final OSC 7501.
@@ -170,7 +178,8 @@ extension Workspace {
           continue
         }
         let changed = pane.state != prior.state
-        if (changed && ["working", "error", "blocked"].contains(pane.state))
+        if pane.completedNewWork(since: prior)
+          || (changed && ["working", "error", "blocked"].contains(pane.state))
           || (pane.isAgent && !prior.isAgent && pane.state != "done")
           || (prior.exited && !pane.exited)
         {

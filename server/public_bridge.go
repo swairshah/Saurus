@@ -55,6 +55,46 @@ type streamPacket struct {
 type paneInspection struct {
 	program                              string
 	process, title, status, step, plugin *controlQuery
+	work                                 workReport
+}
+
+// A whole agent turn can fit between two program_status reads. Retain
+// just the latest work report for each pane, never its message or title.
+type workReport struct{ id, at string }
+
+// Called by the control reader under publicClient.mu.
+func (r *publicClient) trackWork(bid string, payload M) {
+	if ids := list(payload, "ids"); ids != nil {
+		for _, id := range ids {
+			if id == r.work[bid].id {
+				delete(r.work, bid)
+				break
+			}
+		}
+		return
+	}
+	record := obj(payload, "record")
+	id := str(record, "id")
+	switch str(record, "state") {
+	case "working", "running":
+		r.work[bid] = workReport{id, str(record, "updated_at")}
+	case "blocked", "error":
+		if r.work[bid].id == id {
+			delete(r.work, bid)
+		}
+	}
+}
+
+func (w workReport) finished(record M) bool {
+	state := str(record, "state")
+	if w.at == "" || str(record, "id") != w.id || (state != "done" && state != "idle") {
+		return false
+	}
+	// A work event can overtake a preceding inspection's reply. Both times
+	// come from the same server, including its offset and fractional seconds.
+	start, e1 := time.Parse(time.RFC3339Nano, w.at)
+	end, e2 := time.Parse(time.RFC3339Nano, str(record, "updated_at"))
+	return e1 == nil && e2 == nil && !end.Before(start)
 }
 
 type foregroundChange struct {
@@ -129,10 +169,12 @@ func (info paneInspection) details() M {
 	if len(records) > 0 {
 		result["status_count"] = len(records)
 		var rank int
+		var primary M
 		for _, rec := range records {
 			state := str(rec, "state")
 			order := map[string]int{"idle": 1, "done": 2, "working": 3, "running": 3, "blocked": 4, "error": 5}[state]
 			if order >= rank {
+				primary = rec
 				result["state"] = state
 				result["message"] = rec["msg"]
 				result["status_title"] = rec["title"]
@@ -140,6 +182,9 @@ func (info paneInspection) details() M {
 				result["progress"] = rec["progress"]
 				rank = order
 			}
+		}
+		if info.work.finished(primary) {
+			result["work_started"] = info.work.at
 		}
 		if rows := desktopStatusRows(records); rows != nil {
 			result["status_rows"] = rows
@@ -294,6 +339,9 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		return nil, err
 	}
 	for bid, info := range inspections {
+		d.mu.Lock()
+		info.work = d.work[bid]
+		d.mu.Unlock()
 		details := info.details()
 		d.noteCompletion(bid, details)
 		// macOS login can be the foreground process before the user's
@@ -357,6 +405,7 @@ func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
 	d.mu.Lock()
+	d.work = make(map[string]workReport)
 	d.notices = nil
 	if flag(p, "terminal_notifications", false) {
 		d.notices = make(chan M, 32)

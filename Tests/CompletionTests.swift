@@ -235,11 +235,32 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
   ws.select(host, done)
   #expect(!ws.tabUnread(host, done))
   ws.select(host, home)
+  // A repeated report can change fields without starting a new task.
+  host.terminal("write", ["data": "repeat\r"], block: agent)
+  try await waitFor("updated report") { tab("agent")?.focused?.message == "updated" }
+  #expect(tab("agent")?.focused?.progress == nil)
+  #expect(tones == ["success"])
+  #expect(!ws.tabUnread(host, done))
+  // Each pair of OSC reports arrives in a single PTY write. The public
+  // bridge may coalesce both into one refresh of the pane.
+  for (i, state) in ["done", "idle"].enumerated() {
+    host.terminal("write", ["data": state + "\r"], block: agent)
+    try await waitFor("short job \(state)") {
+      tab("agent")?.focused?.state == state && tones.count >= i + 2
+    }
+    let finished = try #require(tab("agent"))
+    #expect(tones == Array(repeating: "success", count: i + 2))
+    #expect(ws.tabIndicator(host, finished) == .program("done"))
+    #expect(ws.trailingActivity(host, finished) == nil)
+    ws.select(host, finished)
+    #expect(!ws.tabUnread(host, finished))
+    ws.select(host, home)
+  }
   host.terminal("write", ["data": "exit\r"], block: agent)
   try await waitFor("agent exit") { !host.hasPane(agent) }
-  #expect(tones == ["success"])
+  #expect(tones == ["success", "success", "success"])
   host.terminal("write", ["data": "exit\r"], block: job)
   try await waitFor("successful terminal exit") { !host.hasPane(job) }
-  #expect(tones == ["success", "success"])
+  #expect(tones == ["success", "success", "success", "success"])
   #expect(ws.unreadPanes.isEmpty)
 }

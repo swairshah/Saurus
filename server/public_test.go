@@ -183,6 +183,41 @@ func TestPaneUpdatesPreserveLayoutEvents(t *testing.T) {
 	}
 }
 
+func TestPublicWorkBetweenInspections(t *testing.T) {
+	c := &publicClient{work: map[string]workReport{}, changed: make(chan struct{}, 1), metadata: map[string]bool{}}
+	event := func(name string, payload M) {
+		payload["session_id"], payload["block_id"], payload["creator_name"] = "s", "b", terminal
+		c.event(wireEvent("terminal."+name, payload))
+	}
+	const start = "2026-12-16T07:48:32.098470-08:00"
+	const finish = "2026-12-16T15:48:32.098478Z"
+	work := M{"state": "working", "id": "job", "updated_at": start}
+	done := M{"state": "done", "id": "job", "updated_at": finish}
+	event("program_status_changed", M{"id": "job", "record": work})
+	event("program_status_changed", M{"id": "job", "record": done})
+	if len(c.changed) != 1 || !c.work["b"].finished(done) {
+		t.Fatal("lost a turn within one desktop refresh")
+	}
+	for _, record := range []M{
+		work, {"id": "job", "state": "error", "updated_at": finish},
+		{"id": "job", "state": "idle", "updated_at": "2026-12-16T15:48:32.098469Z"},
+		{"id": "other", "state": "done", "updated_at": finish},
+		{"id": "job", "state": "done", "updated_at": "bad"},
+	} {
+		if c.work["b"].finished(record) {
+			t.Fatalf("work matched unrelated report %v", record)
+		}
+	}
+	event("program_status_removed", M{"ids": []any{"other"}})
+	if !c.work["b"].finished(M{"id": "job", "state": "idle", "updated_at": finish}) {
+		t.Fatal("lost idle completion after an unrelated task cleared")
+	}
+	event("program_status_removed", M{"ids": []any{"job"}})
+	if len(c.work) != 0 {
+		t.Fatal("cleared task still active")
+	}
+}
+
 func TestForegroundReportsReuseOnlyKnownChildren(t *testing.T) {
 	c := &publicClient{changed: make(chan struct{}, 1), metadata: map[string]bool{},
 		foregrounds: map[string]foregroundChange{}}
