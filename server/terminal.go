@@ -171,7 +171,7 @@ func (b *Block) format(ansi, active bool) string {
 }
 func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	// A spectator's geometry must never resize the owner's live PTY.
-	if size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
+	if b.vt.IsAltScreen() || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
 		if data := replaySnapshot(b.ghost.render(3), size); data != nil {
 			return data
 		}

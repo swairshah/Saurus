@@ -41,6 +41,11 @@ static int read_mode(GhosttyTerminal t, int n) {
   if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_MODE,&c)!=GHOSTTY_SUCCESS) return -1;
   return c.value;
 }
+static bool alternate_screen(GhosttyTerminal t) {
+    GhosttyTerminalScreen active;
+    return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &active) == GHOSTTY_SUCCESS &&
+        active == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+}
 static GhosttyTerminal restore_vt(const uint8_t *bytes, size_t count) {
     GhosttySnapshotDecoder decoder;
     if (ghostty_snapshot_decoder_new_buf(NULL, &decoder, bytes, count) != GHOSTTY_SUCCESS) return NULL;
@@ -89,10 +94,13 @@ static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t 
     if (mode == 3) return ghostty_snapshot_encode_alloc(terminal,NULL,data,len);
     GhosttyFormatter formatter;
     if (ghostty_formatter_terminal_new(NULL,&formatter,terminal) != GHOSTTY_SUCCESS) return -1;
-    GhosttyFormatterFormat format = mode;
+    GhosttyFormatterFormat format = mode == 4 ? GHOSTTY_FORMATTER_FORMAT_VT : mode;
     ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EMIT,&format);
-    if (mode == 1) {
-        GhosttyFormatterExtras extras = GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
+    if (mode == 1 || mode == 4) {
+        // The primary buffer behind a full-screen program shares its modes
+        // and scroll margins. Apply those only after drawing both buffers.
+        GhosttyFormatterExtras extras = mode == 4 ? GHOSTTY_FORMATTER_EXTRA_CURSOR :
+            GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EXTRAS,&extras);
         bool trim = false;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_TRIM,&trim);
@@ -144,14 +152,23 @@ func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 	if result == nil {
 		return nil
 	}
-	result = append([]byte("\x1bc"), result...)
 	var data *C.uint8_t
 	var n C.size_t
 	if C.ghostty_terminal_continuation_alloc(screen.ptr, nil, &data, &n) == 0 && data != nil {
 		defer C.ghostty_free(nil, data, n)
 		result = append(result, C.GoBytes(unsafe.Pointer(data), C.int(n))...)
 	}
-	return result
+	// The formatter exports only the active screen. Recover the underlying
+	// shell from the disposable decoder *after* saving the application's
+	// cursor and partial escape sequence. Never switch the live PTY's screen.
+	prefix := []byte("\x1bc")
+	if C.alternate_screen(screen.ptr) {
+		screen.write([]byte("\x18\x1b[?1049l\x1b[?1047l\x1b[?47l"))
+		if !C.alternate_screen(screen.ptr) {
+			prefix = append(prefix, screen.render(4)...)
+		}
+	}
+	return append(prefix, result...)
 }
 func newScreen(cols, rows int) *ghostScreen {
 	return &ghostScreen{C.create_vt(C.int(cols), C.int(rows))}
