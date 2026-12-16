@@ -42,7 +42,7 @@ func TestDesktopLaunchRoundTrips(t *testing.T) {
 				d.views[sid] = M{"session_id": sid}
 				d.revisions[sid] = true
 			}
-			d.rememberDirectory(tc.method, params, result)
+			d.rememberLaunch(tc.method, params, result)
 			done := make(chan error, 1)
 			go func() {
 				_, err := d.snapshot(false, nil)

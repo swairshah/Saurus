@@ -29,7 +29,7 @@ type publicDesktop struct {
 	upgrade        *terminalDial
 	sessions       []string
 	details        map[string]M
-	startingDirs   map[string]string
+	launches       map[string]terminalLaunch
 	sizes          map[string]terminalSizeRequest
 	streams        map[string]*terminalStream
 	background     backgroundPanes
@@ -50,6 +50,10 @@ type streamPacket struct {
 	replay  bool
 	data    []byte
 	err     error
+}
+
+type terminalLaunch struct {
+	session, cwd string
 }
 
 type paneInspection struct {
@@ -225,14 +229,50 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		}
 		initial = obj(initial, "attach_all")
 	}
+	// A creation reply already identifies the shell. Ask for its metadata
+	// alongside the view, even when the server has not sent a revision yet.
+	var views, metadata controlBatch
+	queries := map[string]*controlQuery{}
+	early := map[string]paneInspection{}
+	requestView := func(sid string) {
+		if queries[sid] != nil {
+			return
+		}
+		method := "session.view"
+		if !d.attached[sid] {
+			method = "session.attach"
+		}
+		queries[sid] = views.add(method, M{"session_id": sid})
+	}
+	for bid, launch := range d.launches {
+		if launch.session == "" {
+			continue
+		}
+		if !d.attached[launch.session] {
+			update = true
+		}
+		requestView(launch.session)
+		early[bid] = views.inspect(launch.session, M{"block_id": bid, "creator_name": terminal})
+	}
 	if force || update {
 		m := initial
 		if m["sessions"] == nil || update {
-			var e error
-			m, e = d.call("session.list", M{})
-			if e != nil {
-				return nil, e
+			directory := views.add("session.list", M{})
+			// An existing attachment can change at the same time as the
+			// directory. Ignore replies for sessions missing from the list.
+			for _, sid := range d.sessions {
+				if d.attached[sid] {
+					requestView(sid)
+				}
 			}
+			if err := d.exchange(views, 12*time.Second); err != nil {
+				return nil, err
+			}
+			if directory.err != nil {
+				return nil, directory.err
+			}
+			m = directory.result
+			views = nil
 		}
 		d.sessions = nil
 		live := map[string]bool{}
@@ -257,15 +297,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			}
 		}
 	}
-	var views, metadata controlBatch
-	queries := map[string]*controlQuery{}
 	for _, sid := range d.sessions {
 		if boot[sid] != nil && !dirty[sid] && !update {
 			d.attached[sid], d.views[sid] = true, boot[sid]
-		} else if !d.attached[sid] {
-			queries[sid] = views.add("session.attach", M{"session_id": sid})
-		} else if force || dirty[sid] || update {
-			queries[sid] = views.add("session.view", M{"session_id": sid})
+		} else if !d.attached[sid] || force || dirty[sid] || update {
+			requestView(sid)
 		}
 	}
 	if err := d.exchange(views, 12*time.Second); err != nil {
@@ -321,7 +357,10 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 					if change, ok := foregrounds[bid]; ok && !force && !changed[bid] {
 						changed[bid] = !change.apply(d.details[bid])
 					}
-					if changed[bid] || force || d.details[bid] == nil {
+					if info, ok := early[bid]; ok && d.launches[bid].session == sid && str(b, "creator_name") == terminal &&
+						info.process.err == nil && info.title.err == nil && info.status.err == nil {
+						inspections[bid] = info
+					} else if changed[bid] || force || d.details[bid] == nil {
 						inspections[bid] = metadata.inspect(sid, b)
 					}
 					b["session_id"] = sid
@@ -347,11 +386,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		// macOS login can be the foreground process before the user's
 		// shell appears. Its process report has no working directory.
 		if info.process != nil && str(details, "cwd") == "" {
-			details["cwd"] = first(d.startingDirs[bid], str(d.details[bid], "cwd"))
+			details["cwd"] = first(d.launches[bid].cwd, str(d.details[bid], "cwd"))
 		}
 		d.details[bid] = details
 	}
-	clear(d.startingDirs)
+	clear(d.launches)
 	for bid, b := range blocks {
 		maps.Copy(b, d.details[bid])
 	}
@@ -383,7 +422,7 @@ func (d *publicDesktop) prunePanes(blocks map[string]M) []string {
 	}
 	return exits
 }
-func (d *publicDesktop) rememberDirectory(method string, params, result M) {
+func (d *publicDesktop) rememberLaunch(method string, params, result M) {
 	if method == "session.create" {
 		windows := asMaps(params, "initial_windows")
 		if len(windows) == 0 {
@@ -393,14 +432,29 @@ func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 	} else if method != "session.new_window" && method != "session.new_split" && method != "session.new_layer" {
 		return
 	}
-	block := obj(obj(params, "layout"), "block")
-	cwd := str(obj(block, "options"), "cwd")
-	if id := str(result, "block_id"); id != "" && cwd != "" && cwd != "~" {
-		if d.startingDirs == nil {
-			d.startingDirs = map[string]string{}
-		}
-		d.startingDirs[id] = cwd
+	bid := str(result, "block_id")
+	block, ok := obj(params, "layout")["block"].(M)
+	if bid == "" || !ok || first(str(block, "flavor"), terminal+".shell") != terminal+".shell" {
+		return
 	}
+	// request records the resolved session in active for a focused launch.
+	// An unfocused creation may belong to a different session.
+	sid := str(result, "session_id")
+	if sid == "" {
+		if flag(params, "focus", true) {
+			sid = d.active
+		} else if requested := str(params, "session_id"); d.attached[requested] {
+			sid = requested
+		}
+	}
+	cwd := str(obj(block, "options"), "cwd")
+	if cwd == "~" {
+		cwd = ""
+	}
+	if d.launches == nil {
+		d.launches = map[string]terminalLaunch{}
+	}
+	d.launches[bid] = terminalLaunch{session: sid, cwd: cwd}
 }
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
@@ -1267,7 +1321,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			default:
 				answer, err = d.request(method, p)
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
-					d.rememberDirectory(method, p, answer)
+					d.rememberLaunch(method, p, answer)
 					d.signal()
 				}
 			}
