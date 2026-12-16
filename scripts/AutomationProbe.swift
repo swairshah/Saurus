@@ -1,6 +1,8 @@
 // Linked to the SwiftPM testable executable by check_automation.py. All
 // Apple events target this probe itself, never an installed application.
 import AppKit
+import AppIntents
+import UniformTypeIdentifiers
 @testable import Saurus
 
 @MainActor
@@ -141,6 +143,55 @@ final class Probe: NSObject, NSApplicationDelegate {
       URL(fileURLWithPath: cwd).resolvingSymlinksInPath() == first.resolvingSymlinksInPath()
     else { throw AutomationError("Open folder selected the wrong directory") }
     fputs("Both folder services opened two directories on the Mac.\n", stderr)
+    try await shortcuts(first, second)
+  }
+
+  func shortcuts(_ first: URL, _ second: URL) async throws {
+    let get = GetSaurusSessionsIntent()
+    get.onlyCurrent = false
+    guard let sessions = try await get.perform().value,
+      sessions.count == MacAutomation(ws: ws).sessions.count,
+      let desk = sessions.first(where: { $0.name == "Desk" }),
+      let studio = try await SaurusHostQuery().entities(matching: "stu").first, studio.isConnected,
+      let record = try await SaurusActionQuery().entities(matching: "Record Shortcut").first
+    else { throw AutomationError("Missing Shortcuts results") }
+
+    let create = NewSaurusSessionIntent()
+    create.name = "Shortcut Test"
+    create.host = studio
+    create.folder = nil
+    create.command = "printf shortcut-one"
+    guard let target = try await create.perform().value, target.isRemote, target.hostName == "Studio",
+      target.name == "Shortcut Test"
+    else { throw AutomationError("New Session returned the wrong host") }
+
+    let command = RunSaurusCommandIntent()
+    command.session = target
+    command.command = "printf '%s' 'shortcut-two'\nprintf ' --ok'"
+    command.folder = nil
+    guard try await command.perform().value?.id == target.id,
+      ws.host.session?.tabs.count == 2
+    else { throw AutomationError("Command went to the wrong session") }
+    let action = RunSaurusActionIntent()
+    action.action = record
+    _ = try await action.perform()
+    get.onlyCurrent = true
+    guard try await get.perform().value?.map(\.id) == [target.id],
+      try await SaurusSessionQuery().entities(for: [target.id, "missing", desk.id]).map(\.id) == [target.id, desk.id]
+    else { throw AutomationError("Session query lost the current selection or order") }
+
+    let tabs = ws.local.session?.tabs.count ?? 0
+    let open = OpenFoldersInSaurusIntent()
+    open.folders = [first, second].map { IntentFile(fileURL: $0, type: .folder) }
+    _ = try await open.perform()
+    guard ws.host === ws.local, ws.local.session?.tabs.count == tabs + 2 else {
+      throw AutomationError("Shortcuts folders went to the wrong host")
+    }
+    let show = OpenSaurusSessionIntent()
+    show.session = desk
+    _ = try await show.perform()
+    guard ws.host.session?.id == desk.id else { throw AutomationError("Open Session failed") }
+    fputs("All six Shortcuts actions and three queries passed.\n", stderr)
   }
 }
 

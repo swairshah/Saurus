@@ -34,6 +34,9 @@ import Testing
   #expect(selected.hostName == "Studio")
   remote.connected = false
   #expect(throws: AutomationError.self) { try app.show(selected) }
+  #expect(throws: AutomationError.self) {
+    try app.resolve(MacAutomation.ID(value: "Work"), among: app.sessions, kind: "session")
+  }
   await #expect(throws: AutomationError.self) { _ = try await app.newSession(host: "Studio") }
   #expect(ws.host === ws.local && app.currentSession?.uniqueID == "work")
 }

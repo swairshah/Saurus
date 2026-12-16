@@ -11,6 +11,12 @@ struct AutomationError: LocalizedError {
 @MainActor
 struct MacAutomation {
   let ws: Workspace
+  // Saved Shortcuts references must never fall back to a name match.
+  struct ID { let value: String }
+
+  static var current: MacAutomation? {
+    AppPresence.shared.current.map(MacAutomation.init)
+  }
 
   static func ready() async throws -> MacAutomation {
     let presence = AppPresence.shared
@@ -64,7 +70,7 @@ struct MacAutomation {
   }
 
   func resolve<T: SaurusScriptObject>(_ value: Any, among items: [T], kind: String) throws -> T {
-    let id = (value as? T)?.uniqueID
+    let id = (value as? T)?.uniqueID ?? (value as? ID)?.value
     guard let key = id ?? value as? String, !key.isEmpty else {
       throw AutomationError("Expected a \(kind) name or identifier.")
     }

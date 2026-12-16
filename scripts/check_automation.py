@@ -1,4 +1,4 @@
-"""Exercise Saurus's Cocoa scripting interface inside a disposable app."""
+"""Exercise Saurus's AppleScript, Finder and Shortcuts interfaces in a disposable app."""
 from pathlib import Path
 import json
 import os
@@ -30,6 +30,32 @@ def check_dictionary():
     print("Matched the installed Rex AppleScript terms, codes, arguments and types.")
 
 
+def shortcuts(resources):
+    text = (resources / "Metadata.appintents/extract.actionsdata").read_text()
+    catalog = json.loads(text.replace("Saurus", "Rex"))
+    # Exclude compiler-specific names, help text and artwork.
+    def fields(items):
+        rows = []
+        for p in items:
+            metadata = p.get("typeSpecificMetadata", [])
+            rows.append((p.get("name", p.get("identifier")), p["isOptional"], p["valueType"],
+                         dict(zip(metadata[::2], metadata[1::2]))))
+        return rows
+    return (
+        {k: (v["openAppWhenRun"], fields(v["parameters"]), v.get("outputType"))
+         for k, v in catalog["actions"].items()},
+        {k: fields(v["properties"]) for k, v in catalog["entities"].items()},
+        {v["actionIdentifier"]: len(v["phraseTemplates"]) for v in catalog["autoShortcuts"]},
+    )
+
+
+def check_shortcuts(resources):
+    actual = shortcuts(resources)
+    expected = shortcuts(Path("/Applications/Rex.app/Contents/Resources"))
+    assert actual == expected, "Shortcuts inputs, outputs or suggested actions have drifted"
+    print("Matched the installed Rex Shortcuts catalog with", len(actual[0]), "actions.")
+
+
 def compile_probe(directory):
     products = Path(os.environ.get("SAURUS_TEST_PRODUCTS", ROOT / ".build/debug"))
     app = directory / "Saurus Probe.app"
@@ -41,6 +67,8 @@ def compile_probe(directory):
                 LSBackgroundOnly=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copy(ROOT / "scripts/Saurus.sdef", contents / "Resources")
+    subprocess.run([ROOT / "scripts/app-intents.sh", products, contents / "Resources", "--required"], check=True)
+    check_shortcuts(contents / "Resources")
     shutil.copy(SAURUS, contents / "Helpers/saurus")
     for name in ("GhosttyKit_GhosttyTerminal.bundle", "Saurus_Saurus.bundle"):
         shutil.copytree(products / name, contents / "Resources" / name)
@@ -89,6 +117,11 @@ rex.action{name="probe_record",title="Record Probe",run=function(ctx)
   f:write(ctx.server.." "..ctx.session_id)
   f:close()
 end}
+rex.action{name="probe_shortcut",title="Record Shortcut",run=function(ctx)
+  local f=assert(io.open(os.getenv("HOME").."/shortcut","w"))
+  f:write(ctx.server.." "..ctx.session_id)
+  f:close()
+end}
 """)
         local("config", "reload")
         base = local.home / "Saurus's $folder"
@@ -111,7 +144,13 @@ end}
                 assert Path(marker.read_text().strip()).resolve() == work.resolve()
                 text = host("capture", "-b", tab["focused_block_id"], "--trim")
                 assert name + "-marker" in text, (name, text[:120])
-        print("Scripted Saurus with", Path(server).name, "and checked all three retained PTYs.", flush=True)
+        shortcut = json.loads(remote("session", "inspect", "Shortcut Test", "--json"))
+        assert (local.home / "shortcut").read_text() == "Studio " + shortcut["session_id"]
+        assert len(shortcut["windows"]) == 2
+        for tab, marker in zip(shortcut["windows"], ["shortcut-one", "shortcut-two --ok"]):
+            text = remote("capture", "-b", tab["focused_block_id"], "--trim")
+            assert marker in text, (marker, text[:120])
+        print("Scripted Saurus with", Path(server).name, "and checked all five retained PTYs.", flush=True)
 
 
 if __name__ == "__main__":
