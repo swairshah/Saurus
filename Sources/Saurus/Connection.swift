@@ -648,6 +648,7 @@ final class AccessibleTerminal: AppTerminalView {
   weak var session: InMemoryTerminalSession?
   weak var terminalState: TerminalViewState?
   weak var linkSurface: Surface?
+  var pointerGesture: TerminalPointerGesture?
   var linkPress = false
   var linkMenuPress = false
   let selectionCorners = SelectionCorners()
@@ -663,6 +664,7 @@ final class AccessibleTerminal: AppTerminalView {
     super.rightMouseUp(with: event)
   }
   override func mouseDown(with event: NSEvent) {
+    pointerGesture = TerminalPointerGesture(self, event)
     linkPress = handleLink(event, menu: false)
     guard !linkPress else { return }
     super.mouseDown(with: event)
@@ -670,14 +672,17 @@ final class AccessibleTerminal: AppTerminalView {
   }
   override func mouseDragged(with event: NSEvent) {
     guard !linkPress else { return }
+    pointerGesture?.dragged = true
     super.mouseDragged(with: event)
     selectionCorners.update(self)
   }
   override func mouseUp(with event: NSEvent) {
-    if linkPress {
+    defer {
+      pointerGesture?.finish(self, event)
+      pointerGesture = nil
       linkPress = false
-      return
     }
+    if linkPress { return }
     super.mouseUp(with: event)
     selectionCorners.update(self)
   }
@@ -841,6 +846,7 @@ final class Surface {
   private var parkedView: AppTerminalView?
   func park() {
     parkedView = state.attachedPlatformView
+    (parkedView as? AccessibleTerminal)?.pointerGesture = nil
     hoveredLink = nil
   }
   init(_ id: String, bridge: Bridge, controller: TerminalController) {

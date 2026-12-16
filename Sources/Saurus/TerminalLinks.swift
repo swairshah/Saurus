@@ -85,7 +85,7 @@ extension PreviewSource {
 }
 
 extension AccessibleTerminal {
-  func linkOffset(in text: String, event: NSEvent? = nil) -> Int? {
+  func pointerCell(_ event: NSEvent?) -> TerminalViewportCell? {
     guard let window, let grid = terminalState?.surfaceSize, grid.cellWidthPixels > 0,
       grid.cellHeightPixels > 0
     else { return nil }
@@ -94,7 +94,14 @@ extension AccessibleTerminal {
     let scale = window.backingScaleFactor
     let x = Int(p.x * scale / CGFloat(grid.cellWidthPixels))
     let y = Int((bounds.height - p.y) * scale / CGFloat(grid.cellHeightPixels))
-    return VisibleLinks.location(in: text, row: y, column: x, columns: Int(grid.columns))
+    guard x >= 0, y >= 0, x < Int(grid.columns), y < Int(grid.rows) else { return nil }
+    return TerminalViewportCell(column: x, row: y)
+  }
+
+  func linkOffset(in text: String, event: NSEvent? = nil) -> Int? {
+    guard let grid = terminalState?.surfaceSize, let cell = pointerCell(event) else { return nil }
+    return VisibleLinks.location(
+      in: text, row: cell.row, column: cell.column, columns: Int(grid.columns))
   }
 
   func handleLink(_ event: NSEvent, menu: Bool) -> Bool {
@@ -165,4 +172,88 @@ extension AccessibleTerminal {
   }
   @objc private func preview() { source.preview(link) }
   @objc private func open() { source.open(link) }
+}
+
+// Mouse-reporting programs already get their input through Ghostty. On the
+// active grid send only the completed gesture's coordinates, never clipboard
+// text, a client-resolved URL or a stream of trackpad motion events.
+@MainActor struct TerminalPointerGesture {
+  private let source: PreviewSource
+  private let selectionGeneration: UInt64
+  private let anchor: TerminalViewportCell
+  private let columns, rows: Int
+  var dragged = false
+
+  private static func canReport(_ state: TerminalViewState) -> Bool {
+    guard !state.isMouseCaptured else { return false }
+    guard let scroll = state.scrollbar else { return true }
+    return scroll.offset + scroll.len >= scroll.total
+  }
+
+  static func endpoints(_ region: TerminalSelectionRegion)
+    -> (TerminalViewportCell, TerminalViewportCell)?
+  {
+    // The public mouse protocol addresses the active grid. A rectangle or a
+    // clipped range would describe different text on the other end.
+    guard !region.isClippedAtTop, !region.isClippedAtBottom, !region.isRectangle else { return nil }
+    let first = region.topLeft
+    let last = region.bottomRight
+    if first != last { return (first, last) }
+    // A press and release in the same cell is a click. Reverse drags exclude
+    // their starting cell, so a drag back one cell selects exactly one glyph.
+    if first.column + 1 < region.columns {
+      return (TerminalViewportCell(column: first.column + 1, row: first.row), first)
+    }
+    if first.row + 1 < region.rows {
+      return (TerminalViewportCell(column: 0, row: first.row + 1), first)
+    }
+    return nil
+  }
+
+  init?(_ view: AccessibleTerminal, _ event: NSEvent) {
+    guard !event.modifierFlags.contains([.command, .shift]),
+      let state = view.terminalState, Self.canReport(state),
+      let grid = state.surfaceSize, let anchor = view.pointerCell(event),
+      let source = view.linkSurface?.linkSource?(), let host = source.host,
+      source.connected, host.watching.contains(source.block)
+    else { return nil }
+    self.source = source
+    selectionGeneration = host.selectionGeneration
+    self.anchor = anchor
+    columns = Int(grid.columns)
+    rows = Int(grid.rows)
+  }
+
+  func finish(_ view: AccessibleTerminal, _ event: NSEvent) {
+    guard source.connected, let host = source.host, host.selectionGeneration == selectionGeneration,
+      host.surfaces[source.block] === view.linkSurface, host.watching.contains(source.block),
+      !host.closingBlocks.contains(source.block), let state = view.terminalState,
+      Self.canReport(state), let grid = state.surfaceSize,
+      Int(grid.columns) == columns, Int(grid.rows) == rows,
+      let end = view.pointerCell(event)
+    else { return }
+
+    let first, last: TerminalViewportCell
+    // A small move inside one cell on mouse-up can leave a one-cell
+    // highlight. Without a drag this is still an ordinary link click.
+    if !view.linkPress, dragged || event.clickCount > 1, let region = state.selectionRegion {
+      guard region.columns == columns, region.rows == rows, let cells = Self.endpoints(region)
+      else { return }
+      (first, last) = cells
+    } else {
+      guard anchor == end else { return }
+      (first, last) = (anchor, end)
+    }
+    for (action, cell) in [("press", first), ("release", last)] {
+      // Shift keeps the press out of the PTY if the remote program turned
+      // on mouse reporting between the last frame and this request.
+      let payload: Object = [
+        "action": action, "button": "left", "mods": "shift", "x": cell.column, "y": cell.row,
+      ]
+      host.call("block.event", [
+        "session_id": source.session, "block_id": source.block,
+        "event": ["type": "mouse", "payload": payload] as Object,
+      ])
+    }
+  }
 }

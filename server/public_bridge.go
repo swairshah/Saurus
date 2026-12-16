@@ -835,19 +835,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
-			// Explicitly addressed key messages share Rex's ordered queue
+			// Explicitly addressed input messages share Rex's ordered queue
 			// with client.action writes. Do not wait a round trip per event
 			// or resolve the pane again after a tab switch.
-			key := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
-				(method == "client.key" || method == "block.event" && str(obj(p, "event"), "type") == "key")
+			kind := str(obj(p, "event"), "type")
+			orderedEvent := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
+				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse"))
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
 				(d.streams[str(p, "block_id")] != nil || str(p, "creator_name") == terminal)
-			if !ordered && !key && len(writes) > 0 {
+			if !ordered && !orderedEvent && len(writes) > 0 {
 				deferred <- msg
 				barrier = true
 				continue
 			}
-			if key {
+			if orderedEvent {
 				id, err := d.sendControl("desktop:", method, p)
 				if err != nil {
 					return err

@@ -242,6 +242,9 @@ def forwarded_input(server):
                 messages.append(("block.method", dict(block_id=bid, method="write",
                                                     args={"data": value}), {"bytes_written": len(value)}))
             write("start")
+            for action, x in (("press", 0), ("release", 3)):
+                mouse = dict(action=action, button="left", x=x, y=0, mods="shift")
+                messages.append(("block.event", dict(**pane, event=dict(type="mouse", payload=mouse)), {}))
             for k in "abcd":
                 for action in ("press", "repeat", "release"):
                     key = dict(key="key_" + k, text=k, action=action, unshifted_codepoint=ord(k))
