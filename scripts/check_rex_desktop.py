@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Exercise packaged Mac clients using the Rex CLI and disposable Unix sockets.
+
+Run after scripts/build.sh. Pass --reference to also launch isolated hidden
+instances of /Applications/Rex.app against each server. No default client is
+targeted and the test never changes the user's registered hosts or settings.
+"""
+import argparse
+from contextlib import contextmanager, ExitStack
+import json
+import os
+from pathlib import Path
+import plistlib
+import signal
+import subprocess
+import time
+import uuid
+
+from compare import endpoint, REX, ROOT, SAURUS
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, timeout=20, text=True, **kwargs)
+
+
+def wait_for(description, probe, seconds=8):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = probe()
+        if result:
+            return result
+        time.sleep(.06)
+    raise TimeoutError(description)
+
+
+def saurus_copy(home, env):
+    # A separate bundle ID prevents window restoration or shared defaults.
+    app = home / "Saurus Lab.app"
+    output("ditto", ROOT / "dist/Saurus.app", app)
+    info = app / "Contents/Info.plist"
+    props = plistlib.loads(info.read_bytes())
+    props.update(CFBundleIdentifier="local.saurus.lab." + uuid.uuid4().hex,
+                 CFBundleName="Saurus Lab", CFBundleDisplayName="Saurus Lab", LSEnvironment=env)
+    info.write_bytes(plistlib.dumps(props))
+    output("codesign", "-fs", "-", app)
+    output("codesign", "--verify", "--deep", "--strict", app)
+    return app
+
+
+@contextmanager
+def desktop(lab, reference):
+    root = lab.home
+    env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+                                   "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
+                                   "SAURUS_SOCKET")}
+    env.update(REX_HOME=lab.address, CFFIXED_USER_HOME=str(root), XDG_RUNTIME_DIR=str(root),
+               TMPDIR=str(root))
+    if reference:
+        app = Path("/Applications/Rex.app")
+        for path in ("rex", "Library/Application Support/rex", ".local/state/rex", ".local/state/rex/run"):
+            directory = root / path
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "server.sock").symlink_to(root / "server.sock")
+        # Check discovery in this environment before launching a second Rex.
+        sessions = json.loads(output(REX, "--autostart=false", "ls", "--json", cwd=root,
+                                     env=dict(lab.env, **env)))["sessions"]
+        private = json.loads(lab("ls", "--json"))["sessions"]
+        if [s["session_id"] for s in sessions] != [s["session_id"] for s in private]:
+            raise RuntimeError("Rex default address does not point to the lab")
+    else:
+        app = saurus_copy(root, env)
+
+    executable = app / "Contents/MacOS" / ("Rex" if reference else "Saurus")
+
+    def processes():
+        return {int(line.split(None, 1)[0]) for line in output("ps", "-axo", "pid=,comm=").splitlines()
+                if line.strip().endswith(str(executable))}
+
+    prior = processes()
+    marker = "-SaurusComparisonRun"
+
+    def ours():
+        for pid in processes() - prior:
+            args = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True,
+                                  text=True, timeout=5).stdout
+            if f"{marker} {root} " in args:
+                yield pid
+
+    def client():
+        rows = json.loads(lab("client", "ls", "--json")).get("clients") or []
+        for row in rows:
+            if (row.get("info") or {}).get("kind") != "app" or row.get("connection_state") != "connected":
+                continue
+            pid = row["principal"]["pid"]
+            # Saurus connects via its bundled CLI child. Rex connects directly.
+            if not reference:
+                pid = int(output("ps", "-p", str(pid), "-o", "ppid="))
+            if pid in ours():
+                return row["client_id"]
+
+    args = ["/usr/bin/open", "-ngj"]
+    for key, value in env.items():
+        args.extend(["--env", f"{key}={value}"])
+    try:
+        output(*args, app, "--args", marker, root, "-ApplePersistenceIgnoreState", "YES",
+               "-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+        yield wait_for("no identified lab desktop on the private socket", client, 15)
+    finally:
+        for pid in ours():
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        wait_for("lab app did not exit", lambda: not list(ours()))
+
+
+def check(server, reference):
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        lab("new", "Lab", "--shell=none", "--", "/bin/cat")
+        lab("window", "new", "second", "-s", "Lab", "--shell=none", "--", "/bin/cat")
+        sid = json.loads(lab("ls", "--json"))["sessions"][0]["session_id"]
+
+        def view():
+            return json.loads(lab("session", "inspect", sid, "--json"))
+
+        def change(method, **args):
+            lab("api", "call", "session." + method, json.dumps(dict(session_id=sid, **args)))
+
+        first, second = [w["window_id"] for w in view()["windows"]]
+        local = lab
+        if not reference and server == REX:
+            # Saurus uses a local helper for Mac actions, and its public
+            # protocol adapter to connect a remote Rex host.
+            local = stack.enter_context(endpoint(SAURUS))
+            local("new", "Desktop", "--shell=none", "--", "/bin/cat")
+            host = {"label": "Remote", "endpoints": [lab.address]}
+            local("api", "call", "hosts.put", json.dumps({"host": host}))
+        with desktop(local, reference) as client:
+            if local is not lab:
+                def attached():
+                    clients = json.loads(lab("client", "ls", "--json"))["clients"]
+                    return any(sid in (c.get("session_ids") or []) for c in clients)
+                wait_for("remote attachment", attached)
+
+            def perform(action, **args):
+                local("-C", client, "do", action, *[f"{key}={value}" for key, value in args.items()])
+
+            expected = {w["focused_block_id"]: [] for w in view()["windows"]}
+
+            def verify(key, selected, shared, pane=None):
+                # Allow another client's events to reach the window before
+                # sending the next key through the desktop action dispatcher.
+                time.sleep(.3)
+                perform("pane.send_key", key=key)
+                perform("pane.send_key", key="enter")
+                bid = pane or next(w["focused_block_id"] for w in view()["windows"] if w["window_id"] == selected)
+                expected[bid].extend([key, key])  # terminal echo followed by cat
+
+                def matches():
+                    state = view()
+                    if state["active_window_id"] != shared:
+                        raise AssertionError(f"step {key} changed the shared active tab")
+                    active = next(w for w in state["windows"] if w["window_id"] == selected)
+                    if active["focused_block_id"] != bid:
+                        raise AssertionError(f"step {key} changed the wrong pane")
+                    actual = {block: lab("capture", "-b", block, "--trim").rstrip("\n").splitlines()
+                              for block in expected}
+                    return actual == expected
+
+                wait_for(f"step {key} input did not reach only the selected terminal", matches, 4)
+
+            perform("session.select", session_id=sid)
+            verify("a", second, second)
+            perform("client.tab.goto", index=1 if local is lab else 2)
+            verify("b", first, second)
+            change("set_label", label="Renamed")
+            verify("c", first, second)
+            perform("session.select", session_id=sid, window_id=second)
+            verify("d", second, second)
+            change("focus_window", window_id=first)
+            verify("e", second, first)
+            lab("window", "new", "third", "-s", sid, "--shell=none", "--", "/bin/cat")
+            created = view()["windows"][-1]
+            third = created["window_id"]
+            expected[created["focused_block_id"]] = []
+            verify("f", second, third)
+            perform("client.tab.goto", index=1 if local is lab else 2)
+            verify("g", first, third)
+            change("focus_window", window_id=second)
+            verify("h", first, second)
+            del expected[view()["windows"][0]["focused_block_id"]]
+            change("close_window", window_id=first)
+            verify("i", second, second)
+
+            # Actual pane focus is shared. Navigate a split while a second
+            # client points the server's default at a different tab.
+            left = view()["windows"][0]["focused_block_id"]
+            lab("split", "-b", left, "--shell=none", "--", "/bin/cat")
+            right = view()["windows"][0]["focused_block_id"]
+            expected[right] = []
+            change("focus_window", window_id=third)
+            verify("j", second, third, right)
+            perform("pane.focus", direction="left")
+            # Rex's relative API action operates on the default tab, a
+            # single pane here. Saurus explicitly targets the visible split.
+            if reference:
+                verify("k", second, third, right)
+            else:
+                verify("k", second, second, left)
+            change("focus_window", window_id=second)
+            change("focus_block", block_id=right)
+            time.sleep(.3)
+            perform("pane.focus", direction="left")
+            verify("l", second, second, left)
+        print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed 12 input checks "
+              f"(cross-client focus left went to {'right' if reference else 'left'}).")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
+    options = parser.parse_args()
+    if options.reference:
+        for binary in (REX, SAURUS):
+            check(binary, True)
+    for binary in (SAURUS, REX):
+        check(binary, False)

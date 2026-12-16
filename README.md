@@ -95,7 +95,9 @@ In **Settings → Interface → Quick Terminal**, record a global shortcut and c
 
 Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
 
-⌘N creates a session on the current host. ⇧⌘N opens a new Mac window.
+⌘N creates a session on the current host. ⇧⌘N opens a new Mac window. ⌘T opens a tab in the current session.
+
+Each Mac window remembers its own tab. You can keep typing there while another client switches tabs or opens a new one. If someone closes your tab, Saurus selects a surviving tab. When you move the selected tab to another session, the window follows it.
 
 **Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions when `SAURUS_BLOCK` is set and ignore the prompt. Some clients require separate trust approval before they run hooks.
 
@@ -573,6 +575,8 @@ python3 scripts/check_agent_forward.py
 python3 scripts/check_reconnect.py
 python3 scripts/reverse.py
 ```
+
+Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 
 The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. Builds use local ad hoc signing. These builds are unnotarized.
 
