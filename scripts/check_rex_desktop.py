@@ -409,6 +409,7 @@ if __name__ == "__main__":
     check_visited_tabs(SAURUS, False)
     check_visited_tabs(REX, False, remote=True)
     check_last_tab(SAURUS, False)
+    check_last_tab(REX, False)
     current = check(SAURUS, False)
     on_rex = check(REX, False)
     assert current == on_rex
