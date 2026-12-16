@@ -1,10 +1,6 @@
 package main
 
-import (
-	"fmt"
-
-	"github.com/gorilla/websocket"
-)
+import "fmt"
 
 const sendKeyHelp = `Usage: saurus send-key [-s SESSION] [-w WINDOW] [-b BLOCK] [--action ACTION] KEY ...
 
@@ -46,24 +42,16 @@ func parseSendKeys(args []string, options map[string]string) (keyBatch, error) {
 	return batch, nil
 }
 
-func (batch keyBatch) send(c *websocket.Conn, sid, wid, bid string) error {
-	target, err := cliTarget(c, bid, "block", sid, wid)
-	if err != nil {
-		return err
-	}
-	sid, bid = str(target, "session_id"), str(target, "block_id")
-	if _, err = rpc(c, "session.attach", M{"session_id": sid}); err != nil {
-		return err
-	}
+func (batch keyBatch) send(r *publicClient, sid, bid string) error {
 	// Resolve once. A Lua binding may change the focused block mid-sequence.
 	payload := M{"session_id": sid, "block_id": bid}
-	if _, err = rpc(c, "session.describe_block", payload); err != nil {
+	if _, err := r.call("session.describe_block", payload); err != nil {
 		return err
 	}
 	for _, key := range batch.keys {
 		for _, action := range batch.actions {
 			payload["key"] = key.event(action)
-			if _, err = rpc(c, "client.key", payload); err != nil {
+			if _, err := r.call("client.key", payload); err != nil {
 				return err
 			}
 		}

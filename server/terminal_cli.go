@@ -1,0 +1,156 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+const captureHelp = `Usage: saurus capture [-s SESSION] [-w WINDOW] [-b BLOCK] [flags]
+
+Print a terminal's screen and scrollback, ending with a newline.
+Select a window by name, ID or one-based number within its session.
+Without a selection, use the calling pane or the focused pane of the only session.
+
+  --format text|html|vt     Plain text (default), HTML or terminal escapes
+  --trim                    Remove trailing blank lines
+  --unwrap                  Join soft-wrapped lines
+  --active                  Include only the visible screen
+  --json                    Write a JSON object with a content field
+  -S, --server SERVER       Connect to a server address or saved host`
+
+func validateCapture(args, cmd []string, opts map[string]string) error {
+	if len(args) != 0 || len(cmd) != 0 {
+		return fmt.Errorf("unknown command %q for \"saurus capture\"", append(args, cmd...)[0])
+	}
+	for k, v := range opts {
+		switch k {
+		case "-s", "--session", "-w", "--window", "-b", "--block", "-S", "--server",
+			"-C", "--client", "--timeout", "--color", "-v", "--verbose":
+		case "--format":
+			if v != "text" && v != "html" && v != "vt" {
+				return fmt.Errorf("invalid format %q: want text, html, or vt", v)
+			}
+		case "--trim", "--unwrap", "--active", "--vt", "--json", "--autostart":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("invalid argument %q for %q flag: must be true or false", v, k)
+			}
+			opts[k] = strconv.FormatBool(b)
+		default:
+			return fmt.Errorf("unknown flag: %s", k)
+		}
+	}
+	return nil
+}
+
+// Resolve all selectors together before reading or writing the terminal.
+// Pin the resulting ID through the last key event or page of scrollback.
+func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []string, keys keyBatch, in io.Reader, out io.Writer) error {
+	sid, wid, bid := first(opts["-s"], opts["--session"]), first(opts["-w"], opts["--window"]), first(opts["-b"], opts["--block"])
+	var ctx M
+	if r.endpoint == "" {
+		caller := first(os.Getenv("SAURUS_BLOCK"), os.Getenv("REX_BLOCK"))
+		if id, ok := strings.CutPrefix(caller, "block:"); ok && uuid.Validate(id) == nil {
+			ctx = M{"block_id": caller}
+		}
+	}
+	t, err := r.targetWithContext(bid, "block", sid, wid, ctx)
+	if err != nil {
+		return err
+	}
+	sid, bid = str(t, "session_id"), str(t, "block_id")
+	if sid == "" || bid == "" {
+		return fmt.Errorf("incomplete terminal target")
+	}
+	if _, err = r.attach(sid); err != nil {
+		return err
+	}
+	switch verb {
+	case "send-key":
+		return keys.send(r, sid, bid)
+	case "capture":
+		return r.captureCLI(sid, bid, opts, out)
+	}
+	text := strings.Join(parts, " ")
+	if text == "-" || len(parts) == 0 {
+		data, err := io.ReadAll(in)
+		if err != nil {
+			return err
+		}
+		text = string(data)
+	}
+	method := "write"
+	var args M
+	if opts["--submit"] == "true" {
+		text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
+		method = "input"
+		args = M{"parts": []M{{"paste": text}, {"key": "enter"}}}
+	} else {
+		if opts["--enter"] == "true" {
+			text += "\r"
+		}
+		args = M{"data": text}
+	}
+	result, err := r.terminal(sid, bid, method, args)
+	if err == nil && opts["--json"] == "true" {
+		return json.NewEncoder(out).Encode(result)
+	}
+	return err
+}
+
+func (r *publicClient) captureCLI(sid, bid string, opts map[string]string, out io.Writer) error {
+	const limit = 512 << 10
+	args := M{"trim": opts["--trim"] == "true", "unwrap": opts["--unwrap"] == "true", "max_bytes": limit}
+	if opts["--active"] == "true" {
+		args["area"] = M{"from": M{"tag": "active", "x": 0, "y": 0}}
+	}
+	if format := opts["--format"]; format != "" {
+		args["format"] = format
+	}
+	if opts["--vt"] == "true" {
+		args["format"] = "vt"
+	}
+	page, err := r.terminal(sid, bid, "format", args)
+	if err != nil {
+		return err
+	}
+
+	// The page budget is for escaped JSON. Offsets count actual UTF-8 bytes.
+	dst := out
+	var buf strings.Builder
+	if opts["--json"] == "true" {
+		dst = &buf
+	}
+	part := str(page, "content")
+	total := int(num(page, "total", float64(len(part))))
+	for offset := 0; ; {
+		if _, err := io.WriteString(dst, part); err != nil {
+			return err
+		}
+		offset += len(part)
+		if offset >= total {
+			break
+		}
+		if len(part) == 0 || page["id"] == nil {
+			return fmt.Errorf("capture ended early")
+		}
+		next, err := r.terminal(sid, bid, "blob_read", M{"id": page["id"], "offset": offset, "max_bytes": limit})
+		if err != nil {
+			return err
+		}
+		part = str(next, "data")
+	}
+	if opts["--json"] == "true" {
+		return json.NewEncoder(out).Encode(M{"content": buf.String()})
+	}
+	if !strings.HasSuffix(part, "\n") {
+		_, err = io.WriteString(out, "\n")
+	}
+	return err
+}

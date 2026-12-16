@@ -4,6 +4,7 @@ from compare import SAURUS, REX, endpoint
 from reverse import bridge
 import json
 import subprocess
+import sys
 import time
 
 def point(x, y, tag="active"):
@@ -106,6 +107,32 @@ def whitespace(server):
         return result
 
 
+def large(server):
+    """Force multiple pages with JSON escapes and multibyte UTF-8 at the boundaries."""
+    with endpoint(server) as lab:
+        line = '🌿α<&>"\\'*7
+        text = (line + '\n') * 8200 + "DONE"
+        code = r'import os,sys;sys.stdout.write((sys.argv[1]+"\n")*8200+"DONE\x1b]2;drawn\x07");sys.stdout.flush();os.read(0,1)'
+        pane = json.loads(lab("new", "large", "--json", "--shell=none", "--", sys.executable, "-c", code, line))
+        sid = pane["session_id"]
+        bid, = pane["initial_windows"][0]["block_ids"]
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+            for _ in range(500):
+                if send("block.method", session_id=sid, block_id=bid, method="title", args={}).get("title") == "drawn":
+                    break
+                time.sleep(.01)
+            else:
+                raise TimeoutError("large capture did not draw")
+        for cli, as_json in ((REX, False), (SAURUS, False), (SAURUS, True)):
+            args = [cli, "-S", lab.address, "--autostart=false", "capture", "-b", bid, "--trim", "--unwrap"]
+            data = subprocess.check_output(args + (["--json"] if as_json else []),
+                                           cwd=lab.home, env=lab.env, timeout=12)
+            actual = json.loads(data)["content"] if as_json else data.decode()
+            want = text if as_json else text + "\n"
+            assert actual == want, (server, cli, as_json, len(actual), len(want))
+
+
 if __name__=="__main__":
     original=inspect(REX)
     local=inspect(SAURUS)
@@ -117,3 +144,6 @@ if __name__=="__main__":
     spaces = whitespace(REX)
     assert spaces == whitespace(SAURUS)
     print(len(spaces), "whitespace comparisons and both CLIs' output matched on both servers.")
+    large(REX)
+    large(SAURUS)
+    print("Both CLIs captured 8,200 lines of escaped Unicode and a final marker on both servers.")

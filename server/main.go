@@ -225,6 +225,8 @@ func run(argv []string) error {
 				return nil
 			}
 			fmt.Println(forwardHelp)
+		case "capture":
+			fmt.Println(captureHelp)
 		case "send-key":
 			fmt.Println(sendKeyHelp)
 		case "do":
@@ -237,6 +239,12 @@ func run(argv []string) error {
 			fmt.Println(usage)
 		}
 		return nil
+	}
+	if verb == "capture" {
+		if err := validateCapture(args[1:], cmd, options); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n\nUsage:\n  saurus capture [flags]\n\nRun \"saurus capture --help\" for more information.\n", err)
+			return exitStatus(2)
+		}
 	}
 	if verb == "client" {
 		if sub == "" {
@@ -530,6 +538,13 @@ func run(argv []string) error {
 			return publicBridge(c, host, input, os.Stdout, desktopRecovery)
 		}
 		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery)
+	}
+	if verb == "send" || verb == "send-key" || verb == "capture" {
+		parts := args[1:]
+		if len(cmd) > 0 {
+			parts = cmd
+		}
+		return doError(publicConnection(c, host).terminalCLI(verb, options, parts, keys, os.Stdin, os.Stdout))
 	}
 	sid := first(options["-s"], options["--session"])
 	if verb == "client" {
@@ -920,43 +935,6 @@ func run(argv []string) error {
 				p["ratio"] = 1 - ratio
 			}
 		}
-	case "send-key":
-		return keys.send(c, sid, wid, bid)
-	case "send":
-		method = "block.method"
-		p["method"] = "write"
-		parts := args[1:]
-		if len(cmd) > 0 {
-			parts = cmd
-		}
-		text := strings.Join(parts, " ")
-		if text == "-" || len(parts) == 0 {
-			data, _ := io.ReadAll(os.Stdin)
-			text = string(data)
-		}
-		if options["--submit"] == "true" {
-			text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
-			p["method"] = "input"
-			p["args"] = M{"parts": []M{{"paste": text}, {"key": "enter"}}}
-			break
-		} else if options["--enter"] != "" {
-			text += "\r"
-		}
-		p["args"] = M{"data": text}
-	case "capture":
-		method = "block.method"
-		p["method"] = "format"
-		a := M{"trim": options["--trim"] == "true", "unwrap": options["--unwrap"] == "true"}
-		if options["--active"] == "true" {
-			a["area"] = M{"from": M{"tag": "active", "x": 0, "y": 0}}
-		}
-		if format := options["--format"]; format != "" {
-			a["format"] = format
-		}
-		if options["--vt"] != "" {
-			a["format"] = "vt"
-		}
-		p["args"] = a
 	case "attach":
 		if public {
 			return publicConnection(c, host).attachTTY(p)
@@ -1127,14 +1105,6 @@ func run(argv []string) error {
 	if outKey == "tailscale" {
 		printTailStatus(result)
 		return nil
-	}
-	if verb == "capture" {
-		text := str(result, "content")
-		if !strings.HasSuffix(text, "\n") {
-			text += "\n"
-		}
-		_, err := io.WriteString(os.Stdout, text)
-		return err
 	}
 	if items := list(result, outKey); items != nil {
 		for _, v := range items {

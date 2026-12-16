@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const clientHelp = `saurus client ls [-s SESSION] [--all] [--short=false] [-q | --json]
@@ -170,7 +171,7 @@ func printClient(reply M) {
 	}
 }
 
-func (e *targetError) clientMessage() string {
+func (e *targetError) message() string {
 	query := "default"
 	if e.query != "" {
 		query = strconv.Quote(e.query)
@@ -179,12 +180,20 @@ func (e *targetError) clientMessage() string {
 	if e.status == "ambiguous" {
 		status = "is ambiguous"
 	}
-	msg := "client target " + query + " " + status
+	msg := e.kind + " target " + query + " " + status
 	if e.reason != "" {
 		msg += ": " + clientText(e.reason)
 	}
+	width := 0
 	for _, item := range e.candidates {
-		msg += fmt.Sprintf("\n  %s  …%s  %s", clientText(str(item, "label")), displayID(str(item, "client_id"), true), clientText(str(item, "where")))
+		width = max(width, utf8.RuneCountInString(clientText(str(item, "label"))))
+	}
+	for _, item := range e.candidates {
+		id := first(str(item, "block_id"), str(item, "window_id"), str(item, "session_id"), str(item, "client_id"))
+		msg += fmt.Sprintf("\n  %-*s  …%s", width, clientText(str(item, "label")), displayID(id, true))
+		if where := clientText(str(item, "where")); where != "" {
+			msg += "  " + where
+		}
 	}
 	return msg
 }

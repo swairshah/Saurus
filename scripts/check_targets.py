@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Compare named, numbered and contextual pane selection on private servers."""
 import json
+import subprocess
+import sys
+import time
+
+from check_input import COLLECT
 from compare import endpoint, REX, SAURUS
 from reverse import bridge
 
 
 def setup(lab):
     def program(marker):
-        return ["--shell=none", "--", "/bin/sh", "-c", f"printf {marker}; exec /bin/cat"]
+        code = "import os, sys\nos.write(1, sys.argv[2].encode())\n" + COLLECT
+        return ["--shell=none", "--", sys.executable, "-c", code, str(lab.home / marker), marker]
 
     alpha = json.loads(lab("new", "alpha", "--json", *program("one")))
     first = alpha["initial_windows"][0]
@@ -98,11 +104,63 @@ def matrix(send, read, ids):
     return out
 
 
+def cli_checks(lab, ids):
+    def run(cli, *args, local=False):
+        env = dict(lab.env, SAURUS_BLOCK=ids["p1"], REX_BLOCK=ids["p1"])
+        server = [] if local else ["-S", lab.address]
+        return subprocess.run([cli, *server, "--autostart=false", *args], cwd=lab.home,
+                              env=env, capture_output=True, text=True, timeout=5)
+
+    cases = {
+        "-s alpha": "two", "-w 2": "two", "-s alpha -w 1": "one", "-w first": "one",
+        "-s alpha -w first -b shared": "one", "-s alpha -w 2 -b shared": "two",
+        "-s {p1}": "two", "-w {w1}": "one", "-w other -b shared": "three",
+        "-b {p2} -w 2": "two", "-b {p3}": "three",
+    }
+    for selection in ("", "-w 1", "-b shared", "-s alpha -b shared", "-s alpha -w first -b {p2}",
+                      "-s alpha -b {p3}", "-s {w1}", "-s beta -w first", "-s alpha -w 9",
+                      "-w {w3} -b {p1}", "-b 2", "-b missing"):
+        cases[selection] = 3
+    for invalid in ("extra", "--format invalid", "--unwrap=no", "--no-such-flag"):
+        cases[invalid] = 2
+    for selection, expected in cases.items():
+        args = selection.format(**ids).split()
+        a, b = (run(cli, "capture", *args) for cli in (REX, SAURUS))
+        if isinstance(expected, int):
+            assert a.returncode == b.returncode == expected and not a.stdout and not b.stdout, (args, a, b)
+            assert a.stderr.replace("rex capture", "saurus capture") == b.stderr, (args, a.stderr, b.stderr)
+        else:
+            assert a.returncode == b.returncode == 0 and a.stdout == b.stdout == expected + "\n", (args, a, b)
+    for selection, want in (([], "one"), (["-w", "2"], "two"), (["-s", "beta"], "three")):
+        result = run(SAURUS, "capture", *selection, local=True)
+        assert result.returncode == 0 and result.stdout == want + "\n", result
+
+    # A successful return from send alone cannot tell us which pane got the bytes.
+    for cli in (REX, SAURUS):
+        for cmd, text in (("send", "hello"), ("send-key", "a")):
+            ok = run(cli, cmd, "-s", "alpha", "-w", "2", "-b", "shared", text)
+            assert ok.returncode == 0 and not ok.stdout, ok
+            for args in (["-w", "first", "-b", ids["p2"]], ["-b", "shared"]):
+                bad = run(cli, cmd, *args, "x")
+                assert bad.returncode == 3, bad
+        for pane in ("p1", "p2", "p3"):
+            assert run(cli, "send", "-b", ids[pane], "!").returncode == 0
+    for name, want in (("one", "!!"), ("two", "helloa!helloa!"), ("three", "!!")):
+        path = lab.home / name
+        for _ in range(150):
+            if path.exists() and path.read_text().count("!") >= 2:
+                break
+            time.sleep(.01)
+        assert path.read_text() == want, (name, path.read_bytes())
+
+
 def inspect(server):
     with endpoint(server) as lab:
         ids = setup(lab)
         with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, read):
-            return matrix(send, read, ids)
+            results = matrix(send, read, ids)
+        cli_checks(lab, ids)
+        return results
 
 
 if __name__ == "__main__":
@@ -112,3 +170,4 @@ if __name__ == "__main__":
         print(k, str(original.get(k))[:400], str(local.get(k))[:400])
     assert not diff, len(diff)
     print(len(local), "target resolution and completion comparisons matched.")
+    print("Capture selection, ambiguity diagnostics and delivered input passed on both servers.")

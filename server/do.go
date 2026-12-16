@@ -183,10 +183,7 @@ func doError(err error) error {
 	message, _, _ := strings.Cut(err.Error(), "\nstack traceback:")
 	var target *targetError
 	if errors.As(err, &target) {
-		message = fmt.Sprintf("%s target %q %s", target.kind, target.query, strings.ReplaceAll(target.status, "_", " "))
-		if target.kind == "client" {
-			message = target.clientMessage()
-		}
+		message = target.message()
 		status = 3
 	}
 	var api *lua.ApiError

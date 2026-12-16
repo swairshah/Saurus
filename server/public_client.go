@@ -207,6 +207,9 @@ type targetError struct {
 
 func (e *targetError) Error() string { return fmt.Sprintf("%s %q: %s", e.kind, e.query, e.status) }
 func (r *publicClient) target(q, kind, sid, wid string) (M, error) {
+	return r.targetWithContext(q, kind, sid, wid, nil)
+}
+func (r *publicClient) targetWithContext(q, kind, sid, wid string, ctx M) (M, error) {
 	scope := M{}
 	if sid != "" {
 		scope["session"] = sid
@@ -215,6 +218,9 @@ func (r *publicClient) target(q, kind, sid, wid string) (M, error) {
 		scope["window"] = wid
 	}
 	p := M{"queries": []string{q}, "kinds": strings.Split(kind, ",")}
+	if ctx != nil {
+		p["context"] = ctx
+	}
 	if len(scope) > 0 && kind != "session" {
 		p["scope"] = scope
 	}
