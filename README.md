@@ -67,6 +67,16 @@ Use `./dist/saurus window move logs -s work --to build --before results --focus`
 
 Use `block call METHOD [JSON|@file|-]` to call a terminal method, for example `./dist/saurus block call process -b BLOCK_ID`. Use `send --submit` for a paste followed by Enter. To keep mixed input together, call `block call input '{"parts":[{"paste":"pwd"},{"key":"enter"}]}'`. Raw `send` sends text directly.
 
+Use `send-key` to trigger Lua bindings. Each key gets a press and a release. Pass `--action press`, `--action repeat` or `--action release` to send just that event. Synthetic keys use a US layout. Quote physical key names so your shell leaves the brackets intact.
+
+```sh
+./dist/saurus send-key -s demo 'ctrl+[KeyQ]'
+./dist/saurus send-key -s demo --action press shift+1
+./dist/saurus send-key -s demo --action release shift+1
+```
+
+To send keys directly to the program and skip Lua shortcuts, use `./dist/saurus block call input -s demo '{"parts":[{"key":"ctrl+[KeyQ]"}]}'`. Both commands validate every key before sending the first one.
+
 Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** to detach. Use `./dist/saurus help` and `./dist/saurus api list` for commands and API names. Target a specific pane with `-b BLOCK_ID`.
 
 | Mac shortcut | Action |
