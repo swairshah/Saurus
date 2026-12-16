@@ -13,6 +13,7 @@ type writeReceipt struct {
 
 type pendingWrite struct {
 	ordered  bool
+	typing   bool
 	receipts []writeReceipt
 	preview  *prefetchedPane
 	launch   string
@@ -137,4 +138,45 @@ func acknowledgeWrites(enc *json.Encoder, reply M, receipts []writeReceipt) erro
 		}
 	}
 	return nil
+}
+
+// A full-screen split gets an interactive watch just after the focus call.
+// Only a reactivation of the existing set qualifies. A new size, a release
+// or a session switch must remain a barrier to later input.
+func (d *publicDesktop) liveSelection(method string, p M) bool {
+	switch method {
+	case "session.focus_block":
+		bid := str(p, "block_id")
+		s := d.streams[bid]
+		return s != nil && d.background[bid].session == "" && first(str(p, "session_id"), s.sid) == s.sid
+	case "saurus.watch":
+		bid := str(p, "interactive")
+		s := d.streams[bid]
+		blocks := list(p, "blocks")
+		if s == nil || d.background[bid].session != "" || len(obj(p, "sizes")) != 0 ||
+			str(p, "prefetch_session_id") != d.previewSession || len(blocks) != len(d.watched) {
+			return false
+		}
+		seen := make(map[string]bool, len(blocks))
+		for _, v := range blocks {
+			b, _ := v.(string)
+			if !d.watched[b] || seen[b] {
+				return false
+			}
+			seen[b] = true
+		}
+		return seen[bid]
+	}
+	return false
+}
+
+// A continuous stream of addressed keys must not starve focus or a
+// full-screen grid check. In particular, still wait for earlier resizes.
+func canDispatchSelection(writes map[string]pendingWrite) bool {
+	for _, w := range writes {
+		if !w.typing {
+			return false
+		}
+	}
+	return true
 }

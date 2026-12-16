@@ -168,7 +168,15 @@ func TestFocusExistingGrid(t *testing.T) {
 			}
 			result := make(chan error, 1)
 			changeFocus := scenario != "local tab"
-			go func() { _, err := d.prepareTab(M{"block_id": bid}, changeFocus); result <- err }()
+			go func() {
+				f, err := d.prepareTab(M{"block_id": bid}, changeFocus)
+				if err == nil && f != nil {
+					if err = d.receiveBatch(f.pending, time.Second); err == nil {
+						_, err = d.finishFocus(f)
+					}
+				}
+				result <- err
+			}()
 			if changeFocus {
 				focus := read("session.focus_block")
 				modes, size := read("block.method"), read("block.method")

@@ -442,6 +442,74 @@ def input_during_divider_move():
             print("Both grids and the key reached Rex before any divider reply was released.")
 
 
+def input_during_focus(*, fullscreen=False):
+    # Focus and an optional activation arrive just before the first key.
+    # Hold all replies to prove rapid switches cannot redirect or stall it.
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(lab, .12, reply_gate=gate) as address:
+        screen = r"\033[?1049h\033[H" if fullscreen else ""
+        shell = ["--json", "--shell=none", "--", "/bin/sh", "-c",
+                 f"stty raw -echo; printf '{screen}ready>'; exec /bin/cat"]
+        info = json.loads(lab("new", "focus", *shell))
+        first = info["initial_windows"][0]["block_ids"][0]
+        second = json.loads(lab("split", "--split", "right", "-b", first, *shell))["block_ids"][0]
+        panes = [first, second]
+        watch = dict(blocks=panes, visible_blocks=panes, notify_paused=True, prefetch_session_id=info["session_id"])
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            until(lambda m: m["type"] == "state")
+            grid = dict(cols=60, rows=24, cell_width_px=9, cell_height_px=18)
+            send("saurus.watch", **watch, interactive=second, sizes={bid: grid for bid in panes})
+            for bid in panes:
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+                assert b"ready>" in b64decode(replay["data"])
+            send("saurus.state")
+            pending = []
+
+            def focus_and_type(bid, char):
+                pending.append(send.start("session.focus_block", block_id=bid))
+                if fullscreen:
+                    pending.append(send.start("saurus.watch", **watch, interactive=bid))
+                return send.start("block.method", block_id=bid, method="write", args={"data": char})
+
+            elapsed = []
+            for i, bid in enumerate(panes * 3):
+                time.sleep(.28)
+                start = time.monotonic()
+                key = focus_and_type(bid, str(i))
+                until(lambda m: m["type"] == "output" and m["block_id"] == bid and
+                      str(i).encode() in b64decode(m["data"]))
+                elapsed.append(round(1000 * (time.monotonic() - start)))
+                assert send.finish(key)["bytes_written"] == 1
+            for token in pending:
+                send.finish(token)
+            pending.clear()
+            gate.clear()
+            try:
+                keys = [focus_and_type(bid, char) for bid, char in zip(panes * 3, "abcde")]
+                # A subsequent layout read must wait for the entire focus queue.
+                read = send.start("saurus.state")
+                for bid, expected in [(first, "ready>024ace"), (second, "ready>135bd")]:
+                    deadline = time.monotonic() + 2
+                    while lab("capture", "-b", bid, "--trim").strip() != expected:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("focus or grid checks stalled or misdirected typing")
+                        time.sleep(.02)
+            finally:
+                gate.set()
+            for token in pending:
+                send.finish(token)
+            for token in keys:
+                assert send.finish(token)["bytes_written"] == 1
+            window = send.finish(read)["state"]["sessions"][0]["windows"][0]
+            assert window["focused_block_id"] == first
+            assert json.loads(lab("session", "inspect", "focus", "--json"))["windows"][0]["focused_block_id"] == first
+            print(f"Rex Server, {'full screen' if fullscreen else 'shell'} split at 120 ms RTT, "
+                  f"focus to echo {elapsed} ms, median {median(elapsed)} ms. Five keys arrived before replies.")
+            assert median(elapsed) < 240, elapsed
+
+
 def forwarded_input(server):
     # Interleave a direct write, a forwarded shortcut and a local Lua
     # fallback. A release must never pass its press or run a second callback.
@@ -1211,6 +1279,8 @@ if __name__ == "__main__":
     ordered_input()
     ordered_resizes()
     input_during_divider_move()
+    input_during_focus()
+    input_during_focus(fullscreen=True)
     input_during_handoff()
     recover_stream()
     prefetch_input()

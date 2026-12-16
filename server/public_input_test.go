@@ -161,3 +161,44 @@ func TestIndependentDividerWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveSplitSelection(t *testing.T) {
+	d := &publicDesktop{
+		streams:        map[string]*terminalStream{"left": {sid: "s"}, "right": {sid: "s"}, "hidden": {sid: "t"}},
+		background:     backgroundPanes{"hidden": {session: "t"}},
+		watched:        map[string]bool{"left": true, "right": true, "hidden": true},
+		previewSession: "s",
+	}
+	watch := M{"blocks": []any{"right", "hidden", "left"}, "interactive": "left", "prefetch_session_id": "s"}
+	if !d.liveSelection("saurus.watch", watch) || !d.liveSelection("session.focus_block", M{"block_id": "right"}) {
+		t.Fatal("existing split would stall input")
+	}
+	for _, override := range []M{
+		{"blocks": []any{"left", "right"}}, {"blocks": []any{"left", "left", "right"}},
+		{"blocks": []any{"left", "new", "right"}}, {"interactive": "hidden"},
+		{"sizes": M{"right": M{"cols": 80}}}, {"prefetch_session_id": "t"}, {"interactive": ""},
+	} {
+		p := fields(watch, "blocks interactive prefetch_session_id")
+		for k, v := range override {
+			p[k] = v
+		}
+		if d.liveSelection("saurus.watch", p) {
+			t.Fatalf("treated %v as a reactivation", p)
+		}
+	}
+	for _, p := range []M{{"block_id": "absent"}, {"block_id": "left", "session_id": "t"}, {"block_id": "hidden"}, {}} {
+		if d.liveSelection("session.focus_block", p) {
+			t.Fatal(p)
+		}
+	}
+	writes := map[string]pendingWrite{"key": {typing: true, ordered: true}}
+	if !canDispatchSelection(writes) {
+		t.Fatal("typing blocked focus")
+	}
+	for _, w := range []pendingWrite{{ordered: true}, {divider: "split"}, {launch: "new"}, {}} {
+		writes["pending"] = w
+		if canDispatchSelection(writes) {
+			t.Fatal("bypassed a write barrier")
+		}
+	}
+}

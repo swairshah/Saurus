@@ -816,9 +816,17 @@ func (d *publicDesktop) release(sid, bid string) {
 	_, _ = d.call("session.disown_block", M{"session_id": sid, "block_ids": []string{bid}})
 }
 
-// Both tab selection and pane focus can prepare a terminal before AppKit
-// mounts its view. Only a change of pane should mutate shared session focus.
-func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
+// Only an actual pane change mutates shared focus. Send it before any
+// following keys, but collect its replies off the input and display path.
+type tabFocus struct {
+	sid, bid               string
+	requestID              any
+	pending                *pendingBatch
+	focus, screen, current *controlQuery
+	candidate              *gridCandidate
+}
+
+func (d *publicDesktop) prepareTab(p M, changeFocus bool) (*tabFocus, error) {
 	d.probedGrid = nil
 	sid, _, bid, err := d.scope(p)
 	if !d.preparing(bid) {
@@ -827,24 +835,8 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	var batch controlBatch
-	var focus *controlQuery
-	if changeFocus {
-		focus = batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
-	}
-	var screen, current *controlQuery
-	var candidate *gridCandidate
-	if prior := d.streams[bid]; prior != nil {
-		// Piggyback the probes on an actual focus change. Local tab
-		// preparation needs no server reply. Let watch probe asynchronously
-		// so the user's first key can pass the pending grid check.
-		if changeFocus {
-			candidate = prior.candidate.Load()
-		}
-		if candidate != nil {
-			screen, current = batch.probeGrid(sid, bid)
-		}
-	} else if networkEndpoint(d.endpoint) && bid != "" && !d.preparing(bid) && !d.background[bid].paused &&
+	prior := d.streams[bid]
+	if prior == nil && networkEndpoint(d.endpoint) && bid != "" && !d.preparing(bid) && !d.background[bid].paused &&
 		d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil &&
 		!d.hasPreview(sid, bid) && (d.previews[bid] == nil || d.previews[bid].startup == nil) {
 		// Start the upgrade during layout. The first measured watch probes
@@ -852,25 +844,38 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		d.upgrade = d.startTerminalDial()
 		d.prepared, d.preparedAt = bid, time.Now()
 	}
-	if err := d.exchange(batch, 12*time.Second); err != nil {
-		return nil, err
+	if !changeFocus {
+		d.active = sid
+		return nil, nil
 	}
-	if focus != nil && focus.err != nil {
-		d.cancelUpgrade()
-		return nil, focus.err
-	}
-	d.active = sid
-	if candidate != nil {
-		if screen.err == nil && str(screen.result, "screen") == "alternate" &&
-			current.err == nil && str(current.result, "owner") == candidate.owner {
-			d.probedGrid, d.preparedAt = candidate, time.Now()
+	var batch controlBatch
+	f := &tabFocus{sid: sid, bid: bid}
+	f.focus = batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
+	if prior != nil {
+		f.candidate = prior.candidate.Load()
+		if f.candidate != nil {
+			f.screen, f.current = batch.probeGrid(sid, bid)
 		}
 	}
-	if focus == nil {
-		return M{}, nil
+	f.pending, err = d.sendBatch(batch)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func (d *publicDesktop) finishFocus(f *tabFocus) (M, error) {
+	if f.focus.err != nil {
+		d.cancelUpgrade()
+		return nil, f.focus.err
+	}
+	d.active = f.sid
+	if f.candidate != nil && f.screen.err == nil && str(f.screen.result, "screen") == "alternate" &&
+		f.current.err == nil && str(f.current.result, "owner") == f.candidate.owner {
+		d.probedGrid, d.preparedAt = f.candidate, time.Now()
 	}
 	d.signal()
-	return focus.result, nil
+	return f.focus.result, nil
 }
 
 func (d *publicDesktop) preparing(bid string) bool {
@@ -1294,7 +1299,14 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	var refreshErr error
 	var handoff *gridHandoff
 	var mounting *mountBatch
+	var focusing *tabFocus
 	var due, awaitingMount <-chan time.Time
+	waitForPreview := func(bid string) {
+		// Do not let a title refresh delay a local replay by a full RTT.
+		if awaitingMount == nil && d.hasPreview(d.active, bid) {
+			awaitingMount = time.After(100 * time.Millisecond)
+		}
+	}
 	finishRefresh := func() error {
 		if refreshed == nil {
 			return nil
@@ -1302,6 +1314,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		<-refreshed
 		refreshed = nil
 		published = nil
+		if f := focusing; f != nil {
+			focusing = nil
+			if refreshErr != nil {
+				return refreshErr
+			}
+			answer, err := d.finishFocus(f)
+			if err == nil {
+				waitForPreview(f.bid)
+			}
+			return replyDesktop(enc, f.requestID, answer, err)
+		}
 		if m := mounting; m != nil {
 			mounting = nil
 			if refreshErr != nil {
@@ -1371,18 +1394,29 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	}()
 	pending := map[string]any{}
 	writes := map[string]pendingWrite{}
-	var barrier bool
+	// Keep UI focus changes in wire order. Only explicit terminal input
+	// may pass this queue, never another layout change or an implicit target.
+	selections := make(chan M, maxControlBatch)
+	var holdSelection, barrier bool
 	var stalled <-chan time.Time
 	for {
 		requests := incoming
 		if len(deferred) != 0 {
 			requests = deferred
 		}
+		if len(selections) > 0 {
+			if refreshed == nil && canDispatchSelection(writes) {
+				requests = selections
+				holdSelection = false
+			} else if holdSelection || len(selections) == cap(selections) {
+				requests = nil
+			}
+		}
 		if barrier || len(writes) >= maxControlBatch || len(pending) >= 96 {
 			requests = nil
 		}
 		changes, schedule := d.changed, due
-		if refreshed != nil || awaitingMount != nil {
+		if refreshed != nil || awaitingMount != nil || len(selections) != 0 {
 			changes, schedule = nil, nil
 		}
 		select {
@@ -1546,6 +1580,18 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if s := d.streams[bid]; s != nil {
 				watchedSID = s.sid
 			}
+			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
+			if requests != selections && (refreshed != nil || len(writes) > 0) && d.liveSelection(method, p) {
+				selections <- msg
+				continue
+			}
+			liveInput := method == "block.method" && d.streams[bid] != nil && first(str(p, "session_id"), watchedSID) == watchedSID &&
+				(str(p, "method") == "write" || str(p, "method") == "input")
+			if requests != selections && len(selections) > 0 && !orderedEvent && !liveInput {
+				deferred <- msg
+				holdSelection = true
+				continue
+			}
 			if method == "session.resize_pane" && d.streams[bid] != nil &&
 				(refreshed == nil || published != nil) && canPassDivider(str(p, "split_id"), writes) {
 				views := published
@@ -1565,8 +1611,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					continue
 				}
 			}
-			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
-			if len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
+			if requests != selections && len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
 				deferred <- msg
 				barrier = true
 				continue
@@ -1638,7 +1683,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				// A pre-mount theme can travel alongside the handshake.
 				// Older hosts still need a reply before each subsequent resize.
 				if input && !readOnly && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
-					write := pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
+					write := pendingWrite{ordered: ordered, typing: liveInput && ordered, receipts: receipts, preview: preview}
 					if str(p, "method") == "resize" && refreshed == nil && d.launchTicket != nil && d.preparing(d.prepared) &&
 						bid != d.prepared && d.streams[bid] != nil {
 						write.launch = d.prepared
@@ -1651,12 +1696,19 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				continue
 			case "session.focus_block", "saurus.prepare_tab":
-				answer, err = d.prepareTab(p, method == "session.focus_block")
-				// An unrelated title refresh between selection and the first
-				// AppKit measurement would make a local replay wait a full RTT.
-				// Leave events queued, with a deadline for abandoned selections.
-				if err == nil && awaitingMount == nil && d.hasPreview(d.active, str(p, "block_id")) {
-					awaitingMount = time.After(100 * time.Millisecond)
+				focusing, err = d.prepareTab(p, method == "session.focus_block")
+				if focusing != nil {
+					focusing.requestID = msg["id"]
+					refreshed = make(chan struct{})
+					go func(f *tabFocus, done chan struct{}) {
+						refreshErr = d.receiveBatch(f.pending, 12*time.Second)
+						close(done)
+					}(focusing, refreshed)
+					continue
+				}
+				if err == nil {
+					answer = M{}
+					waitForPreview(bid)
 				}
 			case "saurus.subscribe":
 				state, e := d.subscribe(p)
