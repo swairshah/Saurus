@@ -12,6 +12,32 @@ package main
 #cgo linux,amd64,saurus_static CFLAGS: -I${SRCDIR}/../.build/vt-linux/amd64/include
 #cgo linux,amd64,saurus_static LDFLAGS: ${SRCDIR}/../.build/vt-linux/amd64/lib/libghostty-vt.a
 #include <ghostty/vt.h>
+#include <stdlib.h>
+#include <string.h>
+
+// libghostty resolves program overrides, defaults and OSC terminators at
+// the exact point of each query. Keep only color replies. Other requests
+// are handled by the existing VT and must not be answered twice.
+typedef struct {
+    size_t len;
+    uint8_t bytes[8192]; // room for all 256 indexed colors and OSC 10-12
+} ColorReplies;
+
+static void collect_colors(GhosttyTerminal t, void *ctx, const uint8_t *data, size_t len) {
+    ColorReplies *r = ctx;
+    if (!r || len < 5 || len > sizeof(r->bytes) - r->len) return;
+    if (memcmp(data, "\033]4;", 4) && memcmp(data, "\033]10;", 5) &&
+        memcmp(data, "\033]11;", 5) && memcmp(data, "\033]12;", 5)) return;
+    memcpy(r->bytes + r->len, data, len);
+    r->len += len;
+}
+static ColorReplies *enable_color_replies(GhosttyTerminal t) {
+    ColorReplies *r = calloc(1, sizeof(ColorReplies));
+    if (!r) return NULL;
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_USERDATA, r);
+    ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void*)collect_colors);
+    return r;
+}
 
 static GhosttyTerminal create_vt(int cols, int rows) {
     GhosttyTerminal terminal = NULL;
@@ -240,6 +266,7 @@ import (
 
 type ghostScreen struct {
 	ptr         C.GhosttyTerminal
+	replies     *C.ColorReplies
 	mouse       nativeMouse
 	savedCursor bool
 	cursorStyle int
@@ -273,6 +300,16 @@ func (b *Block) alternateScreen() bool {
 // changing the cursor in a shell doesn't force a full scrollback snapshot.
 func (b *Block) trackModes() {
 	g := b.ghost
+	if g.ptr != nil && g.replies == nil {
+		g.replies = C.enable_color_replies(g.ptr)
+		if g.replies != nil {
+			for _, code := range []int{10, 11, 12} {
+				b.vt.RegisterOscHandler(code, func(data []byte) bool {
+					return bytes.HasSuffix(data, []byte(";?"))
+				})
+			}
+		}
+	}
 	b.vt.RegisterEscHandler('7', func() bool { g.savedCursor = true; return false })
 	b.vt.RegisterCsiHandler('s', func(ansi.Params) bool { g.savedCursor = true; return false })
 	b.vt.RegisterCsiHandler(ansi.Command('?', 0, 'h'), func(params ansi.Params) bool {
@@ -301,7 +338,16 @@ func (b *Block) trackModes() {
 func (g *ghostScreen) needsCursorReplay() bool { return g.savedCursor }
 func (g *ghostScreen) fallbackCursor() string  { return g.replayCursorShape() }
 
-func (b *Block) writeEmulator(data []byte) { _, _ = b.vt.Write(data) }
+func (b *Block) writeEmulator(data []byte) {
+	if r := b.ghost.replies; r != nil && r.len != 0 {
+		// A visible native surface already answers its own queries.
+		if b.responders.Load() == 0 {
+			b.writeReply(unsafe.Slice((*byte)(unsafe.Pointer(&r.bytes[0])), int(r.len)))
+		}
+		r.len = 0
+	}
+	_, _ = b.vt.Write(data)
+}
 
 func (g *ghostScreen) modeValue(id ansi.Mode) (bool, bool) {
 	if g.ptr == nil {
@@ -601,6 +647,8 @@ func (g *ghostScreen) free() {
 		C.ghostty_terminal_free(g.ptr)
 		g.ptr = nil
 	}
+	C.free(unsafe.Pointer(g.replies))
+	g.replies = nil
 }
 func (g *ghostScreen) render(mode int) []byte { return g.formatRows(mode, false) }
 
