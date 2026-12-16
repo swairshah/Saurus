@@ -86,7 +86,8 @@ struct PaletteView: View {
             }.padding(10).background(.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
           }.buttonStyle(.plain).padding(8).disabled(model.submitIssue(text) != nil)
         } else {
-          Text("No matches").foregroundStyle(.secondary).frame(height: 68)
+          Text(model.optionReturn != nil ? "No active forwards" : "No matches")
+            .foregroundStyle(.secondary).frame(height: 68)
         }
         if model.multiple != nil {
           Divider()
@@ -110,7 +111,17 @@ struct PaletteView: View {
       checked = model.checked
     }
     .onChange(of: text) { _, _ in selected = 0 }
-    .onChange(of: ws.paletteConfirm) { _, _ in finishChecked() }
+    .onChange(of: ws.paletteConfirm) { _, _ in
+      if let alternate = model.optionReturn {
+        guard ws.palette?.id == model.id, filtered.indices.contains(selected),
+          !filtered[selected].id.isEmpty else { return }
+        let id = filtered[selected].id
+        ws.dismiss(cancel: false)
+        alternate(id)
+      } else {
+        finishChecked()
+      }
+    }
     .onChange(of: ws.paletteStep) { before, after in
       selected = max(0, min(filtered.count - 1, selected + after - before))
     }

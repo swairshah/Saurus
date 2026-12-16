@@ -154,7 +154,9 @@ extension Workspace {
         paletteStep += key == "ctrl+j" || key == "ctrl+n" ? 1 : -1
         return true
       }
-      if palette?.multiple != nil && key == "cmd+enter" {
+      if (palette?.multiple != nil && key == "cmd+enter")
+        || (palette?.optionReturn != nil && key == "alt+enter")
+      {
         paletteConfirm += 1
         return true
       }
@@ -503,7 +505,14 @@ extension Workspace {
       if palette != nil {
         dismiss()
       } else {
-        palette = Palette(title: "Search commands…", choices: choices())
+        let available = choices().filter {
+          switch $0.id {
+          case "client.host.forward_port": return host !== local && host.connected
+          case "client.host.close_port_forward": return !PortForwards.shared.items.isEmpty
+          default: return true
+          }
+        }
+        palette = Palette(title: "Search commands…", choices: available)
       }
     case "session.new", "session.new.on_host": newSession(h, label ?? "")
     case "session.switch": navigation("session")

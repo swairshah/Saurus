@@ -30,6 +30,7 @@ struct Palette: Identifiable {
   var promptHostID = ""
   var allowsOther = false
   var renameTarget: RenameTarget?
+  var optionReturn: ((String) -> Void)?
 }
 
 struct WindowTarget: Hashable, Codable {

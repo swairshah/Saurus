@@ -12,7 +12,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from compare import REX, SAURUS, endpoint
+from compare import REX, ROOT, SAURUS, endpoint
 
 
 def listing(lab):
@@ -158,6 +158,14 @@ def check(server):
                     assert all(p in rejected.stderr.decode() for p in choices), rejected
             print(f"{Path(client).name} → {Path(server).name} passed URL rewriting, both transfer directions, "
                   "block IDs and labels, session scope, close, interrupt and ambiguous port checks.", flush=True)
+
+        if os.getenv("SAURUS_TEST_DESKTOP_FORWARD") == "1":
+            env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                       SAURUS_FORWARD_ADDRESS=lab.address, SAURUS_FORWARD_SESSION=sid,
+                       SAURUS_FORWARD_PORT=ports[0])
+            subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopForwardURLs"],
+                           cwd=ROOT, env=env, check=True, timeout=35)
+            wait_until(lambda: not listing(lab))
 
 
 if __name__ == "__main__":

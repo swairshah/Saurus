@@ -10,6 +10,11 @@ struct ForwardControls: View {
         HStack {
           Text(item.mapping).monospacedDigit()
           Spacer()
+          if item.ready {
+            Button("Open") { manager.openURL(item, ws: ws) }
+          } else {
+            ProgressView().controlSize(.small)
+          }
           Button("Close") { manager.stop(item) }
         }
       }
@@ -21,38 +26,58 @@ struct ForwardControls: View {
   }
 }
 extension Workspace {
-  func forwardPort(_ args: Object) {
+  func forwardPort(_ args: Object, manager: PortForwards) {
     let h = host
-    let install: (String) -> Void = { raw in
-      let fields = raw.split(separator: ":", omittingEmptySubsequences: false)
-      guard (1...2).contains(fields.count), let first = fields.first, let last = fields.last,
-        let l = Int(first), let r = Int(last)
-      else {
-        self.show("Enter a port or a pair such as 8080:3000.")
-        return
-      }
-      PortForwards.shared.start(h, local: l, remote: r, ws: self)
-    }
     if let port = args["port"] as? Int {
-      install("\(args["local_port"] as? Int ?? port):\(port)")
-    } else {
-      input("Local port → \(h.label) port", value: "8080:3000", confirm: "Forward", accept: install)
+      manager.start(h, local: args["local_port"] as? Int ?? port, remote: port, ws: self)
+      return
     }
+    guard h.connected, h.session != nil else {
+      show("Select a connected session first.")
+      return
+    }
+    let active = manager.items.filter { $0.hostID == h.id }
+    palette = Palette(
+      title: "Forward Port on \(h.label)",
+      choices: active.map { item in
+        Choice(
+          id: item.id.uuidString, title: item.mapping, detail: "⌥↩ Close", icon: "network",
+          run: { [weak self] in
+            if let self { manager.openURL(item, ws: self) }
+          })
+      }, confirm: "Forward",
+      accept: { [weak self, weak h] raw in
+        guard let self, let h else { return }
+        guard let target = ForwardDestination(raw) else {
+          self.show("Enter a port, host:port or HTTP(S) URL.")
+          return
+        }
+        manager.start(h, target: target, ws: self)
+      }, placeholder: "Port, host:port or URL", allowsOther: true,
+      optionReturn: { id in
+        if let item = active.first(where: { $0.id.uuidString == id }) { manager.stop(item) }
+      })
   }
-  func closeForward() {
-    let manager = PortForwards.shared
-    if manager.items.isEmpty {
+
+  func closeForward(manager: PortForwards) {
+    guard !manager.items.isEmpty else {
       show("No ports are forwarded from this app.")
       return
     }
-    palette = Palette(
-      title: "Close Port Forward",
-      choices: manager.items.map { item in
+    var choices = manager.items.map { item in
+      Choice(
+        id: item.id.uuidString, title: item.mapping, icon: "network.slash",
+        run: { manager.stop(item) })
+    }
+    if choices.count > 1 {
+      choices.append(
         Choice(
-          id: item.id.uuidString, title: item.mapping, icon: "network.slash",
-          run: { manager.stop(item) })
-      })
+          id: "all", title: "Close All Port Forwards", icon: "xmark.circle",
+          run: { manager.stopAll() }))
+    }
+    palette = Palette(title: "Close Port Forward", choices: choices)
   }
+
   func restartLocal() {
     let alert = NSAlert()
     alert.messageText = "Restart Saurus Server on this Mac?"

@@ -49,7 +49,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_desktop_hosts.py
   python3 scripts/check_forward_recovery.py
   python3 scripts/check_agent_forward.py
-  python3 scripts/check_forward_targets.py
+  SAURUS_TEST_DESKTOP_FORWARD=1 python3 scripts/check_forward_targets.py
   python3 scripts/check_responses.py
   python3 scripts/check_agents.py
   python3 scripts/check_terminfo.py
