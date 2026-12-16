@@ -70,7 +70,7 @@ const usage = `Saurus • persistent terminals
     [--tailscale-allow-tailnet-members] [--tailscale-auth-key-file FILE|-]
     [--tailscale-advertise-tag TAG] [--tailscale-control-url URL]
   saurus forward new -L localPort:localhost:port | -R remotePort:localhost:port
-  saurus forward ls | forward close BLOCK
+  saurus forward ls [-A] [-q | --json] | forward close ID... | forward close --orphaned
   saurus -S https://host.tailnet.ts.net ls
   saurus -S ssh://host ls | cp file host:path | forward localPort:host:port -S host
 
@@ -204,6 +204,8 @@ func run(argv []string) error {
 			topic = sub
 		}
 		switch topic {
+		case "forward", "fwd":
+			fmt.Println(forwardHelp)
 		case "do":
 			fmt.Println(doHelp)
 		case "actions":
@@ -432,16 +434,14 @@ func run(argv []string) error {
 		}
 		return audioCLI(c, host, sid, verb, sub, arg(2), options, public)
 	}
-	if verb == "insert-stream" || (public && (verb == "cp" || verb == "forward" || verb == "fwd")) {
+	if verb == "insert-stream" || (public && verb == "cp") {
 		resolved, err := cliTarget(c, sid, "session", "", "")
 		if err != nil {
 			return err
 		}
 		sid = str(resolved, "session_id")
-		if verb == "cp" || verb == "insert-stream" || sub == "ls" || sub == "list" || sub == "close" {
-			if _, err = rpc(c, "session.attach", M{"session_id": sid}); err != nil {
-				return err
-			}
+		if _, err = rpc(c, "session.attach", M{"session_id": sid}); err != nil {
+			return err
 		}
 	}
 	if verb == "insert-stream" {
@@ -464,9 +464,19 @@ func run(argv []string) error {
 			forwards = append(forwards, forwardSpec{false, sub})
 		}
 		if sub == "new" || len(forwards) > 0 {
+			if public {
+				target, err := cliTarget(c, sid, "session", "", "")
+				if err != nil {
+					return err
+				}
+				sid = str(target, "session_id")
+			}
 			return forwardCLI(c, host, sid, forwards)
 		}
-		return showForward(c, sid, sub, arg(2), options["--json"] != "")
+		if sub == "" {
+			return fmt.Errorf("expected forward new, ls or close")
+		}
+		return showForward(c, sid, sub, args[2:], options)
 	}
 	wid := first(options["-w"], options["--window"])
 	bid := first(options["-b"], options["--block"])

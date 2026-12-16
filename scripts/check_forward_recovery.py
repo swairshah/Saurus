@@ -12,9 +12,9 @@ from compare import REX, SAURUS, endpoint
 
 
 @contextmanager
-def process(client, lab, address, *specs):
+def process(client, lab, address, *specs, session="links"):
     proc = subprocess.Popen(
-        [client, "-S", address, "--autostart=false", "forward", "new", "-s", "links", *specs],
+        [client, "-S", address, "--autostart=false", "forward", "new", "-s", session, *specs],
         env=lab.env, cwd=lab.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     try:
@@ -32,6 +32,52 @@ def process(client, lab, address, *specs):
 
 def rows(lab):
     return json.loads(lab("forward", "ls", "-s", "links", "--json"))["forwards"]
+
+
+def saurus(lab, *args, fail=False):
+    run = subprocess.run([SAURUS, "-S", lab.address, "--autostart=false", "forward", *args],
+                         env=lab.env, cwd=lab.home, text=True, capture_output=True, timeout=8)
+    assert bool(run.returncode) == fail, (args, run.stdout, run.stderr)
+    return run.stdout
+
+
+def compare_listing(lab):
+    for flags in (["-s", "links"], ["-A"]):
+        for form in ([], ["--short=false"], ["-q"], ["--json"]):
+            actual = saurus(lab, "ls", *flags, *form)
+            expected = lab("forward", "ls", *flags, *form)
+            if "--json" in form:
+                actual, expected = json.loads(actual), json.loads(expected)
+            assert actual == expected, (actual, expected)
+
+
+def management(server):
+    with endpoint(server) as lab, ExitStack() as cleanup:
+        lab("new", "links", "--shell=none", "--", "/bin/cat")
+        spec = "127.0.0.1:0:127.0.0.1:9006"
+        first = cleanup.enter_context(process(REX, lab, lab.address, "-L", spec, "-R", spec))
+        a, b = wait_for(lab, first, lambda r: len(r) == 2)
+        compare_listing(lab)
+        lab("new", "other", "--shell=none", "--", "/bin/cat")
+        other = cleanup.enter_context(process(SAURUS, lab, lab.address, "-L", spec, session="other"))
+        for _ in range(80):
+            if len(lab("forward", "ls", "-A", "-q").splitlines()) == 3:
+                break
+            time.sleep(.04)
+        else:
+            raise AssertionError("missing third forward")
+        compare_listing(lab)
+        close = ["close", "-s", "links"]
+        saurus(lab, *close, a["block_id"], "missing", fail=True)
+        saurus(lab, *close, "--orphaned")
+        assert rows(lab) == [a, b]
+        saurus(lab, *close, a["block_id"][-6:], b["block_id"])
+        assert first.wait(timeout=5) == 0 and not rows(lab)
+        assert other.poll() is None
+        saurus(lab, "close", "--all", "-s", "other")
+        assert other.wait(timeout=5) == 0
+        compare_listing(lab)
+    print(f"{Path(server).name} matched Rex forward lists and closed groups by session and ID.", flush=True)
 
 
 def wait_for(lab, proc, predicate):
@@ -137,5 +183,6 @@ if __name__ == "__main__":
         for server in (REX, SAURUS):
             recover(client, server)
     for server in (REX, SAURUS):
+        management(server)
         for destroy in (False, True):
             removed_during_outage(server, destroy)

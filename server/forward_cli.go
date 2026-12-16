@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/gorilla/websocket"
 	"net"
@@ -78,51 +77,6 @@ func parseForward(spec string) (M, M, error) {
 		}
 	}
 	return l, r, nil
-}
-func showForward(c *websocket.Conn, sid, sub, key string, jsonOut bool) error {
-	if sub == "close" {
-		if key == "" {
-			return fmt.Errorf("missing forward block ID")
-		}
-		a := M{"session_id": sid, "block_id": key}
-		block, e := rpc(c, "session.describe_block", a)
-		if e != nil {
-			return e
-		}
-		v := obj(block, "block")
-		if str(v, "creator_name") != tunnel {
-			return fmt.Errorf("expected a tunnel block")
-		}
-		_, e = rpc(c, "block.close", M{"session_id": sid, "block_id": v["block_id"]})
-		return e
-	}
-	if sub != "ls" && sub != "list" {
-		return fmt.Errorf("expected forward new, ls or close")
-	}
-	view, e := rpc(c, "session.list_blocks", M{"session_id": sid})
-	if e != nil {
-		return e
-	}
-	results := []M{}
-	for _, v := range list(view, "blocks") {
-		b, _ := v.(M)
-		if str(b, "creator_name") != tunnel {
-			continue
-		}
-		m, e := rpc(c, tunnel+".info", M{"session_id": sid, "block_id": b["block_id"]})
-		if e != nil {
-			continue
-		}
-		m["block_id"] = b["block_id"]
-		results = append(results, m)
-		if !jsonOut {
-			fmt.Printf("%s  %s → %s   %v connections\n", m["block_id"], first(str(m, "address"), str(m, "client_address")), first(str(m, "target"), str(m, "client_target")), m["connections"])
-		}
-	}
-	if jsonOut {
-		return json.NewEncoder(os.Stdout).Encode(M{"forwards": results})
-	}
-	return nil
 }
 func (r forwardRequest) connect(ctx context.Context, host, ticket string) error {
 	c := r.conn

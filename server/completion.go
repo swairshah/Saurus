@@ -70,7 +70,10 @@ var completionFlags = map[string]string{
 	"server install":        "--user --dry-run",
 	"server uninstall":      "--user --dry-run",
 	"cp":                    "--recursive",
-	"forward new":           "--local --remote",
+	"forward new":           "--local --remote --session",
+	"forward ls":            "--session --all --json --quiet --short",
+	"forward list":          "--session --all --json --quiet --short",
+	"forward close":         "--session --all --orphaned",
 	"wait":                  "--for",
 	"do":                    "--eval --action --args --origin --all --for --fail-fast --json --verbose",
 }
