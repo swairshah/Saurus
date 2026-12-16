@@ -171,7 +171,8 @@ static int render_vt(GhosttyTerminal terminal, int mode, bool unwrap, uint8_t **
     if (mode == 1 || mode == 4) {
         // The primary buffer behind a full-screen program shares its modes
         // and scroll margins. Apply those only after drawing both buffers.
-        GhosttyFormatterExtras extras = mode == 4 ? GHOSTTY_FORMATTER_EXTRA_CURSOR :
+        GhosttyFormatterExtras extras = mode == 4 ?
+            GHOSTTY_FORMATTER_EXTRA_CURSOR | GHOSTTY_FORMATTER_EXTRA_STYLE :
             GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EXTRAS,&extras);
         bool trim = false;
@@ -419,6 +420,16 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 		screen.write([]byte("\x18\x1b[?1049l\x1b[?1047l\x1b[?47l"))
 		if !C.alternate_screen(screen.ptr) {
 			prefix = append(prefix, screen.replayRows(4)...)
+			// 1049 saves the shell cursor on entry. Legacy 47 and 1047
+			// programs save it themselves with DECSC before switching.
+			prefix = append(prefix, "\x1b7"...)
+			// The alternate screen inherits the shell's rendition. Reset
+			// it after the switch, before the first application cell.
+			if i := bytes.Index(result, []byte("\x1b[3g")); i >= 0 {
+				prefix = append(prefix, result[:i]...)
+				prefix = append(prefix, "\x1b[0m"...)
+				result = result[i:]
+			}
 		}
 	}
 	return append(prefix, result...), alternate

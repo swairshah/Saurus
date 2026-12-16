@@ -71,3 +71,44 @@ func TestAlternateReplay(t *testing.T) {
 		}
 	}
 }
+
+// Some full-screen programs use a separate DECSC/DECRC pair around
+// mode 47 or 1047. Others let 1049 save the shell's cursor and rendition.
+func TestReplayShellCursorBehindApp(t *testing.T) {
+	for _, mode := range []int{47, 1047, 1049} {
+		for _, cols := range []int{20, 28, 42} {
+			for _, tc := range []struct{ name, shell, app, exit string }{
+				{"simple", "shell>", "A", "!"},
+				{"command", "\x1b]133;A;redraw=1\a$ \x1b]133;B\aeditor\x1b]133;C\a\r\n", "ABC", "!"},
+				{"erase", "shell>\x1b[4;12H", "\x1b[2J\x1b[Happ", "!"},
+				{"save", "shell>\x1b[2;4H\x1b7\x1b[4;3H", "\x1b[2J\x1b[Happ", "\x1b8!"},
+				{"hidden", "\x1b[32mshell>\x1b[m\x1b[2;2H\x1b7", "\x1b[?25l\x1b[?7l\x1b[4;4H\x1b[42mapp\x1b[m", "\x1b[?7h\x1b[?25h\x1b8!"},
+				{"color", "\x1b[31mshell>", "\x1b[2J\x1b[H\x1b[32mapp", "!"},
+				{"partial", "shell>", "\x1b[2J\x1b[Happ\x1b[3", "!"},
+				{"foreground reset", "\x1b[31mshell>", "\x1b[m\x1b[2J\x1b[Happ", "!"},
+				{"background reset", "\x1b[43mshell>", "\x1b[m\x1b[2J\x1b[Happ", "!"},
+				{"saved color", "\x1b[43mshell>\x1b7\x1b[0m", "\x1b[2J\x1b[Happ", "\x1b8!"},
+				{"application save", "shell>", "\x1b[2J\x1b[Happ\x1b7\x1b[3;2H", "!"},
+				{"pending", "\x1b]133;A;redraw=1\a$ \x1b]133;B\aeditor", "\x1b[2J\x1b[Happ", "!"},
+			} {
+				t.Run(fmt.Sprintf("%d/%d/%s", mode, cols, tc.name), func(t *testing.T) {
+					src, dst := newScreen(28, 5), newScreen(cols, 5)
+					defer src.free()
+					defer dst.free()
+					src.write([]byte(tc.shell + fmt.Sprintf("\x1b[?%dh", mode) + tc.app))
+					dst.write(replaySnapshot(src.render(3), terminalSizeRequest{cols: cols, rows: 5}))
+					if cols != 28 {
+						src.resize(cols, 5)
+					}
+					for _, s := range []string{"", "1mhello", fmt.Sprintf("\x1b[?%dl%s", mode, tc.exit)} {
+						src.write([]byte(s))
+						dst.write([]byte(s))
+						if !bytes.Equal(src.render(1), dst.render(1)) {
+							t.Fatalf("after %q, expected %q, got %q", s, src.render(1), dst.render(1))
+						}
+					}
+				})
+			}
+		}
+	}
+}
