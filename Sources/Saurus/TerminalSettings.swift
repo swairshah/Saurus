@@ -285,7 +285,9 @@ struct TerminalSelectionColors {
   let foreground, background, text, fill, cursor, cursorText: Color
   let palette: [Int: String]
   let forcedPalette: TextPalette?
-  let wide, bright, bold, italic: Bool
+  let wide, bright: Bool
+  let styles: TerminalFontStyles
+  let pointSize: CGFloat
   let selectionText, selectionFill: String
 
   @MainActor init(_ ws: Workspace) {
@@ -296,9 +298,8 @@ struct TerminalSelectionColors {
     forcedPalette = ws.enabled("terminal.colors.palette") ? TextPalette(item.palette) : nil
     let brightness = ws.option("terminal.colors.bold_bright")
     bright = brightness == "always" || brightness == (ws.dark ? "dark_themes" : "light_themes")
-    let traits = ws.option("terminal.advanced_fonts.bold_italic")
-    bold = traits == "both" || traits == "bold_only"
-    italic = traits == "both" || traits == "italic_only"
+    styles = TerminalFontStyles(ws, typeface: ws.typeface)
+    pointSize = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
     selectionText = ws.option("terminal.selection.foreground")
     selectionFill = ws.option("terminal.selection.background")
     let fg = Color(terminalHex: item.foreground, wide: wide)
@@ -357,6 +358,17 @@ private struct FontSettings: View {
       let code = theme.palette[index] ?? theme.foreground
       return Color(terminalHex: code, wide: ws.wideGamut)
     }
+    let face = ws.typeface
+    let styles = TerminalFontStyles(ws, typeface: face)
+    let baseFont = Font(face.preview(size: ws.size))
+    func sampleFont(bold: Bool) -> Font {
+      if let name = styles.customName(bold: bold, italic: !bold) {
+        return .custom(name, fixedSize: ws.size)
+      }
+      if bold && styles.bold { return baseFont.bold() }
+      if !bold && styles.italic { return baseFont.italic() }
+      return baseFont
+    }
     let spacing = ws.size * Double(height.wrappedValue) / 100
     return GeometryReader { g in
       VStack(alignment: .leading, spacing: spacing) {
@@ -371,12 +383,10 @@ private struct FontSettings: View {
           Text("unused result")
         }
         HStack(spacing: 0) {
-          Text("Build complete! ").bold().foregroundStyle(color(2))
-          Text("(1.24 sec)").italic().opacity(0.6)
+          Text("Build complete! ").font(sampleFont(bold: true)).foregroundStyle(color(2))
+          Text("(1.24 sec)").font(sampleFont(bold: false)).opacity(0.6)
         }
-      }.font(Font(ws.typeface.preview(size: ws.size))).tracking(
-        ws.previewCharacterSpacing
-      )
+      }.font(baseFont).tracking(ws.previewCharacterSpacing)
       .lineLimit(1).fixedSize(horizontal: true, vertical: true).padding(10)
       .frame(width: g.size.width, height: g.size.height, alignment: .leading)
     }.frame(height: min(140, max(98, ws.size * 3.6 + spacing * 2 + 18)))

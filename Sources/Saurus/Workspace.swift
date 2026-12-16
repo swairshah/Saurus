@@ -233,18 +233,11 @@ final class Workspace: ObservableObject {
       if !family.isEmpty { config = config.fontFamily(family) }
     }
     config = config.fontThicken(enabled("terminal.advanced_fonts.smoothing"))
-    let render = option("terminal.advanced_fonts.bold_italic")
-    for (suffix, role) in [("bold", "bold"), ("italic", "italic"), ("bold-italic", "bold_italic")] {
-      if let face = option("terminal.advanced_fonts." + role + "_face").nonempty {
-        config = config.custom("font-style-" + suffix, face)
-      }
-    }
-    if render != "both" {
-      let bold = render == "bold_only"
-      let italic = render == "italic_only"
-      if !bold { config = config.custom("font-style-bold", "false") }
-      if !italic { config = config.custom("font-style-italic", "false") }
-      config = config.custom("font-style-bold-italic", bold ? "Bold" : italic ? "Italic" : "false")
+    let styles = TerminalFontStyles(self, typeface: selectedFace)
+    for (suffix, face) in [
+      ("bold", styles.boldFace), ("italic", styles.italicFace), ("bold-italic", styles.combinedFace),
+    ] {
+      if let face { config = config.custom("font-style-" + suffix, face) }
     }
     let bright = option("terminal.colors.bold_bright")
     config = config.custom(

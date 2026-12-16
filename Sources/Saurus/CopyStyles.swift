@@ -150,8 +150,12 @@ extension TerminalSelectionColors {
     row[range].foregroundColor = ink
     row[range].backgroundColor = paper
     var intent: InlinePresentationIntent = []
-    if style.bold && bold { intent.insert(.stronglyEmphasized) }
-    if style.italic && italic { intent.insert(.emphasized) }
+    if let name = styles.customName(bold: style.bold, italic: style.italic) {
+      row[range].font = Font.custom(name, fixedSize: pointSize)
+    } else {
+      if style.bold && styles.bold { intent.insert(.stronglyEmphasized) }
+      if style.italic && styles.italic { intent.insert(.emphasized) }
+    }
     if style.strike { intent.insert(.strikethrough) }
     if !intent.isEmpty { row[range].inlinePresentationIntent = intent }
     if style.underline { row[range].underlineStyle = Text.LineStyle(pattern: .solid) }

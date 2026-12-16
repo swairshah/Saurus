@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import SwiftUI
 import Testing
 
 @testable import Saurus
@@ -69,4 +70,47 @@ import Testing
   #expect(ws.typeface.face.fontName == "Menlo-Regular")
   #expect(other.typeface.face.fontName == ws.typeface.face.fontName)
   #expect(Workspace().typeface.face.fontName == ws.typeface.face.fontName)
+}
+
+@Test @MainActor func mixedTerminalFaces() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [
+    "terminal.advanced_fonts.bold_face": "Regular",
+    "terminal.advanced_fonts.italic_face": "Bold Italic",
+    "terminal.advanced_fonts.bold_italic_face": "Italic",
+  ]
+  ws.font = "Menlo"
+  #expect(!ws.typeface.missingStyles)
+  for (mode, bold, italic, both, expected) in [
+    ("both", "Regular", "Bold Italic", "Italic", "Menlo-Italic"),
+    ("bold_only", "Regular", "false", "Regular", "Menlo-Regular"),
+    ("italic_only", "false", "Bold Italic", "Bold Italic", "Menlo-BoldItalic"),
+    ("neither", "false", "false", "false", nil),
+  ] {
+    ws.perform("client.setting.terminal.advanced_fonts.bold_italic", ["value": mode])
+    #expect(ws.controller.lastConfigurationIssue == nil)
+    let config = ws.controller.renderedConfig.split(separator: "\n")
+    for (suffix, face) in [("bold", bold), ("italic", italic), ("bold-italic", both)] {
+      let key = "font-style-" + suffix + " = "
+      let entries = config.filter { $0.hasPrefix(key) }.map(String.init)
+      #expect(entries == [key + face], "Wrong \(suffix) in \(mode)")
+    }
+    let colors = TerminalSelectionColors(ws)
+    #expect(colors.styles.customName(bold: true, italic: true) == expected)
+    var buffer = CopyBuffer("xyz", columns: 20)
+    buffer.remember(try #require(buffer.sample.decode("\u{1b}[1;3mxyz\u{1b}[0m")))
+    let row = CopyOverlay(ws: ws, buffer: buffer).row(0, colors)
+    // Copy mode adds a separate trailing cursor cell after the actual text.
+    let end = row.characters.index(row.startIndex, offsetBy: 3)
+    let span = row[row.startIndex..<end]
+    let font = expected.map { Font.custom($0, fixedSize: colors.pointSize) }
+    #expect(span.font == font)
+    #expect(row[end..<row.endIndex].font == nil)
+    #expect(span.inlinePresentationIntent == nil)
+  }
+  ws.font = "Monaco"
+  #expect(ws.typeface.missingStyles)
+  ws.perform("client.setting.terminal.advanced_fonts.bold_italic", ["value": "both"])
+  #expect(!ws.controller.renderedConfig.contains("font-style-italic = Bold Italic"))
 }

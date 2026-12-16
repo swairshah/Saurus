@@ -40,9 +40,8 @@ extension Preferences {
     let families = names.wrappedValue.components(separatedBy: ",").map {
       $0.trimmingCharacters(in: .whitespaces)
     }.filter { !$0.isEmpty }
-    let faces = (NSFontManager.shared.availableMembers(ofFontFamily: ws.font) ?? []).compactMap {
-      $0.count > 1 ? $0[1] as? String : nil
-    }
+    let typeface = ws.typeface
+    let faces = typeface.styles
     let render = ws.option(path + "bold_italic")
     return scroll {
       card {
@@ -54,7 +53,10 @@ extension Preferences {
         Divider()
         row(path + "bold_italic")
         ForEach(["bold", "italic", "bold_italic"], id: \.self) { role in
-          let face = string(path + role + "_face")
+          let saved = string(path + role + "_face")
+          let face = Binding<String>(
+            get: { faces.contains(saved.wrappedValue) ? saved.wrappedValue : "" },
+            set: { saved.wrappedValue = $0 })
           Divider()
           HStack {
             Text(settingTitle(role) + " face")
@@ -62,15 +64,14 @@ extension Preferences {
             Picker(settingTitle(role) + " face", selection: face) {
               Text("Automatic").tag("")
               ForEach(faces, id: \.self) { Text($0).tag($0) }
-              if !face.wrappedValue.isEmpty && !faces.contains(face.wrappedValue) {
-                Text(face.wrappedValue).tag(face.wrappedValue)
-              }
             }.labelsHidden().fixedSize()
               .disabled(render != "both" && render != role + "_only")
           }.frame(height: 38)
         }
-        Divider()
-        row(path + "synthesize")
+        if typeface.missingStyles {
+          Divider()
+          row(path + "synthesize", title: "Force bold and italic styles")
+        }
       }
       card { row(path + "smoothing") }
       card {

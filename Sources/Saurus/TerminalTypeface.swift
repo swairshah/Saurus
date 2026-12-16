@@ -8,6 +8,8 @@ struct TerminalTypeface {
   let face: NSFont
   let style: String
   let styles: [String]
+  let names: [String: String]
+  let missingStyles: Bool
   let range: ClosedRange<Int>?
   let defaultWeight: Int
   let weightOverride: Int?
@@ -27,6 +29,13 @@ struct TerminalTypeface {
       else { return nil }
       return (name, style, weight.intValue)
     }
+    names = Dictionary(choices.map { ($0.style, $0.name) }, uniquingKeysWith: { first, _ in first })
+    let traits = Set(
+      members.compactMap { row -> UInt? in
+        guard row.count > 3, let flags = row[3] as? NSNumber else { return nil }
+        return flags.uintValue & NSFontTraitMask([.boldFontMask, .italicFontMask]).rawValue
+      })
+    missingStyles = traits.count < 4
     let regular = NSFont(name: family, size: size)
     let preferred = requested.nonempty ?? (family.hasPrefix("Iosevka") ? "Medium" : "Regular")
     let selected =
@@ -76,5 +85,45 @@ struct TerminalTypeface {
       return face
     }
     return NSFont(descriptor: descriptor, size: size) ?? face
+  }
+}
+
+/// Ghostty has three independent style slots. A combined SGR request still
+/// needs the chosen single face when only one trait is enabled.
+struct TerminalFontStyles {
+  let bold, italic: Bool
+  let boldFace, italicFace, combinedFace: String?
+  private let names: [String: String]
+
+  @MainActor init(_ ws: Workspace, typeface: TerminalTypeface) {
+    let mode = ws.option("terminal.advanced_fonts.bold_italic")
+    bold = mode == "both" || mode == "bold_only"
+    italic = mode == "both" || mode == "italic_only"
+    names = typeface.names
+    func chosen(_ role: String) -> String? {
+      guard let face = ws.option("terminal.advanced_fonts." + role + "_face").nonempty,
+        typeface.names[face] != nil
+      else { return nil }
+      return face
+    }
+    boldFace = bold ? chosen("bold") : "false"
+    italicFace = italic ? chosen("italic") : "false"
+    switch (bold, italic) {
+    case (true, true): combinedFace = chosen("bold_italic")
+    case (true, false): combinedFace = boldFace ?? "Bold"
+    case (false, true): combinedFace = italicFace ?? "Italic"
+    case (false, false): combinedFace = "false"
+    }
+  }
+
+  func customName(bold wantsBold: Bool, italic wantsItalic: Bool) -> String? {
+    let face: String?
+    switch (bold && wantsBold, italic && wantsItalic) {
+    case (true, true): face = combinedFace
+    case (true, false): face = boldFace
+    case (false, true): face = italicFace
+    case (false, false): face = nil
+    }
+    return face.flatMap { names[$0] }
   }
 }

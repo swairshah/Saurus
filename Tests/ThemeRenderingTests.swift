@@ -99,11 +99,20 @@ import Testing
   ws.shortcutOverrides = [:]
   for mode in [false, true] {
     ws.dark = mode
-    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full", "Shortcuts"] {
+    let variable = ProcessInfo.processInfo.environment["SAURUS_VARIABLE_FONT_PROOF"]
+    let extra = variable == nil ? [] : ["Terminal-variable"]
+    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full", "Shortcuts"] + extra {
+      ws.font = Workspace.preferredTerminalFont
+      if page == "Terminal-variable", let variable {
+        ws.font = variable
+        let range = try #require(ws.typeface.range)
+        ws.setFontWeight((range.lowerBound + range.upperBound) / 2)
+      }
       let full = page == "Terminal-full"
       let height: CGFloat = full ? 2550 : 520
       let view = NSHostingView(
-        rootView: Preferences(ws: ws, section: full ? "Terminal" : page).frame(width: 740, height: height))
+        rootView: Preferences(ws: ws, section: page.hasPrefix("Terminal-") ? "Terminal" : page)
+          .frame(width: 740, height: height))
       view.appearance = NSAppearance(named: mode ? .darkAqua : .aqua)
       view.frame = CGRect(x: 0, y: 0, width: 740, height: height)
       let window = NSWindow(
