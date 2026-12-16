@@ -138,3 +138,75 @@ func TestGridHandoff(t *testing.T) {
 		})
 	}
 }
+
+// All three focus requests must arrive before the first reply goes out.
+// Only a recent affirmative answer for this particular stream can replace
+// the ownership check when the selection reaches the view.
+func TestFocusExistingGrid(t *testing.T) {
+	for _, scenario := range []string{"current", "expired", "replaced", "primary"} {
+		t.Run(scenario, func(t *testing.T) {
+			control, peer := testSocketPair(t, "rex.control.v1")
+			sid, bid := "session:test", "block:test"
+			s := &terminalStream{sid: sid}
+			source := &gridCandidate{owner: "other", applied: make(chan bool, 1)}
+			s.candidate.Store(source)
+			d := &publicDesktop{publicClient: publicConnection(control, ""), clientID: "me", streams: map[string]*terminalStream{bid: s}, sizes: map[string]terminalSizeRequest{bid: {cols: 60, rows: 20}}}
+			d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": []any{M{"block_id": bid}}}}}}}
+			read := func(method string) M {
+				t.Helper()
+				var req M
+				if err := peer.ReadJSON(&req); err != nil || str(req, "method") != method {
+					t.Fatalf("expected %s, got %v (%v)", method, req, err)
+				}
+				return req
+			}
+			answer := func(req, payload M) {
+				t.Helper()
+				if err := peer.WriteJSON(M{"type": "response", "id": req["id"], "payload": payload}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := make(chan error, 1)
+			go func() { _, err := d.focus(M{"block_id": bid}); result <- err }()
+			focus, modes, size := read("session.focus_block"), read("block.method"), read("block.method")
+			screen := "alternate"
+			if scenario == "primary" {
+				screen = "primary"
+			}
+			answer(size, M{"owner": "other"})
+			answer(modes, M{"screen": screen})
+			answer(focus, M{})
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "expired" {
+				d.preparedAt = time.Now().Add(-time.Second)
+			}
+			if scenario == "replaced" {
+				s.candidate.Store(&gridCandidate{owner: "third", applied: make(chan bool, 1)})
+			}
+			h, err := d.watch(M{"blocks": []any{bid}, "interactive": bid})
+			if err != nil || h == nil || d.probedGrid != nil {
+				t.Fatalf("watch %v %v", h, err)
+			}
+			done := make(chan struct{})
+			go h.run(d.publicClient, done)
+			if scenario == "current" {
+				answer(read("session.own_block"), M{})
+				source.applied <- true
+			} else {
+				modes, size = read("block.method"), read("block.method")
+				answer(size, M{"owner": "me"})
+				answer(modes, M{"screen": "primary"})
+			}
+			select {
+			case <-done:
+				if h.next.err != nil || h.retired() {
+					t.Fatal("original stream replaced", h.next.err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("unexpected extra probe")
+			}
+		})
+	}
+}

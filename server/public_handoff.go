@@ -11,6 +11,8 @@ type gridHandoff struct {
 	requestID any
 	retiring  chan struct{}
 	next      terminalOpen
+	probed    *gridCandidate
+	probedAt  time.Time
 }
 
 func (h *gridHandoff) retired() bool {
@@ -22,25 +24,36 @@ func (h *gridHandoff) retired() bool {
 	}
 }
 
+func (batch *controlBatch) probeGrid(sid, bid string) (*controlQuery, *controlQuery) {
+	probe := func(method string) *controlQuery {
+		return batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": method, "args": M{}})
+	}
+	return probe("modes"), probe("size")
+}
+
 func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 	defer close(done)
 	o := &h.next
-	var batch controlBatch
-	probe := func(method string) *controlQuery {
-		return batch.add("block.method", M{"session_id": o.sid, "block_id": o.bid, "method": method, "args": M{}})
+	source := h.old.candidate.Load()
+	if source == nil || source != h.probed || time.Since(h.probedAt) > 250*time.Millisecond {
+		var batch controlBatch
+		screen, current := batch.probeGrid(o.sid, o.bid)
+		if err := r.exchange(batch, 12*time.Second); err != nil {
+			o.err = err
+			return
+		}
+		// Shell scrollback reflows. A full-screen program sends sparse patches,
+		// scroll margins and mouse coordinates relative to one exact grid.
+		if screen.err != nil || str(screen.result, "screen") != "alternate" ||
+			current.err != nil || str(current.result, "owner") == h.clientID {
+			return
+		}
+		source = h.old.candidate.Load()
+		if source != nil && source.owner != str(current.result, "owner") {
+			source = nil
+		}
 	}
-	screen, current := probe("modes"), probe("size")
-	if err := r.exchange(batch, 12*time.Second); err != nil {
-		o.err = err
-		return
-	}
-	// Shell scrollback reflows. A full-screen program sends sparse patches,
-	// scroll margins and mouse coordinates relative to one exact grid.
-	if screen.err != nil || str(screen.result, "screen") != "alternate" ||
-		current.err != nil || str(current.result, "owner") == h.clientID {
-		return
-	}
-	if source := h.old.candidate.Load(); source != nil && source.owner == str(current.result, "owner") {
+	if source != nil {
 		var claims controlBatch
 		claim := o.own(&claims, "take")
 		if err := r.exchange(claims, 12*time.Second); err != nil {

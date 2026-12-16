@@ -26,6 +26,7 @@ type publicDesktop struct {
 	prepared      string
 	alternate     bool
 	preparedAt    time.Time
+	probedGrid    *gridCandidate
 	upgrade       *terminalDial
 	sessions      []string
 	details       map[string]M
@@ -367,14 +368,22 @@ func (d *publicDesktop) release(sid, bid string) {
 func (d *publicDesktop) focus(p M) (M, error) {
 	d.cancelUpgrade()
 	d.prepared = ""
+	d.probedGrid = nil
 	sid, _, bid, err := d.scope(p)
 	if err != nil {
 		return nil, err
 	}
 	var batch controlBatch
 	focus := batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
-	var screen *controlQuery
-	if bid != "" && d.streams[bid] == nil && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil {
+	var screen, current *controlQuery
+	var candidate *gridCandidate
+	if prior := d.streams[bid]; prior != nil {
+		// An already visible split can be selected without another mount.
+		// Check its owner and mode alongside focus. Neither changes size.
+		if candidate = prior.candidate.Load(); candidate != nil {
+			screen, current = batch.probeGrid(sid, bid)
+		}
+	} else if bid != "" && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
 		if strings.HasPrefix(d.endpoint, "https://") {
 			d.upgrade = d.startTerminalDial()
@@ -388,7 +397,12 @@ func (d *publicDesktop) focus(p M) (M, error) {
 		return nil, focus.err
 	}
 	d.active = sid
-	if screen != nil && screen.err == nil {
+	if candidate != nil {
+		if screen.err == nil && str(screen.result, "screen") == "alternate" &&
+			current.err == nil && str(current.result, "owner") == candidate.owner {
+			d.probedGrid, d.preparedAt = candidate, time.Now()
+		}
+	} else if screen != nil && screen.err == nil {
 		d.prepared, d.preparedAt = bid, time.Now()
 		d.alternate = str(screen.result, "screen") == "alternate"
 	}
@@ -450,6 +464,8 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 				next: terminalOpen{sid: sid, bid: bid, mode: "take"},
 				old:  prior, clientID: d.clientID, retiring: make(chan struct{}),
 			}
+			handoff.probed, handoff.probedAt = d.probedGrid, d.preparedAt
+			d.probedGrid = nil
 			continue
 		}
 		if interactive {
