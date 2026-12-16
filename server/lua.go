@@ -167,6 +167,10 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	register("_log", logLua)
 	register("_diagnostic", r.diagnostic)
 	register("_normalize_keys", normalizeKeys)
+	register("_loading", func(L *lua.LState) int { return push(L, r.loading, nil) })
+	register("_key_handler", func(L *lua.LState) int {
+		return push(L, r.frame != nil && strings.HasPrefix(r.frame.name, "__key_"), nil)
+	})
 	register("_decode", func(L *lua.LState) int {
 		var v any
 		e := json.Unmarshal([]byte(L.CheckString(1)), &v)

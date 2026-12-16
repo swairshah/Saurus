@@ -21,6 +21,76 @@ rex.unbind("cmd+k")
 """
 
 
+LATE_DECLARATIONS = """
+local function check()
+  local fn=function() end
+  local rejected={
+    function() rex.bind("ctrl+k","client.tab.new") end,
+    function() rex.bind("resize/j",fn) end,
+    function() rex.unbind{mode="resize"} end,
+    function() rex.mode("other") end,
+    function() rex.bindings() end,
+    function() rex.modes() end,
+    function() rex.set("resume.defaults",false) end,
+    function() rex.host{label="other",endpoint="unix:///tmp/unused"} end,
+    function() rex.action{name="later",title="Later",run=fn} end,
+    function() rex.on("window_created",fn) end,
+  }
+  for i,call in ipairs(rejected) do assert(not pcall(call), "unexpected runtime change "..i) end
+  rex.bind("g",fn)
+  assert(rex.unbind("g",fn)==1)
+end
+"""
+
+
+def live_callbacks(server):
+    """A key's callback list is fixed for one dispatch, its public binding for one load."""
+    with endpoint(server) as lab:
+        lab("new", "callbacks", "--shell=none", "--", "/bin/cat")
+        (lab.home / "init.lua").write_text(LATE_DECLARATIONS + """
+local calls=""
+local function add(s) calls=calls..s end
+rex.bind("d","client.tab.new")
+local stored=rex.bindings()[1]
+rex.bind("b",function() add("original ") return true end)
+rex.bind("b",function()
+  add("clear ")
+  assert(rex.unbind("b")==2)
+  rex.bind("b",function()
+    assert(not pcall(rex.client.queue,"client.tab.new"))
+    add("replacement ")
+    return true
+  end)
+  return false
+end)
+rex.action{name="check",title="Check",run=function()
+  check()
+  assert(rex.unbind("d")==0)
+  assert(not pcall(rex.unbind,stored))
+  return calls
+end}
+""")
+        lab("config", "reload")
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+            sid = send("session.list")["sessions"][0]["session_id"]
+            send("session.attach", session_id=sid)
+            baseline = send("client.keymap", server_actions="configured")
+            for action in ("press", "repeat"):
+                assert send("client.key", session_id=sid,
+                            key=dict(key="key_b", action=action, text="b"))["handled"]
+            assert send("client.action", action="check")["result"] == "clear original replacement "
+            assert send("client.keymap", server_actions="configured") == baseline
+        script = LATE_DECLARATIONS + """
+rex.bind("ctrl+k","client.tab.new")
+rex.mode("other")
+rex.after(.01,function() check(); print("timer checked") end)
+"""
+        cmd = [server, "-S", lab.address, "--autostart=false", "do", "-e", script]
+        output = subprocess.run(cmd, env=lab.env, cwd=lab.home, capture_output=True, timeout=8)
+        assert output.returncode == 0 and output.stdout.strip() == b"timer checked", output
+        print(os.path.basename(server), "passed callback replacement, queue and declaration checks.")
+
+
 def action_shape(value):
     """Compare the presence of help text, allowing different wording."""
     if isinstance(value, list):
@@ -289,8 +359,10 @@ rex.bind("a>>b","a")"""
 
 
 if __name__ == "__main__":
+    live_callbacks(SAURUS)
     local = compare(SAURUS)
     if os.access(REX, os.X_OK):
+        live_callbacks(REX)
         reference = compare(REX)
         assert reference == local, (reference, local)
         print("Keymaps, diagnostics and all 27 block action schemas match across servers.")

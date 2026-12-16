@@ -2,6 +2,11 @@
 local actions, bindings, handlers, modeOrder = {}, {}, {}, {}
 local steps, registered, handles = {}, {}, {}
 local meta = { actions={}, bindings={}, modes={}, hosts={}, declared_hosts={}, settings={} }
+-- Only functions behind registered keys may change during dispatch. The
+-- keymap, action catalog and event subscriptions describe the loaded file.
+local function loadOnly(name)
+  if not _loading() then error("rex."..name..": only available while the file loads",3) end
+end
 local function record(op)
   table.insert(steps,op)
   return op
@@ -36,6 +41,7 @@ function rex.plugin(p)
   table.insert(plugins,{name=p.name,program=p.program,args=p.args,env=p.env,settings=p.settings,disabled=p.disabled,source=source()})
 end
 function rex.set(k,v)
+  loadOnly("set")
   assert(type(k)=='string' and k~='', 'expected a setting name')
   local at = source()
   if _script_log then return end
@@ -75,6 +81,7 @@ local function argumentSchema(args)
 end
 local actionOrigins = {}
 function rex.action(a)
+  loadOnly("action")
   local at = source()
   local function problem(msg) _diagnostic("error",at,"rex.action: "..msg) end
   if type(a)~="table" then return problem("expected a table, got "..type(a)) end
@@ -117,6 +124,7 @@ local function declareMode(name,opts,at)
   meta.modes[name]={name=name,exclusive=opts and opts.exclusive or false,source=at}
 end
 function rex.mode(name,opts)
+  loadOnly("mode")
   declareMode(name,opts,source())
   record{op="mode",mode=name,exclusive=opts and opts.exclusive or false,source=source()}
 end
@@ -141,14 +149,19 @@ local function refreshBinding(key)
 end
 function rex.bind(key, action, args)
   assert(type(key)=="string" and key~="","expected a key")
+  if type(action)~="function" then loadOnly("bind") end
   local mode,suffix=key:match("^([%w_-]+)/(.+)$")
   local at=source()
   local normalized,keys=_normalize_keys(suffix or key)
-  if not normalized then _diagnostic("error",at,keys);return end
+  if not normalized then
+    if _loading() then _diagnostic("error",at,keys) end
+    return
+  end
   local b={key=normalized,mode=mode,args=args,source=at}
   key=path(b)
   if type(action)=="function" then
     if mode then
+      if not _loading() then error("rex.bind: a mode requires a named action",2) end
       _diagnostic("error",at,('rex.bind: %q binds a function, but a binding in a mode can only bind an action by name, so define one with rex.action and bind that'):format(key),mode)
       return
     end
@@ -159,33 +172,41 @@ function rex.bind(key, action, args)
   end
   if mode and not meta.modes[mode] then declareMode(mode,nil,at) end
   table.insert(bindings,b)
+  if not _loading() then return end
   handles[b]=record{op="bind",key=b.key,keys=keys,handler=b.fn and true or nil,mode=mode,action=b.action or "client.key.forward",source=at,args=b.args}
   refreshBinding(key)
 end
 function rex.unbind(key,target)
   local one=type(key)=="table" and key.key and key
   local mode=type(key)=="table" and not one and key.mode
+  local changing=not _loading()
+  if one or mode then loadOnly("unbind") end
   if mode then record{op="remove",mode=mode,source=source()}
   elseif not one then
     local group,suffix=key:match("^([%w_-]+)/(.+)$")
     local normalized,keys=_normalize_keys(suffix or key)
-    if not normalized then _diagnostic("error",source(),keys);return 0 end
+    if not normalized then
+      if not changing then _diagnostic("error",source(),keys) end
+      return 0
+    end
     key=group and group.."/"..normalized or normalized
-    if type(target)~="function" then
+    if not changing and type(target)~="function" then
       record{op="remove",key=normalized,keys=keys,mode=group,action=target,source=source()}
     end
   end
   local n=0
   for i=#bindings,1,-1 do
     local b=bindings[i]
-    if (mode and b.mode==mode) or one==b or (not one and not mode and path(b)==key and
-       (target==nil or target==b.fn or target==b.action)) then
-      if (one or type(target)=="function") and handles[b] then handles[b].op="skip" end
+    local matches=not one and not mode and path(b)==key and
+      (target==nil or target==b.fn or target==b.action)
+    if (mode and b.mode==mode) or one==b or (matches and (not changing or b.fn)) then
+      if not changing and (one or type(target)=="function") and handles[b] then handles[b].op="skip" end
       handles[b]=nil
       table.remove(bindings,i)
       n=n+1
     end
   end
+  if changing then return n end
   if mode then
     for k in pairs(meta.bindings) do if k:sub(1,#mode+1)==mode.."/" then meta.bindings[k]=nil end end
     meta.modes[mode]=nil
@@ -201,15 +222,22 @@ function _dispatch_key(name,ev)
   local prefix=ev.prefix and table.concat(ev.prefix,">")..">" or ""
   local logical=ev.keybinding and prefix..ev.keybinding
   local physical=ev.physical_keybinding and prefix..ev.physical_keybinding
+  -- A handler can replace or remove any of these bindings. Changes affect
+  -- the next key, not the remaining callbacks for this press.
+  local callbacks={}
   for i=#bindings,1,-1 do
     local item=bindings[i]
-    if item.fn and (item.key==logical or item.key==physical or item.key==name) and item.fn(ctx,ev) then
-      return {handled=true,queue=queue}
+    if item.fn and (item.key==logical or item.key==physical or item.key==name) then
+      table.insert(callbacks,item.fn)
     end
+  end
+  for _,fn in ipairs(callbacks) do
+    if fn(ctx,ev) then return {handled=true,queue=queue} end
   end
   return {handled=false,queue=queue}
 end
 function rex.bindings(filter)
+  loadOnly("bindings")
   local result={}
   local key
   if filter and filter.key then
@@ -225,6 +253,7 @@ function rex.bindings(filter)
   return result
 end
 function rex.modes()
+  loadOnly("modes")
   local t={}
   for _,name in ipairs(modeOrder) do table.insert(t,meta.modes[name]) end
   return t
@@ -276,6 +305,7 @@ end
 rex.session=methods("session","session_id")
 rex.client=methods("client","client_id")
 function rex.client.queue(name,args)
+  if _key_handler() then error("rex.client.queue: a key handler cannot queue client actions",2) end
   assert(ctx.client_id,"no client")
   table.insert(queue,{action=name,args=args or {}})
 end
@@ -316,6 +346,7 @@ for _,direction in ipairs({"horizontal","vertical"}) do
   rex.layout[direction]=function(r,a,b)return {split={direction=direction,ratio=r,before=a,after=b}} end
 end
 function rex.host(h)
+  loadOnly("host")
   if type(h) ~= "table" then h={} end
   local addresses=h.endpoints
   if h.endpoint and not addresses then addresses={h.endpoint} end
@@ -335,6 +366,7 @@ end
 function rex.ui.input(opts) return _prompt("input",opts) end
 function rex.ui.pick(opts) return _prompt("pick",opts) end
 function rex.on(name,fn)
+  loadOnly("on")
   if name=="terminal.process_changed" or name=="com.superlogical.terminal.process_changed" or name=="block_event" then meta.process_events=true end
   handlers[name]=handlers[name] or {};table.insert(handlers[name],fn)
 end

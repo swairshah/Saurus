@@ -119,7 +119,9 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	d.scripts[r] = true
 	d.Unlock()
 	defer func() { d.Lock(); delete(d.scripts, r); d.Unlock() }()
+	r.loading = true
 	result, err := r.invoke("__script")
+	r.loading = false
 	if cmd != nil {
 		if err == nil && !stopped && cmd.action != "" {
 			result, err = cmd.scriptAction(r)
@@ -157,6 +159,7 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 	scripts := list(p, "scripts")
 	r := newRuntime(d)
 	defer r.finishWork()
+	r.loading = true
 	for i, val := range scripts {
 		src, _ := val.(M)
 		chunk, e := r.L.Load(strings.NewReader(str(src, "source")), first(str(src, "name"), fmt.Sprintf("script-%d", i+1)))
@@ -168,6 +171,7 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 			return nil, e
 		}
 	}
+	r.loading = false
 	meta, e := r.invoke("_metadata")
 	if e != nil {
 		r.L.Close()

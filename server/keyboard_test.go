@@ -72,3 +72,42 @@ func TestCallbackPayloadAndUnboundKey(t *testing.T) {
 		t.Fatal("accepted multiple strokes in a prefix element")
 	}
 }
+
+func TestLiveBindingChanges(t *testing.T) {
+	f := setup(t)
+	key := f.create()
+	source := `
+	  local seen = ""
+	  local function temporary(_,ev)
+	    assert(ev.action=="repeat")
+	    seen=seen.."new"
+	    return true
+	  end
+	  rex.bind("b",function() seen=seen.."old " return true end)
+	  rex.bind("b",function()
+	    assert(rex.unbind("b")==2)
+	    rex.bind("b",temporary)
+	    return false
+	  end)
+	  rex.action{name="verify",title="Verify",run=function()
+	    assert(not pcall(rex.bind,"b","client.tab.new"))
+	    assert(not pcall(rex.modes))
+	    assert(rex.unbind("b",temporary)==1)
+	    return seen
+	  end}
+	`
+	f.call("client.set_script", M{"scripts": []M{{"source": source}}})
+	for _, action := range []string{"press", "repeat"} {
+		got := f.call("client.key", M{"block_id": key, "key": M{"key": "key_b", "action": action, "text": "b"}})
+		if !flag(got, "handled", false) {
+			t.Fatal(got)
+		}
+	}
+	if got := f.call("client.action", M{"action": "verify"}); got["result"] != "old new" {
+		t.Fatal(got)
+	}
+	got := f.call("client.key", M{"block_id": key, "key": M{"key": "key_b", "action": "press", "text": "b"}})
+	if flag(got, "handled", false) {
+		t.Fatal("removed handler consumed the key", got)
+	}
+}
