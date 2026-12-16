@@ -403,7 +403,8 @@ func (d *publicDesktop) cancelUpgrade() {
 	}
 }
 
-func (d *publicDesktop) watch(p M) error {
+func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
+	var handoff *gridHandoff
 	desired := map[string]bool{}
 	for _, k := range list(p, "blocks") {
 		if bid, ok := k.(string); ok {
@@ -421,7 +422,7 @@ func (d *publicDesktop) watch(p M) error {
 		}
 	}
 	if err := d.exchange(releases, 12*time.Second); err != nil {
-		return err
+		return nil, err
 	}
 	var opens []*terminalOpen
 	for bid := range desired {
@@ -430,7 +431,7 @@ func (d *publicDesktop) watch(p M) error {
 			var err error
 			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		size := d.sizes[bid]
@@ -441,23 +442,17 @@ func (d *publicDesktop) watch(p M) error {
 		}
 		sid, _, _, e := d.scope(M{"block_id": bid})
 		if e != nil {
-			return e
+			return nil, e
 		}
 		mode := "request"
 		if prior != nil {
-			// Shell scrollback reflows. A TUI sends sparse patches, scroll
-			// margins and mouse coordinates relative to one exact grid.
-			var batch controlBatch
-			screen := batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
-			current := batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "size", "args": M{}})
-			if err := d.exchange(batch, 12*time.Second); err != nil {
-				return err
+			handoff = &gridHandoff{
+				next: terminalOpen{sid: sid, bid: bid, mode: "take"},
+				old:  prior, clientID: d.clientID, retiring: make(chan struct{}),
 			}
-			if str(screen.result, "screen") != "alternate" || current.err != nil || str(current.result, "owner") == d.clientID {
-				continue
-			}
-			mode = "take"
-		} else if interactive {
+			continue
+		}
+		if interactive {
 			mode = "interactive"
 			if d.prepared == bid && time.Since(d.preparedAt) < time.Second {
 				mode = "request"
@@ -479,14 +474,9 @@ func (d *publicDesktop) watch(p M) error {
 				}
 				d.prepared = ""
 			}
-			if prior := d.streams[o.bid]; prior != nil {
-				// A replacement ticket requires retiring the previous reader.
-				delete(d.streams, o.bid)
-				prior.c.Close()
-			}
 		}
 		if err := d.openGroup(group); err != nil {
-			return err
+			return nil, err
 		}
 		for _, o := range group {
 			if o.err != nil {
@@ -499,7 +489,7 @@ func (d *publicDesktop) watch(p M) error {
 			d.listen(o.bid, o.stream)
 		}
 	}
-	return firstErr
+	return handoff, firstErr
 }
 
 func (d *publicDesktop) listen(bid string, stream *terminalStream) {
@@ -574,18 +564,30 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		}
 	}()
-	// While this is running, snapshot exclusively owns session views and
-	// metadata. Only a watched pane's input, data and already-routed replies
-	// can bypass it. Join before any request requiring the control actor.
+	// Snapshots and handoffs share one control reader. While one is pending,
+	// writes to watched terminals and replies on the desktop queue can flow.
 	var refreshed chan struct{}
 	var state M
 	var refreshErr error
+	var handoff *gridHandoff
 	finishRefresh := func() error {
 		if refreshed == nil {
 			return nil
 		}
 		<-refreshed
 		refreshed = nil
+		if h := handoff; h != nil {
+			handoff = nil
+			if h.retired() {
+				delete(d.streams, h.next.bid)
+				if h.next.stream != nil {
+					d.listen(h.next.bid, h.next.stream)
+				} else {
+					d.release(h.next.sid, h.next.bid)
+				}
+			}
+			return replyDesktop(enc, h.requestID, nil, h.next.err)
+		}
 		if refreshErr != nil {
 			return refreshErr
 		}
@@ -597,6 +599,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if refreshed != nil {
 			c.Close()
 			<-refreshed
+			if handoff != nil && handoff.next.stream != nil {
+				handoff.next.stream.c.Close()
+			}
 		}
 	}()
 	var due <-chan time.Time
@@ -612,9 +617,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if barrier || len(writes) >= maxControlBatch || len(pending) >= 96 || len(writes) > 0 && len(deferred) > 0 {
 			requests = nil
 		}
-		changes := d.changed
+		changes, schedule := d.changed, due
 		if refreshed != nil {
-			changes = nil
+			changes, schedule = nil, nil
 		}
 		select {
 		case <-stalled:
@@ -655,7 +660,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if due == nil {
 				due = time.After(16 * time.Millisecond)
 			}
-		case <-due:
+		case <-schedule:
 			due = nil
 			refreshed = make(chan struct{})
 			go func(done chan struct{}) {
@@ -667,12 +672,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return err
 			}
 		case chunk := <-d.packets:
-			if d.streams[chunk.id] != chunk.source {
+			if d.streams[chunk.id] != chunk.source || handoff != nil && handoff.old == chunk.source && handoff.retired() {
 				continue
 			}
 			if chunk.err != nil {
 				if err := finishRefresh(); err != nil {
 					return err
+				}
+				if d.streams[chunk.id] != chunk.source {
+					continue
 				}
 				delete(d.streams, chunk.id)
 				d.release(chunk.source.sid, chunk.id)
@@ -778,7 +786,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					d.refreshSoon()
 				}
 			case "saurus.watch":
-				err = d.watch(p)
+				var h *gridHandoff
+				h, err = d.watch(p)
+				if err == nil && h != nil {
+					handoff = h
+					h.requestID = msg["id"]
+					refreshed = make(chan struct{})
+					go h.run(d.publicClient, refreshed)
+					continue
+				}
 			case "saurus.state":
 				answer, err = d.snapshot(true, nil)
 			default:
@@ -788,18 +804,22 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					d.signal()
 				}
 			}
-			response := M{"type": "response", "id": msg["id"], "payload": answer}
-			if err != nil {
-				response["error"] = M{"message": err.Error()}
-				if failure, ok := err.(*requestError); ok {
-					response["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
-				}
-			}
-			if err = enc.Encode(response); err != nil {
+			if err := replyDesktop(enc, msg["id"], answer, err); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func replyDesktop(enc *json.Encoder, id any, answer M, err error) error {
+	response := M{"type": "response", "id": id, "payload": answer}
+	if err != nil {
+		response["error"] = M{"message": err.Error()}
+		if failure, ok := err.(*requestError); ok {
+			response["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
+		}
+	}
+	return enc.Encode(response)
 }
 
 func (r *publicClient) attachTTY(p M) error {

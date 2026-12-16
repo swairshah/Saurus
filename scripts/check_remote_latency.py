@@ -18,18 +18,21 @@ from reverse import bridge
 
 
 @contextmanager
-def delayed(lab, rtt):
+def delayed(lab, rtt, *, reply_gate=None):
     # Schedule bytes independently, so a burst pays one round trip rather
     # than an artificial sleep per packet. This covers both control and data.
     path = lab.home / "delayed.sock"
     stop = threading.Event()
     sockets = []
 
-    def forward(src, dst):
+    def forward(src, dst, gate=None):
         queued = deque()
         try:
             while not stop.is_set():
                 while queued and queued[0][0] <= time.monotonic():
+                    while gate is not None and not gate.wait(.05):
+                        if stop.is_set():
+                            return
                     dst.sendall(queued.popleft()[1])
                 wait = max(0, queued[0][0] - time.monotonic()) if queued else 0.05
                 if select.select([src], [], [], wait)[0]:
@@ -59,7 +62,7 @@ def delayed(lab, rtt):
             remote = socket.socket(socket.AF_UNIX)
             remote.connect(str(lab.home / "server.sock"))
             sockets.extend([client, remote])
-            for pair in [(client, remote), (remote, client)]:
+            for pair in [(client, remote), (remote, client, reply_gate)]:
                 threading.Thread(target=forward, args=pair, daemon=True).start()
 
     with socket.socket(socket.AF_UNIX) as listener:
@@ -236,6 +239,43 @@ while True:
         print(f"{Path(server).name} received first trackpad and wheel events at the correct cell without a click.")
 
 
+def input_during_handoff():
+    # Hold every response to the foreground client. A second connection must
+    # see input reach the PTY *before* the bridge knows who owns the grid.
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate) as address:
+        lab("new", "handoff", "--shell=none", "--", "/bin/sh", "-c",
+            r"""stty raw -echo; printf '\033[?1049h\033[Hready'; exec /bin/cat""")
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (a, read_a), \
+             bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (b, read_b):
+            for send, read, width in ((a, read_a, 143), (b, read_b, 127)):
+                send("saurus.subscribe", label=f"viewer {width}")
+                send("block.method", block_id=bid, method="resize", args={"cols": width, "rows": 32})
+                send("saurus.watch", blocks=[bid])
+                assert b"ready" in b64decode(read(lambda m: m["type"] == "replay")["data"])
+            assert a("block.method", block_id=bid, method="size", args={})["columns"] == 143
+            # Drain any subscription state changes before freezing the link.
+            b("saurus.state")
+            gate.clear()
+            try:
+                take = b.start("saurus.watch", blocks=[bid], interactive=bid)
+                key = b.start("block.method", block_id=bid, method="write", args={"data": "X"})
+                data = b""
+                while b"X" not in data:
+                    data += b64decode(read_a(lambda m: m["type"] == "output")["data"])
+                assert a("block.method", block_id=bid, method="size", args={})["columns"] == 143
+            finally:
+                gate.set()
+            assert b.finish(key)["bytes_written"] == 1
+            b.finish(take)
+            snapshot = b64decode(read_b(lambda m: m["type"] == "replay")["data"])
+            assert b"readyX" in snapshot
+            assert a("block.method", block_id=bid, method="size", args={})["columns"] == 127
+            print("Rex received input with grid replies held. The replacement screen contained the key.")
+
+
 def handoff(server):
     with endpoint(server) as lab:
         lab("new", "active", "--shell=none", "--", "/bin/sh", "-c",
@@ -348,6 +388,7 @@ wait(b"x")
 if __name__ == "__main__":
     check()
     ordered_input()
+    input_during_handoff()
     for server in (REX, SAURUS):
         desktop(server)
         first_wheel(server)
