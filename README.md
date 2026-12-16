@@ -88,6 +88,8 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
 | ⌘, · ⇧⌘, | Settings · diagnostics |
 
+In the development build, closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
+
 Double-click the blank area by the red, yellow and green window buttons to fit the window to the screen. Double-click it again to restore the previous size. Drag the same area to move the window.
 
 **Paste a screenshot with ⌘V** or choose **Edit → Paste** in a terminal. In a remote pane Saurus sends the image to the connected server, then inserts the resulting path into that pane without pressing Return. The Mac removes its temporary copy after the transfer. In a local pane Saurus pastes a path under `~/Library/Caches/Saurus/Clipboard`. TIFF screenshots become PNGs. Pasting file references from Finder asks for confirmation before uploading. Ordinary text still uses Ghostty’s paste handling.
@@ -110,7 +112,9 @@ Choose **Open Onboarding Session…** from the command palette to set a light an
 
 **Program icons** follow each terminal’s foreground process, including panes on a connected Rex server. Split tabs show the focused pane first, followed by the most recently focused panes. In **Settings → Interface → Customize tabs**, choose zero to three icons, when to use color, and the shell tint. Renaming the tab leaves its icon alone. If the server identifies a script run by Python, Node, Bun, Ruby or PHP, its file name can appear in the tab. Nested activity reports leave the editor or multiplexer title in place. **Settings → Terminal → Prefer program name over reported title** also applies to search, Activity, pane headers and history. Explicit names take priority.
 
-This Mac uses a local installation of the [156 Rex tiles and glyphs shared by Rex Rune](https://github.com/shuv1337/rex-rune/tree/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons). Superlogical owns the artwork. Read the [upstream notice](https://github.com/shuv1337/rex-rune/blob/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons/NOTICE.md) for attribution and reuse terms. The app and source archives omit these assets. On another Mac, to install the pack locally, install Git and librsvg, run `scripts/install-program-icons.sh` from the checkout, and reopen Saurus. The installer pins the revision, keeps the notice and writes PNGs under `~/Library/Application Support/Saurus/Program Icons/rex-rune`. Saurus has built-in fallback icons and never fetches art on launch.
+The development build reads the original program glyphs from Rex.app if installed. It draws the colored backgrounds and stacks in Saurus. Run `scripts/import-rex-icons.sh` from the checkout to keep a local copy of the image catalog in `~/Library/Application Support/Saurus/Program Icons` after removing Rex. Reopen Saurus after importing.
+
+Without Rex, you can install the [156 tiles and glyphs shared by Rex Rune](https://github.com/shuv1337/rex-rune/tree/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons). Install Git and librsvg, run `scripts/install-program-icons.sh` and reopen Saurus. Superlogical owns the artwork. See the [upstream notice](https://github.com/shuv1337/rex-rune/blob/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons/NOTICE.md). Saurus ships its own fallback icons. Its packages omit both collections and the app never downloads icons on launch.
 
 Use **Settings → Interface** to place the toolbar above, below, left or right. **Customize tabs** previews the icon stack and **Customize panes** changes padding, focus and borders. **Settings → Shortcuts** records application shortcuts. Recorded shortcuts override normal Lua bindings. Use the configuration menu in the Shortcuts toolbar to export them as Lua or reset them. Toggle Visibility and Toggle Quick Terminal support global shortcuts while Saurus is running. The Mac app stores these changes separately from `init.lua`. **Settings → General** controls startup, the Dock and menu bar icons, the client label and whether other clients can send actions. Remote Control applies to client actions. It does not restrict shell access by a server connection.
 
@@ -231,6 +235,8 @@ The development build also reports [terminal mouse events](https://www.superlogi
 ```
 
 A short selection includes `e.text`. When the encoded payload exceeds 48 KiB, use `e.id` with the terminal’s `blob_read` method. Clicking an OSC 8 hyperlink emits `terminal.url_clicked` with `e.url`. The Mac sends cell positions on the active grid. It skips scrollback and rectangular or clipped selections. These events require a rebuilt client and a server that supports them.
+
+Control clients can send a `wheel` event through `block.event`. Its payload takes zero-based cell coordinates `x` and `y`, pixel deltas `delta_x` and `delta_y`, and optional `mods`. Mouse-aware programs receive a wheel report. Otherwise the vertical delta scrolls the server viewport, and subsequent mouse positions refer to that viewport.
 
 Use `session_view_changed` to refresh the layout once after an edit, even when several panes changed owners. Closing a tab can leave the session empty. Check for an absent window ID on `active_window_changed` before looking up a pane.
 
