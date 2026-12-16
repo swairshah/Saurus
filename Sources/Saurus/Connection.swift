@@ -167,6 +167,10 @@ final class HelperDiagnostics {
 final class Bridge: @unchecked Sendable {
   let process = Process()
   private let writeQueue = DispatchQueue(label: "saurus.writer")
+  @MainActor var pendingRemoteKeys = [String: [PendingRemoteKey]]()
+  // Only the writer touches these buffers. Ghostty can produce text on
+  // another thread while the Mac is awaiting a local Lua callback.
+  private var followingInput = [String: [Data]]()
   private let input = Pipe()
   private let output = Pipe()
   private let errors = Pipe()
@@ -228,14 +232,33 @@ final class Bridge: @unchecked Sendable {
       }
     }
   }
-  func send(_ method: String, _ args: Object?, id: String = "") {
+  func holdInput(_ block: String) {
+    writeQueue.async { self.followingInput[block, default: []].append(Data()) }
+  }
+  func resumeInput(_ block: String, deliver: Bool) {
+    writeQueue.async {
+      guard let data = self.followingInput[block]?.removeFirst() else { return }
+      if self.followingInput[block]?.isEmpty == true { self.followingInput[block] = nil }
+      if deliver && !data.isEmpty {
+        try? self.input.fileHandleForWriting.write(contentsOf: data)
+      }
+    }
+  }
+  func send(_ method: String, _ args: Object?, id: String = "", keyboard: Bool = false) {
     var obj: Object = ["type": "request", "method": method, "id": id]
     obj["payload"] = args
     guard var data = try? JSONSerialization.data(withJSONObject: obj) else { return }
     TrafficRecorder.shared.outgoing(traceID, method, id: id, bytes: data.count)
     data.append(10)
     let writer = input.fileHandleForWriting
-    writeQueue.async { try? writer.write(contentsOf: data) }
+    let block = keyboard ? args?.text("block_id") : nil
+    writeQueue.async { [data] in
+      if let block, let index = self.followingInput[block]?.indices.last {
+        self.followingInput[block]?[index].append(data)
+      } else {
+        try? writer.write(contentsOf: data)
+      }
+    }
   }
   func close() {
     try? input.fileHandleForWriting.close()
@@ -547,7 +570,14 @@ final class SurfaceOutput: @unchecked Sendable {
     return args
   }
   func send(_ bridge: Bridge?, _ payload: Object) {
-    lock.withLock { if active { bridge?.send("block.method", payload) } }
+    lock.withLock {
+      guard active else { return }
+      // The pane may no longer be watched when pending input reaches the
+      // bridge. Preserve its terminal identity across a tab switch.
+      var input = payload
+      input["creator_name"] = "com.superlogical.terminal"
+      bridge?.send("block.method", input, keyboard: true)
+    }
   }
   // Ignore provisional IO-thread sizes until AppKit measures the pane.
   // Keep the first subscription and later resize callbacks in order.

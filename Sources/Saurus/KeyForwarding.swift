@@ -187,16 +187,17 @@ extension Workspace {
         "session_id": press.session, "block_id": press.block, "key": key, "prefix": press.prefix,
       ]
       params["servers"] = press.context["servers"]
-      target.call("client.key", params)
+      target.bridge?.send("client.key", params, id: UUID().uuidString, keyboard: true)
       return
     }
-    guard let bridge = press.localBridge, local.bridge === bridge,
+    guard let remote = press.bridge, let bridge = press.localBridge, local.bridge === bridge,
       !press.context.text("server").isEmpty else { return }
     let item = PendingRemoteKey(press, key)
-    pendingRemoteKeys.append(item)
+    remote.pendingRemoteKeys[press.block, default: []].append(item)
+    remote.holdInput(press.block)
     if event.type == .keyUp {
       item.forward = true
-      flushRemoteKeys()
+      flushRemoteKeys(press)
       return
     }
     var params = press.context
@@ -208,16 +209,20 @@ extension Workspace {
       guard let self else { return }
       if let error = response.object("error").text("message").nonempty { self.show(error) }
       item.forward = response.object("payload")["result"] as? Bool == false
-      self.flushRemoteKeys()
+      self.flushRemoteKeys(press)
     }
     bridge.send("client.action", params, id: id)
   }
 
-  private func flushRemoteKeys() {
-    while let item = pendingRemoteKeys.first, item.forward != nil {
-      pendingRemoteKeys.removeFirst()
+  private func flushRemoteKeys(_ press: ForwardedPress) {
+    guard let remote = press.bridge else { return }
+    let block = press.block
+    while let item = remote.pendingRemoteKeys[block]?.first, item.forward != nil {
+      remote.pendingRemoteKeys[block]?.removeFirst()
       if let bridge = item.press.localBridge, local.bridge === bridge { item.deliver() }
+      remote.resumeInput(block, deliver: item.press.destination != nil)
     }
+    if remote.pendingRemoteKeys[block]?.isEmpty == true { remote.pendingRemoteKeys[block] = nil }
   }
 
   func repeatForwardedKey(_ event: NSEvent) -> Bool {

@@ -747,7 +747,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			key := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
 				(method == "client.key" || method == "block.event" && str(obj(p, "event"), "type") == "key")
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
-				d.streams[str(p, "block_id")] != nil
+				(d.streams[str(p, "block_id")] != nil || str(p, "creator_name") == terminal)
 			if !ordered && !key && len(writes) > 0 {
 				deferred <- msg
 				barrier = true

@@ -166,6 +166,11 @@ local function pass(ctx,e)
   local out=assert(io.open(os.getenv("HOME").."/callbacks","a"))
   out:write((ctx.server or "Local").." "..e.keybinding.." "..e.action.."\\n")
   out:close()
+  if e.keybinding=="cmd+/" and ctx.server then
+    -- This call must finish while later keyboard input is held for this pane.
+    local view=assert(rex.session.view())
+    assert(view.session_id==ctx.session_id)
+  end
   if e.keybinding=="b" then
     assert(e.prefix[1]=="ctrl+[KeyK]")
     return
@@ -204,9 +209,9 @@ rex.bind("cmd+/",intercept)
         ]
         for lab in (local, remote):
             actual = (lab.home / "keys.raw").read_bytes()
-            assert actual == (b"\x1b[47;9u\x1b[47;9:3u"
-                              b"\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u"
-                              b"\x1b[46;9u\x1b[46;9:3u"), actual
+            assert actual == ("\x1b[47;9u\x1b[47;9:3uπ"
+                              "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
+                              "\x1b[46;9u\x1b[46;9:3u").encode(), (lab is local, actual)
         print(f"Declined Lua shortcuts kept key order, repeats and releases on local and {Path(server).name} panes.")
 
 

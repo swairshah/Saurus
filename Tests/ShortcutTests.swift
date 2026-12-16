@@ -712,9 +712,19 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   let remote = ws.hosts[1]
   for (host, dir) in [(ws.local, "HOME"), (remote, "SAURUS_KEY_FALLBACK")] {
     ws.select(host, try #require(host.tab))
+    let bid = try #require(host.block?.id)
+    let output = SurfaceOutput()
+    func type(_ text: String) {
+      output.send(host.bridge, [
+        "block_id": bid, "method": "write",
+        "args": ["base64": Data(text.utf8).base64EncodedString()],
+      ])
+    }
     try stroke("/", 44, .command)
+    type("π")
     try stroke("k", 40, .control)
     try stroke("b", 11, [], held: true)
+    type("界")
     try stroke(".", 47, .command)
     // Switch before the replies arrive. Fallback input belongs to the original pane.
     let other = host === remote ? ws.local : remote
