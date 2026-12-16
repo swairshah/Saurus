@@ -448,6 +448,7 @@ func run(argv []string) error {
 	if verb == "bridge" && options["--raw"] != "true" {
 		hello = M{"kind": "app"}
 		if desktopRecovery {
+			hello["platform"] = "macos"
 			// A fresh connection starts with a blank line, which older SSH
 			// bridges also accept as whitespace before the first JSON request.
 			// Keep the token off argv and pass any read-ahead on to the bridge.

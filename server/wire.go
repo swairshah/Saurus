@@ -687,11 +687,19 @@ func handshakeContext(ctx context.Context, dialer websocket.Dialer, address stri
 func welcomeClient(ctx context.Context, c *websocket.Conn, metadata ...*M) (*websocket.Conn, error) {
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	kind := "cli"
-	if len(metadata) > 0 && metadata[0] != nil && str(*metadata[0], "kind") == "app" {
-		kind = "app"
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		platform = "macos"
 	}
-	hello := M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": "saurus", "version": version, "platform": runtime.GOOS}}
+	kind, name := "cli", "saurus"
+	if len(metadata) > 0 && metadata[0] != nil && str(*metadata[0], "kind") == "app" {
+		kind, name = "app", "Saurus"
+		// An SSH bridge can run on Linux on behalf of the Mac desktop.
+		if str(*metadata[0], "platform") == "macos" {
+			platform = "macos"
+		}
+	}
+	hello := M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": name, "version": version, "platform": platform}}
 	if len(metadata) > 0 && metadata[0] != nil {
 		if token := str(*metadata[0], "reconnect_token"); token != "" {
 			hello["reconnect_token"] = token

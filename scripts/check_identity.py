@@ -3,8 +3,26 @@
 import json
 import os
 import subprocess
+import sys
 import uuid
 from compare import REX, SAURUS, endpoint
+from reverse import bridge
+
+
+def check_client_info(server):
+    platform = "macos" if sys.platform == "darwin" else sys.platform
+    for cli in (REX, SAURUS):
+        data = subprocess.check_output(
+            [cli, "-S", server.address, "--autostart=false", "client", "ls", "--json"],
+            cwd=server.home, env=server.env, timeout=8)
+        clients = json.loads(data)["clients"]
+        info, = [row["info"] for row in clients if row["info"]["kind"] == "cli"]
+        assert info["platform"] == platform and info["version"], info
+    with bridge([SAURUS, "-S", server.address, "--autostart=false"], server.env) as (send, _):
+        app, = send("client.list", kinds=["app"])["clients"]
+        info = app["info"]
+        assert info["platform"] == platform and info["name"] == "Saurus", info
+        assert send("client.inspect", client_id=app["client_id"])["client"]["info"] == info
 
 
 def query(binary, server, local=False, structured=True):
@@ -34,6 +52,7 @@ def query(binary, server, local=False, structured=True):
 
 for executable in (SAURUS, REX):
     with endpoint(executable) as server:
+        check_client_info(server)
         native = query(SAURUS, server)
         other = query(REX, server)
         assert native == other, (native, other)
