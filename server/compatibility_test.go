@@ -76,8 +76,11 @@ func TestOwnershipAndDetached(t *testing.T) {
 	f.call("session.own_block", M{"block_ids": []string{b}})
 	g := fixture{t, f.d, &Peer{ID: "client:other"}}
 	g.call("session.own_block", M{"block_ids": []string{b}, "mode": "request"})
-	if flag(g.call(terminal+".resize", M{"block_id": b, "args": M{"columns": 81, "rows": 29}}), "applied", true) {
-		t.Fatal("non-owner resized")
+	before := g.call(terminal+".size", M{"block_id": b})
+	reply := g.call(terminal+".resize", M{"block_id": b, "args": M{"columns": 81, "rows": 29}})
+	after := g.call(terminal+".size", M{"block_id": b})
+	if len(reply) != 0 || after["columns"] != before["columns"] || after["rows"] != before["rows"] || after["owner"] != f.p.ID {
+		t.Fatal("non-owner resized or received unexpected fields", before, reply, after)
 	}
 	f.call("session.disown_block", M{"block_ids": []string{b}})
 	size := g.call(terminal+".size", M{"block_id": b})

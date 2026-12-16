@@ -326,7 +326,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		peer.Label = str(p, "label")
 		d.event("client_changed", M{"client": peer.summary()})
-		return peer.summary(), nil
+		return M{}, nil
 	case "client.reply":
 		return d.reply(peer, p)
 	case "client.undo_close":
@@ -716,6 +716,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	if detached != nil {
 		switch method {
 		case "block.close":
+			ok["block_id"] = key
 			ev["creator_name"], ev["flavor"], ev["label"], ev["reason"] = b.Creator, b.Flavor, b.Label, "request"
 			s.Detached = remove(s.Detached, b)
 			d.discard([]string{key})
@@ -1141,9 +1142,9 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		size := terminalSizeRequest{cols, rows, int(num(a, "cell_width_px", 0)), int(num(a, "cell_height_px", 0)), time.Now()}
 		b.desired[peer.ID] = size
 		if b.Owner != "" && b.Owner != peer.ID {
-			return M{"applied": false}, nil
+			return M{}, nil
 		}
-		return M{"applied": true}, d.resizeTerminal(b, size, peer)
+		return M{}, d.resizeTerminal(b, size, peer)
 	case "clear", "reset":
 		seq := "\x1b[2J\x1b[3J\x1b[H"
 		if name == "reset" {
@@ -1174,7 +1175,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 			payload := obj(a, "payload")
 			text = first(str(payload, "text"), text, keyBytes(str(payload, "key")))
 		}
-		return M{"bytes": len(text), "bytes_written": len(text)}, b.write([]byte(text))
+		return M{"bytes_written": len(text)}, b.write([]byte(text))
 	}
 	return nil, fmt.Errorf("unknown terminal method %q", name)
 }
