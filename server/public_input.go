@@ -10,9 +10,13 @@ type writeReceipt struct {
 	bytes int
 }
 
-// Rex can execute concurrent block.method requests out of order. Send the
-// first keystroke immediately. When it completes, join only consecutive
-// writes already waiting for the same pane. Never cross a control operation.
+type pendingWrite struct {
+	ordered  bool
+	receipts []writeReceipt
+}
+
+// Send the first keystroke immediately. Join only consecutive writes
+// already waiting for the same pane. Never cross a control operation.
 func collectWrites(msg, args M, incoming <-chan M, deferred chan<- M) []writeReceipt {
 	p := obj(msg, "payload")
 	bid := str(p, "block_id")

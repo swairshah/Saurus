@@ -19,18 +19,19 @@ import (
 // streams. Keep the original session views around for request addressing.
 type publicDesktop struct {
 	*publicClient
-	config       M
-	clientID     string
-	prepared     string
-	alternate    bool
-	preparedAt   time.Time
-	sessions     []string
-	details      map[string]M
-	startingDirs map[string]string
-	sizes        map[string]terminalSizeRequest
-	streams      map[string]*terminalStream
-	packets      chan streamPacket
-	stopped      chan struct{}
+	config        M
+	orderedWrites bool
+	clientID      string
+	prepared      string
+	alternate     bool
+	preparedAt    time.Time
+	sessions      []string
+	details       map[string]M
+	startingDirs  map[string]string
+	sizes         map[string]terminalSizeRequest
+	streams       map[string]*terminalStream
+	packets       chan streamPacket
+	stopped       chan struct{}
 }
 type streamPacket struct {
 	source *terminalStream
@@ -279,7 +280,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 		label = batch.add("client.set_label", M{"label": name})
 	}
 	attached := batch.add("session.attach_all", M{"event_scope": "all"})
-	params := M{"server_actions": "configured"}
+	params := M{"server_actions": "all"}
 	if actions := list(p, "actions"); actions != nil {
 		params["actions"] = actions
 	}
@@ -302,7 +303,11 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 
 func (d *publicDesktop) readActions(v M) {
 	actions := M{}
+	d.orderedWrites = false
 	for _, a := range asMaps(v, "actions") {
+		if str(a, "kind") == "block" && str(a, "name") == terminal+".write" {
+			d.orderedWrites = true
+		}
 		if str(a, "kind") == "lua" && str(a, "name") != "" {
 			actions[str(a, "name")] = a
 		}
@@ -518,15 +523,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	}()
 	var due <-chan time.Time
 	pending := map[string]any{}
-	var inputID string
-	var receipts []writeReceipt
+	writes := map[string]pendingWrite{}
+	var barrier bool
 	var stalled <-chan time.Time
 	for {
 		requests := incoming
 		if len(deferred) != 0 {
 			requests = deferred
 		}
-		if inputID != "" || len(pending) >= 96 {
+		if barrier || len(writes) >= maxControlBatch || len(pending) >= 96 || len(writes) > 0 && len(deferred) > 0 {
 			requests = nil
 		}
 		changes := d.changed
@@ -545,13 +550,20 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				delete(pending, id)
 				m["id"] = original
-				if id == inputID {
-					inputID, stalled = "", nil
-					if len(receipts) > 0 {
-						if err := acknowledgeWrites(enc, m, receipts); err != nil {
+				if write, ok := writes[id]; ok {
+					delete(writes, id)
+					if len(writes) == 0 {
+						barrier, stalled = false, nil
+					} else {
+						stalled = time.After(12 * time.Second)
+					}
+					if write.ordered && m["error"] == nil {
+						m["payload"] = obj(obj(m, "payload"), "result")
+					}
+					if len(write.receipts) > 0 {
+						if err := acknowledgeWrites(enc, m, write.receipts); err != nil {
 							return err
 						}
-						receipts = nil
 						continue
 					}
 				}
@@ -604,6 +616,12 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
+			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
+				d.streams[str(p, "block_id")] != nil
+			if !ordered && len(writes) > 0 {
+				deferred <- msg
+				continue
+			}
 			var watched *terminalStream
 			if refreshed != nil && method == "block.method" && (str(p, "method") == "write" || str(p, "method") == "input") {
 				if s := d.streams[str(p, "block_id")]; s != nil && first(str(p, "session_id"), s.sid) == s.sid {
@@ -637,8 +655,16 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if err != nil {
 					break
 				}
+				var receipts []writeReceipt
 				if input {
 					receipts = collectWrites(msg, args, incoming, deferred)
+				}
+				if ordered {
+					// Rex serializes client.action in arrival order. Direct
+					// block.method calls may run out of order on the server.
+					method = "client.action"
+					delete(args, "method")
+					args["action"] = terminal + ".write"
 				}
 				id, sendErr := d.sendControl("desktop:", method, args)
 				if sendErr != nil {
@@ -648,8 +674,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				// A pre-mount theme can travel alongside the handshake. Keep
 				// writes and individual resizes ordered on all bridge versions.
 				if input && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
-					inputID = id
-					stalled = time.After(12 * time.Second)
+					writes[id] = pendingWrite{ordered, receipts}
+					barrier = !ordered
+					if stalled == nil {
+						stalled = time.After(12 * time.Second)
+					}
 				}
 				continue
 			case "session.focus_block":
@@ -665,7 +694,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			case "server.config_reload":
 				answer, err = d.call(method, M{})
 				if err == nil {
-					if keys, e := d.call("client.keymap", M{"server_actions": "configured"}); e == nil {
+					if keys, e := d.call("client.keymap", M{"server_actions": "all"}); e == nil {
 						d.readActions(keys)
 					}
 					d.refreshSoon()

@@ -146,6 +146,39 @@ def check():
             assert median(samples) < rtt * 3, samples
 
 
+def ordered_input():
+    # Pace mouse motion, scrolling and typing as separate events, so the
+    # result measures time in the bridge's input queue as well as wire RTT.
+    rtt = .17
+    with endpoint(REX) as lab, delayed(lab, rtt) as address:
+        lab("new", "events", "--shell=none", "--", "/bin/sh", "-c",
+            "stty raw -echo; printf ready; exec /bin/cat")
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Ordered input")
+            send("saurus.watch", blocks=[bid])
+            assert b"ready" in b64decode(until(lambda m: m["type"] == "replay")["data"])
+            events = [f"\033[<35;1;{i}M" for i in range(1, 10)]
+            events += ["\033[<64;1;9M", "\033[<65;1;9M", "π", "a", "界", "b", "\r"]
+            requests = []
+            for v in events:
+                time.sleep(.016)
+                last = time.monotonic()
+                requests.append(send.start("block.method", block_id=bid, method="write",
+                                           args={"base64": b64encode(v.encode()).decode()}))
+            status = send.start("block.method", block_id=bid, method="size", args={})
+            expected, echo = "".join(events).encode(), b""
+            while len(echo) < len(expected):
+                echo += b64decode(until(lambda m: m["type"] == "output")["data"])
+            latency = time.monotonic() - last
+            assert echo == expected, echo
+            for token, v in zip(requests, events):
+                assert send.finish(token)["bytes_written"] == len(v.encode())
+            assert send.finish(status)["columns"] > 0
+            print(f"170 ms RTT, mixed mouse, wheel and UTF-8 input in order, last echo {latency*1000:.0f} ms")
+            assert latency < 1.5 * rtt, latency
+
+
 def desktop(server):
     with endpoint(server) as lab, delayed(lab, .04) as address:
         lab("new", "reflow", "--shell=none", "--", "/bin/sh", "-c",
@@ -228,6 +261,7 @@ wait(b"x")
 
 if __name__ == "__main__":
     check()
+    ordered_input()
     for server in (REX, SAURUS):
         desktop(server)
         fullscreen(server)
