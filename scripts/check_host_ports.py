@@ -23,7 +23,14 @@ def check(server, binary):
         # SetFallbackRoots is process-wide. Confine trust in the fixture's
         # certificate to this single test process, never the Mac keychain.
         env["GODEBUG"] = "x509usefallbackroots=1"
-        for launch, case in (("0", "existing pane"), ("1", "new tab")):
+        for launch, case in (("0", "existing pane"), ("1", "new tab"), ("startup", "selected host")):
+            if launch == "startup":
+                # The previous panes already contain input. A fresh session
+                # also catches clients that prepare the wrong window.
+                new = json.loads(lab("new", "Startup", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                     "stty raw -echo; printf 'TLS>'; exec /bin/cat"))
+                env.update(SAURUS_TEST_TLS_SESSION=new["session_id"],
+                           SAURUS_TEST_TLS_BLOCK=new["initial_windows"][0]["block_ids"][0])
             probe = subprocess.run([binary, "-test.run=^TestFirstInputOverTLS$",
                                     "-test.timeout=15s", "-test.v"], cwd=lab.home,
                                    env=dict(env, SAURUS_TEST_TLS_LAUNCH=launch),

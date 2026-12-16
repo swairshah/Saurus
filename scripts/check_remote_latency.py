@@ -169,13 +169,13 @@ def check():
             assert median(samples) < rtt * 3, samples
 
 
-def many_sessions(helpers=(SAURUS,)):
+def many_sessions(helpers=(SAURUS,), *, count=24):
     # One server and the same terminal state for each helper. Preflight
     # each executable so first-run macOS checks don't count as network time.
     with endpoint(REX) as lab, delayed(lab, .12) as address:
         for helper in set(helpers):
             subprocess.run([helper, "--version"], env=lab.env, check=True, capture_output=True, timeout=10)
-        for i in range(24):
+        for i in range(count):
             name = f"project-{i:02}"
             (lab.home / name).mkdir()
             lab("new", name, "--shell=none", "--", "/bin/sh", "-c",
@@ -184,10 +184,10 @@ def many_sessions(helpers=(SAURUS,)):
         for i, helper in enumerate(helpers):
             with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
                 start = time.monotonic()
-                send("saurus.subscribe", label="Desktop")
+                send("saurus.subscribe", label="Desktop", prepare_selected=True)
                 sessions = until(lambda m: m["type"] == "state")["state"]["sessions"]
                 connected = time.monotonic() - start
-                assert len(sessions) == 24
+                assert len(sessions) == count
                 for s in sessions:
                     pane = s["windows"][0]["layers"][0]["blocks"][0]
                     assert pane["title"] == s["label"] == Path(pane["cwd"]).name, pane
@@ -195,17 +195,93 @@ def many_sessions(helpers=(SAURUS,)):
                 bid = sessions[0]["windows"][0]["focused_block_id"]
                 send.start("saurus.prepare_tab", block_id=bid)
                 grid = {"cols": 91, "rows": 31, "cell_width_px": 9, "cell_height_px": 17}
-                send("saurus.watch", blocks=[bid], interactive=bid, sizes={bid: grid})
+                # A measured preview may reach Ghostty before the server
+                # acknowledges ownership. Time the actual frame and echo.
+                watch = send.start("saurus.watch", blocks=[bid], interactive=bid, sizes={bid: grid})
                 replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
                 assert b"ready" in b64decode(replay["data"])
                 screen = time.monotonic() - start
                 key = str(i)
-                send("block.method", block_id=bid, method="write", args={"data": key})
+                typed = send.start("block.method", block_id=bid, method="write", args={"data": key})
                 result = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
                 assert b64decode(result["data"]) == key.encode()
                 echo = time.monotonic() - start
-                print(f"{Path(helper).name} at 120 ms RTT, 24 sessions | list {connected:.3f}s"
+                send.finish(watch)
+                assert send.finish(typed)["bytes_written"] == 1
+                label = "session" if count == 1 else "sessions"
+                print(f"{Path(helper).name} at 120 ms RTT, {count} {label} | list {connected:.3f}s"
                       f" | replay {screen:.3f}s | echo {echo:.3f}s", flush=True)
+
+
+def startup_split(server):
+    """Only the selected window may read ahead. Layout must precede output."""
+    gate = threading.Event()
+    gate.set()
+    connections = []
+    with endpoint(server) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+        def session(name):
+            row = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                 f"stty raw -echo; printf '{name}>'; exec /bin/cat"))
+            return row["session_id"], row["initial_windows"][0]["block_ids"][0]
+
+        other, hidden = session("background")
+        sid, left = session("selected")
+        lab("split", "-b", left, "--shell=none", "--", "/bin/sh", "-c",
+            "stty raw -echo; printf 'split>'; exec /bin/cat")
+        view = json.loads(lab("session", "inspect", sid, "--json"))
+        right, = [b["block_id"] for b in view["windows"][0]["layers"][0]["blocks"] if b["block_id"] != left]
+        command = [SAURUS, "-S", address, "--autostart=false"]
+        ids = [other, sid]
+
+        def size(bid):
+            return json.loads(lab("block", "call", "size", "-b", bid))
+
+        with bridge(command, lab.env) as (send, until):
+            send("saurus.subscribe", preferred_session_id=sid, attach_session_ids=ids)
+            until(lambda m: m["type"] == "state")
+            time.sleep(.12)
+            assert len(connections) == 1, "inactive host opened display connections"
+        connections.clear()
+        with bridge(command, lab.env) as (send, until):
+            send("saurus.subscribe", prepare_selected=True, preferred_session_id=sid, attach_session_ids=ids)
+            state = until(lambda m: m["type"] == "state")
+            public = bool(state.get("public_bridge"))
+            assert public == (server == REX)
+            time.sleep(.16)
+            # Saurus Server multiplexes display and control on one socket.
+            expected = 3 if public else 1
+            assert len(connections) == expected, (connections, expected)
+            for bid in [left, right, hidden]:
+                assert not size(bid).get("owner"), "claimed a pane before layout"
+            sizes = {b: dict(cols=65+i, rows=27, cell_width_px=9, cell_height_px=18)
+                     for i, b in enumerate([left, right])}
+            if public:
+                gate.clear()
+            try:
+                watch = send.start("saurus.watch", blocks=[left, right], visible_blocks=[left, right],
+                                   interactive=left, prefetch_session_id=sid, sizes=sizes)
+                pending = {left: b"selected>", right: b"split>"}
+                while pending:
+                    msg = until(lambda m: m["type"] in ("replay", "output"))
+                    assert msg["type"] == "replay"
+                    assert pending.pop(msg["block_id"]) in b64decode(msg["data"])
+            finally:
+                gate.set()
+            send.finish(watch)
+            assert not size(hidden).get("owner")
+            for bid, grid in sizes.items():
+                current = size(bid)
+                assert current["owner"] and current["columns"] == grid["cols"], current
+                send("block.method", block_id=bid, method="write", args={"data": "ok"})
+                echo = b""
+                while len(echo) < 2:
+                    msg = until(lambda m: m["type"] in ("replay", "output") and m["block_id"] == bid)
+                    assert msg["type"] == "output"
+                    echo += b64decode(msg["data"])
+                assert echo == b"ok"
+            assert len(connections) == expected, "opened duplicate terminal streams"
+            mode = "before resize replies" if public else "on the control connection"
+            print(f"{Path(server).name} restored the selected split {mode} and left the other session idle.")
 
 
 def ordered_input():
@@ -963,6 +1039,7 @@ wait(b"x")
 
 if __name__ == "__main__":
     check()
+    many_sessions(count=1)
     many_sessions()
     ordered_input()
     input_during_handoff()
@@ -974,6 +1051,7 @@ if __name__ == "__main__":
     completed_session(during_upgrade=True)
     first_visit()
     for server in (REX, SAURUS):
+        startup_split(server)
         forwarded_input(server)
         replay_boundaries(server)
         desktop(server)

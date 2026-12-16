@@ -507,8 +507,10 @@ private struct RemoteTabsView: View {
   func screen() -> String {
     h.surfaces[ws.block?.id ?? ""]?.session.readViewportText() ?? ""
   }
+  let connection = ContinuousClock.now
   ws.connect(h)
   try await waitFor("initial prompt") { screen().contains("lab>") }
+  print("Connecting to initial prompt \(connection.duration(to: .now))")
   for action in ["client.tab.new", "pane.split.right", "session.new"] {
     let old = try #require(ws.block?.id)
     let start = ContinuousClock.now

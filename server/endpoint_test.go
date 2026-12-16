@@ -299,7 +299,8 @@ func TestFirstInputOverTLS(t *testing.T) {
 		}
 		return msg
 	}
-	send("start", "saurus.subscribe", M{})
+	startup := os.Getenv("SAURUS_TEST_TLS_LAUNCH") == "startup"
+	send("start", "saurus.subscribe", M{"prepare_selected": startup, "preferred_session_id": sid})
 	for read()["id"] != "start" {
 	}
 	launch := os.Getenv("SAURUS_TEST_TLS_LAUNCH") == "1"
@@ -309,7 +310,7 @@ func TestFirstInputOverTLS(t *testing.T) {
 		options := M{"shell": "none", "login": false, "command": []string{"/bin/sh", "-c", "stty raw -echo; printf 'TLS>'; exec /bin/cat"}}
 		send("launch", "session.new_window", M{"session_id": sid, "focus": true,
 			"layout": M{"block": M{"flavor": terminal + ".shell", "options": options}}})
-	} else {
+	} else if !startup {
 		send("prepare", "saurus.prepare_tab", M{"block_id": bid})
 	}
 	select {

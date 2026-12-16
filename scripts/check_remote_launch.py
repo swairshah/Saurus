@@ -96,6 +96,9 @@ def native(server):
             ["swift", "test", "--skip-build", "--filter", "remoteLaunchTyping"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
         assert run.returncode == 0 and "remoteLaunchTyping() passed" in run.stdout, run.stdout[-2000:]
+        startup = [line for line in run.stdout.splitlines() if line.startswith("Connecting to initial prompt ")]
+        assert len(startup) == 1, run.stdout[-1200:]
+        print(Path(server).name, startup[0], flush=True)
         measurements = [line for line in run.stdout.splitlines() if line.startswith("New terminal ")]
         assert len(measurements) == 3, run.stdout[-1200:]
         for line in measurements:
