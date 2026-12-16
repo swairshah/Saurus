@@ -37,6 +37,8 @@ type publicDesktop struct {
 	notifyPaused   bool
 	previews       map[string]*prefetchedPane
 	previewSession string
+	completedPane  string
+	completedAt    time.Time
 	openSlots      chan struct{}
 	encoder        *json.Encoder
 	packets        chan streamPacket
@@ -262,6 +264,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	}
 	for bid, info := range inspections {
 		details := info.details()
+		d.noteCompletion(bid, details)
 		// macOS login can be the foreground process before the user's
 		// shell appears. Its process report has no working directory.
 		if info.process != nil && str(details, "cwd") == "" {
@@ -536,7 +539,8 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		preview := d.previews[o.bid]
 		if preview != nil {
 			delete(d.previews, o.bid)
-			if preview.sid == o.sid && o.resize != nil {
+			resuming := preview.resume && o.mode == "" && o.resize == nil
+			if preview.sid == o.sid && (o.resize != nil || resuming) {
 				stream, replay, alternate := preview.activate(d.sizes[o.bid])
 				if stream != nil {
 					stream.size, stream.clientID = d.sizes[o.bid], d.clientID
@@ -545,6 +549,10 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 					// before the event loop can drain the queue.
 					if err := d.encoder.Encode(M{"type": "replay", "block_id": o.bid, "data": replay}); err != nil {
 						return nil, nil, err
+					}
+					if resuming {
+						// Pausing the stream left the grid and its owner intact.
+						continue
 					}
 					mode := "request"
 					if o.mode == "interactive" && alternate {
@@ -941,6 +949,14 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if paused, first := d.background.pause(chunk.id, len(chunk.data)); paused {
 					delete(d.streams, chunk.id)
 					chunk.source.c.Close()
+					// Control and data travel on different sockets. A completion
+					// can precede the last burst. A pending refresh will reconcile
+					// the preview set itself once its metadata is available.
+					if refreshed == nil && d.completedPane == chunk.id {
+						if err := d.prefetch(d.previewSession); err != nil {
+							return err
+						}
+					}
 					if first && d.notifyPaused {
 						if err := enc.Encode(M{"type": "saurus.background_output", "block_id": chunk.id}); err != nil {
 							return err

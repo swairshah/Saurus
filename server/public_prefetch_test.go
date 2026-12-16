@@ -3,7 +3,62 @@ package main
 import (
 	"bytes"
 	"testing"
+	"time"
 )
+
+func TestCompletedSessionPrefetch(t *testing.T) {
+	const sid, bid = "elsewhere", "background"
+	view := M{"windows": []any{M{"layers": []any{M{"blocks": []any{M{"block_id": bid}}}}}}}
+	d := &publicDesktop{
+		publicClient: &publicClient{views: map[string]M{sid: view}},
+		details:      map[string]M{},
+		background:   backgroundPanes{bid: {session: sid}},
+		sizes:        map[string]terminalSizeRequest{bid: {cols: 80, rows: 24}},
+	}
+	working, done := M{"state": "working"}, M{"state": "done"}
+	d.noteCompletion(bid, done)
+	if d.completedPane != "" {
+		t.Fatal("warmed a finished job on initial connect")
+	}
+	d.details[bid] = working
+	d.noteCompletion(bid, done)
+	if d.completedSession("main") != "" {
+		t.Fatal("opened another stream while the original was live")
+	}
+	d.background.pause(bid, backgroundOutputLimit)
+	if d.completedSession("main") != sid {
+		t.Fatal("lost completion arriving before the last burst")
+	}
+	d.completedAt = time.Now().Add(-time.Minute)
+	if d.completedSession("main") != "" {
+		t.Fatal("unrelated later output reopened a completed job")
+	}
+	d.noteCompletion(bid, M{"state": "idle"})
+	if d.completedSession("main") != sid {
+		t.Fatal("missed idle after working")
+	}
+	d.details[bid] = done
+	d.noteCompletion(bid, working)
+	if d.completedSession("main") != "" {
+		t.Fatal("kept buffering after work restarted")
+	}
+	d.details[bid] = working
+	d.noteCompletion(bid, done)
+	delete(d.views, sid)
+	if d.completedSession("main") != "" || d.completedPane != "" {
+		t.Fatal("reused a preview in a missing or moved session")
+	}
+}
+
+func TestCompletedPreviewStopsOnRenewedTraffic(t *testing.T) {
+	p := &prefetchedPane{resume: true, frame: []byte("frame")}
+	if err := p.feed(make([]byte, backgroundOutputLimit), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p.feed([]byte("more"), false, nil) == nil || p.ready() {
+		t.Fatal("a hidden job kept streaming after another burst")
+	}
+}
 
 func TestPrefetchedPaneBoundary(t *testing.T) {
 	source := newScreen(80, 24)

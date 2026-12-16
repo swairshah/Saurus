@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 )
 
 // When the Mac opens a session, read the other terminals without claiming
@@ -16,6 +17,7 @@ const prefetchPrefix = "desktop:prefetch:"
 type prefetchedPane struct {
 	sid, bid, request string
 	stop              chan struct{}
+	resume            bool
 
 	// The socket reader and the desktop loop meet once, when a pane is
 	// selected. Each byte goes into either the initial replay or live output.
@@ -98,7 +100,11 @@ func (p *prefetchedPane) feed(data []byte, metadata bool, emit func([]byte) erro
 		}
 		return nil
 	}
-	if len(data) > maxReplayOutput-len(p.output) {
+	limit := maxReplayOutput
+	if p.resume {
+		limit = backgroundOutputLimit
+	}
+	if len(data) > limit-len(p.output) {
 		p.frame = nil
 		return io.ErrShortBuffer
 	}
@@ -112,6 +118,9 @@ func (p *prefetchedPane) activate(size terminalSizeRequest) (*terminalStream, []
 	if p.closed || p.frame == nil || size.cols < 2 || size.rows < 2 {
 		return nil, nil, false
 	}
+	if p.resume && p.cols != 0 && (p.cols != size.cols || p.rows != size.rows) {
+		return nil, nil, false
+	}
 	replay, alternate := decodeReplay(p.frame, p.output, size, true)
 	if len(replay) == 0 {
 		return nil, nil, alternate
@@ -121,25 +130,61 @@ func (p *prefetchedPane) activate(size terminalSizeRequest) (*terminalStream, []
 	return p.stream, replay, alternate
 }
 
+// Record a new completion during the metadata refresh. The desktop loop
+// checks whether output paused once the refresh has finished. Never fetch a
+// whole set of already-finished terminals on initial attach or reconnect.
+func (d *publicDesktop) noteCompletion(bid string, details M) {
+	prior := d.details[bid]
+	before, after := str(prior, "state"), str(details, "state")
+	if prior == nil || before == after {
+		return
+	}
+	if after == "done" || after == "idle" && (before == "working" || before == "running") {
+		d.completedPane = bid
+		d.completedAt = time.Now()
+	} else if bid == d.completedPane {
+		d.completedPane = ""
+	}
+}
+
+// Keep at most one finished background job ready for the user to visit
+// after the chime. A moved, evicted or active pane follows normal mounting.
+func (d *publicDesktop) completedSession(selected string) string {
+	bid := d.completedPane
+	parked, size := d.background[bid], d.sizes[bid]
+	if selected == "" || parked.session == "" || parked.session == selected ||
+		size.cols < 2 || size.rows < 2 || windowFor(d.views[parked.session], bid) == nil {
+		d.completedPane = ""
+		return ""
+	}
+	if !parked.paused() || d.previews[bid] == nil && time.Since(d.completedAt) > 2*time.Second {
+		return ""
+	}
+	return parked.session
+}
+
 // Only the desktop loop changes the prefetch set. Late ticket replies from
 // another session are ignored, even when a tab has already been revisited.
 func (d *publicDesktop) prefetch(sid string) error {
 	d.previewSession = sid
-	wanted := map[string]bool{}
+	wanted := map[string]string{}
 	if sid != "" && d.attached[sid] {
 		for _, w := range asMaps(d.views[sid], "windows") {
 			for _, layer := range asMaps(w, "layers") {
 				for _, b := range asMaps(layer, "blocks") {
 					id := str(b, "block_id")
 					if id != "" && d.streams[id] == nil && str(b, "creator_name") == terminal && len(wanted) < maxPrefetchedPanes {
-						wanted[id] = true
+						wanted[id] = sid
 					}
 				}
 			}
 		}
 	}
+	if other := d.completedSession(sid); other != "" {
+		wanted[d.completedPane] = other
+	}
 	for bid, p := range d.previews {
-		if !wanted[bid] || sid != p.sid {
+		if wanted[bid] != p.sid {
 			p.close()
 			delete(d.previews, bid)
 		}
@@ -148,15 +193,20 @@ func (d *publicDesktop) prefetch(sid string) error {
 		d.previews = map[string]*prefetchedPane{}
 		d.openSlots = make(chan struct{}, maxTerminalOpens)
 	}
-	for bid := range wanted {
+	for bid, session := range wanted {
 		if d.previews[bid] != nil {
 			continue
 		}
-		id, err := d.sendControl(prefetchPrefix, "data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+		id, err := d.sendControl(prefetchPrefix, "data.connect", M{"session_id": session, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
 		if err != nil {
 			return err
 		}
-		d.previews[bid] = &prefetchedPane{sid: sid, bid: bid, request: id, stop: make(chan struct{})}
+		p := &prefetchedPane{sid: session, bid: bid, request: id, stop: make(chan struct{}), resume: session != sid}
+		if p.resume {
+			// Overlap the WebSocket upgrade with ticket delivery.
+			p.dial = d.startTerminalDial()
+		}
+		d.previews[bid] = p
 	}
 	return nil
 }
@@ -170,6 +220,8 @@ func (d *publicDesktop) prefetchReply(id string, response M) bool {
 			p.request = ""
 			if ticket := str(obj(response, "payload"), "ticket"); ticket != "" && response["error"] == nil {
 				go d.readAhead(p, ticket)
+			} else {
+				p.close()
 			}
 			break
 		}
@@ -191,7 +243,9 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 		p.mu.Unlock()
 		return
 	}
-	p.dial = d.startTerminalDial()
+	if p.dial == nil {
+		p.dial = d.startTerminalDial()
+	}
 	p.mu.Unlock()
 	s, err := d.greetTerminal(p.sid, p.dial, ticket)
 	if err != nil {
