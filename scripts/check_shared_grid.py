@@ -1,7 +1,7 @@
 """Compare control and terminal dimensions across three attached desktops."""
 from pathlib import Path
 
-from check_events import Trace, owner
+from check_events import LEAF, Trace, owner
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
 
@@ -62,8 +62,17 @@ def check(server, scenario):
                 claim(2, "release")
                 grid(None, last=2, desired=(1, 2))
             else:
+                operation = scenario
+                restored = [t.bid]
+                if scenario in ("split", "split window"):
+                    extra = t.call("new_split", anchor_id=t.bid, direction="horizontal",
+                                   side="after", layout=LEAF, focus=True)["block_ids"][0]
+                    t.events()
+                    operation = "block.close" if scenario == "split" else "close_window"
+                    if scenario == "split window":
+                        restored.append(extra)
                 params = {"destroy": {}, "close_window": {"window_id": t.wid}, "block.close": pane}
-                t.call(scenario, viewer=second, undoable_for_secs=20, **params[scenario])
+                t.call(operation, viewer=second, undoable_for_secs=20, **params[operation])
                 closed = t.events()
                 second("client.undo_close")
                 reopened = t.events()
@@ -78,10 +87,12 @@ def check(server, scenario):
                     grid(0, last=2, desired=())
                 else:
                     grid(1)
-                    assert [k for k, _ in reopened] == [
-                        "window_created", "active_window_changed", "session_view_changed",
-                        "block_owner_changed", "session_view_changed"], reopened
-                    assert reopened[-2] == owner(t.bid, "take", owner=ids[1]), reopened
+                    layout = [] if scenario == "split" else ["window_created", "active_window_changed"]
+                    assert [k for k, _ in reopened] == (
+                        layout + ["session_view_changed"] + ["block_owner_changed"] * len(restored)
+                        + ["session_view_changed"]), reopened
+                    for bid in restored:
+                        assert owner(bid, "take", owner=ids[1]) in reopened, reopened
                     claim(1, "release")
                     grid(None, last=1)
         print(f"{Path(server).name} matched {scenario} with three different terminal sizes.")
@@ -89,5 +100,5 @@ def check(server, scenario):
 
 if __name__ == "__main__":
     for server in (REX, SAURUS):
-        for scenario in ("handoff", "destroy", "close_window", "block.close"):
+        for scenario in ("handoff", "destroy", "close_window", "block.close", "split", "split window"):
             check(server, scenario)
