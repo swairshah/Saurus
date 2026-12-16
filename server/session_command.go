@@ -92,7 +92,7 @@ func (r *Runtime) sessionCommand(L *lua.LState, argv []string, opts M) (M, error
 			}
 		}
 	}
-	if frame != nil && r.L == L {
+	if r.canPark(L) {
 		defer r.park(L)()
 	}
 	return job.run(argv, opts)

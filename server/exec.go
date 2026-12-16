@@ -123,7 +123,7 @@ func (r *Runtime) processEvent(L *lua.LState, done <-chan struct{}, written <-ch
 	if r.peer != nil {
 		disconnected = r.peer.done
 	}
-	if r.frame != nil && r.L == L {
+	if r.canPark(L) {
 		defer r.park(L)()
 	}
 	select {

@@ -318,6 +318,12 @@ func (r *Runtime) publish(name string, data M) {
 	r.events.publish(encoded(M{"name": name, "data": data}))
 }
 func (r *Runtime) loop() {
+	// One reusable stack keeps configuration events serial while a job in
+	// the current handler yields the VM to a shortcut or named action.
+	r.Lock()
+	listener, cancel := r.root.NewThread()
+	r.Unlock()
+	defer cancel()
 	for {
 		select {
 		case <-r.stop:
@@ -340,6 +346,7 @@ func (r *Runtime) loop() {
 				return
 			}
 			ctx := M{"origin": "event", "session_id": ev["session_id"], "block_id": ev["block_id"], "client_id": ev["client_id"]}
+			r.L, r.root.G.CurrentThread = listener, listener
 			r.peer = &Peer{}
 			r.invoke("_context", ctx)
 			if _, e := r.invoke("_dispatch", name, ev); e != nil && r.root.Context().Err() == nil {
@@ -347,6 +354,7 @@ func (r *Runtime) loop() {
 			}
 			r.finishWork()
 			r.peer = nil
+			r.L, r.root.G.CurrentThread = r.root, r.root
 			r.Unlock()
 		}
 	}

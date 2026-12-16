@@ -336,13 +336,20 @@ func (r *Runtime) beginAction(name string, caller *Peer) func() {
 		r.frame = nil
 	}
 }
+
+// Only the dedicated action and event stacks can hand the VM back. The
+// root stack also runs configuration loading and standalone CLI scripts.
+func (r *Runtime) canPark(L *lua.LState) bool { return L == r.L && L != r.root }
+
 func (r *Runtime) park(L *lua.LState) func() {
 	frame, peer, work := r.frame, r.peer, r.work
 	L.CallByParam(lua.P{Fn: L.GetGlobal("_save_context"), NRet: 1})
 	restore := L.Get(-1)
 	L.Pop(1)
-	frame.timer.Stop()
-	frame.left -= time.Since(frame.started)
+	if frame != nil {
+		frame.timer.Stop()
+		frame.left -= time.Since(frame.started)
+	}
 	r.L, r.frame, r.peer, r.work = r.root, nil, nil, nil
 	r.root.G.CurrentThread = r.root
 	r.Unlock()
@@ -350,8 +357,10 @@ func (r *Runtime) park(L *lua.LState) func() {
 		r.Lock()
 		r.L, r.frame, r.peer, r.work = L, frame, peer, work
 		L.G.CurrentThread = L
-		frame.started = time.Now()
-		frame.timer.Reset(frame.left)
+		if frame != nil {
+			frame.started = time.Now()
+			frame.timer.Reset(frame.left)
+		}
 		L.CallByParam(lua.P{Fn: restore, NRet: 0})
 	}
 }
