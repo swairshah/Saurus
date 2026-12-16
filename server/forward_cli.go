@@ -26,11 +26,29 @@ type forwardRequest struct {
 // Recognize [address:]port:host:port and absolute or ~/ Unix socket paths
 // in place of either endpoint. Require brackets for IPv6 literals.
 func parseForward(spec string, reverse bool) (M, M, error) {
-	raw := strings.ReplaceAll(spec, "[::1]", "[v6]")
-	if strings.Contains(raw, "::") {
-		return nil, nil, fmt.Errorf("invalid port mapping")
+	// Colons inside a bracketed IPv6 literal aren't field separators.
+	var parts []string
+	for len(spec) > 0 {
+		start := 0
+		if spec[0] == '[' {
+			end := strings.IndexByte(spec, ']')
+			if end < 0 || end+1 >= len(spec) || spec[end+1] != ':' {
+				return nil, nil, fmt.Errorf("invalid bracketed address")
+			}
+			start = end + 1
+		}
+		i := strings.IndexByte(spec[start:], ':')
+		if i < 0 {
+			parts = append(parts, spec)
+			break
+		}
+		i += start
+		if i == 0 || i+1 == len(spec) {
+			return nil, nil, fmt.Errorf("invalid port mapping")
+		}
+		parts = append(parts, spec[:i])
+		spec = spec[i+1:]
 	}
-	parts := strings.Split(raw, ":")
 	parse := func(s string, listen bool) (M, error) {
 		if strings.Contains(s, "/") {
 			if listen != reverse {
@@ -46,13 +64,13 @@ func parseForward(spec string, reverse bool) (M, M, error) {
 		if listen {
 			k = "address"
 		}
-		addr, port, pair := strings.Cut(s, ":")
-		if !pair {
-			port = addr
-			addr = "127.0.0.1"
-		}
-		if addr == "[v6]" {
-			addr = "::1"
+		addr, port := "127.0.0.1", s
+		if strings.Contains(s, ":") {
+			var err error
+			addr, port, err = net.SplitHostPort(s)
+			if err != nil {
+				return nil, err
+			}
 		}
 		n, e := strconv.ParseUint(port, 10, 16)
 		if e != nil {
@@ -61,7 +79,7 @@ func parseForward(spec string, reverse bool) (M, M, error) {
 		return M{k: addr, "port": float64(n)}, nil
 	}
 	n := len(parts)
-	if n < 2 || n > 4 || strings.Contains(spec, ":::") || strings.HasPrefix(spec, ":") || strings.HasSuffix(spec, ":") {
+	if n < 2 || n > 4 {
 		return nil, nil, fmt.Errorf("expected [bind_address:]port:host:port or socket paths")
 	}
 	split := n - 2

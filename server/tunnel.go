@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/net/idna"
 )
 
 const tunnel = "com.superlogical.tunnel"
@@ -55,8 +56,28 @@ func (d *Server) awayForwards(sid string, now time.Time) map[string]M {
 	return lost
 }
 
-// Embedded forwards are for development services on this machine. Never bind
-// a wildcard listener or relay to a non-loopback TCP address.
+// Resolve a destination on the dialing side, including names that only
+// exist on the other machine. Binding outside loopback requires an explicit
+// listen address. Never infer a wildcard from a missing host.
+func forwardHost(host string, listen bool) (string, error) {
+	if listen {
+		switch host {
+		case "*":
+			return "", nil
+		case "", "localhost":
+			return "127.0.0.1", nil
+		}
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.String(), nil
+	}
+	name, err := idna.Lookup.ToASCII(host)
+	if err != nil || name == "" || strings.Trim(name, ".") == "" || strings.Contains(name, "..") {
+		return "", fmt.Errorf("invalid forwarding host %q", host)
+	}
+	return name, nil
+}
+
 func forwardEndpoint(a M, listen bool) (network, address string, e error) {
 	if path := str(a, "path"); path != "" {
 		full := expand(path)
@@ -65,20 +86,19 @@ func forwardEndpoint(a M, listen bool) (network, address string, e error) {
 		}
 		return "unix", filepath.Clean(full), nil
 	}
-	host := first(str(a, "host"), str(a, "address"), "127.0.0.1")
-	if host == "localhost" {
-		host = "127.0.0.1"
+	host, e := forwardHost(first(str(a, "host"), str(a, "address"), "127.0.0.1"), listen)
+	if e != nil {
+		return "", "", e
 	}
-	ip, e := netip.ParseAddr(host)
 	port := num(a, "port", -1)
 	// Rex omits the zero-valued port when it requests a dynamic listener.
 	if _, provided := a["port"]; listen && !provided {
 		port = 0
 	}
-	if e != nil || !ip.IsLoopback() || port < 0 || port > 65535 || !listen && port == 0 || float64(int(port)) != port {
-		return "", "", fmt.Errorf("expected a loopback address and valid port")
+	if port < 0 || port > 65535 || !listen && port == 0 || float64(int(port)) != port {
+		return "", "", fmt.Errorf("invalid forwarding port")
 	}
-	return "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(int(port))), nil
+	return "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), nil
 }
 func (d *Server) newTunnel(p *Peer, sid string, spec M) (*Block, error) {
 	a := obj(spec, "options")
