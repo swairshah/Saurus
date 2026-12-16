@@ -224,3 +224,38 @@ import Testing
   #expect(ws.copyBuffer == nil)
   #expect(try !press("x", 7))
 }
+
+@Test func softWrapsAreVisualRowsAndNotNewlines() {
+  var b = CopyBuffer("0123456789\r\nabcdef\n", columns: 4)
+  #expect(b.lines == ["0123", "4567", "89", "abcd", "ef", ""])
+  b.move("history_top")
+  b.move("right", 2)
+  b.toggle("char")
+  b.move("down", 3)
+  #expect(b.selected == "23456789\nabc")
+  b.toggle("line")
+  #expect(b.selected == "0123456789\nabcd\n")
+  b.toggle("block")
+  #expect(b.selected == "2\n6\n\nc")
+  #expect(CopyBuffer("", columns: 10).lines == [""])
+}
+
+@Test func copyUsesCellWidthsAcrossDifferentScripts() {
+  var b = CopyBuffer("界a界b\n0123\n🐾ab\ne\u{301}xyz", columns: 4)
+  #expect(b.lines == ["界a", "界b", "0123", "🐾ab", "e\u{301}xyz"])
+  b.move("history_top")
+  b.move("right")
+  #expect(b.column(b.cursor) == 2)
+  b.toggle("block")
+  b.move("down", 3)
+  #expect(b.cursor.col == 1)
+  #expect(b.selected == "a\nb\n2\na")
+  b.move("down")
+  #expect(b.cursor.col == 2 && b.selected.hasSuffix("\ny"))
+  b.toggle("block")
+  b.move("line_start")
+  b.move("up", 4)
+  b.toggle("char")
+  b.move("down")
+  #expect(b.selected == "界a界")
+}

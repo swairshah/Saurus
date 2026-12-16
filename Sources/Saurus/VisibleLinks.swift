@@ -41,6 +41,28 @@ struct LinkSelection: Equatable {
   var underPointer: PreviewLink?
 }
 
+// Pointer hit testing, copy-mode wrapping and rectangular selection all
+// measure columns in terminal cells, independent of the Swift string index.
+enum TerminalCells {
+  private static let wide = try! NSRegularExpression(
+    pattern: #"[\p{ea=W}\p{ea=F}\p{Emoji_Presentation}\uFE0F]"#)
+
+  static func width(_ character: Character) -> Int {
+    guard !character.isASCII else { return 1 }
+    let range = NSRange(location: 0, length: character.utf16.count)
+    return wide.firstMatch(in: String(character), range: range) == nil ? 1 : 2
+  }
+
+  static func index(_ line: String, at cell: Int) -> Int {
+    var x = 0
+    for (i, character) in line.enumerated() {
+      x += width(character)
+      if x > cell { return i }
+    }
+    return line.count
+  }
+}
+
 enum VisibleLinks {
   struct Candidate: Equatable {
     let link: PreviewLink
@@ -49,8 +71,6 @@ enum VisibleLinks {
   static let token = try! NSRegularExpression(
     pattern: #""[^"\n]+"|'(?:'\\''|[^'\n])*'|(?:\\ |[^\s"<>`])+"#)
   static let location = try! NSRegularExpression(pattern: #":\d+(?::\d+)?:?$"#)
-  static let wide = try! NSRegularExpression(
-    pattern: #"[\p{ea=W}\p{ea=F}\p{Emoji_Presentation}\uFE0F]"#)
   static func unwrapped(_ raw: String) -> String {
     var name = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",;!?"))
     if name.hasSuffix(".") { name.removeLast() }
@@ -222,12 +242,7 @@ enum VisibleLinks {
         y += 1
         x = 0
       } else {
-        let cells =
-          !character.isASCII
-            && wide.firstMatch(
-              in: String(character), range: NSRange(location: 0, length: character.utf16.count))
-              != nil
-          ? 2 : 1
+        let cells = TerminalCells.width(character)
         if x + cells > columns {
           y += 1
           x = 0

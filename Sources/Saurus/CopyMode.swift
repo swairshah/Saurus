@@ -9,6 +9,8 @@ struct CopyBuffer {
     static func < (a: Point, b: Point) -> Bool { (a.row, a.col) < (b.row, b.col) }
   }
   let lines: [String]
+  // Indices of visual rows whose text continues onto the following row.
+  private var wraps = Set<Int>()
   var cursor: Point
   var anchor: Point?
   private var selectingWithShift = false
@@ -22,9 +24,39 @@ struct CopyBuffer {
   var page = 24
   var top = 0
   private var desiredColumn: Int?
-  init(_ text: String) {
-    lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+  init(_ text: String, columns: Int = 0) {
+    var rows = [String]()
+    for line in text.split(
+      omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+    {
+      guard columns > 0, line.utf8.count > columns else {
+        rows.append(String(line))
+        continue
+      }
+      var start = line.startIndex
+      var cells = 0
+      for i in line.indices {
+        let width = TerminalCells.width(line[i])
+        if cells > 0 && cells + width > columns {
+          wraps.insert(rows.count)
+          rows.append(String(line[start..<i]))
+          start = i
+          cells = 0
+        }
+        cells += width
+      }
+      rows.append(String(line[start...]))
+    }
+    lines = rows.isEmpty ? [""] : rows
     cursor = Point(row: max(0, lines.count - 1), col: 0)
+  }
+  func column(_ point: Point) -> Int {
+    lines[point.row].prefix(point.col).reduce(0) { $0 + TerminalCells.width($1) }
+  }
+  private func cellRange(_ p: Point) -> Range<Int> {
+    let x = column(p)
+    let c = lines[p.row].dropFirst(p.col).first
+    return x..<(x + (c.map(TerminalCells.width) ?? 1))
   }
   func selection(_ row: Int) -> Range<Int>? {
     guard let anchor else { return nil }
@@ -33,17 +65,25 @@ struct CopyBuffer {
     guard (a.row...b.row).contains(row) else { return nil }
     let n = lines[row].count
     if mode == "line" { return 0..<n }
-    if mode == "block" { return min(a.col, b.col, n)..<min(max(a.col, b.col) + 1, n) }
+    if mode == "block" {
+      let x = cellRange(a)
+      let y = cellRange(b)
+      let left = TerminalCells.index(lines[row], at: min(x.lowerBound, y.lowerBound))
+      let right = TerminalCells.index(lines[row], at: max(x.upperBound, y.upperBound) - 1)
+      return left..<min(right + 1, n)
+    }
     let start = row == a.row ? min(n, a.col) : 0
     return start..<(row == b.row ? min(n, b.col + 1) : n)
   }
   var selected: String {
     guard let anchor else { return lines[cursor.row] }
     let r = min(anchor.row, cursor.row)...max(anchor.row, cursor.row)
-    let text = r.map { row -> String in
+    var text = ""
+    for row in r {
+      if row > r.lowerBound && (mode == "block" || !wraps.contains(row - 1)) { text += "\n" }
       let range = selection(row) ?? 0..<0
-      return String(lines[row].dropFirst(range.lowerBound).prefix(range.count))
-    }.joined(separator: "\n")
+      text += lines[row].dropFirst(range.lowerBound).prefix(range.count)
+    }
     return text + (mode == "line" ? "\n" : "")
   }
   mutating func toggle(_ kind: String) {
@@ -75,8 +115,7 @@ struct CopyBuffer {
     switch target {
     case "up", "down", "page_up", "page_down", "half_page_up", "half_page_down",
       "screen_top", "screen_middle", "screen_bottom", "scroll_up", "scroll_down":
-      desiredColumn = desiredColumn ?? cursor.col
-      cursor.col = desiredColumn ?? cursor.col
+      desiredColumn = desiredColumn ?? column(cursor)
     default: desiredColumn = nil
     }
     switch target {
@@ -117,6 +156,10 @@ struct CopyBuffer {
         word(target)
         if cursor == start { break }
       }
+    }
+    if let desiredColumn {
+      cursor.row = min(lines.count - 1, max(0, cursor.row))
+      cursor.col = TerminalCells.index(lines[cursor.row], at: desiredColumn)
     }
     clamp()
   }
@@ -206,18 +249,50 @@ struct CopyBuffer {
   }
 }
 
+extension Surface {
+  // Ghostty already owns the active screen and its history, including text
+  // received since the last server replay. This read leaves the PTY alone.
+  @MainActor func copySnapshot() -> CopyBuffer? {
+    guard let grid = state.surfaceSize, grid.rows > 0, grid.columns > 0,
+      let text = state.surface?.readScreenText() ?? session.readViewportText()
+    else { return nil }
+    var buf = CopyBuffer(text, columns: Int(grid.columns))
+    buf.page = Int(grid.rows)
+    let last = max(0, buf.lines.count - buf.page)
+    let bar = state.scrollbar
+    let scrolled = bar.map { $0.offset + $0.len < $0.total } ?? false
+    buf.top = scrolled ? min(last, Int(bar?.offset ?? 0)) : last
+    if scrolled {
+      buf.cursor = .init(row: buf.top, col: 0)
+    } else if let view = state.attachedPlatformView, let window = view.window,
+      grid.cellWidthPixels > 0, grid.cellHeightPixels > 0
+    {
+      let rect = view.firstRect(
+        forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+      let cell = view.convert(window.convertFromScreen(rect), from: nil)
+      let x = cell.minX * window.backingScaleFactor / CGFloat(grid.cellWidthPixels)
+      let y =
+        (view.bounds.height - cell.maxY) * window.backingScaleFactor
+        / CGFloat(grid.cellHeightPixels)
+      if x >= 0 && y >= 0 && y < CGFloat(grid.rows) {
+        let row = min(buf.lines.count - 1, buf.top + Int(y.rounded()))
+        buf.cursor = .init(row: row, col: TerminalCells.index(buf.lines[row], at: Int(x.rounded())))
+      }
+    }
+    buf.clamp()
+    return buf
+  }
+}
+
 extension Workspace {
   func copyCommand(_ name: String, _ a: Object = [:]) {
     if name == "enter" {
-      guard let id = block?.id else { return }
-      let rows = Int(surface?.surfaceSize?.rows ?? 24)
-      host.terminal("format", ["trim": true], block: id) { [weak self] payload in
-        guard let self, self.block?.id == id else { return }
-        var buf = CopyBuffer(payload.text("content"))
-        buf.page = max(1, rows)
-        buf.clamp()
-        self.copyBuffer = buf
+      guard let target = block, !target.plugin else { return }
+      guard let snapshot = host.surfaces[target.id]?.copySnapshot() else {
+        show("Waiting for the terminal to appear")
+        return
       }
+      copyBuffer = snapshot
       return
     }
     guard var buf = copyBuffer else { return }
@@ -260,7 +335,8 @@ extension Workspace {
         (a.text("direction") == "backward" ? "shift+" : "")
         + (a["till"] as? Bool == true ? "t" : "f")
     case "find_again":
-      buf.find(buf.findKey, buf.lastFind, n, opposite: a.text("direction") == "opposite", repeating: true)
+      buf.find(
+        buf.findKey, buf.lastFind, n, opposite: a.text("direction") == "opposite", repeating: true)
     case "count": buf.count = min(100000, buf.count * 10 + (a["digit"] as? Int ?? 0))
     default: return
     }

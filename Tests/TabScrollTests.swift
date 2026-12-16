@@ -52,7 +52,10 @@ private struct ScrollTestTabs: View {
   window.isExcludedFromWindowsMenu = true
   window.orderBack(nil)
   ws.connect(h)
-  defer { ws.stop(); window.orderOut(nil) }
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
 
   func wait(_ step: String, _ condition: () -> Bool) async throws {
     for _ in 0..<200 {
@@ -69,11 +72,12 @@ private struct ScrollTestTabs: View {
     if index == 1 {
       ws.select(h, tabs[index])
     } else {
-      let event = try #require(NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: .control,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-        context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false,
-        keyCode: 48))
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .control,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false,
+          keyCode: 48))
       #expect(ws.handle(event))
     }
     #expect(ws.tab?.id == tabs[index].id)
@@ -84,9 +88,10 @@ private struct ScrollTestTabs: View {
     let grid = try #require(surface.state.surfaceSize)
     let wheel = PaneWheel()
     wheel.precise = index == 1
-    wheel.point = view.convert(CGPoint(
-      x: CGFloat(grid.cellWidthPixels) * 14.5 / window.backingScaleFactor,
-      y: view.bounds.height - CGFloat(grid.cellHeightPixels) * 6.5 / window.backingScaleFactor),
+    wheel.point = view.convert(
+      CGPoint(
+        x: CGFloat(grid.cellWidthPixels) * 14.5 / window.backingScaleFactor,
+        y: view.bounds.height - CGFloat(grid.cellHeightPixels) * 6.5 / window.backingScaleFactor),
       to: nil)
     #expect(window.firstResponder === view)
     #expect(!ws.handleSidebarGesture(wheel))
@@ -95,4 +100,87 @@ private struct ScrollTestTabs: View {
     let text = try #require(surface.session.readViewportText())
     #expect(text.contains("WHEEL 64 15 7"), "First report \(text.prefix(70))")
   }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_COPY_ADDRESS"] != nil))
+@MainActor func desktopCopyViewport() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  ws.prefs = [:]
+  ws.shortcutOverrides = [:]
+  ws.updateAppearance()
+  let h = Host("copy", "Lab", try #require(env["SAURUS_COPY_ADDRESS"]))
+  ws.hosts.append(h)
+  let window = ScrollTestWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 800, height: 540),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  let content = NSHostingView(rootView: ScrollTestTabs(ws: ws).frame(width: 800, height: 540))
+  window.contentView = content
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  ws.connect(h)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func wait(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  func press(_ letter: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) throws {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: letter,
+        charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+    #expect(ws.handle(event))
+  }
+  try await wait("tabs") { h.connected && ws.tabOrder.count == 1 }
+  ws.select(h, ws.tabOrder[0].1)
+  try await wait("ready") {
+    h.surfaces[ws.block?.id ?? ""]?.session.readViewportText()?.contains("READY") == true
+  }
+  let s = try #require(h.surfaces[ws.block?.id ?? ""])
+  h.terminal("write", ["base64": Data("start\n".utf8).base64EncodedString()])
+  try await wait("output") {
+    s.session.readViewportText()?.contains("workspace > completed") == true
+      && (s.state.scrollbar?.total ?? 0) > 110
+  }
+  let start = ProcessInfo.processInfo.systemUptime
+  try press("c", 8, [.command, .shift])
+  let live = try #require(ws.copyBuffer)
+  print("Copy mode opened synchronously in \((ProcessInfo.processInfo.systemUptime-start)*1000) ms")
+  #expect(live.lines[live.cursor.row] == "workspace > completed")
+  #expect(live.cursor.col == "workspace > completed".count - 1)
+  #expect(live.page == Int(s.state.surfaceSize?.rows ?? 0))
+  try press("g", 5)
+  #expect(ws.copyBuffer?.cursor.row == 0)
+  try press("q", 12)
+  #expect(s.state.scrollToRow(5))
+  try await wait("scrollbar") { s.state.scrollbar?.offset == 5 }
+  let visible = try #require(s.session.readViewportText())
+  try press("c", 8, [.command, .shift])
+  let scrolled = try #require(ws.copyBuffer)
+  #expect(scrolled.top == 5 && scrolled.cursor.row == 5)
+  let displayed = scrolled.lines.dropFirst(scrolled.top).prefix(scrolled.page).joined(
+    separator: "\n")
+  #expect(displayed == visible)
+  try press("v", 9, .shift)
+  try press("j", 38)
+  let expected = visible.components(separatedBy: "\n").prefix(2).joined(separator: "\n") + "\n"
+  #expect(ws.copyBuffer?.selected == expected)
+  try press("g", 5, .shift)
+  #expect(ws.copyBuffer?.cursor.row == scrolled.lines.count - 1)
+  try press("q", 12)
+  try await Task.sleep(for: .milliseconds(160))
+  #expect(ws.copyBuffer == nil)
+  #expect(s.state.scrollbar?.offset == 5)
+  #expect(s.session.readViewportText() == visible)
 }
