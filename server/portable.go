@@ -3,7 +3,10 @@
 package main
 
 // The standalone, pure Go build runs without a platform-specific VT archive.
-type ghostScreen struct{ bracketed, cursor bool }
+type ghostScreen struct {
+	bracketed, cursor, focusEvents bool
+	mouseTracking, mouseFormat     int
+}
 
 func replaySnapshot([]byte, terminalSizeRequest) []byte { return nil }
 
@@ -12,6 +15,20 @@ func (g *ghostScreen) fallbackMode(n int, set bool) {
 		switch n {
 		case 1:
 			g.cursor = set
+		case 1004:
+			g.focusEvents = set
+		case 9, 1000, 1002, 1003:
+			if set {
+				g.mouseTracking = n
+			} else if g.mouseTracking == n {
+				g.mouseTracking = 0
+			}
+		case 1005, 1006, 1015, 1016:
+			if set {
+				g.mouseFormat = n
+			} else if g.mouseFormat == n {
+				g.mouseFormat = 0
+			}
 		case 2004:
 			g.bracketed = set
 		}
@@ -22,6 +39,12 @@ func (g *ghostScreen) mode(n int) (bool, bool) {
 		switch n {
 		case 1:
 			return g.cursor, true
+		case 1004:
+			return g.focusEvents, true
+		case 9, 1000, 1002, 1003:
+			return g.mouseTracking == n, true
+		case 1005, 1006, 1015, 1016:
+			return g.mouseFormat == n, true
 		case 2004:
 			return g.bracketed, true
 		}

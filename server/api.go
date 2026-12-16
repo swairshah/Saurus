@@ -1276,7 +1276,9 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 			return nil, badRequest("invalid input: " + err.Error())
 		}
 		return M{"bytes_written": len(data)}, b.write(data)
-	case "write", "block.event":
+	case "block.event":
+		return M{}, b.terminalEvent(a)
+	case "write":
 		text := first(str(a, "data"), str(a, "text"))
 		if raw := str(a, "base64"); raw != "" {
 			v, e := base64.StdEncoding.DecodeString(raw)
@@ -1284,10 +1286,6 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 				return nil, e
 			}
 			text = string(v)
-		}
-		if name == "block.event" {
-			payload := obj(a, "payload")
-			text = first(str(payload, "text"), text, keyBytes(str(payload, "key")))
 		}
 		return M{"bytes_written": len(text)}, b.write([]byte(text))
 	}

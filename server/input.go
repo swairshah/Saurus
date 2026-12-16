@@ -6,6 +6,44 @@ import (
 	"strings"
 )
 
+// block.event acknowledges delivery without the byte count of terminal.write.
+// Focus starts inside the terminal and only transitions are reported to the PTY.
+func (b *Block) terminalEvent(event M) error {
+	payload := obj(event, "payload")
+	var data []byte
+	var err error
+	switch kind := str(event, "type"); kind {
+	case "key":
+		data, err = b.ghost.encodeClientKey(payload)
+	case "paste":
+		data, err = b.ghost.paste(str(payload, "text"))
+	case "focus":
+		action := str(payload, "action")
+		if action != "out" && action != "in" || b.focusOut == (action == "out") {
+			return nil
+		}
+		if enabled, _ := b.ghost.mode(1004); enabled {
+			seq := "\x1b[I"
+			if action == "out" {
+				seq = "\x1b[O"
+			}
+			if err := b.write([]byte(seq)); err != nil {
+				return err
+			}
+		}
+		b.focusOut = action == "out"
+		return nil
+	case "mouse":
+		return b.mouseEvent(payload)
+	default:
+		return badRequest(fmt.Sprintf("event type %q is not supported by this server", kind))
+	}
+	if err != nil || len(data) == 0 {
+		return err
+	}
+	return b.write(data)
+}
+
 type inputKey struct {
 	name string
 	mods int

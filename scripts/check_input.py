@@ -20,6 +20,10 @@ if sys.argv[2] == "kitty":
     os.write(1, b"\x1b[>31u")
 if sys.argv[2] == "bracketed":
     os.write(1, b"\x1b[?2004h\x1b[?1h")
+if sys.argv[2] in ("normal", "drag", "motion", "pixels"):
+    mode = {"normal": b"1000", "drag": b"1002"}.get(sys.argv[2], b"1003")
+    fmt = b"1016" if sys.argv[2] == "pixels" else b"1006"
+    os.write(1, b"\x1b[?2004h\x1b[?" + mode + b"h\x1b[?" + fmt + b"h\x1b[?1004h")
 with open(sys.argv[1], "ab", buffering=0) as out:
     while True:
         data = os.read(0, 4096)
@@ -230,7 +234,60 @@ def forwarded_keys(server):
     return recorded
 
 
+def block_events(executable):
+    results = {}
+    for mode in ("normal", "drag", "motion", "pixels"):
+        with endpoint(executable) as lab:
+            out = lab.home / mode
+            lab("new", mode, "--shell=none", "--", sys.executable, "-c", COLLECT, str(out), mode)
+            cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+            with bridge(cmd, lab.env, raw=True) as (send, _):
+                sid = send("session.list")["sessions"][0]["session_id"]
+                window = send("session.attach", session_id=sid)["view"]["windows"][0]
+                bid = window["focused_block_id"]
+                pane = dict(session_id=sid, block_id=bid)
+                send("session.own_block", session_id=sid, mode="request", block_ids=[bid])
+                send("block.method", **pane, method="resize",
+                     args=dict(columns=80, rows=25, cell_width_px=10, cell_height_px=20))
+                for _ in range(250):
+                    state = send("block.method", **pane, method="modes", args={})
+                    if out.exists() and any(m["number"] == 1004 and m["set"] for m in state["modes"]):
+                        break
+                    time.sleep(0.01)
+                else:
+                    raise AssertionError("raw event fixture did not enable focus tracking")
+
+                def event(name, **payload):
+                    assert send("block.event", **pane, event=dict(type=name, payload=payload)) == {}
+
+                for action in ("in", "out", "out", "in", "in"):
+                    event("focus", action=action)
+                event("paste", text="abc")
+                event("key", key="key_d", action="press", text="d")
+                event("mouse", action="press", button="left", x=2, y=1)
+                event("mouse", action="motion", button="left", x=2, y=1)
+                event("mouse", action="motion", button="left", x=3, y=1)
+                event("mouse", action="release", button="left", x=3, y=1)
+                event("mouse", action="motion", x=4, y=2)
+                event("mouse", action="motion", x=4, y=2)
+                event("mouse", action="press", button="four", x=5, y=2, mods="ctrl+shift")
+                event("mouse", action="press", button="right", x=80, y=2)
+                send("block.method", **pane, method="write", args=dict(data="END"))
+                for _ in range(200):
+                    data = out.read_bytes()
+                    if data.endswith(b"END"):
+                        break
+                    time.sleep(0.01)
+                assert data.startswith(b"\x1b[O\x1b[I\x1b[200~abc\x1b[201~d") and data.endswith(b"END"), data
+                assert b"\x1b[<0;3;2M" in data or mode == "pixels" and b"\x1b[<0;25;30M" in data, data
+                results[mode] = data
+    return results
+
+
 if __name__ == "__main__":
+    expected, actual = block_events(REX), block_events(SAURUS)
+    assert expected == actual, (expected, actual)
+    print("Focus, paste, key and mouse bytes matched across four terminal modes.")
     for cli, server in [(REX, REX), (SAURUS, SAURUS), (SAURUS, REX), (REX, SAURUS)]:
         exercise(cli, server)
     reference, local = forwarded_keys(REX), forwarded_keys(SAURUS)
