@@ -86,46 +86,51 @@ struct AppTile: View {
     if dark {
       tile
     } else {
-      tile.padding(1).background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 4.5))
-        .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
+      let rim = RoundedRectangle(cornerRadius: 5.25, style: .continuous)
+      tile.padding(1)
+        .background(rim.fill(.white))
+        .overlay(rim.inset(by: -0.25).stroke(.black.opacity(0.12), lineWidth: 0.5))
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.18), radius: 0.55)
     }
   }
 
   private func nativeTile(_ image: NSImage, _ name: String, _ palette: ProgramArtwork.Palette)
     -> some View
   {
-    let shape = RoundedRectangle(cornerRadius: height * 0.32, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: height * (dark ? 0.335 : 0.30), style: .continuous)
+      .inset(by: dark ? 0.14 : -0.16)
     let mark = Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
     let tint = name == "shell" && customShell ? shellTint : Color(terminalHex: palette.ink)
     return ZStack {
-      shape.fill(Color(terminalHex: palette.base))
+      shape.fill(ProgramTilePaint.backgrounds[name] ?? AnyShapeStyle(Color(terminalHex: palette.base)))
       shape.fill(
-        LinearGradient(
-          colors: [.white.opacity(0.21), .white.opacity(0.025), .black.opacity(0.055)],
-          startPoint: .top, endPoint: .bottom))
+        LinearGradient(stops: [
+          .init(color: .white.opacity(0.24), location: 0),
+          .init(color: .white.opacity(0.14), location: 0.22),
+          .init(color: .white.opacity(0.01), location: 0.52),
+          .init(color: .black.opacity(0.005), location: 0.77),
+          .init(color: .black.opacity(dark ? 0.07 : 0.035), location: 1),
+        ], startPoint: .top, endPoint: .bottom))
+      // A fine highlight on the top edge, inside the colored tile.
+      shape.inset(by: 0.75).strokeBorder(
+        LinearGradient(colors: [.white.opacity(0.24), .clear],
+                       startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.2)), lineWidth: 0.75)
       if !dark {
-        shape.strokeBorder(.black.opacity(0.13), lineWidth: 0.5)
+        shape.strokeBorder(.black.opacity(0.14), lineWidth: 0.9)
       }
-      Group {
-        switch name {
-        case "antigravity":
-          AngularGradient(
-            colors: [.blue, .purple, .blue, .cyan, .green, .yellow, .orange, .red, .blue],
-            center: UnitPoint(x: 0.5, y: 0.66)
-          ).mask(mark)
-        case "gemini":
-          AngularGradient(
-            colors: [.blue, .blue, .green, .yellow, .red, .blue], center: .center
-          ).mask(mark)
-        case "node", "python", "neovim", "git", "github", "gitlab", "opencode", "copilot",
-          "bun", "orbstack", "podman", "redis", "tart", "caddy", "proto":
-          mark
-        default:
-          tint.mask(mark)
+      ZStack {
+        if let base = ProgramTilePaint.silhouettes[name],
+          let silhouette = ProgramArtwork.nativeGlyph(name, silhouette: true)
+        {
+          Color(terminalHex: base).mask(
+            Image(nsImage: silhouette).resizable().interpolation(.high).scaledToFit())
         }
+        Rectangle().fill(ProgramTilePaint.foregrounds[name] ?? AnyShapeStyle(tint)).mask(mark)
       }
-      .frame(width: width * 0.52, height: width * 0.52)
+      // The original symbols have their own optical insets.
+      // Keep the mark on whole pixels as the light rim comes and goes.
+      .frame(width: ProgramArtwork.markSize, height: ProgramArtwork.markSize)
     }
     .frame(width: width, height: height)
   }
@@ -214,8 +219,9 @@ struct TabIconStack<Icon: View>: View {
       ZStack {
         ForEach((0..<total).reversed(), id: \.self) { index in
           icon(index)
+            .compositingGroup()
             .shadow(color: index + 1 < total ? .black.opacity(0.28) : .clear, radius: 0.65, y: -0.5)
-            .offset(y: CGFloat(total - 1) * 1.25 - CGFloat(index) * 2.5)
+            .offset(y: CGFloat(total - 1) * 1.5 - CGFloat(index) * 3)
         }
       }.frame(width: 20, height: 22)
     }

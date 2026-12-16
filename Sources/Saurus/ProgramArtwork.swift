@@ -221,17 +221,30 @@ enum ProgramArtwork {
     return nil
   }()
 
-  @MainActor static func nativeGlyph(_ slug: String) -> NSImage? {
+  static let markSize: CGFloat = 10
+
+  @MainActor static func nativeGlyph(_ slug: String, silhouette: Bool = false) -> NSImage? {
     guard catalog.contains(slug), let resources else { return nil }
-    let name = "block-glyph-" + (resourceNames[slug] ?? slug)
+    let name = (silhouette ? "block-silhouette-" : "block-glyph-") + (resourceNames[slug] ?? slug)
     if let image = cache[name] { return image }
     guard !absent.contains(name) else { return nil }
     guard let image = resources.image(forResource: name), image.isValid else {
       absent.insert(name)
       return nil
     }
-    cache[name] = image
-    return image
+    // Use the original vector at tab size. Some bundled bitmaps are 1400
+    // pixels wide and lose small strokes when reduced to a 20-pixel mark.
+    let vectors = image.representations.filter { $0.pixelsWide == 0 && $0.pixelsHigh == 0 }
+    let glyph: NSImage
+    if vectors.isEmpty {
+      glyph = image
+    } else {
+      let scale = markSize / max(image.size.width, image.size.height)
+      glyph = NSImage(size: NSSize(width: image.size.width * scale, height: image.size.height * scale))
+      glyph.addRepresentations(vectors)
+    }
+    cache[name] = glyph
+    return glyph
   }
 
   @MainActor private static var cache = [String: NSImage]()
