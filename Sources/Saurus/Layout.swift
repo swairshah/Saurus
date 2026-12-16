@@ -249,6 +249,11 @@ struct Pane: View {
           .overlay(alignment: .topTrailing) {
             if focused && ws.search { FindBar(ws: ws, state: surface.state) }
           }
+          .padding(.trailing, ws.scrollerStyle == .legacy ? TerminalScroller.width : 0)
+          .overlay(alignment: .trailing) {
+            PaneScrollbar(ws: ws, surface: surface, focused: focused)
+              .frame(width: TerminalScroller.width)
+          }
       }
       if block.exited {
         HStack {

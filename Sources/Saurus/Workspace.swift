@@ -101,6 +101,7 @@ final class Workspace: ObservableObject {
   @Published var collapsed = Set<String>()
   @Published var hostFilter: SidebarHostFilter
   @Published var systemSidebarSize = SidebarGrid.systemSize()
+  @Published var scrollerStyle = NSScroller.preferredScrollerStyle
   @Published var sidebar = true
   @Published var activity = false {
     didSet {
@@ -198,6 +199,9 @@ final class Workspace: ObservableObject {
     if size == 0 { size = 22 }
     if horizontal { sidebar = false }
     dark = appearanceMode.isDark(in: NSApp?.effectiveAppearance)
+    NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)
+      .map { _ in NSScroller.preferredScrollerStyle }
+      .removeDuplicates().assign(to: &$scrollerStyle)
     updateAppearance()
   }
   // New attachments always get a theme in refresh(). Existing panes only need

@@ -747,6 +747,16 @@ final class AccessibleTerminal: AppTerminalView {
     selectionCorners.update(self)
   }
   override func scrollWheel(with event: NSEvent) {
+    if linkSurface?.scroller?.scrollCopy(event) == true { return }
+    if event.scrollingDeltaY != 0 || event.scrollingDeltaX != 0 {
+      if terminalState?.isMouseCaptured == true || linkSurface?.display.alternateScreen == true {
+        if terminalState?.surface?.hasSelection() == true {
+          _ = terminalState?.performBindingAction("clear_selection")
+        }
+      } else {
+        linkSurface?.scroller?.reveal()
+      }
+    }
     // Ghostty's scroll API carries only deltas. After a tab switch the new
     // surface may never have seen the stationary pointer, so mouse-reporting
     // programs need the event's cell before the first wheel delta.
@@ -891,6 +901,7 @@ final class SurfaceOutput: @unchecked Sendable {
 @MainActor
 final class Surface {
   let output = SurfaceOutput()
+  weak var scroller: TerminalScroller?
   let session: InMemoryTerminalSession
   let state: TerminalViewState
   let display = TerminalDisplay()

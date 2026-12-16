@@ -564,7 +564,10 @@ extension Workspace {
       return
     }
     if !fromAPI, a.isEmpty, name.hasPrefix("client.tab."), performTabSelection(name) { return }
-    if name.hasPrefix("client.scroll."), copyScroll(name, a) { return }
+    if name.hasPrefix("client.scroll.") {
+      if copyScroll(name, a) { return }
+      host.surfaces[block?.id ?? ""]?.scroller?.reveal()
+    }
     if extraCommand(name, a) { return }
     if name.hasPrefix("pane.copy_mode.") {
       copyCommand(String(name.dropFirst("pane.copy_mode.".count)), a)
