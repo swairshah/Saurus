@@ -435,6 +435,7 @@ final class Host: Identifiable {
   }
   var visibleRemoteTab: TabAddress?
   var previousRemoteTab: TabAddress?
+  private var deferredRelease: DispatchWorkItem?
   var placement = [String: PanePlacement]()
   var closingBlocks = Set<String>()
   var surfaces = [String: Surface]() {
@@ -514,6 +515,7 @@ final class Host: Identifiable {
       }
     }
     guard changed || watching != ids || placement != next else { return }
+    let returningToSession = visible?.session != visibleRemoteTab?.session && visible != nil
     let previouslyReady = Set(surfaces.compactMap { $1.ready ? $0 : nil })
     visibleRemoteTab = visible
     previousRemoteTab = visible == nil ? nil : previous
@@ -544,14 +546,36 @@ final class Host: Identifiable {
         }
       }
     }
-    if previouslyReady.contains(where: { surfaces[$0]?.ready != true }) { subscribeReadyPanes() }
+    if previouslyReady.contains(where: { surfaces[$0]?.ready != true }) {
+      if supportsTabPreparation, changed, visible != nil, ids.isDisjoint(with: previouslyReady) {
+        // Let the next measured mount release the old grid in the same
+        // batch. Still release promptly if AppKit never mounts the tab.
+        deferredRelease?.cancel()
+        let release = DispatchWorkItem { [weak self, weak bridge] in
+          guard let self, let bridge, self.bridge === bridge else { return }
+          self.subscribeReadyPanes()
+        }
+        deferredRelease = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: release)
+      } else {
+        subscribeReadyPanes()
+      }
+    } else if supportsTabPreparation, returningToSession, !ids.isDisjoint(with: previouslyReady) {
+      // A retained tab has no new mount callback to move read-ahead back.
+      subscribeReadyPanes()
+    }
   }
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
   func subscribeReadyPanes(activating id: String? = nil, sizes: [String: [String: Int]] = [:]) {
+    deferredRelease?.cancel()
+    deferredRelease = nil
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
     var request: Object = ["blocks": ready]
+    if supportsTabPreparation, workspace?.host === self, !watching.isEmpty, let session {
+      request["prefetch_session_id"] = session.id
+    }
     if !sizes.isEmpty {
       if sizesOnWatch {
         request["sizes"] = sizes

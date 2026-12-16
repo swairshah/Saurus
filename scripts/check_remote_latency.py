@@ -504,6 +504,94 @@ def handoff(server):
             print(f"{Path(server).name} preserved both screens through eight foreground handoffs.")
 
 
+def prefetch_input():
+    gate = threading.Event()
+    gate.set()
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+        for n in range(3):
+            args = ("new", "tabs") if not n else ("window", "new", f"tab{n}", "-s", "tabs")
+            lab(*args, "--shell=none", "--", "/bin/sh", "-c",
+                'stty raw -echo; printf "%s" "$1"; exec /bin/cat', "pane", f"tab{n}>")
+        lab("new", "outside", "--shell=none", "--", "/bin/cat")
+        sid = json.loads(lab("ls", "--json"))["sessions"][0]["session_id"]
+        windows = json.loads(lab("session", "inspect", sid, "--json"))["windows"]
+        first, second, third = [w["focused_block_id"] for w in windows]
+        grid = {"cols": 91, "rows": 30, "cell_width_px": 9, "cell_height_px": 18}
+
+        def size(bid):
+            return json.loads(lab("block", "call", "size", "-b", bid))
+
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Mac")
+            send("saurus.watch", blocks=[first], sizes={first: grid}, prefetch_session_id=sid)
+            until(lambda m: m["type"] == "replay" and m["block_id"] == first)
+            deadline = time.monotonic() + 3
+            while len(connections) < 4 and time.monotonic() < deadline:
+                time.sleep(.025)
+            assert len(connections) == 4, connections
+            owner = size(first)["owner"]
+            assert owner
+            for bid in (second, third):
+                state = size(bid)
+                assert not state["owner"] and not state["desired"], state
+            lab("send", "-b", second, "hidden")
+            time.sleep(.2)
+            # A selection can be abandoned before AppKit sends a watch.
+            # Refreshes must resume even if that measurement never arrives.
+            send("saurus.prepare_tab", block_id=third)
+            lab("session", "rename", "tabs", "retitled")
+            until(lambda m: m["type"] == "state" and any(
+                s["label"] == "retitled" for s in m["state"]["sessions"]))
+            assert not size(third)["desired"]
+            send("saurus.state")
+            # Keep all server replies queued. Both the local replay and a
+            # keystroke at the remote PTY must precede the first grid reply.
+            gate.clear()
+            timeout = threading.Timer(4, gate.set)
+            timeout.start()
+            try:
+                send("saurus.prepare_tab", block_id=second)
+                watch = send.start("saurus.watch", blocks=[first, second], interactive=second,
+                                   sizes={second: grid}, prefetch_session_id=sid)
+                key = send.start("block.method", block_id=second, method="write", args={"data": "X"})
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == second)
+                assert b64decode(replay["data"]).count(b"tab1>hidden") == 1
+                while "tab1>hiddenX" not in lab("capture", "-b", second, "--trim"):
+                    assert not gate.is_set(), "first keystroke waited for the grid reply"
+                    time.sleep(.02)
+                assert not gate.is_set()
+            finally:
+                timeout.cancel()
+                gate.set()
+            send.finish(watch)
+            assert send.finish(key)["bytes_written"] == 1
+            output = until(lambda m: m["type"] == "output" and m["block_id"] == second)
+            assert b64decode(output["data"]) == b"X"
+            state = size(second)
+            assert state["owner"] == owner and state["columns"] == grid["cols"]
+            assert len(connections) == 4 and not size(third)["desired"]
+            send("saurus.watch", blocks=[])
+            assert not size(first)["owner"] and not size(second)["owner"]
+            print("Unvisited Rex tabs kept their grids. First replay and input preceded resize replies.")
+
+
+def first_visit(helper=SAURUS):
+    with endpoint(REX) as lab, delayed(lab, .12) as address:
+        for index in range(4):
+            args = ("new", "Lab") if not index else ("window", "new", f"tab{index}", "-s", "Lab")
+            lab(*args, "--shell=none", "--", "/bin/sh", "-c",
+                'stty raw -echo; printf "%s" "$1"; exec /bin/cat', "pane", f"tab-{index}>")
+        env = dict(lab.env, SAURUS_FIRST_VISIT=address, SAURUS_TEST_HELPER=str(Path(helper).resolve()))
+        proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "firstRemoteTabVisit"],
+                              cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=55)
+        for line in proc.stdout.splitlines():
+            if line.startswith("First visit "):
+                print(Path(helper).name, line, flush=True)
+        assert proc.returncode == 0 and "firstRemoteTabVisit() passed" in proc.stdout, proc.stdout[:1500]
+
+
 def split_switch(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for name in ("first", "second"):
@@ -600,6 +688,8 @@ if __name__ == "__main__":
     ordered_input()
     input_during_handoff()
     recover_stream()
+    prefetch_input()
+    first_visit()
     for server in (REX, SAURUS):
         forwarded_input(server)
         replay_boundaries(server)

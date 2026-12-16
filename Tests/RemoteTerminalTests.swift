@@ -254,3 +254,74 @@ import Testing
   }
   #expect(!ws.notice.contains("cell pixel metrics"))
 }
+
+private struct RemoteTabsView: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    if let tab = ws.tab { LayoutView(ws: ws, tab: tab) }
+  }
+}
+
+// Use the same SwiftUI content and AppKit window throughout. A sibling tab
+// has no native view or measured size until its first visit.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_FIRST_VISIT"] != nil))
+@MainActor func firstRemoteTabVisit() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Host("tabs", "Lab", try #require(env["SAURUS_FIRST_VISIT"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<1000 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  ws.connect(h)
+  try await waitFor("connect") { h.connected && h.session?.tabs.count == 4 }
+  let tabs = try #require(h.session?.tabs)
+  for i in [3, 0, 1, 2] {
+    let id = try #require(tabs[i].focused?.id)
+    #expect(h.surfaces[id] == nil)
+    let start = ContinuousClock.now
+    ws.select(h, tabs[i])
+    let surface = try #require(h.surfaces[id])
+    func screen() -> String { surface.session.readViewportText() ?? "" }
+    do {
+      try await waitFor("mounted \(i)") {
+        surface.state.attachedPlatformView?.window === window && screen().contains("tab-\(i)>")
+      }
+    } catch {
+      print("Mount failed", i, surface.state.attachedPlatformView?.window === window, surface.ready,
+            h.surfaces[id] === surface, ws.block?.id == id, surface.session.pendingOutputByteCount,
+            screen().prefix(140).debugDescription,
+            surface.state.surface?.readScreenText()?.prefix(140).debugDescription ?? "-",
+            String(describing: surface.state.surfaceSize))
+      throw error
+    }
+    let first = start.duration(to: .now)
+    try #require(surface.state.paste(text: "input-\(i)"))
+    try await waitFor("echo \(i)") { screen().contains("tab-\(i)>input-\(i)") }
+    print("First visit \(i) to viewport \(first), to echo \(start.duration(to: .now))")
+    #expect(screen().components(separatedBy: "tab-").count == 2)
+    #expect(screen().components(separatedBy: "input-").count == 2)
+    #expect(ws.notice.isEmpty)
+    // Allow the background connections initiated by the first mount to finish.
+    if i == 3 { try await Task.sleep(for: .milliseconds(750)) }
+  }
+}
