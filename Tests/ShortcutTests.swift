@@ -704,7 +704,7 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
       #expect(ws.handle(repeated))
     }
     let up = try event(.keyUp)
-    #expect(ws.releaseForwardedKey(up) == !flags.contains(.control))
+    #expect(ws.releaseForwardedKey(up) == (code != 40))
   }
   try await waitFor("two servers") {
     ws.hosts.count == 2 && ws.hosts.allSatisfy { $0.connected && $0.block != nil }
@@ -734,5 +734,14 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
       (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("[46;9:3u") == true
     }
     #expect(ws.sidebar && !ws.activity)
+    // Control-B is a terminal key locally. On a remote pane the same
+    // callback performs a Mac action once, suppressing repeats and release.
+    ws.select(host, try #require(host.tab))
+    try stroke("b", 11, .control, held: true)
+    type("done")
+    try await waitFor("conditional key on \(dir)") {
+      (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("done") == true
+    }
+    #expect(ws.sidebar == (host === ws.local))
   }
 }

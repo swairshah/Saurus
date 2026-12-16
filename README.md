@@ -208,7 +208,21 @@ rex.bind("resize/left", "pane.resize", {direction="left", amount=3})
 
 Press Control-K, then H to see the choices, or R to resize with the arrow keys. Escape cancels a sequence or exits the current mode. A mode can bind Escape explicitly. Use `once=true` in the enter action to leave after one shortcut. Nonexclusive modes check the next mode down before using the normal shortcuts. To block one key inside a mode, use `rex.unbind("resize/left")`.
 
-A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks decline a sequence, only the final key reaches the terminal.
+A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
+
+Callbacks run in the local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. For example, this binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
+
+```lua
+rex.bind("ctrl+b", function(ctx, ev)
+  if not ctx.server then return false end
+  if ev.action == "press" then
+    assert(rex.client.perform{action="client.sidebar.toggle"})
+  end
+  return true
+end)
+```
+
+Declare actions, modes, event handlers and named shortcuts when the file loads. After loading, you can change the functions bound to an existing shortcut using `rex.bind` and `rex.unbind`. The current keypress finishes with its original list of functions. Changes apply to subsequent presses. Use `rex.client.perform` inside a key callback. Only named actions can queue client actions for their caller.
 
 For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
 

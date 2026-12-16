@@ -180,6 +180,13 @@ end
 rex.bind("cmd+/",pass)
 rex.bind("ctrl+[KeyK]>b",pass)
 rex.bind("cmd+.",pass)
+rex.bind("ctrl+b",function(ctx,ev)
+  if not ctx.server then return false end
+  if ev.action=="press" then
+    assert(rex.client.perform{action="client.sidebar.toggle"})
+  end
+  return true
+end)
 """ if lab is local else """
 local function intercept() error("the other host must not see the binding") end
 rex.bind("b",intercept)
@@ -209,9 +216,12 @@ rex.bind("cmd+/",intercept)
         ]
         for lab in (local, remote):
             actual = (lab.home / "keys.raw").read_bytes()
-            assert actual == ("\x1b[47;9u\x1b[47;9:3uπ"
-                              "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
-                              "\x1b[46;9u\x1b[46;9:3u").encode(), (lab is local, actual)
+            expected = ("\x1b[47;9u\x1b[47;9:3uπ"
+                        "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
+                        "\x1b[46;9u\x1b[46;9:3u").encode()
+            if lab is local:
+                expected += b"\x1b[98;5u\x1b[98;5:2u\x1b[98;5:3u"
+            assert actual == expected + b"done", (lab is local, actual)
         print(f"Declined Lua shortcuts kept key order, repeats and releases on local and {Path(server).name} panes.")
 
 
