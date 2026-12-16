@@ -341,6 +341,11 @@ struct Pane: View {
       }
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
         .frame(width: ws.sidebar ? 15 : 20)
+        .overlay(alignment: .topTrailing) {
+          if ws.paneIndicator(ws.host, block) == .program("done") {
+            ProgramIndicator(reason: .program("done"), dark: ws.dark, background: ws.chrome)
+          }
+        }
       let title = ws.displayTitle(block)
       let name = Text(title.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
       if layer.floating {

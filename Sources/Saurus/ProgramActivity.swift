@@ -130,7 +130,10 @@ struct ActivityRow: View {
       ProgramIcon(ws: ws, block: item.pane, selected: current, focused: current, host: item.host)
         .scaleEffect(size / 13).frame(width: 20 * size / 13, height: 22 * size / 13)
         .overlay(alignment: .topTrailing) {
-          if item.unread { Circle().fill(ws.themeAccent).frame(width: 7, height: 7) }
+          if item.unread {
+            let reason = ws.unreadPanes[item.id] ?? .manual
+            ProgramIndicator(reason: reason, dark: ws.dark, background: ws.chrome, scale: size / 13)
+          }
         }
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title).font(.system(size: size, weight: .medium)).lineLimit(1)

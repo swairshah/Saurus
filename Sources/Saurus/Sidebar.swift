@@ -186,6 +186,25 @@ struct ProgramIcon: View {
     }
   }
 }
+struct ProgramIndicator: View {
+  let reason: UnreadReason
+  let dark: Bool
+  let background: Color
+  var scale: CGFloat = 1
+
+  var body: some View {
+    let done = reason == .program("done")
+    let blue = Color(terminalHex: dark ? "83b4e2" : "669ad1")
+    Circle()
+      .fill(done ? blue : Color.accentColor)
+      .frame(width: 7 * scale, height: 7 * scale)
+      .overlay(Circle().stroke(background, lineWidth: scale))
+      .offset(x: scale, y: done ? 0 : -scale)
+      .accessibilityLabel(done ? "Finished" : "Unread")
+      .allowsHitTesting(false)
+  }
+}
+
 struct Status: View {
   let block: Block
   var body: some View {
@@ -203,7 +222,6 @@ struct Status: View {
         }
       case "error": Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
       case "blocked": Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-      case "done": Circle().fill(.green).frame(width: 7, height: 7)
       case "idle": Circle().stroke(.secondary).frame(width: 7, height: 7)
       default: EmptyView()
       }
@@ -244,7 +262,9 @@ struct TabRow: View {
   }
   var title: TerminalTitle { ws.displayTitle(tab) }
   var appearance: some View {
-    HStack(spacing: 7 * grid.scale) {
+    let indicator = ws.tabIndicator(h, tab)
+    let trailing = ws.trailingActivity(h, tab)
+    return HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
       TabIconStack(count: min(maximum, icons.count)) { index in
@@ -252,12 +272,13 @@ struct TabRow: View {
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
       }.scaleEffect(grid.scale)
         .frame(
-          width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : nil, height: 22 * grid.scale
+          width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : indicator == nil ? nil : 8 * grid.scale,
+          height: 22 * grid.scale
         )
-        .overlay(alignment: .topTrailing) {
-          if ws.tabUnread(h, tab) {
-            Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-              .overlay(Circle().stroke(ws.chrome, lineWidth: 1)).offset(x: 1, y: -1)
+        .overlay(alignment: maximum > 0 ? .topTrailing : .center) {
+          if let indicator {
+            ProgramIndicator(reason: indicator, dark: ws.dark,
+                             background: selected ? ws.selectedTab : ws.tabStrip, scale: grid.scale)
           }
         }
       Color.clear.frame(height: 22 * grid.scale).overlay(alignment: .leading) {
@@ -276,7 +297,7 @@ struct TabRow: View {
         startPoint: .leading, endPoint: .trailing)
     )
     .padding(
-      .trailing, hover || ws.muted.contains(tab.id) || tab.alert != nil ? 17 * grid.scale : 0
+      .trailing, hover || ws.muted.contains(tab.id) || trailing != nil ? 17 * grid.scale : 0
     )
     .overlay(alignment: .trailing) {
       if hover {
@@ -291,10 +312,8 @@ struct TabRow: View {
           .help(ws.rangeIncluding(h, tab.id) == nil ? "Close Tab" : "Close Selected Tabs")
       } else if ws.muted.contains(tab.id) {
         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
-      } else if let alert = tab.alert, ws.enabled("notifications.activity.tab_activity"),
-        ws.statusEnabled(alert.state, "tabs")
-      {
-        Status(block: alert)
+      } else if let trailing {
+        Status(block: trailing)
       }
     }
     .padding(.horizontal, 10).frame(height: grid.row)
