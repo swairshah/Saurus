@@ -105,6 +105,9 @@ func (info paneInspection) details() M {
 				rank = order
 			}
 		}
+		if rows := desktopStatusRows(records); rows != nil {
+			result["status_rows"] = rows
+		}
 	}
 	return result
 }

@@ -51,6 +51,45 @@ func TestForegroundNames(t *testing.T) {
 	}
 }
 
+func TestDesktopTaskRows(t *testing.T) {
+	f := setup(t)
+	id := f.create()
+	f.d.Lock()
+	b := f.d.blocks[id]
+	b.status("state=working:app=claude:title=UmV2aWV3")
+	b.status("id=tests:state=blocked:msg=YXBwcm92ZQ")
+	rows, summary := b.StatusRows, b.State
+	f.d.Unlock()
+	if len(rows) != 2 || str(rows[0], "title") != "Review" || str(rows[1], "effective_app") != "claude" ||
+		str(rows[1], "msg") != "approve" || summary != "blocked" {
+		t.Fatal(rows, summary)
+	}
+	info := paneInspection{process: &controlQuery{}, title: &controlQuery{},
+		status: &controlQuery{result: M{"records": []any{rows[1], rows[0]}}}}
+	if got := info.details(); !bytes.Equal(encoded(got["status_rows"]), encoded(rows)) || got["state"] != summary {
+		t.Fatal(got)
+	}
+	if err := f.d.save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(stateDir(), "state.json"))
+	if err != nil || bytes.Contains(data, []byte("status_rows")) || bytes.Contains(data, []byte("approve")) {
+		t.Fatalf("task text persisted: %v", err)
+	}
+	f.d.Lock()
+	defer f.d.Unlock()
+	b.status("id=tests:state=clear")
+	if b.StatusRows != nil || b.RecordCount != 1 {
+		t.Fatal("stale task preview")
+	}
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"} {
+		b.status("id=" + name + ":state=done")
+	}
+	if len(b.StatusRows) != 8 || b.RecordCount != 10 || bytes.Contains(encoded(b.StatusRows), []byte("owner")) {
+		t.Fatal(b.StatusRows)
+	}
+}
+
 func TestStatusFollowsProcessLifetime(t *testing.T) {
 	b := &Block{PID: 22, records: map[string]M{
 		"agent":  {"owner": M{"pid": 45}, "app": "codex", "state": "working"},

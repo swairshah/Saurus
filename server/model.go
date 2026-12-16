@@ -600,6 +600,7 @@ func (d *Server) save() error {
 			b.StatusTitle = ""
 			b.StatusApp = ""
 			b.RecordCount = 0
+			b.StatusRows = nil
 			b.Owner = ""
 		}
 	}

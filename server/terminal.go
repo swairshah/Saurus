@@ -41,6 +41,7 @@ type Block struct {
 	StatusApp                       string `json:"app,omitempty"`
 	StatusTitle                     string `json:"status_title,omitempty"`
 	RecordCount                     int    `json:"status_count,omitempty"`
+	StatusRows                      []M    `json:"status_rows,omitempty"`
 	blobs                           []blob
 	nextBlob, cellWidth, cellHeight int
 	token                           string
@@ -316,6 +317,22 @@ func (b *Block) reportStatus(body string, emit func(string, M)) bool {
 	}
 	return true
 }
+
+// Preserve the task hierarchy for desktop previews without copying process
+// owners or the entire status history into every snapshot. A single report
+// already fits in the block summary. Leave the full program_status API intact.
+func desktopStatusRows(records []M) []M {
+	if len(records) < 2 {
+		return nil
+	}
+	slices.SortFunc(records, func(a, b M) int { return strings.Compare(str(a, "id"), str(b, "id")) })
+	rows := make([]M, min(len(records), 8))
+	for i := range rows {
+		rows[i] = fields(records[i], "id state progress app effective_app title msg")
+	}
+	return rows
+}
+
 func (b *Block) summarize() {
 	rank := map[string]int{"blocked": 5, "error": 4, "working": 3, "done": 2, "idle": 1}
 	b.State = ""
@@ -324,6 +341,14 @@ func (b *Block) summarize() {
 	b.StatusApp = ""
 	b.StatusTitle = ""
 	b.RecordCount = len(b.records)
+	b.StatusRows = nil
+	if b.RecordCount > 1 {
+		records := make([]M, 0, b.RecordCount)
+		for id := range b.records {
+			records = append(records, b.statusRecord(id))
+		}
+		b.StatusRows = desktopStatusRows(records)
+	}
 	newest := ""
 	for key, record := range b.records {
 		if s := str(record, "state"); rank[s] > rank[b.State] || (rank[s] == rank[b.State] && str(record, "updated_at") > newest) {
