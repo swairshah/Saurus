@@ -638,7 +638,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if len(deferred) != 0 {
 			requests = deferred
 		}
-		if barrier || len(writes) >= maxControlBatch || len(pending) >= 96 || len(writes) > 0 && len(deferred) > 0 {
+		if barrier || len(writes) >= maxControlBatch || len(pending) >= 96 {
 			requests = nil
 		}
 		changes, schedule := d.changed, due
@@ -741,10 +741,24 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
+			// Explicitly addressed key messages share Rex's ordered queue
+			// with client.action writes. Do not wait a round trip per event
+			// or resolve the pane again after a tab switch.
+			key := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
+				(method == "client.key" || method == "block.event" && str(obj(p, "event"), "type") == "key")
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
 				d.streams[str(p, "block_id")] != nil
-			if !ordered && len(writes) > 0 {
+			if !ordered && !key && len(writes) > 0 {
 				deferred <- msg
+				barrier = true
+				continue
+			}
+			if key {
+				id, err := d.sendControl("desktop:", method, p)
+				if err != nil {
+					return err
+				}
+				pending[id] = msg["id"]
 				continue
 			}
 			var watched *terminalStream

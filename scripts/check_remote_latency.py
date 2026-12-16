@@ -184,6 +184,63 @@ def ordered_input():
             assert latency < 1.5 * rtt, latency
 
 
+def forwarded_input(server):
+    # Interleave a direct write, a forwarded shortcut and a local Lua
+    # fallback. A release must never pass its press or run a second callback.
+    rtt = .17
+    with endpoint(server) as lab, delayed(lab, rtt) as address:
+        lab("new", "keys", "--shell=none", "--", "/bin/sh", "-c",
+            "stty raw -echo; printf '\\033[>31uready'; exec /bin/cat")
+        sid = json.loads(lab("ls", "--json"))["sessions"][0]["session_id"]
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        pane = dict(block_id=bid, session_id=sid)
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Forwarded keys")
+            send("saurus.watch", blocks=[bid])
+            assert b"ready" in b64decode(until(lambda m: m["type"] == "replay")["data"])
+            messages = []
+            def write(value):
+                messages.append(("block.method", dict(block_id=bid, method="write",
+                                                    args={"data": value}), {"bytes_written": len(value)}))
+            write("start")
+            for k in "abcd":
+                for action in ("press", "repeat", "release"):
+                    key = dict(key="key_" + k, text=k, action=action, unshifted_codepoint=ord(k))
+                    if k in "ac":
+                        messages.append(("client.key", dict(**pane, key=key), {"handled": False}))
+                    else:
+                        messages.append(("block.event", dict(**pane, event=dict(type="key", payload=key)), {}))
+                write("-")
+            write("end")
+            frame = "\x1b[{0};;{0}u\x1b[{0};1:2;{0}u\x1b[{0};1:3u-"
+            expected = ("start" + "".join(frame.format(ord(k)) for k in "abcd") + "end").encode()
+
+            def run(inputs, wanted, delay):
+                tokens = []
+                for method, payload, result in inputs:
+                    if delay:
+                        time.sleep(delay)
+                    last = time.monotonic()
+                    tokens.append((send.start(method, **payload), result))
+                echo = b""
+                while len(echo) < len(wanted):
+                    echo += b64decode(until(lambda m: m["type"] == "output")["data"])
+                latency = time.monotonic() - last
+                assert echo == wanted, echo[:256]
+                for token, result in tokens:
+                    assert send.finish(token) == result
+                return latency
+
+            latency = run(messages, expected, .009)
+            print(f"{Path(server).name} 170 ms RTT, interleaved key, block event and write, last echo {latency*1000:.0f} ms", flush=True)
+            assert latency < 2 * rtt, latency
+            # Fill the ordered queue without pauses. A write handled directly
+            # on the socket would overtake the preceding key or key-up.
+            copies = 18
+            run(messages * copies, expected * copies, 0)
+            print(f"{Path(server).name} {len(messages)*copies} consecutive input requests arrived in order.", flush=True)
+
+
 def desktop(server, rtt=.04, *, bash=None):
     with endpoint(server) as lab, delayed(lab, rtt) as address:
         if bash:
@@ -504,6 +561,7 @@ if __name__ == "__main__":
     input_during_handoff()
     recover_stream()
     for server in (REX, SAURUS):
+        forwarded_input(server)
         replay_boundaries(server)
         desktop(server)
         first_wheel(server)
