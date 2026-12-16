@@ -57,6 +57,32 @@ type paneInspection struct {
 	process, title, status, step, plugin *controlQuery
 }
 
+type foregroundChange struct {
+	identity  foregroundIdentity
+	cwd       string
+	ancestors []int
+}
+
+func readForegroundChange(payload M) foregroundChange {
+	update := foregroundChange{identity: programIdentity(payload), cwd: str(obj(payload, "foreground"), "cwd")}
+	for _, a := range asMaps(payload, "ancestors") {
+		update.ancestors = append(update.ancestors, int(num(a, "pid", 0)))
+	}
+	return update
+}
+
+// A restarted shell needs fresh child and exit information. The usual
+// foreground transitions describe the existing shell or its descendants.
+func (u foregroundChange) apply(details M) bool {
+	child := int(num(details, "pid", 0))
+	if child <= 1 || u.identity.PID <= 1 || u.identity.Name == "" || u.cwd == "" ||
+		(u.identity.PID != child && !slices.Contains(u.ancestors, child)) {
+		return false
+	}
+	details["foreground"], details["program"], details["cwd"] = u.identity, u.identity.Name, u.cwd
+	return true
+}
+
 func (batch *controlBatch) inspect(sid string, b M) paneInspection {
 	bid := str(b, "block_id")
 	method := func(name string) *controlQuery {
@@ -134,6 +160,8 @@ func flattened(n M) M {
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
+	foregrounds := d.foregrounds
+	d.foregrounds = make(map[string]foregroundChange)
 	d.revisions = map[string]bool{}
 	d.metadata = map[string]bool{}
 	d.refreshList = false
@@ -245,6 +273,9 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 						continue
 					}
 					blocks[bid] = b
+					if change, ok := foregrounds[bid]; ok && !force && !changed[bid] {
+						changed[bid] = !change.apply(d.details[bid])
+					}
 					if changed[bid] || force || d.details[bid] == nil {
 						inspections[bid] = metadata.inspect(sid, b)
 					}

@@ -183,6 +183,40 @@ func TestPaneUpdatesPreserveLayoutEvents(t *testing.T) {
 	}
 }
 
+func TestForegroundReportsReuseOnlyKnownChildren(t *testing.T) {
+	c := &publicClient{changed: make(chan struct{}, 1), metadata: map[string]bool{},
+		foregrounds: map[string]foregroundChange{}}
+	process := M{
+		"session_id": "s", "block_id": "b",
+		"foreground": M{"pid": float64(20), "name": "node", "script": "pi.js", "cwd": "/work", "path": "/usr/bin/node"},
+		"ancestors":  []any{M{"pid": float64(10)}},
+	}
+	c.event(wireEvent("terminal.process_changed", process))
+	current := M{"pid": float64(10), "state": "working", "title": "Editor"}
+	if c.metadata["b"] || !c.foregrounds["b"].apply(current) || len(c.changed) != 1 {
+		t.Fatal("complete event required a second inspection")
+	}
+	expected := foregroundIdentity{PID: 20, Name: "node", Script: "pi.js", Executable: "node"}
+	if current["foreground"] != expected || current["cwd"] != "/work" || current["program"] != "node" ||
+		current["state"] != "working" || current["title"] != "Editor" {
+		t.Fatalf("incorrect foreground details %v", current)
+	}
+	if c.foregrounds["b"].apply(M{"pid": float64(30)}) {
+		t.Fatal("reused stale child details after a restart")
+	}
+	c.event(wireEvent("terminal.program_status_changed", process))
+	process["foreground"] = M{"pid": float64(10), "name": "zsh", "cwd": "/home"}
+	c.event(wireEvent("terminal.process_changed", process))
+	if !c.metadata["b"] || !c.foregrounds["b"].apply(current) || current["program"] != "zsh" {
+		t.Fatal("return to shell lost a simultaneous status update")
+	}
+	delete(process, "foreground")
+	c.event(wireEvent("terminal.process_changed", process))
+	if c.foregrounds["b"].apply(current) {
+		t.Fatal("incomplete event replaced the foreground process")
+	}
+}
+
 func TestPublicEventDelivery(t *testing.T) {
 	c := &publicClient{changed: make(chan struct{}, 1), exits: map[string]M{}, metadata: map[string]bool{}, revisions: map[string]bool{}}
 	c.event(wireEvent("terminal.child_exited", M{"session_id": "s", "block_id": "b", "exit_code": float64(7)}))

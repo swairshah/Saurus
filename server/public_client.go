@@ -31,6 +31,7 @@ type publicClient struct {
 	revisions   map[string]bool
 	refreshList bool
 	metadata    map[string]bool
+	foregrounds map[string]foregroundChange
 	exits       map[string]M
 	exitOrder   []string
 	script      *Runtime
@@ -128,7 +129,16 @@ func (r *publicClient) event(e M) {
 			r.exits[bid] = obj(p, "payload")
 		case "step_changed":
 			r.revisions[sid] = true
-		case "title_changed", "pwd_changed", "process_changed", "program_status_changed", "program_status_removed":
+		case "process_changed":
+			// The notification already includes the foreground process.
+			// Keep only the desktop fields until the next refresh. Other
+			// pending changes for this pane still require a full inspection.
+			if r.foregrounds != nil && str(p, "creator_name") == terminal {
+				r.foregrounds[bid] = readForegroundChange(obj(p, "payload"))
+				r.signal()
+				return
+			}
+		case "title_changed", "pwd_changed", "program_status_changed", "program_status_removed":
 			// These fields come from the block itself. Re-reading the
 			// window tree first would stall a foreground handoff for an
 			// extra round trip. Layout events still invalidate that tree.
