@@ -62,6 +62,59 @@ def check(server, reference):
             assert all(not lab("capture", "-b", block, "--trim").strip() for block in (first, last))
             print(label, "picked both adjacent dividers and rejected unavailable resizes.", flush=True)
 
+            def pid():
+                return json.loads(lab("block", "call", "process", "-b", middle))["child"]["pid"]
+
+            def bounds(count):
+                layers = [layer for layer in view()["layers"] if layer["kind"] == "floating"]
+                return layers[-1]["bounds"] if len(layers) == count else None
+
+            def at(x):
+                current = bounds(1)
+                return current and abs(current[0] - x) < .00001
+
+            original = pid()
+            api("block.close", session_id=sid, block_id=last)
+            api("session.resize_pane", session_id=sid, before_block_id=first, after_block_id=middle,
+                direction="horizontal", ratio=.5)
+            api("session.focus_block", session_id=sid, block_id=middle)
+            time.sleep(.25)
+            action("pane.float")
+            x, y, w, h = wait_for("floating on right", lambda: bounds(1))
+            assert .48 < w < .5 and abs(x + w - 1) < .00001, (x, y, w, h)
+            assert round(y, 5) == .2 and round(h, 5) == .6
+            action("pane.move.right", unavailable=True)
+            action("pane.resize", direction="left", unavailable=True)
+            action("pane.move", direction="left")
+            wait_for("move left", lambda: at(x - .1))
+            action("pane.move.right")
+            wait_for("move right", lambda: at(x))
+            for _ in range(6):
+                action("pane.move.left")
+                x = max(0, x - .1)
+                wait_for("move toward left edge", lambda: at(x))
+            action("pane.move.left", unavailable=True)
+            action("pane.float")
+            wait_for("docked", lambda: len(view()["layers"]) == 1)
+            window = view()
+            root = window["layers"][0]["layout"]["split"]
+            assert root["direction"] == "horizontal" and root["before"]["block_id"] == middle, root
+            assert root["after"]["block_id"] == first and window["focused_block_id"] == middle
+            assert original == pid() and lab("capture", "-b", middle, "--trim").strip() == "a"
+            print(label, "floated, moved and docked the same focused terminal on the opposite side.", flush=True)
+
+            api("block.close", session_id=sid, block_id=first)
+            time.sleep(.2)
+            action("pane.float", unavailable=True)
+            action("pane.new_floating")
+            initial = wait_for("first new window", lambda: bounds(1))
+            assert [round(v, 5) for v in initial] == [.225, .2, .55, .6], initial
+            action("pane.new_floating")
+            second = wait_for("second new window", lambda: bounds(2))
+            assert second[0] > initial[0] and second[1] > initial[1], (initial, second)
+            assert second[2:] == initial[2:] and original == pid()
+            print(label, "kept the final tile in place and cascaded two new floating terminals.", flush=True)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

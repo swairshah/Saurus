@@ -47,7 +47,7 @@ def check(server):
         assert active["window_id"] not in (first["window_id"], second["window_id"])
         floating = next(l for l in active["layers"] if l["kind"] == "floating")
         assert floating["blocks"][0]["block_id"] == bid
-        assert [round(v, 3) for v in floating["bounds"]] == [0.3, 0.15, 0.45, 0.5]
+        assert [round(v, 3) for v in floating["bounds"]] == [0.4, 0.15, 0.45, 0.5]
         assert pid() == original and "still-here" in lab("capture", "-b", bid, "--trim")
         print(f"{Path(server).name} moved a floating pane twice with its PID, output and bounds intact.")
 

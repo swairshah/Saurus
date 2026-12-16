@@ -35,27 +35,13 @@ struct LayerView: View {
   var floating: Bool { layer.floating && tab.zoom.isEmpty }
   var area: CGRect {
     if !floating { return CGRect(origin: .zero, size: total) }
-    return CGRect(
-      x: layer.bounds[0] * total.width + delta.width,
-      y: layer.bounds[1] * total.height + delta.height,
-      width: max(210, layer.bounds[2] * total.width + resize.width),
-      height: max(125, layer.bounds[3] * total.height + resize.height))
+    return FloatingPlacement(size: total).frame(layer.bounds, move: delta, resize: resize)
   }
   func finishMove() {
-    let frame = area
-    guard total.width > 0 && total.height > 0 else { return }
+    defer { delta = .zero; resize = .zero }
+    guard let bounds = FloatingPlacement(size: total).normalized(area) else { return }
     ws.host.pendingLayerBounds[layer.id] = nil
-    ws.host.call(
-      "session.resize_layer",
-      [
-        "layer_id": layer.id,
-        "bounds": [
-          frame.minX / total.width, frame.minY / total.height, frame.width / total.width,
-          frame.height / total.height,
-        ],
-      ])
-    delta = .zero
-    resize = .zero
+    ws.host.call("session.resize_layer", ["layer_id": layer.id, "bounds": bounds])
   }
   var body: some View {
     let size = area.size
@@ -486,32 +472,38 @@ extension Layer {
     var next = prior ?? bounds
     guard floating, !minimized, next.count == 4 else { return nil }
     switch direction {
-    case "left": next[0] -= 0.05
-    case "right": next[0] += 0.05
-    case "up": next[1] -= 0.05
-    case "down": next[1] += 0.05
+    case "left": next[0] -= 0.1
+    case "right": next[0] += 0.1
+    case "up": next[1] -= 0.1
+    case "down": next[1] += 0.1
     default: return nil
     }
-    for i in 0...1 { next[i] = max(0, min(1 - next[i + 2], next[i])) }
+    for i in 0...1 {
+      let limit = max(0, 1 - next[i + 2])
+      if next[i] < 1e-9 { next[i] = 0 }
+      if next[i] > limit - 1e-9 { next[i] = limit }
+    }
     return next == (prior ?? bounds) ? nil : next
   }
 }
 
 extension Workspace {
-  func movePane(_ id: String, on h: Host, toward direction: String) {
+  func movePane(_ id: String, on h: Host, toward direction: String) -> Bool {
     guard h.connected, let bridge = h.bridge, !h.closingBlocks.contains(id),
-      let layer = h.sessions.lazy.flatMap(\.tabs).flatMap(\.layers).first(where: {
-        $0.blocks.contains { $0.id == id }
-      })
-    else { return }
+      let tab = h.tabContaining(id), tab.zoom.isEmpty,
+      let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } })
+    else { return false }
     guard layer.floating else {
+      let parts = LayoutPart.collect(layer.layout)
+      guard LayoutPart.divider(in: parts, block: id, toward: direction, fallback: false) != nil
+      else { return false }
       h.call("session.swap_blocks", ["block_id": id, "toward": direction])
-      return
+      return true
     }
     // Repeated key presses may arrive before the previous layout round trip.
     let key = layer.id
     guard let next = layer.shifted(toward: direction, from: h.pendingLayerBounds[key]?.bounds)
-    else { return }
+    else { return false }
     let token = UUID().uuidString
     h.pendingLayerBounds[key] = (token, next)
     h.routes[token] = { [weak self, weak h] reply in
@@ -520,5 +512,6 @@ extension Workspace {
       if let message = reply.object("error").text("message").nonempty { self?.show(message) }
     }
     bridge.send("session.resize_layer", ["layer_id": key, "bounds": next], id: token)
+    return true
   }
 }

@@ -532,9 +532,10 @@ extension Workspace {
       }
       return
     }
-    if action == "pane.resize" {
-      guard resizePane(args) else {
-        return decline("not_supported", #""Resize Pane" isn't available here right now."#)
+    if let performed = performPaneLayout(action, args) {
+      guard performed else {
+        let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
+        return decline("not_supported", "\"\(title)\" isn't available here right now.")
       }
     } else if let setting = preferences.first(where: { $0.action == action }) {
       change(setting, args)
@@ -575,7 +576,7 @@ extension Workspace {
       if copyScroll(name, a) { return }
       host.surfaces[block?.id ?? ""]?.scroller?.reveal()
     }
-    if extraCommand(name, a) { return }
+    if performPaneLayout(name, a) != nil || extraCommand(name, a) { return }
     if name.hasPrefix("pane.copy_mode.") {
       copyCommand(String(name.dropFirst("pane.copy_mode.".count)), a)
       return
@@ -695,24 +696,9 @@ extension Workspace {
         args["direction"] = dir
         h.call("session.focus_direction", args)
       }
-    case "pane.move", "pane.move.left", "pane.move.right", "pane.move.up", "pane.move.down":
-      movePane(key, on: h, toward: dir)
-    case "pane.resize": _ = resizePane(a)
     case "pane.balance":
       for layer in w?.layers ?? [] {
         h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.pendingSplitRatios).moves)
-      }
-    case "pane.float", "pane.new_floating":
-      let create = name == "pane.new_floating" || w?.blocks.count == 1
-      var request: Object = ["block_id": key, "focus": true]
-      if create {
-        guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
-        request["layout"] = layout
-      }
-      if create {
-        h.openTerminal("session.new_layer", request)
-      } else {
-        h.call("session.float_block", request)
       }
     case "pane.minimize_floating", "pane.minimize_all_floating":
       for layer in w?.layers ?? []

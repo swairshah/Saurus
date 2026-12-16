@@ -7,8 +7,8 @@ import Testing
   let layer = Layer(["kind": "floating", "bounds": [0.0, 0.75, 0.5, 0.25]])
   #expect(layer.shifted(toward: "left") == nil)
   #expect(layer.shifted(toward: "down") == nil)
-  #expect(layer.shifted(toward: "right") == [0.05, 0.75, 0.5, 0.25])
-  #expect(layer.shifted(toward: "up") == [0.0, 0.70, 0.5, 0.25])
+  #expect(layer.shifted(toward: "right") == [0.1, 0.75, 0.5, 0.25])
+  #expect(layer.shifted(toward: "up") == [0.0, 0.65, 0.5, 0.25])
   #expect(Layer(["kind": "tiled"]).shifted(toward: "up") == nil)
 }
 
@@ -45,8 +45,8 @@ import Testing
   ws.perform("pane.move", ["direction": "up"])
   try await waitFor("keyboard moves") {
     guard let f = floating(), h.pendingLayerBounds.isEmpty else { return false }
-    return abs(f.bounds[0] - start.bounds[0] - 0.1) < 0.001
-      && abs(f.bounds[1] - start.bounds[1] + 0.05) < 0.001
+    return abs(f.bounds[0] - start.bounds[0] - 0.2) < 0.001
+      && abs(f.bounds[1] - start.bounds[1] + 0.1) < 0.001
   }
   let moved = try #require(floating())
   #expect(moved.id == start.id && moved.bounds.suffix(2) == start.bounds.suffix(2))
@@ -66,4 +66,40 @@ import Testing
     guard let f = floating() else { return false }
     return abs(f.bounds[1] - start.bounds[1]) < 0.001
   }
+}
+
+@Test func floatingPlacementUsesSourceFrameAndClampsToWorkspace() throws {
+  let layout = FloatingPlacement(size: CGSize(width: 1312, height: 866))
+  let right = layout.float(CGRect(x: 660, y: 0, width: 652, height: 866))
+  #expect(abs(right[0] - 0.50304878) < 1e-7)
+  #expect(abs(right[2] - 0.49695122) < 1e-7)
+  #expect(abs(right[1] - 0.2) < 1e-7 && right[3] == 0.6)
+  let second = layout.newWindow(cascade: 1)
+  #expect(abs(second[0] - 0.24634146) < 1e-7)
+  #expect(abs(second[1] - 0.23233256) < 1e-7)
+  let tiny = layout.float(CGRect(x: 1212, y: 766, width: 100, height: 100))
+  #expect(abs(tiny[0] + tiny[2] - 1) < 1e-7)
+  #expect(abs(tiny[1] + tiny[3] - 1) < 1e-7)
+  let drag = layout.frame(tiny, move: CGSize(width: -5000, height: 5000))
+  #expect(drag.minX == 0 && drag.maxY == 866)
+  let resized = layout.frame(right, resize: CGSize(width: 400, height: -700))
+  #expect(resized.maxX == 1312 && resized.height == 150)
+  let wire = try #require(layout.normalized(resized))
+  #expect(wire[0] + wire[2] <= 1 && wire[1] + wire[3] <= 1)
+  let narrow = FloatingPlacement(size: CGSize(width: 150, height: 90))
+  #expect(narrow.newWindow(cascade: 2) == [0, 0, 1, 1])
+  #expect(FloatingPlacement(size: .zero).normalized(.zero) == nil)
+}
+
+@Test func dockingFollowsTheFloatingCenter() throws {
+  let layout = FloatingPlacement(size: CGSize(width: 1312, height: 866))
+  let parts = LayoutPart.collect([
+    "split_id": "root", "direction": "horizontal", "ratio": 0.5,
+    "before": ["block_id": "left"], "after": ["block_id": "right"],
+  ], size: layout.size, gap: 8)
+  let bottom = try #require(layout.dock([0.503049, 0.504619, 0.496951, 0.495381], onto: parts))
+  #expect(bottom.anchor == "right" && bottom.axis == "vertical" && bottom.side == "after")
+  let left = try #require(layout.dock([0.01, 0.2, 0.2, 0.6], onto: parts))
+  #expect(left.anchor == "left" && left.axis == "horizontal" && left.side == "before")
+  #expect(layout.dock(FloatingPlacement.initial, onto: []) == nil)
 }
