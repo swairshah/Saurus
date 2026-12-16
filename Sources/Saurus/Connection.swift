@@ -488,6 +488,8 @@ final class Host: Identifiable {
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
+  var watchedGuides = [String: String]()
+  var openingGuide = false
   var unseenOutput = Set<String>()
   var sizesOnWatch = false
   var supportsSelectionRanges = false

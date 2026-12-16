@@ -16,6 +16,14 @@ struct HostPreferences {
     guard let session = target.session else { return }
     defaults.set([target.host, session, target.tab], forKey: "lastWorkspace." + profile)
   }
+  // This belongs to the Mac app, not a particular server. Two windows can
+  // connect together, and a server can already have another client's guide.
+  @MainActor func beginFirstWorkspace() -> Bool {
+    guard !defaults.bool(forKey: "didOpenWorkspace") else { return false }
+    defaults.set(true, forKey: "didOpenWorkspace")
+    // Earlier builds already saved the selected tab when a window became key.
+    return lastWindow == nil
+  }
   var sidebarFilter: SidebarHostFilter {
     guard let data = defaults.data(forKey: "sidebarHostFilter"),
       let choice = try? JSONDecoder().decode(SidebarHostFilter.self, from: data)
@@ -81,6 +89,7 @@ extension Host {
     legacyIcons.removeAll()
     status = reason
     watching.removeAll()
+    watchedGuides.removeAll()
     closingBlocks.removeAll()
     pendingTabFocus = nil
     cancelSelectionRequest()

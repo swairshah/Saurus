@@ -65,3 +65,59 @@ import Testing
       to: URL(fileURLWithPath: path))
   }
 }
+
+@MainActor @Test func setupStartsOnceAcrossWindowsAndSkipsExistingProfiles() throws {
+  let suite = "saurus-setup-" + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let preferences = HostPreferences(defaults)
+  #expect(preferences.beginFirstWorkspace())
+  #expect(!HostPreferences(defaults).beginFirstWorkspace())
+  defaults.removePersistentDomain(forName: suite)
+  preferences.rememberWindow(WindowTarget(id: UUID(), host: "remote", tab: "tab", session: "session"))
+  #expect(!preferences.beginFirstWorkspace())
+  #expect(preferences.lastWindow?.host == "remote")
+}
+
+@MainActor @Test func setupSelectionWaitsForItsOwnSessionAndYieldsToNavigation() throws {
+  let ws = Workspace()
+  let host = ws.local
+  host.connected = true
+  host.bridge = Bridge("")
+  defer { host.detach("Done") }
+  func guide(_ id: String) -> Session {
+    let pane: Object = [
+      "creator_name": "com.superlogical.onboarding", "block_id": id, "session_id": id,
+    ]
+    let tab: Object = ["window_id": id, "focused_block_id": id, "layers": [["blocks": [pane]]]]
+    return Session(["session_id": id, "label": "Onboarding", "windows": [tab]])
+  }
+  host.sessions = [guide("prior")]
+  host.active = "prior"
+  ws.createGuide()
+  ws.welcome()
+  #expect(ws.tab == nil && host.routes.count == 1)
+  let reply = try #require(host.routes.keys.first)
+  ws.receive(["type": "response", "id": reply, "payload": ["session_id": "new"]], host)
+  #expect(ws.tab == nil)
+  let before = host.sessions
+  host.sessions.append(guide("new"))
+  host.reconcileSelection(previous: before, defaultSession: "prior", quick: false)
+  ws.refresh()
+  #expect(ws.block?.id == "new" && host.watchedGuides == ["new": "new"])
+  #expect(host.surfaces.isEmpty)
+  let requests = host.routes.count
+  ws.refresh()
+  #expect(host.routes.count == requests)
+  host.routes.removeAll()
+  ws.createGuide()
+  let pending = try #require(host.routes.keys.first)
+  ws.select(host, try #require(before.first?.tab))
+  ws.receive(["type": "response", "id": pending, "payload": ["session_id": "new"]], host)
+  #expect(ws.block?.id == "prior" && host.watchedGuides == ["prior": "prior"])
+  host.routes.removeAll()
+  ws.createGuide()
+  let failed = try #require(host.routes.keys.first)
+  ws.receive(["type": "response", "id": failed, "error": ["message": "Server full"]], host)
+  #expect(ws.block?.id == "prior" && !host.openingGuide && ws.notice == "Server full")
+}

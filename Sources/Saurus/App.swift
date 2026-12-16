@@ -37,7 +37,11 @@ struct SaurusApp: App {
     WindowGroup("Saurus", id: "workspace", for: WindowTarget.self) { $target in
       RootView(target: target)
         .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-        .onOpenURL { url in app.openURLs([url]) }
+        .onOpenURL { url in
+          // A cold launch into a folder or session already has a destination.
+          _ = HostPreferences().beginFirstWorkspace()
+          app.openURLs([url])
+        }
     }
     .handlesExternalEvents(matching: ["*"])
     .windowStyle(.hiddenTitleBar)
@@ -201,7 +205,13 @@ struct RootView: View {
             TopBar(ws: ws)
           }
           if ws.host.connected {
-            if let tab = ws.tab { LayoutView(ws: ws, tab: tab) } else { empty }
+            if let tab = ws.tab {
+              LayoutView(ws: ws, tab: tab)
+            } else if ws.host.openingGuide {
+              ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+              empty
+            }
           } else {
             VStack(spacing: 12) {
               Text(ws.host.status).foregroundStyle(.secondary)
@@ -286,7 +296,7 @@ struct RootView: View {
         open(id: "diagnostics")
       }
       ws.applyAppearanceMode()
-      ws.start()
+      ws.start(offerOnboarding: true)
       if ws.window?.isKeyWindow == true { MenuContext.shared.activate(ws) }
       if !ws.isQuick { AppPresence.shared.register(ws) }
     }

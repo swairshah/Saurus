@@ -50,6 +50,7 @@ extension Host {
 
   func cancelSelectionRequest() {
     selectionGeneration &+= 1
+    openingGuide = false
     pendingSelection = nil
     terminalLaunch = nil
   }
@@ -91,6 +92,7 @@ extension Host {
     else { return }
     active = sessions[i].id
     if let wid { sessions[i].active = wid }
+    openingGuide = false
     pendingSelection = nil
   }
 }

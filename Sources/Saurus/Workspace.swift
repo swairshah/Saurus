@@ -73,6 +73,9 @@ final class Workspace: ObservableObject {
   var tab: Tab? {
     // An absent or closed quick session must never display another session's shell.
     if isQuick { return host.sessions.first(where: { $0.id == host.active })?.tab }
+    // Don't briefly mount and resize the server's default terminal while
+    // the new walkthrough is being created.
+    if host.openingGuide { return nil }
     return host.tab
   }
   var block: Block? { tab?.focused }
@@ -181,6 +184,7 @@ final class Workspace: ObservableObject {
   @Published var width = SidebarWidth.clamp(UserDefaults.standard.double(forKey: "sidebarWidth"))
   @Published var dark = true
   private var initial = true
+  private var offerOnboarding = false
   private var monitor: Any?
   private var pendingSequence: DispatchWorkItem?
   var forwardedPresses = [UInt16: ForwardedPress]()
@@ -308,8 +312,9 @@ final class Workspace: ObservableObject {
       defaults.set(val, forKey: key)
     }
   }
-  func start() {
+  func start(offerOnboarding: Bool = false) {
     guard monitor == nil else { return }
+    self.offerOnboarding = offerOnboarding && !isQuick && pendingTarget == nil
     signal(SIGPIPE, SIG_IGN)
     installEventMonitor()
     connect(local)
@@ -579,8 +584,10 @@ final class Workspace: ObservableObject {
         initial = false
         if isQuick {
           openQuickSession()
+        } else if offerOnboarding && hostPreferences.beginFirstWorkspace() {
+          createGuide()
         } else if h.sessions.isEmpty && pendingTarget == nil {
-          newSession(h, "home")
+          newSession(h)
         }
       }
       if resume && resumeAfterLastTab() { return }
@@ -599,7 +606,7 @@ final class Workspace: ObservableObject {
       // The directory can finish after the initial local snapshot. If the
       // saved host no longer exists, finish normal first-window setup now.
       if !initial && host === local && local.connected && local.sessions.isEmpty {
-        newSession(local, "home")
+        newSession(local)
       }
     }
   }
@@ -649,6 +656,7 @@ final class Workspace: ObservableObject {
     for h in hosts where h.connected {
       let next: Set<String> = h === host ? ids : []
       let added = next.subtracting(h.surfaces.keys)
+      h.watchGuides(h === host ? panes : [])
       h.watch(next, controller: controller, workspace: self)
       sendTheme(h, to: added)
     }

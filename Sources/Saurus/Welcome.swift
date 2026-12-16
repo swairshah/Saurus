@@ -2,6 +2,13 @@ import SwiftUI
 
 extension Workspace {
   func welcome() {
+    guard local.connected else {
+      show("Connect to the local server before opening the walkthrough.")
+      return
+    }
+    revealHost(local)
+    collapsed.remove(local.id)
+    if local.openingGuide { return }
     for session in local.sessions {
       for tab in session.tabs {
         if let block = tab.blocks.first(where: { $0.onboarding }) {
@@ -11,11 +18,55 @@ extension Workspace {
         }
       }
     }
+    createGuide()
+  }
+
+  func createGuide() {
+    guard let bridge = local.bridge, !local.openingGuide else { return }
     host = local
-    let block = ["flavor": "com.superlogical.onboarding.onboarding", "label": "Welcome"]
-    local.openTab(
-      "session.create", ["label": "Welcome", "initial_windows": [["layout": ["block": block]]]]
-    )
+    local.cancelSelectionRequest()
+    local.openingGuide = true
+    let generation = local.selectionGeneration
+    let token = UUID().uuidString
+    local.routes[token] = { [weak self] response in
+      guard let self, local.selectionGeneration == generation else { return }
+      let result = response.object("payload")
+      if result.text("session_id").isEmpty {
+        local.openingGuide = false
+        show(response.object("error").text("message").nonempty ?? "Couldn’t open the walkthrough.")
+        if local.connected && local.sessions.isEmpty && host === local { newSession(local) }
+      } else {
+        local.followCreatedTab(result, session: "")
+      }
+      refresh()
+    }
+    let block = ["flavor": "com.superlogical.onboarding.onboarding", "label": "Get Started with Saurus"]
+    bridge.send(
+      "session.create", ["label": "Onboarding", "initial_windows": [["layout": ["block": block]]]],
+      id: token)
+  }
+}
+
+extension Host {
+  // A walkthrough has a server owner but no PTY, display stream or grid.
+  // Request a turn without taking it away from another visible client.
+  func watchGuides(_ panes: [Block]) {
+    var next = [String: String]()
+    for pane in panes where pane.onboarding && !closingBlocks.contains(pane.id) {
+      next[pane.id] = pane.session.nonempty ?? session?.id
+    }
+    guard next != watchedGuides, let bridge else { return }
+    func change(_ id: String, _ sid: String, own: Bool) {
+      let token = UUID().uuidString
+      // A close or move can reach the server before this visibility change.
+      routes[token] = { _ in }
+      var args: Object = ["session_id": sid, "block_ids": [id]]
+      if own { args["mode"] = "request" }
+      bridge.send(own ? "session.own_block" : "session.disown_block", args, id: token)
+    }
+    for (id, sid) in watchedGuides where next[id] != sid { change(id, sid, own: false) }
+    for (id, sid) in next where watchedGuides[id] != sid { change(id, sid, own: true) }
+    watchedGuides = next
   }
 }
 
@@ -162,7 +213,7 @@ struct Welcome: View {
     }) {
       ws.select(ws.host, t, block: t.blocks.first(where: { !$0.onboarding && !$0.plugin })?.id)
     } else {
-      ws.newSession(ws.host, "home")
+      ws.newSession(ws.host)
     }
   }
 
