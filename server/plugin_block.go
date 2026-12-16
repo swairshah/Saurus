@@ -90,8 +90,8 @@ func (d *Server) pluginEvent(name string, data M) {
 		if !ok {
 			return
 		}
+		payload = M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": kind, "payload": creatorPayload(name, data)}
 		name = "block_event"
-		payload = M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": kind, "payload": data}
 	}
 	for _, b := range d.blocks {
 		if b.plugin == nil || b.Session != sid || b.held {

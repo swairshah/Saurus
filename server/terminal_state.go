@@ -115,7 +115,7 @@ func (b *Block) clipboard(body string) (M, bool) {
 	}
 	b.nextBlob++
 	b.clip = clip{blob{b.nextBlob, string(data)}, time.Now().Add(time.Minute)}
-	event := M{"id": b.nextBlob, "total": len(data)}
+	event := M{"id": b.nextBlob, "bytes": len(data)}
 	if len(data) <= 49152 {
 		event["text"] = string(data)
 	}

@@ -696,20 +696,32 @@ func wireEvent(name string, data M) M {
 		event["payload"] = fields(data, "block_id creator_name name payload")
 	}
 	if prefix, key, ok := strings.Cut(name, "."); ok {
-		payload := data
-		switch name {
-		case "terminal.program_status_changed", "terminal.program_status_removed":
-			payload = fields(data, "id ids record reason")
-		case "terminal.desktop_notification":
-			payload = fields(data, "title body")
-		case "terminal.program_resume_changed":
-			payload = fields(data, "records reason")
-		case "terminal.ports_changed":
-			payload = fields(data, "status ports processes truncated")
-		case "terminal.progress_report":
-			payload = fields(data, "state progress")
-		}
+		payload := creatorPayload(name, data)
 		event = M{"type": "block_event", "payload": M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": key, "payload": payload}}
 	}
 	return M{"type": "session_event", "payload": M{"session_id": sid, "event": event}}
+}
+
+func creatorPayload(name string, data M) M {
+	var payload M
+	switch name {
+	case "terminal.program_status_changed", "terminal.program_status_removed":
+		payload = fields(data, "id ids record reason")
+	case "terminal.desktop_notification":
+		payload = fields(data, "title body")
+	case "terminal.program_resume_changed":
+		payload = fields(data, "records reason")
+	case "terminal.ports_changed":
+		payload = fields(data, "status ports processes truncated")
+	case "terminal.progress_report":
+		payload = fields(data, "state progress")
+	default:
+		// Routing metadata belongs to the outer session and block envelopes.
+		// Keep the original record intact for local subscribers and filters.
+		payload = maps.Clone(data)
+		delete(payload, "session_id")
+		delete(payload, "block_id")
+		delete(payload, "creator_name")
+	}
+	return payload
 }
