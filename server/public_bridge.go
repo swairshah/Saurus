@@ -468,11 +468,12 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	for bid := range desired {
 		if prior := d.streams[bid]; prior != nil {
 			background.retain(d.background, selected, prior.sid, bid)
-		} else if parked := d.background[bid]; parked.paused() {
-			background.retain(d.background, selected, parked.session, bid)
-			if background[bid].paused() {
-				continue
-			}
+		} else if parked := d.background[bid]; parked.paused() && selected != "" && selected != parked.session &&
+			windowFor(d.views[parked.session], bid) != nil {
+			// A transferred tab keeps its block ID but now belongs to a
+			// different session. Only skip panes still in the old layout.
+			background[bid] = parked
+			continue
 		}
 		var resize M
 		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
@@ -505,7 +506,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		background.retain(d.background, selected, sid, bid)
 		if interactive {
 			mode = "interactive"
-		} else if d.background[bid].paused() {
+		} else if parked := d.background[bid]; parked.paused() && parked.session == sid {
 			// The existing control connection still owns the grid or is
 			// waiting for it. Restore data without changing that order.
 			mode = ""

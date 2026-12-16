@@ -652,19 +652,25 @@ def input_during_resume():
             return result["session_id"], result["initial_windows"][0]["block_ids"][0]
 
         first, busy = create("Busy")
+        window = json.loads(lab("session", "inspect", first, "--json"))["windows"][0]["window_id"]
+        lab("window", "new", "other", "-s", first, "--shell=none", "--", "/bin/cat")
         second, visible = create("Visible")
         with bridge([SAURUS, "-S", address], lab.env) as (send, until):
             send("saurus.subscribe")
             for sid, blocks in [(first, [busy]), (second, [busy, visible])]:
                 send("saurus.watch", blocks=blocks, prefetch_session_id=sid)
                 until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
-            send("block.method", block_id=busy, method="write",
-                 args={"data": "line\r\n" * 4096 + "LAST>"})
-            deadline = time.monotonic() + 4
-            while "LAST>" not in lab("capture", "-b", busy, "--trim"):
-                assert time.monotonic() < deadline
-                time.sleep(.02)
-            time.sleep(.15)
+
+            def pause_with_log(marker):
+                send("block.method", block_id=busy, method="write",
+                     args={"data": "line\r\n" * 4096 + marker})
+                deadline = time.monotonic() + 4
+                while marker not in lab("capture", "-b", busy, "--trim"):
+                    assert time.monotonic() < deadline
+                    time.sleep(.02)
+                time.sleep(.15)
+
+            pause_with_log("LAST>")
             send("saurus.state")
             gate.clear()
             timeout = threading.Timer(4, gate.set)
@@ -685,6 +691,23 @@ def input_during_resume():
             replay = until(lambda m: m["type"] == "replay" and m["block_id"] == busy)
             assert b64decode(replay["data"]).count(b"LAST>Y") == 1
             print("A parked Rex terminal accepted input before the data connection could reopen.")
+
+            # A tab can move during a second pause. Its ID stays the same,
+            # so restoring the pane must take the new session into account.
+            send("saurus.watch", blocks=[busy, visible], prefetch_session_id=second)
+            pause_with_log("MOVED>")
+            send("session.transfer_window", session_id=first, window_id=window,
+                 to_session_id=second, focus=True)
+            state = send("saurus.state")["state"]
+            assert any(s["session_id"] == second and any(w["window_id"] == window
+                       for w in s["windows"]) for s in state["sessions"])
+            send("saurus.watch", blocks=[busy, visible], prefetch_session_id=second,
+                 sizes={busy: {"cols": 84, "rows": 24, "cell_width_px": 9, "cell_height_px": 18}})
+            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == busy)
+            assert b"MOVED>" in b64decode(replay["data"])
+            send("saurus.watch", blocks=[])
+            assert not json.loads(lab("block", "call", "size", "-b", busy))["owner"]
+            print("A paused tab resumed in its new session and released its grid.")
 
 
 def return_visits(server):
