@@ -124,6 +124,9 @@ func (d *Server) pairCommand(peer *Peer, method string, a M) (any, error) {
 	result := M{}
 	switch method {
 	case "server.pairing.open":
+		if p.pending != nil {
+			return nil, &requestError{"conflict", "review the pending device before creating another pairing code", 409}
+		}
 		addr := str(obj(d.tail.snapshot(), "https"), "url")
 		if addr == "" {
 			return nil, fmt.Errorf("Saurus pairing requires an active Tailscale HTTPS address")

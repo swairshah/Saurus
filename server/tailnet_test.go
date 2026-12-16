@@ -124,6 +124,9 @@ func TestLocalPairingAndRevocation(t *testing.T) {
 	if _, _, ok := f.d.authorization(context.Background(), "ts:a", false); ok {
 		t.Fatal("access before confirmation")
 	}
+	if _, err := f.d.call(f.p, "server.pairing.open", M{}); err == nil {
+		t.Fatal("replaced the pending request from a second client")
+	}
 	f.call("server.pairing.reject", M{"device_id": "ts:a"})
 	if request("ts:b", token) != 200 {
 		t.Fatal("rejected request closed window")
