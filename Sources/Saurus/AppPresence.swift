@@ -16,8 +16,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
   static let shared = AppPresence()
   private var item: NSStatusItem?
   private var firstLaunch = true
-  private let pressure = DispatchSource.makeMemoryPressureSource(
-    eventMask: [.warning, .critical], queue: .main)
+  private var pressure: DispatchSourceMemoryPressure?
   private(set) var serverPaused = false
   func stopLocalServer(from ws: Workspace) {
     serverPaused = true
@@ -127,13 +126,19 @@ final class AppPresence: NSObject, NSMenuDelegate {
   }
   func updateNotice(_ text: String) { current?.show(text) }
   func start() {
+    // A workspace can register and disconnect without launching the app.
+    // Never leave an unstarted dispatch source for that instance to release.
+    guard pressure == nil else { return }
+    let pressure = DispatchSource.makeMemoryPressureSource(
+      eventMask: [.warning, .critical], queue: .main)
     pressure.setEventHandler { [weak self] in
       guard let self else { return }
       for ws in windows.allObjects + [QuickTerminal.workspace].compactMap({ $0 }) {
         for h in ws.hosts { h.releaseParkedTabs() }
       }
     }
-    pressure.resume()
+    pressure.activate()
+    self.pressure = pressure
     _ = ServerBuild.included
     Updates.shared.launch()
     GlobalShortcuts.shared.load(

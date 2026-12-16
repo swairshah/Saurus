@@ -61,6 +61,15 @@ import Testing
   #expect(h.undoScope != other)
 }
 
+@Test @MainActor func presenceCanBeReleasedWithoutAppLaunch() {
+  weak var retained: AppPresence?
+  autoreleasepool {
+    let presence = AppPresence()
+    retained = presence
+  }
+  #expect(retained == nil)
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RECOVERY_ADDRESS"] != nil))
 @MainActor func desktopConnectionRecovery() async throws {
   _ = NSApplication.shared
