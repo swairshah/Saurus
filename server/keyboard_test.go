@@ -111,3 +111,41 @@ func TestLiveBindingChanges(t *testing.T) {
 		t.Fatal("removed handler consumed the key", got)
 	}
 }
+
+func TestSyntheticKeyEvents(t *testing.T) {
+	for _, tc := range []struct {
+		key, name, mods, text, consumed string
+		base                            rune
+	}{
+		{"shift+[Digit1]", "digit_1", "shift", "!", "shift", '1'},
+		{"opt+shift+a", "key_a", "shift+alt", "", "", 'a'},
+		{"[KeyQ]+ctrl", "key_q", "ctrl", "", "", 'q'},
+		{"cmd+alt+shift+ctrl+[Slash]", "slash", "shift+ctrl+alt+super", "", "", '/'},
+		{"[Space]", "space", "", " ", "", ' '},
+		{"[NumpadPageUp]", "numpad_page_up", "", "", "", 0},
+		{"numpad_4", "numpad_4", "", "", "", 0},
+		{"shift+plus", "unidentified", "shift", "+", "shift", '+'},
+		{"ctrl++", "unidentified", "ctrl", "", "", '+'},
+		{">", "unidentified", "", ">", "", '>'},
+		{"[", "bracket_left", "", "[", "", '['},
+		{"esc", "escape", "", "", "", 0},
+		{"arrow_up", "arrow_up", "", "", "", 0},
+	} {
+		k, err := parseInputKey(tc.key)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.key, err)
+		}
+		for _, action := range []string{"press", "repeat", "release"} {
+			got := k.event(action)
+			text, consumed := tc.text, tc.consumed
+			if action == "release" {
+				text, consumed = "", ""
+			}
+			if str(got, "key") != tc.name || str(got, "mods") != tc.mods || str(got, "action") != action ||
+				str(got, "text") != text || str(got, "consumed_mods") != consumed ||
+				num(got, "unshifted_codepoint", -1) != float64(tc.base) || flag(got, "composing", true) {
+				t.Errorf("%s %s: %#v", tc.key, action, got)
+			}
+		}
+	}
+}

@@ -3,7 +3,6 @@ package main
 import (
 	"sort"
 	"strings"
-	"unicode"
 )
 
 // Named shapes used in the public catalog. Keep nested definitions
@@ -149,14 +148,7 @@ func catalogType(kind string) M {
 func catalogKeyCodes() []string {
 	codes := strings.Fields("unidentified alt_left alt_right control_left control_right meta_left meta_right shift_left shift_right")
 	for _, code := range physicalCodes {
-		var name strings.Builder
-		for i, r := range code {
-			if i > 0 && (unicode.IsUpper(r) || unicode.IsDigit(r) && !strings.HasPrefix(code, "F")) {
-				name.WriteByte('_')
-			}
-			name.WriteRune(unicode.ToLower(r))
-		}
-		codes = append(codes, name.String())
+		codes = append(codes, physicalKeyName(code))
 	}
 	sort.Strings(codes)
 	return codes

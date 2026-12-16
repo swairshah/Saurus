@@ -35,14 +35,8 @@ static int encode_key(GhosttyTerminal t, GhosttyKey key, GhosttyMods mods,
  }
  ghostty_key_event_set_consumed_mods(ev,consumed);
  ghostty_key_event_set_composing(ev,composing);
- ghostty_key_event_set_action(ev,action<0 ? GHOSTTY_KEY_ACTION_PRESS : (GhosttyKeyAction) action);
- size_t pressed=0,released=0;
- if (ghostty_key_encoder_encode(encoder,ev,out,capacity,&pressed)!=GHOSTTY_SUCCESS)goto end;
- if (action<0) {
-   ghostty_key_event_set_action(ev,GHOSTTY_KEY_ACTION_RELEASE);
-   if (ghostty_key_encoder_encode(encoder,ev,out+pressed,capacity-pressed,&released)!=GHOSTTY_SUCCESS)goto end;
- }
- *written=pressed+released;
+ ghostty_key_event_set_action(ev,(GhosttyKeyAction) action);
+ if (ghostty_key_encoder_encode(encoder,ev,out,capacity,written)!=GHOSTTY_SUCCESS)goto end;
  rc=0;
 end:
  ghostty_key_event_free(ev);
@@ -57,40 +51,6 @@ import (
 	"strconv"
 	"unsafe"
 )
-
-var ghostKeys = map[string]C.GhosttyKey{
-	"enter": C.GHOSTTY_KEY_ENTER, "tab": C.GHOSTTY_KEY_TAB, "escape": C.GHOSTTY_KEY_ESCAPE, "space": C.GHOSTTY_KEY_SPACE,
-	"backspace": C.GHOSTTY_KEY_BACKSPACE, "delete": C.GHOSTTY_KEY_DELETE, "insert": C.GHOSTTY_KEY_INSERT,
-	"left": C.GHOSTTY_KEY_ARROW_LEFT, "right": C.GHOSTTY_KEY_ARROW_RIGHT, "up": C.GHOSTTY_KEY_ARROW_UP, "down": C.GHOSTTY_KEY_ARROW_DOWN,
-	"home": C.GHOSTTY_KEY_HOME, "end": C.GHOSTTY_KEY_END, "pageup": C.GHOSTTY_KEY_PAGE_UP, "pagedown": C.GHOSTTY_KEY_PAGE_DOWN,
-	"`": C.GHOSTTY_KEY_BACKQUOTE, "-": C.GHOSTTY_KEY_MINUS, "=": C.GHOSTTY_KEY_EQUAL, "[": C.GHOSTTY_KEY_BRACKET_LEFT, "]": C.GHOSTTY_KEY_BRACKET_RIGHT,
-	"\\": C.GHOSTTY_KEY_BACKSLASH, ";": C.GHOSTTY_KEY_SEMICOLON, "'": C.GHOSTTY_KEY_QUOTE, ",": C.GHOSTTY_KEY_COMMA, ".": C.GHOSTTY_KEY_PERIOD, "/": C.GHOSTTY_KEY_SLASH,
-}
-
-func (g *ghostScreen) encodeKey(k inputKey) ([]byte, error) {
-	key := ghostKeys[k.name]
-	switch {
-	case k.base >= 'a' && k.base <= 'z':
-		key = C.GhosttyKey(C.GHOSTTY_KEY_A + k.base - 'a')
-	case k.base >= '0' && k.base <= '9':
-		key = C.GhosttyKey(C.GHOSTTY_KEY_DIGIT_0 + k.base - '0')
-	case len(k.name) > 1 && k.name[0] == 'f':
-		n, _ := strconv.Atoi(k.name[1:])
-		key = C.GhosttyKey(C.GHOSTTY_KEY_F1 + n - 1)
-	}
-	if key == 0 || g == nil {
-		return nil, fmt.Errorf("unavailable key %q", k.name)
-	}
-	text := k.text
-	if k.mods&(ctrlMod|superMod) != 0 {
-		text = ""
-	}
-	consumed := 0
-	if text != "" {
-		consumed = k.mods & shiftMod
-	}
-	return g.encodeEvent(key, k.mods, k.base, text, -1, consumed, false)
-}
 
 // Each client.key request represents exactly one event. The key position and
 // unshifted codepoint can differ on non-US keyboard layouts. Never derive one

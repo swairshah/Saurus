@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -106,70 +105,86 @@ func wireMods(value string) int {
 const keyBases = "`1234567890-=[]\\;',./"
 const keyShifted = "~!@#$%^&*()_+{}|:\"<>?"
 
-var inputNames = map[string]string{
-	"esc": "escape", "return": "enter", "page_up": "pageup", "page_down": "pagedown",
-	"arrow_up": "up", "arrow_down": "down", "arrow_left": "left", "arrow_right": "right",
-	"pgup": "pageup", "pgdn": "pagedown", "plus": "+", "minus": "-",
-}
+var logicalPositions = func() map[string]string {
+	positions := map[string]string{
+		"up": "arrow_up", "down": "arrow_down", "left": "arrow_left", "right": "arrow_right",
+		"+": "unidentified", ">": "unidentified",
+	}
+	for name, symbol := range keySymbols {
+		positions[symbol] = name
+	}
+	return positions
+}()
 
-func parseInputKey(key string) (inputKey, error) {
+// Synthetic keys follow the same binding syntax as rex.bind. Preserve the
+// physical key separately from its character on a US keyboard.
+func parseInputKey(raw string) (inputKey, error) {
 	var k inputKey
-	key = strings.ToLower(key)
-	for len(key) > 1 && strings.Contains(key, "+") {
-		mod, tail, _ := strings.Cut(key, "+")
-		switch mod {
-		case "ctrl", "control":
-			k.mods |= ctrlMod
-		case "shift":
-			k.mods |= shiftMod
-		case "alt", "option":
-			k.mods |= altMod
-		case "super", "cmd", "command":
-			k.mods |= superMod
-		default:
-			return k, fmt.Errorf("unknown modifier %q", mod)
-		}
-		key = tail
+	if strings.TrimSpace(raw) == "" {
+		return k, fmt.Errorf("key binding is empty")
 	}
-	if s := inputNames[key]; s != "" {
-		key = s
+	chord, err := parseChord(raw)
+	if err != nil {
+		return k, err
 	}
-	if s := keySymbols[key]; s != "" && len(s) == 1 {
-		key = s
+	for len(chord) > 1 && strings.Contains(chord, "+") {
+		mod, tail, _ := strings.Cut(chord, "+")
+		k.mods |= wireMods(mod)
+		chord = tail
 	}
-	switch key {
-	case "enter", "tab", "backspace", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "insert", "delete":
-	case "space", " ":
-		key = "space"
-		k.base = ' '
-		k.text = " "
+
+	switch {
+	case len(chord) > 2 && chord[0] == '[':
+		k.name = physicalKeyName(chord[1 : len(chord)-1])
+	case logicalPositions[chord] != "":
+		k.name = logicalPositions[chord]
+	case len(chord) == 1 && chord[0] >= 'a' && chord[0] <= 'z':
+		k.name = "key_" + chord
+	case len(chord) == 1 && chord[0] >= '0' && chord[0] <= '9':
+		k.name = "digit_" + chord
 	default:
-		if strings.HasPrefix(key, "f") && len(key) > 1 {
-			n, e := strconv.Atoi(key[1:])
-			if e != nil || n < 1 || n > 25 {
-				return k, fmt.Errorf("unknown function key %q", key)
-			}
-			key = fmt.Sprintf("f%d", n)
-		} else if len(key) == 1 && key[0] >= 33 && key[0] <= 126 {
-			if i := strings.IndexByte(keyShifted, key[0]); i >= 0 {
-				key = string(keyBases[i])
-				k.mods |= shiftMod
-			}
-			k.base = rune(key[0])
-			k.text = key
+		k.name = chord
+	}
+	symbol := logicalKey(M{"key": k.name})
+	if k.name == "unidentified" {
+		symbol = chord
+	}
+	if symbol == "space" {
+		symbol = " "
+	}
+	if len(symbol) == 1 {
+		k.base = rune(symbol[0])
+		if k.mods&(ctrlMod|altMod|superMod) == 0 {
+			k.text = symbol
 			if k.mods&shiftMod != 0 {
-				if i := strings.IndexByte(keyBases, key[0]); i >= 0 {
+				if i := strings.IndexByte(keyBases, symbol[0]); i >= 0 {
 					k.text = string(keyShifted[i])
 				} else {
-					k.text = strings.ToUpper(key)
+					k.text = strings.ToUpper(symbol)
 				}
 			}
-		} else {
-			return k, fmt.Errorf("unknown key %q", key)
 		}
 	}
-	k.name = key
 	return k, nil
+}
+
+func (k inputKey) event(action string) M {
+	var mods []string
+	for bit, name := range []string{"shift", "ctrl", "alt", "super"} {
+		if k.mods&(1<<bit) != 0 {
+			mods = append(mods, name)
+		}
+	}
+	// Key-up has a position and base codepoint but no generated text.
+	text, consumed := k.text, ""
+	if action == "release" {
+		text = ""
+	}
+	if text != "" && k.mods&shiftMod != 0 {
+		consumed = "shift"
+	}
+	return M{"key": k.name, "action": action, "mods": strings.Join(mods, "+"),
+		"unshifted_codepoint": float64(k.base), "text": text, "consumed_mods": consumed, "composing": false}
 }
 
 // Build one write only after every part has been checked and encoded.
@@ -202,15 +217,18 @@ func (b *Block) encodeParts(args M) ([]byte, error) {
 			}
 			buf = append(buf, paste...)
 		case part["key"] != nil:
-			k, e := parseInputKey(str(part, "key"))
+			raw := str(part, "key")
+			k, e := parseInputKey(raw)
 			if e != nil {
-				return nil, fmt.Errorf("parts[%d]: %w", i, e)
+				return nil, fmt.Errorf("parts[%d]: key %q: %w", i, raw, e)
 			}
-			data, e := b.ghost.encodeKey(k)
-			if e != nil {
-				return nil, e
+			for _, action := range []string{"press", "release"} {
+				data, e := b.ghost.encodeClientKey(k.event(action))
+				if e != nil {
+					return nil, e
+				}
+				buf = append(buf, data...)
 			}
-			buf = append(buf, data...)
 		default:
 			return nil, fmt.Errorf("parts[%d]: expected text, paste or key", i)
 		}

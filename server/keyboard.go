@@ -33,3 +33,16 @@ func logicalKey(input M) string {
 	}
 	return name
 }
+
+// KeyboardEvent.code uses CamelCase. The event schema uses snake_case.
+func physicalKeyName(code string) string {
+	var name strings.Builder
+	for i, r := range code {
+		if i > 0 && (unicode.IsUpper(r) || unicode.IsDigit(r) && !strings.HasPrefix(code, "F")) {
+			name.WriteByte('_')
+		}
+		name.WriteRune(unicode.ToLower(r))
+	}
+
+	return name.String()
+}
