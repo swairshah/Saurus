@@ -635,8 +635,8 @@ func (d *publicDesktop) rememberLaunch(params, result, options M) {
 	d.launches[str(result, "block_id")] = terminalLaunch{session: sid, cwd: cwd}
 }
 
-// Only prime displays for the selected window. A reconnect may include
-// tickets for other sessions, whose terminals should remain idle.
+// A session can include tickets for every window. Only prime displays for
+// the window this desktop is restoring, even if another viewer switched tabs.
 func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *terminalDial) {
 	sid := d.active
 	view := bootstrapViews(reply)[sid]
@@ -696,7 +696,22 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	// would duplicate notifications for every CLI connection.
 	startup["event_scope"] = "session"
 	var firstDial *terminalDial
-	if flag(p, "prepare_selected", false) && len(list(startup, "attach_session_ids")) <= maxTerminalOpens {
+	var background []any
+	if flag(p, "prepare_selected", false) {
+		// Ticket requests apply to every pane of every attached session.
+		// Restore the rest of the sidebar in the same round trip without
+		// asking the server to issue unused tickets for those sessions.
+		if ids := list(startup, "attach_session_ids"); len(ids) > 0 {
+			preferred := str(startup, "preferred_session_id")
+			for _, sid := range ids {
+				if sid != preferred {
+					background = append(background, sid)
+				}
+			}
+			// Omitting the list lets the server select the preferred session
+			// or its live replacement if that session closed while offline.
+			delete(startup, "attach_session_ids")
+		}
 		// Upgrade a single socket during bootstrap. No ticket is redeemed
 		// until the server identifies the selected session and window.
 		startup["data_tickets"] = terminalTicketRequest()
@@ -708,6 +723,10 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 		}()
 	}
 	attached := batch.add("session.bootstrap", startup)
+	var sidebar *controlQuery
+	if len(background) > 0 {
+		sidebar = batch.add("session.bootstrap", M{"event_scope": "session", "attach_session_ids": background})
+	}
 	params := M{"server_actions": "all"}
 	if actions := list(p, "actions"); actions != nil {
 		params["actions"] = actions
@@ -736,8 +755,13 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if sidebar != nil && sidebar.err == nil && str(initial, "client_id") != "" &&
+		str(initial, "client_id") == str(sidebar.result, "client_id") {
+		// Keep the selected reply's directory and tickets authoritative.
+		// Missing views are fetched by snapshot, as on a fresh connection.
+		initial["attached_sessions"] = sidebar.result["attached_sessions"]
 	}
-	d.active = first(str(p, "preferred_session_id"), str(obj(obj(initial, "selected_session"), "session"), "session_id"))
+	d.active = first(str(obj(obj(initial, "selected_session"), "session"), "session_id"), str(p, "preferred_session_id"))
 	if firstDial != nil {
 		d.prepareStartup(initial, str(p, "startup_window_id"), firstDial)
 		firstDial = nil

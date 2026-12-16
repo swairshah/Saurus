@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +236,92 @@ func TestDesktopStartupRoundTrips(t *testing.T) {
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("extra round trip while opening a known session")
+			}
+		})
+	}
+}
+
+// A reconnect with many saved sessions must obtain tickets for just the
+// preferred session. Hold the replies until the entire batch is on the wire.
+func TestDesktopReconnectSidebar(t *testing.T) {
+	for _, mode := range []string{"current", "stale", "failed", "mismatched"} {
+		t.Run(mode, func(t *testing.T) {
+			conn, server := testSocketPair(t, "rex.control.v1")
+			d := &publicDesktop{publicClient: publicConnection(conn, "unix://"+t.TempDir()+"/unused.sock")}
+			var ids []any
+			var sessions, entries []M
+			for range maxTerminalOpens + 2 {
+				sid := id("session")
+				ids = append(ids, sid)
+				s := M{"session_id": sid}
+				sessions = append(sessions, s)
+				entries = append(entries, M{"session": s, "view": M{"session_id": sid, "windows": []M{}}})
+			}
+			last := len(ids) - 1
+			preferred := ids[last]
+			if mode == "stale" {
+				preferred = id("session")
+				ids[last] = preferred
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := d.subscribe(M{"prepare_selected": true, "preferred_session_id": preferred,
+					"attach_session_ids": ids})
+				done <- err
+			}()
+			read := func(method string) M {
+				t.Helper()
+				var q M
+				if err := server.ReadJSON(&q); err != nil || str(q, "method") != method {
+					t.Fatalf("expected %s, got %v, %v", method, q, err)
+				}
+				return q
+			}
+			reply := func(q, payload M) {
+				t.Helper()
+				r := M{"type": "response", "id": q["id"], "payload": payload}
+				if payload == nil {
+					r["error"] = M{"code": "not_supported"}
+				}
+				if err := server.WriteJSON(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			main := read("session.bootstrap")
+			side := read("session.bootstrap")
+			keys := read("client.keymap")
+			p, other := obj(main, "payload"), obj(side, "payload")
+			if p["preferred_session_id"] != preferred || p["attach_session_ids"] != nil ||
+				len(list(p, "data_tickets")) != 1 || other["data_tickets"] != nil ||
+				!slices.Equal(ids[:last], list(other, "attach_session_ids")) {
+				t.Fatal("unexpected startup scope", p, other)
+			}
+			reply(keys, M{})
+			background := M{"client_id": "test", "attached_sessions": entries[:last]}
+			switch mode {
+			case "failed":
+				background = nil
+			case "mismatched":
+				background["client_id"] = "wrong"
+			}
+			reply(side, background)
+			reply(main, M{"client_id": "test", "attach_all": M{"sessions": sessions}, "selected_session": entries[last]})
+			if mode == "failed" || mode == "mismatched" {
+				for i := range last {
+					q := read("session.attach")
+					if obj(q, "payload")["session_id"] != ids[i] {
+						t.Fatal("unexpected fallback target", q)
+					}
+					reply(q, M{"client_id": "test", "view": entries[i]["view"]})
+				}
+			}
+			select {
+			case err := <-done:
+				if err != nil || len(d.attached) != len(ids) || d.active != sessions[last]["session_id"] {
+					t.Fatalf("bad selection %q, %d attachments, %v", d.active, len(d.attached), err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("unexpected extra request during reconnect")
 			}
 		})
 	}

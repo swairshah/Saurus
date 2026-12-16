@@ -2,7 +2,7 @@
 
 from base64 import b64decode, b64encode
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 from pathlib import Path
 import select
@@ -169,30 +169,58 @@ def check():
             assert median(samples) < rtt * 3, samples
 
 
-def many_sessions(helpers=(SAURUS,), *, count=24):
+def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
     # One server and the same terminal state for each helper. Preflight
     # each executable so first-run macOS checks don't count as network time.
-    with endpoint(REX) as lab, delayed(lab, .12) as address:
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, .12, connections=connections) as address, ExitStack() as stack:
         for helper in set(helpers):
             subprocess.run([helper, "--version"], env=lab.env, check=True, capture_output=True, timeout=10)
+        ids = []
         for i in range(count):
             name = f"project-{i:02}"
             (lab.home / name).mkdir()
-            lab("new", name, "--shell=none", "--", "/bin/sh", "-c",
+            created = json.loads(lab(
+                "new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
                 r'''cd "$1" && stty raw -echo && printf '\033]2;%s\007ready' "$2"; exec /bin/cat''',
-                "pane", str(lab.home / name), name)
+                "pane", str(lab.home / name), name))
+            ids.append(created["session_id"])
+        startup = {}
+        if restore:
+            # The saved window is in the last session. A different viewer
+            # has since opened another tab there and owns its grid.
+            saved = created["initial_windows"][0]
+            sid = ids[-1]
+            startup = dict(preferred_session_id=sid, attach_session_ids=ids, startup_window_id=saved["window_id"])
+            observer, _ = stack.enter_context(bridge(
+                [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True))
+            owner = observer("session.attach", session_id=sid)["client_id"]
+            opts = dict(shell="none", command=["/bin/cat"])
+            layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=opts))
+            other, = observer("session.new_window", session_id=sid, focus=True, layout=layout)["block_ids"]
+            observer("session.own_block", session_id=sid, block_ids=[other], mode="take")
+            observer("block.method", session_id=sid, block_id=other, method="resize",
+                     args=dict(columns=137, rows=36, cell_width_px=10, cell_height_px=20))
         for i, helper in enumerate(helpers):
+            connections.clear()
             with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
                 start = time.monotonic()
-                send("saurus.subscribe", label="Desktop", prepare_selected=True)
-                sessions = until(lambda m: m["type"] == "state")["state"]["sessions"]
+                send("saurus.subscribe", label="Desktop", prepare_selected=True, **startup)
+                state = until(lambda m: m["type"] == "state")["state"]
+                sessions = state["sessions"]
                 connected = time.monotonic() - start
-                assert len(sessions) == count
+                assert [s["session_id"] for s in sessions] == ids
                 for s in sessions:
                     pane = s["windows"][0]["layers"][0]["blocks"][0]
                     assert pane["title"] == s["label"] == Path(pane["cwd"]).name, pane
                     assert pane["program"] == "cat", pane
-                bid = sessions[0]["windows"][0]["focused_block_id"]
+                if restore:
+                    assert state["active_session_id"] == sid
+                    bid, = saved["block_ids"]
+                    if helper == SAURUS:
+                        assert len(connections) == 2, "expected only control and saved tab before layout"
+                else:
+                    bid = sessions[0]["windows"][0]["focused_block_id"]
                 send.start("saurus.prepare_tab", block_id=bid)
                 grid = {"cols": 91, "rows": 31, "cell_width_px": 9, "cell_height_px": 17}
                 # A measured preview may reach Ghostty before the server
@@ -208,7 +236,13 @@ def many_sessions(helpers=(SAURUS,), *, count=24):
                 echo = time.monotonic() - start
                 send.finish(watch)
                 assert send.finish(typed)["bytes_written"] == 1
+                if restore:
+                    current = observer("block.method", session_id=sid, block_id=other, method="size", args={})
+                    assert current["owner"] == owner and current["columns"] == 137, current
+                    assert len(connections) == 2, "unexpected display opened on reconnect"
                 label = "session" if count == 1 else "sessions"
+                if restore:
+                    label += " restoring inactive tab"
                 print(f"{Path(helper).name} at 120 ms RTT, {count} {label} | list {connected:.3f}s"
                       f" | replay {screen:.3f}s | echo {echo:.3f}s", flush=True)
 
@@ -1041,6 +1075,7 @@ if __name__ == "__main__":
     check()
     many_sessions(count=1)
     many_sessions()
+    many_sessions(restore=True)
     ordered_input()
     input_during_handoff()
     recover_stream()
