@@ -55,6 +55,8 @@ final class Workspace: ObservableObject {
   let helperURL: URL?
   let hostDragPrefix = UUID().uuidString + ":"
   var isRunning: Bool { monitor != nil }
+  let serverSettings = LocalServerSettings()
+  @Published var showingPairDevice = false
   @Published var hostEditor: HostDraft?
   var host: Host
   var tab: Tab? {
@@ -354,6 +356,7 @@ final class Workspace: ObservableObject {
   func disconnected(_ h: Host, _ issue: String) {
     if palette?.promptHostID == h.id { dismiss(cancel: false) }
     h.detach(issue.nonempty ?? "Disconnected")
+    if h === local { serverSettings.refresh(h) }
     let failedGeneration = h.connectionGeneration
     objectWillChange.send()
     if h === local && AppPresence.shared.serverPaused {

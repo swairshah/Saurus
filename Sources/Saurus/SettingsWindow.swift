@@ -80,7 +80,7 @@ struct Preferences: View {
   @State var loginState = SMAppService.mainApp.status
   @State var loginError = ""
   @StateObject var agentSetup = AgentSetup()
-  @StateObject var serverSettings = LocalServerSettings()
+  @ObservedObject var serverSettings: LocalServerSettings
   @State var shortcutQuery = ""
   @FocusState var filteringShortcuts: Bool
   @State var confirmShortcutReset = false
@@ -89,6 +89,7 @@ struct Preferences: View {
   @State var editingHost: HostDraft?
   init(ws: Workspace, section: String) {
     self.ws = ws
+    serverSettings = ws.serverSettings
     _history = State(initialValue: PageHistory(section))
   }
   var dark: Bool { ws.dark }

@@ -7,21 +7,15 @@ struct ServerPanel: View {
   var status: Object { settings.status }
   @State private var confirmMembers = false
   @State private var name = "saurus"
-  @State private var link = ""
   @State private var confirmEnable = false
   @State private var showAddress = false
   @State private var confirmRemoval = ""
   var tail: Object { status.object("tailscale") }
   var pairing: Object { status.object("pairing") }
-  var request: Object { pairing.object("request") }
   var endpoint: String { tail.object("https").text("url") }
   var running: Bool { tail.text("state") == "running" }
-  func refresh() { settings.refresh(ws.local) }
   func send(_ op: String, _ args: Object = [:]) {
-    ws.local.call("server." + op, args) { result in
-      if let next = result.text("link").nonempty { link = next }
-      refresh()
-    }
+    settings.send(op, args, on: ws.local)
   }
   func copy(_ text: String) {
     NSPasteboard.general.clearContents()
@@ -34,6 +28,8 @@ struct ServerPanel: View {
         LabeledContent("Sessions", value: "\(ws.local.sessions.count)")
         Button("Copy Server Address") { copy(settings.policy.endpoint) }
           .disabled(!ws.local.connected || settings.policy.endpoint.isEmpty)
+        Button("Pair Device with QR Code…") { showAddress = true }
+          .sheet(isPresented: $showAddress) { PairDeviceSheet(ws: ws, settings: settings) }
         Button("Restart Server…") { ws.restartLocal() }
       }
       ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))
@@ -92,26 +88,10 @@ struct ServerPanel: View {
                 "Anyone on your tailnet who can reach this server will be able to run commands as you and read your files."
               )
             }
-          if !settings.issue.isEmpty { Text(settings.issue).foregroundStyle(.red) }
           if let error = tail.text("error").nonempty { Text(error).foregroundStyle(.red) }
           if !endpoint.isEmpty {
             LabeledContent("Address", value: endpoint)
-            HStack {
-              Button("Copy URL") { copy(endpoint) }
-              Button("Pair via QR Code") { showAddress = true }
-                .popover(isPresented: $showAddress) {
-                  VStack(spacing: 12) {
-                    Text("Pair via QR Code").font(.headline)
-                    PairCode(link: endpoint)
-                    Text(endpoint).textSelection(.enabled).font(.callout)
-                    Text(
-                      "Scan from an authorized device on this tailnet. This code shares only the address."
-                    )
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                  }.frame(width: 292).padding(20)
-                }
-            }
+            Button("Copy URL") { copy(endpoint) }
           }
           HStack {
             Button("Rename") { send("tailscale.rename", ["hostname": name]) }
@@ -119,37 +99,17 @@ struct ServerPanel: View {
             Button("Sign Out") { send("tailscale.logout") }
           }
         }
+        if !settings.issue.isEmpty { Text(settings.issue).foregroundStyle(.red) }
       }
       Section("Pair a Saurus device") {
-        if endpoint.isEmpty {
-          Text("Pairing requires an active Tailscale HTTPS address.").foregroundStyle(.secondary)
-        } else if pairing.text("open_until").isEmpty {
-          Button("Create Pairing Code") { send("pairing.open", ["name": name]) }
+        if case .ready = PairingStep(connected: ws.local.connected, status: status),
+          status.text("name") == "saurus"
+        {
+          PairingControls(host: ws.local, settings: settings, name: name)
+            .disabled(settings.changing)
         } else {
-          if !link.isEmpty {
-            HStack {
-              Spacer()
-              PairCode(link: link)
-              Spacer()
-            }
-            HStack {
-              Button("Copy Pairing Link") { copy(link) }
-              Button("Cancel Pairing") { send("pairing.close") }
-            }
-            Text(
-              "The link expires in five minutes. On another Mac or Linux computer on your tailnet, pass it to saurus pair - on standard input."
-            ).font(.caption).foregroundStyle(.secondary)
-          } else {
-            Button("Cancel Pairing") { send("pairing.close") }
-          }
-          if let id = request.text("device_id").nonempty {
-            Text(request.text("name") + " wants shell access. Confirm only if the codes match.")
-            Text(request.text("code")).font(.title.monospacedDigit().bold()).tracking(4)
-            HStack {
-              Button("Codes Match – Pair") { send("pairing.confirm", ["device_id": id]) }
-              Button("Reject") { send("pairing.reject", ["device_id": id]) }
-            }
-          }
+          Text("Pairing requires a Saurus server with an active Tailscale HTTPS address.")
+            .foregroundStyle(.secondary)
         }
         ForEach(pairing.rows("devices"), id: \.pairID) { device in
           HStack {
@@ -173,9 +133,6 @@ struct ServerPanel: View {
           confirmRemoval = ""
         }
         Button("Cancel", role: .cancel) {}
-      }
-      .onChange(of: pairing.text("open_until")) { _, value in
-        if value.isEmpty { link = "" }
       }
       .onChange(of: tail.text("dns_name"), initial: true) { _, dns in
         if let first = dns.split(separator: ".").first, name == "saurus" { name = String(first) }

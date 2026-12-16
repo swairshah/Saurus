@@ -311,14 +311,19 @@ struct HostEditor: View {
   }
 }
 
-private struct HostButton: ButtonStyle {
+struct HostButton: ButtonStyle {
   @Environment(\.isEnabled) var enabled
   let color: Color
   var primary = false
   var small = false
+  private var primaryInk: Color {
+    guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .white }
+    let light = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+    return light > 0.55 ? .black : .white
+  }
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.font(.system(size: small ? 10 : 13, weight: primary ? .bold : .semibold))
-      .foregroundStyle(primary ? Color.white : color)
+      .foregroundStyle(primary ? primaryInk : color)
       .padding(.horizontal, small ? 9 : 14).frame(height: small ? 20 : 30)
       .background(color.opacity(primary ? 1 : 0.14), in: Capsule())
       .contentShape(Capsule()).opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.52)

@@ -52,6 +52,14 @@ final class LocalServerSettings: ObservableObject {
   @Published private(set) var capable: Bool?
   @Published private(set) var changing = false
   @Published private(set) var issue = ""
+  private var invitation: PairingInvitation?
+  private var refreshID = 0
+  private var receivedID = 0
+  init(status: Object = [:]) { self.status = status }
+  var pairingLink: String? {
+    guard let invitation, invitation.isCurrent(status) else { return nil }
+    return invitation.link
+  }
   private weak var connection: Bridge?
   private var token = UUID()
   var policy: TailnetPolicy { TailnetPolicy(status: status, supportsOutbound: capable == true) }
@@ -60,6 +68,7 @@ final class LocalServerSettings: ObservableObject {
     if !host.connected || connection !== host.bridge {
       connection = host.bridge
       token = UUID()
+      invitation = nil
       capable = nil
       changing = false
       status = [:]
@@ -67,8 +76,15 @@ final class LocalServerSettings: ObservableObject {
     }
     guard host.connected, !changing else { return }
     let requested = token
-    host.call(host.statusMethod) { [weak self] data in
-      guard let self, requested == self.token else { return }
+    refreshID += 1
+    let id = refreshID
+    let generation = host.connectionGeneration
+    host.call(host.statusMethod) { [weak self, weak host] data in
+      guard let self, requested == self.token, self.receivedID < id,
+        host?.connectionGeneration == generation
+      else { return }
+      self.receivedID = id
+      if self.invitation?.isCurrent(data) != true { self.invitation = nil }
       self.status = data
     }
     if capable == nil {
@@ -86,6 +102,54 @@ final class LocalServerSettings: ObservableObject {
     }
   }
 
+  private func request(
+    _ host: Host, _ method: String, _ params: Object, _ receive: @escaping (Object) -> Void
+  ) {
+    guard let bridge = host.bridge else { return }
+    let operation = token
+    let id = UUID().uuidString
+    host.routes[id] = { [weak self] message in
+      guard let self, self.token == operation else { return }
+      if let result = message["payload"] as? Object {
+        receive(result)
+      } else {
+        self.issue =
+          message.object("error").text("message").nonempty
+          ?? "The server didn’t respond. Check its status and try again."
+        self.changing = false
+      }
+    }
+    bridge.send(method, params, id: id)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak host] in
+      host?.routes.removeValue(forKey: id)?([:])
+    }
+  }
+
+  func send(_ op: String, _ args: Object = [:], on host: Host) {
+    guard host.connected, host.bridge != nil, host.bridge === connection, !changing else { return }
+    if op == "pairing.open" {
+      guard case .ready = PairingStep(connected: true, status: status),
+        status.object("pairing").text("open_until").isEmpty
+      else { return }
+    }
+    changing = true
+    issue = ""
+    token = UUID()
+    request(host, "server." + op, args) { [weak self, weak host] result in
+      guard let self, let host else { return }
+      if let tail = result["tailscale"] as? Object { self.status["tailscale"] = tail }
+      if let pairing = result["pairing"] as? Object {
+        if op == "pairing.open" {
+          self.invitation = PairingInvitation(result: result, instance: self.policy.instance)
+        }
+        self.status["pairing"] = pairing
+      }
+      if self.invitation?.isCurrent(self.status) != true { self.invitation = nil }
+      self.changing = false
+      self.refresh(host)
+    }
+  }
+
   func change(_ field: TailnetPolicy.Field, to value: Bool, on host: Host) {
     guard host.connected, let bridge = host.bridge, bridge === connection,
       !changing, policy.change(field, to: value) != nil
@@ -93,27 +157,8 @@ final class LocalServerSettings: ObservableObject {
     changing = true
     issue = ""
     let expected = policy
-    let operation = UUID()
-    token = operation
-    func request(_ method: String, _ params: Object, _ receive: @escaping (Object) -> Void) {
-      let id = UUID().uuidString
-      host.routes[id] = { [weak self] message in
-        guard let self, self.token == operation else { return }
-        if let result = message["payload"] as? Object {
-          receive(result)
-        } else {
-          self.issue =
-            message.object("error").text("message").nonempty
-            ?? "The server didn’t respond. Check its status and try again."
-          self.changing = false
-        }
-      }
-      bridge.send(method, params, id: id)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak host] in
-        host?.routes.removeValue(forKey: id)?([:])
-      }
-    }
-    request(host.statusMethod, [:]) { [weak self] current in
+    token = UUID()
+    request(host, host.statusMethod, [:]) { [weak self] current in
       guard let self else { return }
       self.status = current
       guard self.policy.instance == expected.instance, self.policy.members == expected.members,
@@ -124,7 +169,7 @@ final class LocalServerSettings: ObservableObject {
         self.issue = "The server settings changed. Review them and try again."
         return
       }
-      request(method, params) { [weak self] answer in
+      self.request(host, method, params) { [weak self] answer in
         guard let self else { return }
         self.status["tailscale"] = answer.object("tailscale")
         self.changing = false

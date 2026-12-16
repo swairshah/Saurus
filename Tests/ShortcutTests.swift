@@ -124,6 +124,14 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     h.connected && ws.block != nil && !h.config.rows("key_steps").isEmpty
   }
   try await waitFor("server.version") { ws.serverVersion.running?.api?.upperBound == 41 }
+  ws.perform("client.pair_device")
+  #expect(ws.showingPairDevice)
+  ws.serverSettings.refresh(h)
+  try await waitFor("local pairing status") {
+    PairingStep(connected: h.connected, status: ws.serverSettings.status) == .disabled
+  }
+  #expect(ws.serverSettings.status.object("pairing").text("state") == "off")
+  ws.showingPairDevice = false
   #expect(h.configError == "")
   ws.copyBuffer = CopyBuffer("abcd\nsecond")
   try press("g", 5)

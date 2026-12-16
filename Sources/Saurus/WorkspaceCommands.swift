@@ -105,7 +105,7 @@ extension Workspace {
     case "client.host.forward_port": forwardPort(a, manager: .shared)
     case "client.host.close_port_forward": closeForward(manager: .shared)
     case "client.onboarding": welcome()
-    case "client.pair_device": SettingsPanel.show(self, section: "Server")
+    case "client.pair_device": showingPairDevice = true
     case "client.window.new": newWindow?()
     case "client.tab.move_to_new_window": moveToNewWindow(h, wid)
     case "client.window.close": window?.performClose(nil)

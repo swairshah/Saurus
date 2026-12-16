@@ -181,11 +181,16 @@ final class AppPresence: NSObject, NSMenuDelegate {
     if let version {
       item(version.headline, #selector(serverSettings))
       menu.addItem(withTitle: version.summary, action: nil, keyEquivalent: "").isEnabled = false
+      item("Pair Device with QR Code…", #selector(pairDevice))
       menu.addItem(.separator())
     }
     item("Settings…", #selector(settings))
     menu.addItem(.separator())
     item("Quit Saurus", #selector(quit))
+  }
+  @objc func pairDevice() {
+    reveal()
+    current?.perform("client.pair_device")
   }
   @objc func serverSettings() {
     reveal()

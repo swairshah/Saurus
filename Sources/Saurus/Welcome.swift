@@ -301,7 +301,7 @@ struct Welcome: View {
       Divider()
       row(
         "qrcode", "Connect to this Mac",
-        "Check your Tailscale connection and create a pairing code in Server settings.")
+        "Check Tailscale and show the QR code for this server.")
       Button("Pair…") { ws.perform("client.pair_device") }
     case .finish:
       icon

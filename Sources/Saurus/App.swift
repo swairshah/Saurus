@@ -247,6 +247,7 @@ struct RootView: View {
     .onHover { hover in if ws.isQuick { (ws.window as? QuickPanel)?.controls(hover: hover) } }
     .background(WindowRef(ws: ws))
     .tint(ws.themeAccent).accentColor(ws.themeAccent)
+    .sheet(isPresented: $ws.showingPairDevice) { PairDeviceSheet(ws: ws, settings: ws.serverSettings) }
     .sheet(item: $ws.hostEditor) { draft in HostEditor(ws: ws, draft: draft) }
     .ignoresSafeArea(.container, edges: .top)
     .focusedSceneValue(\.currentWorkspace, ws)
