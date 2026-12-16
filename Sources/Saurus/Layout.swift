@@ -122,13 +122,39 @@ struct LayerView: View {
     .offset(x: area.minX, y: area.minY)
   }
 }
+// Use points, so the center target feels the same on a narrow pane and a
+// wide display. Give the pointer a little more space to leave the target.
+struct DividerDrag {
+  private var initial: Double?
+  private var snapped = false
+  private var previous: Double?
+
+  mutating func update(ratio: Double, translation: Double, extent: Double)
+    -> (ratio: Double, alignment: Bool)?
+  {
+    guard extent > 0, extent.isFinite, translation.isFinite, ratio.isFinite else { return nil }
+    if initial == nil {
+      initial = ratio
+      previous = ratio
+      snapped = ratio == 0.5
+    }
+    let proposed = (initial ?? ratio) + translation / extent
+    let wasSnapped = snapped
+    snapped = abs(proposed - 0.5) * extent <= (wasSnapped ? 9 : 6)
+    let result = snapped ? 0.5 : min(0.92, max(0.08, proposed))
+    guard previous != result else { return nil }
+    previous = result
+    return (result, snapped && !wasSnapped)
+  }
+}
+
 struct Border: View {
   @ObservedObject var ws: Workspace
   let part: LayoutPart
   let layer: Layer
   let r: CGRect
-  @State var initial: CGFloat?
-  @State var hovered = false
+  @State private var drag = DividerDrag()
+  @State private var hovered = false
   var body: some View {
     let x = part.horizontal
     let ratio = part.ratio
@@ -144,19 +170,23 @@ struct Border: View {
       }
       .gesture(
         DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in
-          if initial == nil { initial = ratio }
-          let t = x ? v.translation.width / r.width : v.translation.height / r.height
-          adjust((initial ?? ratio) + t)
-        }.onEnded { _ in initial = nil }
+          guard let change = drag.update(
+            ratio: ratio, translation: x ? v.translation.width : v.translation.height,
+            extent: x ? r.width : r.height
+          ) else { return }
+          if change.alignment {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+          }
+          adjust(change.ratio)
+        }.onEnded { _ in drag = DividerDrag() }
       )
       .onTapGesture(count: 2) { adjust(0.5) }
       .offset(x: r.minX + (x ? ratio * r.width - 3 : 0), y: r.minY + (x ? 0 : ratio * r.height - 3))
   }
   func adjust(_ n: Double) {
     guard let b = layer.blocks.first else { return }
-    ws.host.call(
-      "session.resize_pane",
-      ["block_id": b.id, "split_id": part.id, "ratio": min(0.92, max(0.08, n))])
+    ws.host.pendingSplitRatios[part.id] = nil
+    ws.host.call("session.resize_pane", ["block_id": b.id, "split_id": part.id, "ratio": n])
   }
 }
 struct Pane: View {

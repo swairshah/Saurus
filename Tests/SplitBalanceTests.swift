@@ -89,3 +89,22 @@ private func joint(
   ws.autobalance(h, priorTabs: [new.id: new])
   #expect(ws.notice.isEmpty)
 }
+
+@Test func splitBalanceDragSnapsOnceAndUsesTheOriginalPosition() throws {
+  var drag = DividerDrag()
+  #expect(drag.update(ratio: 0.25, translation: 30, extent: 0) == nil)
+  let firstUpdate = drag.update(ratio: 0.25, translation: 96, extent: 400)
+  let first = try #require(firstUpdate)
+  #expect(first.ratio == 0.5 && first.alignment)
+  // A server snapshot can arrive in the middle of a drag.
+  #expect(drag.update(ratio: 0.5, translation: 107, extent: 400) == nil)
+  let awayUpdate = drag.update(ratio: 0.5, translation: 120, extent: 400)
+  let away = try #require(awayUpdate)
+  #expect(away.ratio == 0.55 && !away.alignment)
+  #expect(drag.update(ratio: 0.55, translation: 101, extent: 400)?.alignment == true)
+  #expect(drag.update(ratio: 0.5, translation: -400, extent: 400)?.ratio == 0.08)
+  #expect(drag.update(ratio: 0.5, translation: 600, extent: 400)?.ratio == 0.92)
+  var centered = DividerDrag()
+  #expect(centered.update(ratio: 0.5, translation: 4, extent: 1000) == nil)
+  #expect(centered.update(ratio: 0.5, translation: 10, extent: 1000)?.alignment == false)
+}
