@@ -8,6 +8,7 @@ from statistics import median
 import time
 
 from check_remote_latency import delayed
+from check_rex_desktop import desktop, wait_for
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
 
@@ -82,10 +83,74 @@ def check(helper, rtt=.120, repeats=3):
         print(f"{Path(helper).name} {method} median ms for reply, layout and echo {times}, runs {timings}")
 
 
+def packaged():
+    """Drive the actions behind the Mac shortcuts, using only disposable profiles."""
+    with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120) as address:
+        # Only the test server reads this startup file. Replace the shell with
+        # cat so a stray key in any pane can be detected without executing it.
+        setup = "stty raw -echo; printf 'lab>'; exec /bin/cat"
+        (lab.home / ".zshrc").write_text(setup + "\n")
+        local("new", "Local", "--shell=none", "--", "/bin/cat")
+        first = json.loads(lab("new", "work", "--json", "--shell=none", "--", "/bin/sh", "-c", setup))
+        sid = first["session_id"]
+        first_id = first["initial_windows"][0]["block_ids"][0]
+        local("api", "call", "hosts.put", json.dumps({"host": {"label": "Delay", "endpoints": [address]}}))
+
+        def client_present():
+            clients = json.loads(lab("client", "ls", "--json"))["clients"]
+            return any(sid in (row.get("session_ids") or []) for row in clients)
+
+        def panes():
+            return {block["block_id"]: session["session_id"]
+                    for session in json.loads(lab("ls", "--json"))["sessions"]
+                    for window in json.loads(lab("session", "inspect", session["session_id"], "--json"))["windows"]
+                    for layer in window["layers"] for block in layer["blocks"]}
+
+        def grid(bid):
+            size = json.loads(lab("block", "call", "size", "-b", bid))
+            if size["owner"] and size["desired"]:
+                assert size["cell_width_px"] > 0 and size["cell_height_px"] > 0, size
+                return size
+
+        def capture(bid):
+            # A login banner may wrap when the tab is split.
+            text = lab("capture", "-b", bid, "--trim").strip()
+            return text[text.index("lab>"):] if "lab>" in text else None
+
+        with desktop(local, False) as client:
+            def perform(action, **args):
+                local("-C", client, "do", action, *[f"{k}={v}" for k, v in args.items()])
+
+            wait_for("remote attachment", client_present)
+            # Allow the attachment's first public snapshot to reach the Mac.
+            time.sleep(.55)
+            perform("session.select", session_id=sid)
+            wait_for("selected remote session", lambda: grid(first_id))
+            expected = {first_id: "lab>"}
+            for action, key in (("client.tab.new", "k"), ("pane.split.right", "j"), ("session.new", "m")):
+                perform(action)
+                new = wait_for("creation " + action, lambda: set(panes()) - expected.keys())
+                assert len(new) == 1, new
+                bid = new.pop()
+                wait_for("ownership " + action, lambda: grid(bid))
+                wait_for("prompt " + action, lambda: capture(bid) == "lab>")
+                perform("pane.send_key", key=key)
+                expected[bid] = "lab>" + key
+                wait_for("input " + action, lambda: capture(bid) == expected[bid])
+                locations = panes()
+                actual = {b: capture(b) for b in locations}
+                assert actual == expected, (actual, expected)
+                assert (locations[bid] == sid) == (action != "session.new")
+            print("Packaged Saurus opened and typed in each new Rex pane. Existing panes stayed unchanged.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", help="Also measure a previous desktop helper")
+    parser.add_argument("--packaged", action="store_true", help="Also launch an isolated Mac app")
     args = parser.parse_args()
     if args.baseline:
         check(args.baseline)
     check(SAURUS)
+    if args.packaged:
+        packaged()
