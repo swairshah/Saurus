@@ -57,6 +57,52 @@ func TestLuaExec(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestLuaProcessHandles(t *testing.T) {
+	f := setup(t)
+	f.create()
+	script := `
+local h = assert(rex.exec.start({"/bin/cat"}, {stdin=true, timeout=5}))
+assert(type(h) == "userdata" and type(h.pid) == "number" and h.status == nil)
+assert(not pcall(function() h.pid = 0 end))
+assert(not pcall(h.wait, {}))
+for _,bad in ipairs({-1, 0/0, "1", false}) do
+  local ok, err = pcall(h.wait, h, bad)
+  assert(not ok and err:find("h:wait: seconds must be", 1, true))
+end
+local poll, reason = h:wait(0)
+assert(poll == nil and reason == "timeout" and h:running())
+assert(h:kill(0) and h:kill("0"))
+local sent, err = h:kill(-1)
+assert(sent == nil and err == "h:kill: invalid signal number -1")
+sent, err = h:kill("missing")
+assert(sent == nil and err == 'h:kill: unknown signal "missing"')
+assert(h:write(42))
+h:close_stdin()
+local first = assert(h:wait(3))
+assert(first.stdout == "42" and first == h:wait(0) and h:kill())
+local other = assert(rex.exec.start({"/bin/echo", "other"}))
+assert(other.wait == h.wait and h.wait(other) == other:wait())
+assert(other:wait().stdout == "other\n")
+other:close_stdin()
+local wrote, why = other:write("no input")
+assert(wrote == nil and why:find("stdin is not open", 1, true))
+assert(not pcall(other.write, other, false))
+local short = assert(rex.exec.start({"/bin/echo"}, {stdin=true}))
+assert(short:wait().ok)
+wrote, why = short:write("exited")
+assert(wrote == nil and why == "h:write: stdin is closed")
+for _,signal in ipairs({"15", 15, "SigTerm"}) do
+  local child = assert(rex.exec.start({"/bin/cat"}, {stdin=true, timeout=5}))
+  assert(child:kill(signal))
+  assert(child:wait(3).signal == "SIGTERM")
+end
+return true`
+	if f.call("lua.run", M{"script": script})["result"] != true {
+		t.Fatal("missing handle test result")
+	}
+}
+
 func TestStreamingCallbackDuringSleep(t *testing.T) {
 	f := setup(t)
 	f.create()

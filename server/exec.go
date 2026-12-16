@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -80,11 +81,14 @@ func (s *captureStream) Write(p []byte) (int, error) {
 }
 
 type luaProcess struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	done   chan struct{}
-	result M
-	detach bool
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	stdinClosed bool
+	done        chan struct{}
+	result      M
+	// Only the Lua thread touches completed, after done has closed.
+	completed lua.LValue
+	detach    bool
 }
 
 func (p *luaProcess) running() bool {
@@ -158,7 +162,11 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 				default:
 				}
 			}
-			return push(L, p.result, nil)
+			if p.completed == nil {
+				p.completed = toLua(L, p.result)
+			}
+			L.Push(p.completed)
+			return 1
 		}
 		out, err := r.processEvent(L, p.done, nil, deadline)
 		if err != nil {
@@ -169,53 +177,118 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 		}
 	}
 }
+
+// Handles share one method table per VM. Resolve the receiver at call time so
+// storing a method in a local variable doesn't bind it to the wrong process.
+func processHandle(L *lua.LState) *luaProcess {
+	if h, ok := L.Get(1).(*lua.LUserData); ok {
+		if p, ok := h.Value.(*luaProcess); ok {
+			return p
+		}
+	}
+	L.RaiseError("rex.exec: call a handle's methods with a colon, as in h:wait()")
+	return nil
+}
+
 func (r *Runtime) handle(L *lua.LState, p *luaProcess) int {
-	h := L.NewTable()
-	h.RawSetString("pid", lua.LNumber(p.cmd.Process.Pid))
-	method := func(name string, fn lua.LGFunction) { h.RawSetString(name, L.NewFunction(fn)) }
-	method("running", func(L *lua.LState) int { return push(L, p.running(), nil) })
-	method("wait", func(L *lua.LState) int { return r.waitProcess(L, p, float64(L.OptNumber(2, -1))) })
-	method("write", func(L *lua.LState) int {
-		if p.stdin == nil {
-			return push(L, nil, fmt.Errorf("h:write: stdin is closed"))
-		}
-		data := L.CheckString(2)
-		result := make(chan error, 1)
-		go func(w io.Writer) { _, e := io.WriteString(w, data); result <- e }(p.stdin)
-		for {
-			out, e := r.processEvent(L, nil, result, nil)
-			if out.fn == nil {
-				return push(L, true, e)
+	const kind = "rex.exec.process"
+	mt := L.GetTypeMetatable(kind)
+	if mt == lua.LNil {
+		methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
+			"running": func(L *lua.LState) int { return push(L, processHandle(L).running(), nil) },
+			"wait":    r.handleWait,
+			"write":   r.handleWrite,
+			"close_stdin": func(L *lua.LState) int {
+				job := processHandle(L)
+				if job.stdin != nil {
+					_ = job.stdin.Close()
+					job.stdin = nil
+					job.stdinClosed = true
+				}
+				return 0
+			},
+			"kill": handleKill,
+		})
+		mt = L.NewTypeMetatable(kind)
+		L.SetField(mt, "__index", L.NewFunction(func(L *lua.LState) int {
+			job := processHandle(L)
+			if L.Get(2) == lua.LString("pid") {
+				L.Push(lua.LNumber(job.cmd.Process.Pid))
+			} else {
+				L.Push(methods.RawGet(L.Get(2)))
 			}
-			r.callback(out)
-		}
-	})
-	method("close_stdin", func(L *lua.LState) int {
-		if p.stdin != nil {
-			_ = p.stdin.Close()
-			p.stdin = nil
-		}
-		return 0
-	})
-	method("kill", func(L *lua.LState) int {
-		sig := syscall.SIGTERM
-		switch v := L.Get(2).(type) {
-		case *lua.LNilType:
-		case lua.LString:
-			name := strings.TrimPrefix(strings.ToUpper(string(v)), "SIG")
-			sig = unix.SignalNum("SIG" + name)
-		case lua.LNumber:
-			sig = syscall.Signal(v)
-		default:
-			return push(L, nil, fmt.Errorf("invalid signal"))
-		}
-		if sig <= 0 || unix.SignalName(sig) == "" {
-			return push(L, nil, fmt.Errorf("invalid signal"))
-		}
-		return push(L, true, p.cmd.Process.Signal(sig))
-	})
+			return 1
+		}))
+	}
+	h := L.NewUserData()
+	h.Value = p
+	L.SetMetatable(h, mt)
 	L.Push(h)
 	return 1
+}
+
+func (r *Runtime) handleWait(L *lua.LState) int {
+	p := processHandle(L)
+	if L.Get(2) == lua.LNil {
+		return r.waitProcess(L, p, -1)
+	}
+	seconds, ok := L.Get(2).(lua.LNumber)
+	if !ok {
+		L.RaiseError("h:wait: seconds must be a number, got %s", L.Get(2).Type())
+	}
+	if !(seconds >= 0) {
+		L.RaiseError("h:wait: seconds must be zero or more, got %s", strings.ToLower(seconds.String()))
+	}
+	return r.waitProcess(L, p, float64(seconds))
+}
+
+func (r *Runtime) handleWrite(L *lua.LState) int {
+	p := processHandle(L)
+	data := L.CheckString(2)
+	if p.stdin == nil && !p.stdinClosed {
+		return push(L, nil, errors.New("h:write: stdin is not open. Start the command with stdin = true to write to it"))
+	}
+	if p.stdinClosed || !p.running() {
+		return push(L, nil, errors.New("h:write: stdin is closed"))
+	}
+	result := make(chan error, 1)
+	go func(w io.Writer) { _, e := io.WriteString(w, data); result <- e }(p.stdin)
+	for {
+		out, e := r.processEvent(L, nil, result, nil)
+		if out.fn == nil {
+			if errors.Is(e, os.ErrClosed) {
+				e = errors.New("h:write: stdin is closed")
+			}
+			return push(L, true, e)
+		}
+		r.callback(out)
+	}
+}
+
+func handleKill(L *lua.LState) int {
+	p := processHandle(L)
+	sig := syscall.SIGTERM
+	if L.Get(2) != lua.LNil {
+		raw := L.CheckString(2)
+		if n, err := strconv.ParseInt(raw, 10, 32); err == nil {
+			if n < 0 {
+				return push(L, nil, fmt.Errorf("h:kill: invalid signal number %d", n))
+			}
+			sig = syscall.Signal(n)
+		} else {
+			name := strings.TrimPrefix(strings.ToUpper(raw), "SIG")
+			sig = unix.SignalNum("SIG" + name)
+			if sig == 0 {
+				return push(L, nil, fmt.Errorf("h:kill: unknown signal %q", raw))
+			}
+		}
+	}
+	if p.running() {
+		if err := p.cmd.Process.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return push(L, nil, fmt.Errorf("h:kill: %w", err))
+		}
+	}
+	return push(L, true, nil)
 }
 
 func commandFor(argv []string, options M) (*exec.Cmd, error) {
