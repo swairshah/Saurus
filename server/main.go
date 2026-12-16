@@ -427,8 +427,22 @@ func run(argv []string) error {
 	}
 	var c *websocket.Conn
 	var hello M
+	desktopRecovery := verb == "bridge" && options["--raw"] != "true" && options["--desktop-recovery"] == "true"
 	if verb == "bridge" && options["--raw"] != "true" {
 		hello = M{"kind": "app"}
+		if desktopRecovery {
+			// Private app/helper handshake. Never put a token in argv or the
+			// environment. Read exactly the prefix, leaving queued RPCs intact.
+			var size [1]byte
+			if _, err := io.ReadFull(os.Stdin, size[:]); err != nil {
+				return err
+			}
+			token := make([]byte, int(size[0]))
+			if _, err := io.ReadFull(os.Stdin, token); err != nil {
+				return err
+			}
+			hello["reconnect_token"] = string(token)
+		}
 	}
 	var e error
 	switch {
@@ -459,7 +473,21 @@ func run(argv []string) error {
 		}
 		return e
 	}
-	defer c.Close()
+	if verb == "bridge" && !desktopRecovery {
+		defer c.Close()
+	} else {
+		defer gracefulClose(c)
+	}
+	if desktopRecovery {
+		client := obj(hello, "client")
+		state := M{"type": "saurus.recovery", "client_id": str(client, "id"), "resumed": flag(client, "resumed", false)}
+		if token := str(client, "reconnect_token"); len(token) <= 255 {
+			state["token"] = token
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(state); err != nil {
+			return err
+		}
+	}
 	if verb == "open" {
 		return openItems(c, host, append(args[1:], cmd...), options)
 	}

@@ -57,7 +57,8 @@ struct HostPreferences {
 }
 
 extension Host {
-  func detach(_ reason: String) {
+  func detach(_ reason: String, unexpected: Bool = false) {
+    endConnection(unexpected: unexpected)
     connectionGeneration &+= 1
     let activeBridge = bridge
     bridge = nil

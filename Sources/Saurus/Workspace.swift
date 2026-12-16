@@ -327,6 +327,7 @@ final class Workspace: ObservableObject {
     objectWillChange.send()
     do {
       try pipe.start(
+        recoveryToken: h.tokenForConnection(),
         receive: { [weak self, weak h, weak pipe] msg in
           if let self, let h, let pipe, h.bridge === pipe { self.receive(msg, h) }
         },
@@ -350,7 +351,7 @@ final class Workspace: ObservableObject {
   }
   func disconnected(_ h: Host, _ issue: String) {
     if palette?.promptHostID == h.id { dismiss(cancel: false) }
-    h.detach(issue.nonempty ?? "Disconnected")
+    h.detach(issue.nonempty ?? "Disconnected", unexpected: true)
     if h === local { serverSettings.refresh(h) }
     let failedGeneration = h.connectionGeneration
     objectWillChange.send()
@@ -375,6 +376,8 @@ final class Workspace: ObservableObject {
   }
   func receive(_ msg: Object, _ h: Host) {
     switch msg.text("type") {
+    case "saurus.recovery":
+      h.rememberConnection(msg)
     case "output", "replay":
       let id = msg.text("block_id")
       guard let surface = h.surfaces[id],

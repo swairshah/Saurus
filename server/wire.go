@@ -624,7 +624,13 @@ func handshakeContext(ctx context.Context, dialer websocket.Dialer, address stri
 	if len(metadata) > 0 && metadata[0] != nil && str(*metadata[0], "kind") == "app" {
 		kind = "app"
 	}
-	e = c.WriteJSON(M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": "saurus", "version": version, "platform": runtime.GOOS}})
+	hello := M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": "saurus", "version": version, "platform": runtime.GOOS}}
+	if len(metadata) > 0 && metadata[0] != nil {
+		if token := str(*metadata[0], "reconnect_token"); token != "" {
+			hello["reconnect_token"] = token
+		}
+	}
+	e = c.WriteJSON(hello)
 	var welcome M
 	if e == nil {
 		e = c.ReadJSON(&welcome)
@@ -637,6 +643,11 @@ func handshakeContext(ctx context.Context, dialer websocket.Dialer, address stri
 		*metadata[0] = welcome
 	}
 	return c, nil
+}
+
+func gracefulClose(c *websocket.Conn) {
+	_ = c.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(500*time.Millisecond))
+	c.Close()
 }
 
 // A stdio bridge lets a native app use the identical transport locally and over SSH.

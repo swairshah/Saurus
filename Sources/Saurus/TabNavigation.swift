@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 final class ClosedTab {
   weak var host: Host?
-  let generation: UInt64
+  let undoScope: UUID
   let sessionID, sessionLabel, label: String
   var directory: String?
   var paneIDs = Set<String>()
@@ -12,7 +12,7 @@ final class ClosedTab {
 
   init(host: Host, session: Session, tab: Tab?, allowShell: Bool) {
     self.host = host
-    generation = host.connectionGeneration
+    undoScope = host.undoScope
     sessionID = session.id
     sessionLabel = session.label
     label = tab?.label ?? ""
@@ -143,7 +143,7 @@ extension Workspace {
       show("Reconnect to the original host to reopen this tab.")
       return
     }
-    if item.generation != h.connectionGeneration {
+    if item.undoScope != h.undoScope {
       restartShell(item, h)
       return
     }

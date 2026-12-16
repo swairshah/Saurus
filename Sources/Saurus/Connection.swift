@@ -187,10 +187,15 @@ final class Bridge: @unchecked Sendable {
       ?? Bundle.main.executableURL!.deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Helpers/saurus")
   }
-  func start(receive: @escaping (Object) -> Void, ended: @escaping (String) -> Void) throws {
+  func start(
+    recoveryToken: String? = nil, receive: @escaping (Object) -> Void,
+    ended: @escaping (String) -> Void
+  ) throws {
     process.arguments =
       (address.isEmpty ? [] : ["-S", address.contains("://") ? address : "ssh://" + address])
       + (raw ? ["bridge", "--raw", "--autostart=false"] : ["bridge"])
+    let recovery = recoveryToken != nil && !raw && Self.supportsRecovery(address)
+    if recovery { process.arguments?.append("--desktop-recovery") }
     process.standardInput = input
     process.standardOutput = output
     process.standardError = errors
@@ -207,6 +212,11 @@ final class Bridge: @unchecked Sendable {
       trace.close(traceID, failed: true)
       throw error
     }
+    if recovery {
+      let token = Data((recoveryToken ?? "").utf8)
+      guard token.count <= 255 else { throw CocoaError(.fileWriteUnknown) }
+      try input.fileHandleForWriting.write(contentsOf: Data([UInt8(token.count)]) + token)
+    }
     let stdout = output.fileHandleForReading
     let diagnostics = HelperDiagnostics(errors)
     DispatchQueue.global(qos: .userInitiated).async {
@@ -219,8 +229,12 @@ final class Bridge: @unchecked Sendable {
         while let i = buffer.firstIndex(of: 10) {
           let line = buffer[..<i]
           if let msg = try? JSONSerialization.jsonObject(with: line) as? Object {
-            trace.incoming(traceID, msg, bytes: line.count, first: first)
-            first = false
+            // Recovery belongs to this app and its helper. It is never a
+            // traffic event or a server action, even when recording is on.
+            if !recovery || msg.text("type") != "saurus.recovery" {
+              trace.incoming(traceID, msg, bytes: line.count, first: first)
+              first = false
+            }
             DispatchQueue.main.async { receive(msg) }
           }
           buffer.removeSubrange(...i)
@@ -260,9 +274,21 @@ final class Bridge: @unchecked Sendable {
       }
     }
   }
+  static func supportsRecovery(_ endpoint: String) -> Bool {
+    endpoint.isEmpty || endpoint.hasPrefix("unix://") || endpoint.hasPrefix("https://")
+  }
+
   func close() {
     try? input.fileHandleForWriting.close()
-    if process.isRunning { process.terminate() }
+    guard process.isRunning else { return }
+    // Let the helper send a normal WebSocket close on intentional disconnect.
+    if process.arguments?.contains("--desktop-recovery") == true {
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [process] in
+        if process.isRunning { process.terminate() }
+      }
+    } else {
+      process.terminate()
+    }
   }
   deinit { close() }
 }
@@ -312,6 +338,45 @@ final class Host: Identifiable {
   var status = "Connecting…"
   var connected = false
   var connectionGeneration: UInt64 = 0
+  // A transport generation changes on every attempt. The undo stack belongs
+  // to a logical client and survives a confirmed resume of that same client.
+  private(set) var undoScope = UUID()
+  private(set) var controlID = ""
+  private var recoveryEndpoint = ""
+  private var recoveryToken = ""
+  private var recoveryDeadline: ContinuousClock.Instant?
+
+  func tokenForConnection(now: ContinuousClock.Instant = .now) -> String? {
+    guard Bridge.supportsRecovery(address) else { return nil }
+    guard address == recoveryEndpoint, let deadline = recoveryDeadline,
+      now < deadline else { return "" }
+    return recoveryToken
+  }
+
+  func rememberConnection(_ message: Object) {
+    let id = message.text("client_id")
+    if id.isEmpty || id != controlID || message["resumed"] as? Bool != true {
+      undoScope = UUID()
+    }
+    controlID = id
+    recoveryEndpoint = address
+    recoveryToken = message.text("token")
+    recoveryDeadline = nil
+  }
+
+  func endConnection(unexpected: Bool, now: ContinuousClock.Instant = .now) {
+    if unexpected && !recoveryToken.isEmpty {
+      // Repeated failures cannot extend the original server deadline.
+      if recoveryDeadline == nil { recoveryDeadline = now.advanced(by: .seconds(60)) }
+    } else {
+      controlID = ""
+      recoveryToken = ""
+      recoveryEndpoint = ""
+      recoveryDeadline = nil
+      undoScope = UUID()
+    }
+  }
+
   var bridge: Bridge?
   var legacyProbe: Task<Void, Never>?
   var legacyIcons = [String: String]()
