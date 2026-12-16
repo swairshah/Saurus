@@ -78,3 +78,30 @@ func TestTerminalModes(t *testing.T) {
 		t.Fatal("reset failed to restore default modes or discard saved state")
 	}
 }
+
+func TestLocalCursorAppearanceReplay(t *testing.T) {
+	b := &Block{Cols: 80, Rows: 25, ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25)}
+	defer b.vt.Close()
+	defer b.ghost.free()
+	write := terminalTestWriter(b)
+	const color = "\x1b]12;#ffa032\x1b\\"
+	for _, s := range []string{"prompt> \x1b[6", " q\x1b[?12h\x1b]1", "2;#ffa0", "32\x1b", "\\"} {
+		write(s)
+	}
+	if b.ghost.needsCursorReplay() {
+		t.Fatal("a style change alone should not require a disposable snapshot")
+	}
+	replay := string(b.snapshot(terminalSizeRequest{}))
+	if !strings.Contains(replay, "\x1b[5 q") || !strings.Contains(replay, color) {
+		t.Fatalf("missing blinking bar or color: %q", replay)
+	}
+	write("\x1b[?12l\x1b]112\a")
+	replay = string(b.snapshot(terminalSizeRequest{}))
+	if !strings.Contains(replay, "\x1b[6 q") || strings.Contains(replay, "\x1b]12;") {
+		t.Fatalf("expected steady bar in the viewer's theme: %q", replay)
+	}
+	write("\x1b[0 q")
+	if replay = string(b.snapshot(terminalSizeRequest{})); strings.Contains(replay, " q") {
+		t.Fatalf("unexpected explicit shape: %q", replay)
+	}
+}

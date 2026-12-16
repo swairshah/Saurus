@@ -213,7 +213,7 @@ func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	if b.vt.CursorHidden() {
 		cursor += "\x1b[?25l"
 	}
-	return []byte(mode + content + cursor)
+	return []byte(mode + content + cursor + b.ghost.fallbackCursor())
 }
 
 var statusID = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,32}(/[A-Za-z0-9_.+-]{1,32}){0,7}$`)

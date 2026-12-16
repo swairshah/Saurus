@@ -59,6 +59,23 @@ func (g *ghostScreen) mode(n int) (bool, bool) {
 	return g.modeValue(ansi.DECMode(n))
 }
 
+// DECSET/DECRST 12 can override the blink bit after DECSCUSR selected
+// the shape. Leave an unstyled cursor under the viewing client's control.
+func (g *ghostScreen) replayCursorShape() string {
+	blink, _ := g.mode(12)
+	if g.cursorStyle == 0 {
+		if blink {
+			return "\x1b[?12h"
+		}
+		return ""
+	}
+	style := g.cursorStyle + g.cursorStyle%2
+	if blink {
+		style--
+	}
+	return string([]byte{'\x1b', '[', '0' + byte(style), ' ', 'q'})
+}
+
 func (b *Block) modes() M {
 	screen := "primary"
 	if b.alternateScreen() {

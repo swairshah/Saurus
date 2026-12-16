@@ -44,6 +44,41 @@ static int read_mode(GhosttyTerminal t, int n, bool standard) {
   if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_MODE,&c)!=GHOSTTY_SUCCESS) return -1;
   return c.value;
 }
+// The formatter restores position and SGR, but not DECSCUSR. Only call this
+// on a disposable decoder *after* formatting its screen and modes. Changing
+// the default blink affects a default cursor, never an application style.
+// This distinguishes an explicit steady block from the server's default
+// block, which should inherit the viewer's own shape and blink settings.
+static int decoded_cursor_style(GhosttyTerminal t) {
+    int blink = read_mode(t,12,false);
+    bool opposite = !blink;
+    if (blink < 0 ||
+        ghostty_terminal_set(t,GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK,&opposite) != GHOSTTY_SUCCESS ||
+        read_mode(t,12,false) != blink) return 0;
+    GhosttyRenderState state = NULL;
+    if (ghostty_render_state_new(NULL,&state) != GHOSTTY_SUCCESS) return 0;
+    GhosttyCursorStyle shape;
+    int style = 0;
+    if (ghostty_render_state_update(state,t) == GHOSTTY_SUCCESS &&
+        ghostty_render_state_get(state,GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE,&shape) == GHOSTTY_SUCCESS) {
+        switch (shape) {
+        case GHOSTTY_CURSOR_STYLE_BLOCK: style = 2; break;
+        case GHOSTTY_CURSOR_STYLE_UNDERLINE: style = 4; break;
+        case GHOSTTY_CURSOR_STYLE_BAR: style = 6; break;
+        default: break;
+        }
+    }
+    ghostty_render_state_free(state);
+    return style ? style - blink : 0;
+}
+static int program_cursor_color(GhosttyTerminal t) {
+    GhosttyColorRgb color, theme;
+    if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_COLOR_CURSOR,&color) != GHOSTTY_SUCCESS)
+        return -1;
+    if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT,&theme) == GHOSTTY_SUCCESS &&
+        color.r == theme.r && color.g == theme.g && color.b == theme.b) return -1;
+    return (color.r << 16) | (color.g << 8) | color.b;
+}
 static bool alternate_screen(GhosttyTerminal t) {
     GhosttyTerminalScreen active;
     return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &active) == GHOSTTY_SUCCESS &&
@@ -187,6 +222,7 @@ static int render_vt(GhosttyTerminal terminal, int mode, bool unwrap, uint8_t **
 import "C"
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"unsafe"
 
@@ -197,6 +233,7 @@ type ghostScreen struct {
 	ptr         C.GhosttyTerminal
 	mouse       nativeMouse
 	savedCursor bool
+	cursorStyle int
 }
 
 func (g *ghostScreen) promptRows() []byte { return g.promptLines(false) }
@@ -223,7 +260,8 @@ func (b *Block) alternateScreen() bool {
 }
 
 // For same-size local attachments we normally skip snapshot decoding.
-// If a program saved a cursor we need a disposable copy to query it.
+// Saved positions need a disposable decoder. Track DECSCUSR separately so
+// changing the cursor in a shell doesn't force a full scrollback snapshot.
 func (b *Block) trackModes() {
 	g := b.ghost
 	b.vt.RegisterEscHandler('7', func() bool { g.savedCursor = true; return false })
@@ -237,11 +275,22 @@ func (b *Block) trackModes() {
 		}
 		return false
 	})
-	b.vt.RegisterEscHandler('c', func() bool { g.savedCursor = false; return false })
-	b.vt.RegisterCsiHandler(ansi.Command(0, '!', 'p'), func(ansi.Params) bool { g.savedCursor = false; return false })
+	b.vt.RegisterCsiHandler(ansi.Command(0, ' ', 'q'), func(params ansi.Params) bool {
+		if n, _, _ := params.Param(0, 0); n >= 0 && n <= 6 {
+			g.cursorStyle = n
+		}
+		return false
+	})
+	reset := func() bool {
+		g.savedCursor, g.cursorStyle = false, 0
+		return false
+	}
+	b.vt.RegisterEscHandler('c', reset)
+	b.vt.RegisterCsiHandler(ansi.Command(0, '!', 'p'), func(ansi.Params) bool { return reset() })
 }
 
 func (g *ghostScreen) needsCursorReplay() bool { return g.savedCursor }
+func (g *ghostScreen) fallbackCursor() string  { return g.replayCursorShape() }
 
 func (b *Block) writeEmulator(data []byte) { _, _ = b.vt.Write(data) }
 
@@ -342,6 +391,13 @@ func (g *ghostScreen) replay() []byte {
 func (g *ghostScreen) appendContinuation(result []byte) []byte {
 	if result == nil {
 		return nil
+	}
+	if g.cursorStyle != 0 {
+		result = append(result, g.replayCursorShape()...)
+	}
+	// Only replay a program override. A viewer can have a different theme.
+	if color := C.program_cursor_color(g.ptr); color >= 0 {
+		result = fmt.Appendf(result, "\x1b]12;#%06x\x1b\\", color)
 	}
 	var data *C.uint8_t
 	var n C.size_t
@@ -476,6 +532,7 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	if result == nil {
 		return nil, alternate
 	}
+	style := C.decoded_cursor_style(screen.ptr)
 	saved := screen.takeSavedCursor()
 	// The formatter exports only the active screen. Recover the underlying
 	// shell from the disposable decoder *after* saving the application's
@@ -493,13 +550,16 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	// Apply the saved state after switching buffers and before restoring
 	// tab stops, cells, margins and the live cursor. An alternate screen
 	// inherits the shell rendition on entry.
-	if alternate || len(saved) != 0 {
+	if alternate || len(saved) != 0 || style != 0 {
 		if i := bytes.Index(result, []byte("\x1b[3g")); i >= 0 {
 			prefix = append(prefix, result[:i]...)
 			if alternate {
 				prefix = append(prefix, "\x1b[0m"...)
 			}
 			prefix = append(prefix, saved...)
+			if style != 0 {
+				prefix = append(prefix, '\x1b', '[', '0'+byte(style), ' ', 'q')
+			}
 			result = result[i:]
 		}
 	}

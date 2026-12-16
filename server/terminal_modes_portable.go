@@ -4,11 +4,14 @@ package main
 
 import (
 	"maps"
+	"regexp"
+	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
 func (g *ghostScreen) resetModes() {
+	g.cursorStyle, g.cursorColor = 0, ""
 	g.modes = make(map[ansi.Mode]bool, len(terminalModes))
 	g.afterCSI = nil
 	for _, m := range terminalModes {
@@ -85,6 +88,19 @@ func (g *ghostScreen) restoreMode(id ansi.Mode, set bool) {
 // the emulator apply its normal screen and cursor effects.
 func (b *Block) trackModes() {
 	g := b.ghost
+	for _, code := range []int{10, 11, 12} {
+		b.vt.RegisterOscHandler(code, func(data []byte) bool {
+			// Keep the original precision for the viewer's color parser.
+			if len(data) <= 256 {
+				parts := strings.Split(string(data), ";")
+				if index := 13 - code; index < len(parts) && cursorColorSpec.MatchString(parts[index]) {
+					g.cursorColor = parts[index]
+				}
+			}
+			return false
+		})
+	}
+	b.vt.RegisterOscHandler(112, func([]byte) bool { g.cursorColor = ""; return false })
 	for _, cmd := range []byte{'h', 'l'} {
 		b.vt.RegisterCsiHandler(int(cmd), func(params ansi.Params) bool {
 			for _, p := range params {
@@ -113,6 +129,7 @@ func (b *Block) trackModes() {
 	b.vt.RegisterCsiHandler(ansi.Command(0, ' ', 'q'), func(params ansi.Params) bool {
 		style, _, _ := params.Param(0, 0)
 		if style >= 0 && style <= 6 {
+			g.cursorStyle = style
 			g.setMode(ansi.DECMode(12), style%2 != 0)
 		}
 		return false
@@ -123,6 +140,7 @@ func (b *Block) trackModes() {
 	})
 	b.vt.RegisterCsiHandler(ansi.Command(0, '!', 'p'), func(ansi.Params) bool {
 		// DECSTR resets a subset of modes and the cursor style.
+		g.cursorStyle = 0
 		for _, m := range terminalModes {
 			switch m.id {
 			case ansi.ANSIMode(2), ansi.ANSIMode(4), ansi.DECMode(1), ansi.DECMode(6),
@@ -151,4 +169,15 @@ func (b *Block) trackModes() {
 		}
 		return false
 	})
+}
+
+// Never reflect control bytes or queries when rebuilding OSC 12.
+var cursorColorSpec = regexp.MustCompile(`^(?:#(?:[a-fA-F0-9]{3}){1,4}|(?:[a-fA-F0-9]{3}){1,2}|rgb:[a-fA-F0-9]{1,4}(?:/[a-fA-F0-9]{1,4}){2}|rgbi:[0-9.]+(?:/[0-9.]+){2}|[a-zA-Z][a-zA-Z0-9 ]{0,47})$`)
+
+func (g *ghostScreen) fallbackCursor() string {
+	s := g.replayCursorShape()
+	if g.cursorColor != "" {
+		s += "\x1b]12;" + g.cursorColor + "\x1b\\"
+	}
+	return s
 }
