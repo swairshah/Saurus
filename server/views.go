@@ -28,7 +28,7 @@ func (p *Peer) wants(name string, data M) bool {
 	if name == "hosts_changed" || p.scope == "all" || p.attached[str(data, "session_id")] {
 		return true
 	}
-	return p.scope == "session" && (name == "session_created" || name == "session_destroyed" || name == "session_label_changed" || name == "session_state_changed")
+	return p.scope == "session" && (name == "session_created" || name == "session_destroyed" || name == "session_moved" || name == "session_label_changed" || name == "session_state_changed")
 }
 func (p *Peer) summary() M {
 	info := maps.Clone(p.Info)

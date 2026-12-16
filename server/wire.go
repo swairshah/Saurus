@@ -88,14 +88,16 @@ func (d *Server) event(name string, data M) {
 		d.updateIdleDeadline(time.Now())
 	}
 	d.seq++
-	d.pluginEvent(name, data)
-	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report"
-	if s := d.session(str(data, "session_id")); s != nil {
-		s.Revision++
-		if name == "session_view_changed" {
+	// A single layout edit can publish several events. Only the view change
+	// advances its revision. Client presence and terminal traffic use seq.
+	if name == "session_view_changed" {
+		if s := d.session(str(data, "session_id")); s != nil {
+			s.Revision++
 			data["revision"] = s.Revision
 		}
 	}
+	d.pluginEvent(name, data)
+	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report"
 	packet := encoded(M{"type": "event", "payload": wireEvent(name, data), "seq": d.seq})
 	var snap []byte
 	for _, p := range d.peers {

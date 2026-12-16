@@ -401,14 +401,16 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				}
 				return nil, e
 			}
-			windows = append(windows, M{"window_id": w.ID, "block_ids": w.keys(), "revision": 1})
+			s.Revision++
+			windows = append(windows, M{"window_id": w.ID, "block_ids": w.keys(), "revision": s.Revision})
 		}
 		d.Sessions = append(d.Sessions, s)
 		d.Active = s.ID
 		d.tidy()
 		d.event("session_created", M{"session_id": s.ID, "label": s.Label})
-		result := M{"session_id": s.ID, "initial_windows": windows}
+		result := M{"session_id": s.ID}
 		if len(windows) > 0 {
+			result["initial_windows"] = windows
 			result["window_id"] = s.Active
 			result["block_id"] = s.window(s.Active).Focus
 		}
@@ -585,18 +587,33 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return done("window_created")
 	case "session.move":
 		idx := int(num(p, "index", float64(len(d.Sessions))))
-		if before := d.session(str(p, "before_session_id")); before != nil && before != s {
+		if id := str(p, "before_session_id"); id != "" {
+			before := d.session(id)
+			if before == nil || before.ID != id || before == s {
+				return nil, badRequest("before_session_id must identify a different session")
+			}
 			idx = slices.Index(d.Sessions, before)
 			if slices.Index(d.Sessions, s) < idx {
 				idx--
 			}
 		}
-		d.Sessions = move(d.Sessions, s, idx)
-		return done("session_moved")
+		idx = max(0, min(idx, len(d.Sessions)-1))
+		if idx != slices.Index(d.Sessions, s) {
+			d.Sessions = move(d.Sessions, s, idx)
+			moved := M{"session_id": sid}
+			if idx+1 < len(d.Sessions) {
+				moved["before_session_id"] = d.Sessions[idx+1].ID
+			}
+			d.event("session_moved", moved)
+		}
+		return ok, nil
 	case "session.set_label":
 		label, err := normalizedLabel(p, "label")
 		if err != nil {
 			return nil, err
+		}
+		if s.Label == first(label, defaultSessionName(s.ID)) {
+			return M{"revision": s.Revision}, nil
 		}
 		s.Label = first(label, defaultSessionName(s.ID))
 		ev["label"] = s.Label
@@ -716,6 +733,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if b.Label == first(label, defaultLabel("Block", b.ID)) {
+			return M{"revision": s.Revision}, nil
+		}
 		b.Label = first(label, defaultLabel("Block", b.ID))
 		ev["label"] = b.Label
 		return done("block_label_changed")
@@ -796,6 +816,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if w.Label == first(label, defaultLabel("Window", w.ID)) {
+			return M{"revision": s.Revision}, nil
+		}
 		w.Label = first(label, defaultLabel("Window", w.ID))
 		ev["label"] = w.Label
 		return done("window_label_changed")
@@ -841,6 +864,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		key = w.Focus
 		fallthrough
 	case "session.focus_window", "session.focus_block":
+		if s.Active == w.ID && w.Focus == key {
+			crossing := d.Active != sid
+			d.focus(peer, s, w, key)
+			if crossing {
+				d.event("active_window_changed", ev)
+			}
+			return M{"revision": s.Revision}, nil
+		}
 		d.focus(peer, s, w, key)
 		ev["window_id"] = w.ID
 		ev["block_id"] = key
@@ -868,19 +899,20 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 					next = cur
 				}
 			}
-			if next == "" {
-				return ok, nil
-			}
+		}
+		if next == "" || next == w.Focus {
+			return M{"revision": s.Revision}, nil
 		}
 		d.focus(peer, s, w, next)
 		ev["block_id"] = next
 		return done("session_view_changed")
 	case "session.move_window", "session.transfer_window":
 		dest := s
-		if to := str(p, "to_session_id"); to != "" {
+		if method == "session.transfer_window" {
+			to := str(p, "to_session_id")
 			dest = d.session(to)
-			if dest == nil {
-				return nil, fmt.Errorf("unknown destination")
+			if dest == nil || dest.ID != to || dest == s {
+				return nil, badRequest("to_session_id must identify a different session")
 			}
 		}
 		if dest != s {
@@ -888,22 +920,31 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				return nil, err
 			}
 		}
-		s.Windows = remove(s.Windows, w)
+		old := slices.Index(s.Windows, w)
 		i := int(num(p, "index", float64(len(dest.Windows))))
-		if v := dest.window(str(p, "before_window_id")); v != nil {
+		if before := str(p, "before_window_id"); before != "" {
+			v := dest.window(before)
+			if v == nil || v.ID != before || v == w {
+				return nil, badRequest("before_window_id must identify a different window in the destination")
+			}
 			i = slices.Index(dest.Windows, v)
+			if dest == s && old < i {
+				i--
+			}
 		}
+		if dest == s && old == max(0, min(i, len(s.Windows)-1)) {
+			return M{"revision": s.Revision}, nil
+		}
+		s.Windows = remove(s.Windows, w)
 		dest.Windows = slices.Insert(dest.Windows, max(0, min(i, len(dest.Windows))), w)
 		// Reordering never changes the active terminal. Only a transfer may request focus.
 		if dest != s && (flag(p, "focus", false) || len(dest.Windows) == 1) {
 			d.focus(peer, dest, w, key)
 		}
 		if dest != s {
-			dest.Revision++
+			d.tidy()
+			d.event("session_view_changed", M{"session_id": dest.ID})
 			ok["to_revision"] = dest.Revision
-		}
-		if len(s.Windows) == 0 && len(s.Detached) == 0 {
-			d.Sessions = remove(d.Sessions, s)
 		}
 		return done("session_view_changed")
 	case "session.new_split", "session.new_layer":

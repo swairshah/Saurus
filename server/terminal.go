@@ -666,10 +666,14 @@ func (d *Server) spawn(b *Block, o M) error {
 					s.Detached = remove(s.Detached, b)
 					d.discard([]string{b.ID})
 					d.event("block_closed", closedEvent(s.ID, b, "exit"))
+					d.event("session_view_changed", M{"session_id": s.ID})
 				} else if w := s.window(b.ID); w != nil {
 					d.closeBlock(s, w, b.ID, nil)
 					d.tidy()
 					d.event("block_closed", closedEvent(s.ID, b, "exit"))
+					if d.session(s.ID) != nil {
+						d.event("session_view_changed", M{"session_id": s.ID})
+					}
 				}
 			}
 		}
