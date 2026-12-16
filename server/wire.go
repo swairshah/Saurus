@@ -153,7 +153,6 @@ func (d *Server) event(name string, data M) {
 	}
 }
 func (d *Server) output(b *Block, data []byte) {
-	b.stream(data)
 	var packet []byte
 	for _, p := range d.peers {
 		if p.watch[b.ID] != nil {

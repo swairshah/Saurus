@@ -46,6 +46,16 @@ static bool alternate_screen(GhosttyTerminal t) {
     return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &active) == GHOSTTY_SUCCESS &&
         active == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
 }
+static bool vt_ground(GhosttyTerminal terminal) {
+    bool at_ground = false;
+    return ghostty_terminal_get(terminal,GHOSTTY_TERMINAL_DATA_VT_GROUND,&at_ground) == GHOSTTY_SUCCESS && at_ground;
+}
+static bool write_until_ground(GhosttyTerminal terminal, const uint8_t *bytes, size_t count, size_t *consumed) {
+    GhosttyTerminalWriteStop stop = GHOSTTY_INIT_SIZED(GhosttyTerminalWriteStop);
+    GhosttyResult status = ghostty_terminal_vt_write_until(terminal,bytes,count,GHOSTTY_TERMINAL_BOUNDARY_GROUND,&stop);
+    *consumed = stop.consumed;
+    return status == GHOSTTY_SUCCESS;
+}
 static GhosttyTerminal restore_vt(const uint8_t *bytes, size_t count) {
     GhosttySnapshotDecoder decoder;
     if (ghostty_snapshot_decoder_new_buf(NULL, &decoder, bytes, count) != GHOSTTY_SUCCESS) return NULL;
@@ -201,6 +211,14 @@ func (g *ghostScreen) write(data []byte) {
 	if g.ptr != nil && len(data) > 0 {
 		C.ghostty_terminal_vt_write(g.ptr, (*C.uint8_t)(unsafe.Pointer(&data[0])), C.size_t(len(data)))
 	}
+}
+func (g *ghostScreen) atGround() bool {
+	return g.ptr == nil || bool(C.vt_ground(g.ptr))
+}
+func (g *ghostScreen) writeUntilGround(data []byte) (int, bool) {
+	var consumed C.size_t
+	ok := C.write_until_ground(g.ptr, (*C.uint8_t)(unsafe.Pointer(&data[0])), C.size_t(len(data)), &consumed)
+	return int(consumed), bool(ok)
 }
 func (g *ghostScreen) resize(cols, rows int) {
 	if g.ptr != nil {

@@ -84,6 +84,7 @@ type Block struct {
 	vt                              *vt.Emulator
 	ghost                           *ghostScreen
 	channels                        map[*dataChannel]bool
+	metadataPending                 bool
 	input                           chan []byte
 	done                            chan struct{}
 	records                         map[string]M
@@ -671,7 +672,7 @@ func (d *Server) spawn(b *Block, o M) error {
 			if n > 0 {
 				d.Lock()
 				if !b.closed {
-					b.ghost.write(buf[:n])
+					b.writeVT(buf[:n])
 					b.vt.Write(buf[:n])
 					d.output(b, buf[:n])
 				}

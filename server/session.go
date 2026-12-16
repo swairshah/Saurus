@@ -183,7 +183,7 @@ func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) err
 	}
 	b.cellWidth, b.cellHeight = size.width, size.height
 	if len(b.channels) > 0 {
-		b.publishMetadata(b.resizeMetadata())
+		b.publishMetadata(b.resizeMetadata(), true)
 	}
 	payload := M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "columns": cols, "rows": rows, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight, "owner": b.Owner}
 	if p != nil {

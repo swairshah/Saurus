@@ -1297,7 +1297,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 				return M{}, nil
 			}
 		}
-		b.ghost.write([]byte(seq))
+		b.writeVT([]byte(seq))
 		// The portable VT treats ED 3 as an erase of the visible screen too.
 		// Clear its history explicitly so both renderers retain the edit line.
 		b.vt.WriteString(strings.TrimSuffix(seq, "\x1b[3J"))

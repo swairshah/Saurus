@@ -76,9 +76,11 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 }
 
 type dataChannel struct {
-	conn  *websocket.Conn
-	nonce uint64
-	out   chan []byte
+	conn       *websocket.Conn
+	nonce      uint64
+	out        chan []byte
+	pending    [][]byte
+	resizeSlot int
 }
 
 // A resize or theme update belongs at a precise point in the PTY stream.
@@ -102,9 +104,54 @@ func (b *Block) resizeMetadata() []byte {
 	}{"resize", b.Cols, b.Rows, b.cellWidth, b.cellHeight, owner})
 }
 
-func (b *Block) publishMetadata(payload []byte) {
+func (b *Block) publishMetadata(payload []byte, resize bool) {
+	if len(b.channels) == 0 {
+		return
+	}
+	b.metadataPending = !b.ghost.atGround()
 	for ch := range b.channels {
-		ch.push(ch.metadata(payload))
+		if !b.metadataPending {
+			ch.push(ch.metadata(payload))
+			continue
+		}
+		// Only the final size applies when no complete terminal operation
+		// separates two resizes. Preserve the order of all intervening themes.
+		if resize && ch.resizeSlot != 0 {
+			i := ch.resizeSlot - 1
+			ch.pending = append(ch.pending[:i], ch.pending[i+1:]...)
+		}
+		if len(ch.pending) >= cap(ch.out) {
+			ch.conn.Close()
+			continue
+		}
+		ch.pending = append(ch.pending, payload)
+		if resize {
+			ch.resizeSlot = len(ch.pending)
+		}
+	}
+}
+
+// Terminal metadata is itself an APC. An insertion inside a CSI, string or
+// UTF-8 character would terminate or corrupt it. Only ask Ghostty to find
+// the next complete boundary when there is something waiting to be sent.
+func (b *Block) writeVT(data []byte) {
+	if b.metadataPending && len(data) > 0 {
+		n, ready := b.ghost.writeUntilGround(data)
+		b.stream(data[:n])
+		data = data[n:]
+		if ready {
+			for ch := range b.channels {
+				for _, payload := range ch.pending {
+					ch.push(ch.metadata(payload))
+				}
+				ch.pending, ch.resizeSlot = nil, 0
+			}
+			b.metadataPending = false
+		}
+	}
+	if len(data) > 0 {
+		b.ghost.write(data)
+		b.stream(data)
 	}
 }
 
@@ -116,7 +163,7 @@ func (ch *dataChannel) push(buf []byte) {
 	}
 }
 func (b *Block) stream(buf []byte) {
-	if len(b.channels) == 0 {
+	if len(b.channels) == 0 || len(buf) == 0 {
 		return
 	}
 	data := append([]byte(nil), buf...)

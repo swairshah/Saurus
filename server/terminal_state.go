@@ -93,7 +93,7 @@ func (b *Block) applyTheme(t *terminalTheme) {
 		}
 	}
 	b.theme = t
-	b.publishMetadata(t.metadata)
+	b.publishMetadata(t.metadata, false)
 }
 
 type clip struct {

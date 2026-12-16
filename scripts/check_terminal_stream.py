@@ -76,13 +76,16 @@ def check(server):
                 return dict(type="resize", cols=cols, rows=26, cell_width_px=width,
                             cell_height_px=32, owner=owner)
 
+            def echo(text, initial=b""):
+                a("block.method", **pane, method="write", args={"data": text})
+                data = initial
+                while not data.endswith(text[-1:].encode()):
+                    data += ws.recv()
+                return data
+
             def expect(*events, initial=b""):
                 # The byte echoed by cat is a fence for all preceding events.
-                a("block.method", **pane, method="write", args={"data": "Q"})
-                data = initial
-                while not data.endswith(b"Q"):
-                    data += ws.recv()
-                actual = messages(data[:-1], prefix)
+                actual = messages(echo("Q", initial)[:-1], prefix)
                 assert actual == list(events), (actual, events)
 
             theme = dict(foreground="A1CEE2", background="3221BE", cursor="AACCEE",
@@ -119,7 +122,21 @@ def check(server):
                 for args in ({"scheme": "dark"}, {"background": "#abcdef"}, {}):
                     a("block.method", **pane, method="set_theme", args=args)
                     expect(dict(type="theme", **args))
-        print(f"{Path(server).name} matched snapshot, cell sizes, themes and two-owner stream order.")
+                for index, (start, end) in enumerate((
+                    ("\033[48;2;23;", "33;43m"), ("\033]2;title", " here\007"),
+                    ("\033[4", "1m"), ("\033_test", "\033\\"),
+                )):
+                    assert echo(start) == start.encode()
+                    resize(a, 80 + index, 15)
+                    a("block.method", **pane, method="set_theme", args=alternate)
+                    resize(a, 90 + index, 15)
+                    a("block.method", **pane, method="set_theme", args=theme)
+                    result = echo(end + "TAIL")
+                    assert result.startswith(end.encode()) and result.endswith(b"TAIL"), result
+                    assert messages(result[len(end):-4], prefix) == [
+                        dict(type="theme", **alternate), grid(90 + index, 15, first), dict(type="theme", **theme)
+                    ]
+        print(f"{Path(server).name} matched snapshot, cell sizes, themes, two-owner order and VT boundaries.")
 
 
 if __name__ == "__main__":
