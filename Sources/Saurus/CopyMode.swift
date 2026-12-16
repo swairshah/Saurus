@@ -8,9 +8,12 @@ struct CopyBuffer {
     var col: Int
     static func < (a: Point, b: Point) -> Bool { (a.row, a.col) < (b.row, b.col) }
   }
-  let lines: [String]
-  // Indices of visual rows whose text continues onto the following row.
-  private var wraps = Set<Int>()
+  // Keep the source and the start of each visual row in logical coordinates.
+  // A pane can resize while its live PTY has already moved on to newer output.
+  private let source: [String]
+  private(set) var lines = [String]()
+  private(set) var columns: Int
+  private var starts = [Point]()
   var cursor: Point
   var anchor: Point?
   private var selectingWithShift = false
@@ -25,30 +28,67 @@ struct CopyBuffer {
   var top = 0
   private var desiredColumn: Int?
   init(_ text: String, columns: Int = 0) {
-    var rows = [String]()
-    for line in text.split(
-      omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
-    {
+    source = text.split(
+      omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }
+    ).map(String.init)
+    self.columns = columns
+    cursor = Point(row: 0, col: 0)
+    wrap()
+    cursor.row = lines.count - 1
+  }
+  private mutating func wrap() {
+    lines.removeAll(keepingCapacity: true)
+    starts.removeAll(keepingCapacity: true)
+    for (row, line) in source.enumerated() {
+      starts.append(Point(row: row, col: 0))
       guard columns > 0, line.utf8.count > columns else {
-        rows.append(String(line))
+        lines.append(line)
         continue
       }
       var start = line.startIndex
       var cells = 0
-      for i in line.indices {
+      for (col, i) in line.indices.enumerated() {
         let width = TerminalCells.width(line[i])
         if cells > 0 && cells + width > columns {
-          wraps.insert(rows.count)
-          rows.append(String(line[start..<i]))
+          lines.append(String(line[start..<i]))
+          starts.append(Point(row: row, col: col))
           start = i
           cells = 0
         }
         cells += width
       }
-      rows.append(String(line[start...]))
+      lines.append(String(line[start...]))
     }
-    lines = rows.isEmpty ? [""] : rows
-    cursor = Point(row: max(0, lines.count - 1), col: 0)
+  }
+  private func logical(_ point: Point) -> Point {
+    let start = starts[point.row]
+    return Point(row: start.row, col: start.col + point.col)
+  }
+  private func visual(_ point: Point) -> Point {
+    var lo = 0
+    var hi = starts.count
+    while hi - lo > 1 {
+      let mid = (lo + hi) / 2
+      if starts[mid] <= point { lo = mid } else { hi = mid }
+    }
+    return Point(row: lo, col: point.col - starts[lo].col)
+  }
+  mutating func resize(columns: Int, rows: Int) {
+    guard columns > 0, rows > 0 else { return }
+    if self.columns != columns {
+      let first = starts[top]
+      let caret = logical(cursor)
+      let origin = anchor.map(logical)
+      self.columns = columns
+      wrap()
+      top = visual(first).row
+      cursor = visual(caret)
+      anchor = origin.map(visual)
+      desiredColumn = nil
+    }
+    page = rows
+    top = min(top, max(0, lines.count - page))
+    clamp()
   }
   func column(_ point: Point) -> Int {
     lines[point.row].prefix(point.col).reduce(0) { $0 + TerminalCells.width($1) }
@@ -80,7 +120,7 @@ struct CopyBuffer {
     let r = min(anchor.row, cursor.row)...max(anchor.row, cursor.row)
     var text = ""
     for row in r {
-      if row > r.lowerBound && (mode == "block" || !wraps.contains(row - 1)) { text += "\n" }
+      if row > r.lowerBound && (mode == "block" || starts[row].col == 0) { text += "\n" }
       let range = selection(row) ?? 0..<0
       text += lines[row].dropFirst(range.lowerBound).prefix(range.count)
     }
@@ -219,19 +259,21 @@ struct CopyBuffer {
   mutating func search(opposite: Bool = false) -> Bool {
     guard !query.isEmpty else { return false }
     let reverse = backward != opposite
-    let n = lines.count
+    let startPoint = logical(cursor)
+    let n = source.count
     for i in 0...n {
-      let row = (cursor.row + (reverse ? -i : i) + n) % n
-      let line = lines[row]
-      let lo = i == 0 && !reverse ? min(line.count, cursor.col + 1) : 0
-      let hi = i == 0 && reverse ? cursor.col : line.count
+      let row = (startPoint.row + (reverse ? -i : i) + n) % n
+      let line = source[row]
+      let lo = i == 0 && !reverse ? min(line.count, startPoint.col + 1) : 0
+      let hi = i == 0 && reverse ? startPoint.col : line.count
       let start = line.index(line.startIndex, offsetBy: lo)
       let end = line.index(line.startIndex, offsetBy: hi)
       if let hit = line.range(
         of: query, options: reverse ? [.caseInsensitive, .backwards] : [.caseInsensitive],
         range: start..<end)
       {
-        cursor = Point(row: row, col: line.distance(from: line.startIndex, to: hit.lowerBound))
+        cursor = visual(
+          Point(row: row, col: line.distance(from: line.startIndex, to: hit.lowerBound)))
         desiredColumn = nil
         clamp()
         return true

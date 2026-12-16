@@ -232,9 +232,10 @@ struct Pane: View {
             if size.columns > 1 && size.rows > 1 {
               let extra = Int(size.heightPixels) - Int(size.rows) * Int(size.cellHeightPixels)
               slack = CGFloat(max(0, min(extra, Int(size.cellHeightPixels)))) / displayScale
-              if focused, var copy = ws.copyBuffer, copy.page != Int(size.rows) {
-                copy.page = Int(size.rows)
-                copy.clamp()
+              if focused, var copy = ws.copyBuffer,
+                copy.page != Int(size.rows) || copy.columns != Int(size.columns)
+              {
+                copy.resize(columns: Int(size.columns), rows: Int(size.rows))
                 ws.copyBuffer = copy
               }
               ws.host.attached(block.id, surface)

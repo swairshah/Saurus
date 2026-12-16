@@ -259,3 +259,62 @@ import Testing
   b.move("down")
   #expect(b.selected == "界a界")
 }
+
+@Test func copyResizePreservesReversedSelectionAndHardBreaks() {
+  var b = CopyBuffer("head\r\n012界👩‍💻e\u{301}z\n\nabcdef\n", columns: 20)
+  b.move("history_top")
+  b.move("down", 3)
+  b.move("right", 4)
+  b.toggle("char")
+  b.move("up", 2)
+  let expected = "界👩‍💻e\u{301}z\n\nabcde"
+  #expect(b.selected == expected)
+  b.pending = "f"
+  b.count = 2
+  for width in [3, 1, 4, 8, 2, 20] {
+    b.resize(columns: width, rows: 2)
+    #expect(b.selected == expected)
+    #expect(b.cursor < b.anchor!)
+    #expect(b.lines[b.cursor.row].dropFirst(b.cursor.col).first == "界")
+    #expect((b.top..<(b.top + b.page)).contains(b.cursor.row))
+    #expect(b.pending == "f" && b.count == 2)
+    b.swapEnds()
+    #expect(b.selected == expected && b.cursor > b.anchor!)
+    b.swapEnds()
+  }
+  b.resize(columns: 20, rows: 20)
+  #expect(b.top == 0 && b.lines.last == "")
+}
+
+@Test func copyResizeRemapsVisualRowsAndPreferredColumn() {
+  var b = CopyBuffer("0123456789\nabcde\nvwxyz", columns: 10)
+  b.move("history_top")
+  b.move("right", 8)
+  b.move("down")
+  b.toggle("block")
+  b.move("up")
+  b.resize(columns: 5, rows: 2)
+  #expect(b.selected == "89\nde")
+  b.move("down", 2)
+  #expect(b.cursor == .init(row: 3, col: 3))
+  b.toggle("line")
+  #expect(b.selected == "abcde\nvwxyz\n")
+  b.resize(columns: 10, rows: 4)
+  #expect(b.selected == "abcde\nvwxyz\n")
+}
+
+@Test func copySearchSpansSoftWrapsOnly() {
+  var b = CopyBuffer("xxab界de xxab界de\nab\n界de", columns: 4)
+  b.move("history_top")
+  b.query = "ab界de"
+  let found = b.search()
+  #expect(found && b.cursor == .init(row: 0, col: 2))
+  b.resize(columns: 3, rows: 2)
+  b.toggle("char")
+  let next = b.search()
+  #expect(next && b.selected == "ab界de xxa")
+  let wrapped = b.search()
+  #expect(wrapped && b.cursor == b.anchor)
+  let back = b.search(opposite: true)
+  #expect(back && b.selected == "ab界de xxa")
+}

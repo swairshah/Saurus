@@ -183,4 +183,29 @@ private struct ScrollTestTabs: View {
   #expect(ws.copyBuffer == nil)
   #expect(s.state.scrollbar?.offset == 5)
   #expect(s.session.readViewportText() == visible)
+
+  try press("c", 8, [.command, .shift])
+  try press("v", 9)
+  try press("j", 38)
+  let selection = try #require(ws.copyBuffer?.selected)
+  #expect(selection.contains("/workspace/milestones/"))
+  let original = try #require(ws.copyBuffer?.columns)
+  func resize(_ width: CGFloat) {
+    content.rootView = ScrollTestTabs(ws: ws).frame(width: width, height: 540)
+    window.setContentSize(CGSize(width: width, height: 540))
+    content.layoutSubtreeIfNeeded()
+  }
+  resize(230)
+  try await wait("narrow") { (ws.copyBuffer?.columns ?? original) < 38 }
+  #expect(ws.copyBuffer?.selected == selection)
+  #expect((ws.copyBuffer?.lines.count ?? 0) > scrolled.lines.count)
+  h.terminal("write", ["base64": Data("more output\n".utf8).base64EncodedString()])
+  try await wait("background output") {
+    s.state.surface?.readScreenText()?.contains("more output") == true
+  }
+  resize(800)
+  try await wait("wide") { ws.copyBuffer?.columns == original }
+  #expect(ws.copyBuffer?.lines == scrolled.lines)
+  #expect(ws.copyBuffer?.selected == selection)
+  try press("q", 12)
 }
