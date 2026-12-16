@@ -2,6 +2,21 @@
 
 Saurus is an independent macOS terminal modeled on Rex. Manage local and remote sessions in one sidebar, split tabs into panes, and automate your workspace with Lua. Your shells keep running when you quit the app.
 
+## Homebrew
+
+**Mac app** · macOS 15 or later, Apple Silicon or Intel. The app starts its own server.
+
+```sh
+brew install --cask swairshah/tap/saurus
+open -a Saurus
+```
+
+**Optional CLI and standalone server** · macOS or Linux, arm64 or x86-64.
+
+```sh
+brew install swairshah/tap/saurus-server
+```
+
 [Run](#run) · [Lua plugins](#three-lua-plugins-to-try) · [Themes](#terminal-settings) · [Hosts](#saved-hosts)
 
 <picture>
@@ -26,22 +41,9 @@ The Mac app renders each pane with libghostty. A separate Go server manages the 
 
 ## Run
 
-### Homebrew
+If Homebrew asks for trust, run `brew trust --cask swairshah/tap/saurus` for the app or `brew trust --formula swairshah/tap/saurus-server` for the server, then retry the install.
 
-Install the Mac app on Apple Silicon or Intel with macOS 15 or later. It includes its own server and starts it on demand.
-
-```sh
-brew install --cask swairshah/tap/saurus
-open -a Saurus
-```
-
-For the `saurus` CLI and standalone server, install the formula on macOS or Linux (arm64 or x86-64). Both packages can be installed on the same Mac.
-
-```sh
-brew install swairshah/tap/saurus-server
-saurus version
-saurus ls
-```
+With the CLI installed, run `saurus version` to check the build and `saurus ls` to list sessions.
 
 The app and CLI share your local server by default. To run the server as a user service, use `brew services start swairshah/tap/saurus-server` before opening the app or starting sessions. If a server is already running, leave it in place until you can end its sessions. Use `brew upgrade --cask swairshah/tap/saurus` and `brew upgrade swairshah/tap/saurus-server` for updates.
 
