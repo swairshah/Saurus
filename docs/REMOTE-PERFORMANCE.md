@@ -52,6 +52,8 @@ The helper keeps focus changes in order while sending keys addressed to a live p
 
 The [native Mac test](../Tests/RemoteTerminalTests.swift) sends ⌘], ⌘[ and ⌥⌘↑, each followed immediately by a letter. It checks the AppKit first responder before every letter and reads both Ghostty viewports. In one run, all three letters appeared within 158 ms of the first shortcut on Rex Server and 143 ms on Saurus Server. These figures measure Saurus on a local relay. Real network delay and display scanout can change the result.
 
+The same test zooms the left pane, waits for the right terminal view to unmount, then sends ⌘] and a letter in the same event loop turn. The Mac holds the letter until the right view mounts. Both servers returned the letter in the right pane. An independent capture verified the contents of both terminals.
+
 ## Typing after dragging a divider
 
 The [Mac drag test](../Tests/RemoteTerminalTests.swift) opens two Ghostty panes in a hidden 1,100 × 520 point AppKit window. It sends 24 mouse movements of seven points each, about 16 ms apart, and pastes a marker immediately after mouse-up. The relay adds 120 ms round-trip latency to a private Rex Server. Each measurement uses the same two PTYs for the entire drag.

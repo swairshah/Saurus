@@ -87,7 +87,9 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
 | ⌘, · ⇧⌘, | Settings · diagnostics |
 
-You can type immediately after switching between visible splits. The Mac gives the selected pane keyboard focus while the server catches up. Directional shortcuts wrap at the edge of the layout.
+Pane shortcuts include floating windows and skip minimized ones. Directional shortcuts wrap at the edge of the layout. You can type immediately after switching panes, even when the shortcut reveals a split that was hidden by zoom.
+
+Press ⇧⌘Return to zoom a tile. You can work in a floating window above it and return to the same zoomed tile. Choosing a different tile restores the split layout.
 
 Closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
 
