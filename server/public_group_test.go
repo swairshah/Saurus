@@ -102,6 +102,87 @@ func TestTerminalGroupIndependentGreetings(t *testing.T) {
 	}
 }
 
+// Hold every reply until the full first mount arrives. A shared shell
+// keeps its owner. Only a shared full-screen app needs a second claim.
+func TestFirstInteractiveMount(t *testing.T) {
+	for _, tc := range []struct {
+		screen, owner string
+		take          bool
+	}{
+		{"primary", "me", false}, {"primary", "other", false},
+		{"alternate", "me", false}, {"alternate", "other", true},
+		{"alternate", "", true},
+	} {
+		t.Run(tc.screen+"/"+tc.owner, func(t *testing.T) {
+			control, peer := testSocketPair(t, controlProtocol)
+			sid, bid := "session:test", "block:test"
+			d := &publicDesktop{publicClient: publicConnection(control, ""), clientID: "me",
+				sizes: map[string]terminalSizeRequest{}, details: map[string]M{bid: {}}}
+			d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": []any{M{"block_id": bid}}}}}}}
+			done := make(chan error, 1)
+			go func() {
+				if _, err := d.prepareTab(M{"block_id": bid}, false); err != nil {
+					done <- err
+					return
+				}
+				// Supply a pending dial without touching any real server socket.
+				d.upgrade = &terminalDial{cancel: func() {}}
+				d.prepared, d.preparedAt = bid, time.Now()
+				_, pending, err := d.watch(M{"blocks": []any{bid}, "interactive": bid,
+					"sizes": M{bid: M{"cols": 87.0, "rows": 31.0, "cell_width_px": 9.0, "cell_height_px": 18.0}}})
+				if err == nil && (pending == nil || !pending.greeting || pending.restoringSession(bid) != sid) {
+					t.Error("terminal should be ready for input before its data greeting")
+				}
+				done <- err
+			}()
+			read := func() M {
+				t.Helper()
+				var req M
+				if err := peer.ReadJSON(&req); err != nil {
+					t.Fatalf("missing request: %v", err)
+				}
+				return req
+			}
+			reply := func(req, payload M) {
+				t.Helper()
+				if err := peer.WriteJSON(M{"type": "response", "id": req["id"], "payload": payload}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requests := map[string]M{}
+			for range 4 {
+				req := read()
+				p := obj(req, "payload")
+				requests[first(str(p, "method"), str(req, "method"))] = req
+			}
+			claim := requests["session.own_block"]
+			if requests["modes"] == nil || requests["resize"] == nil || requests["data.connect"] == nil ||
+				str(obj(claim, "payload"), "mode") != "request" {
+				t.Fatalf("invalid initial batch: %v", requests)
+			}
+			reply(claim, M{"blocks": []M{{"block_id": bid, "owner": tc.owner}}})
+			reply(requests["resize"], M{})
+			reply(requests["modes"], M{"screen": tc.screen})
+			reply(requests["data.connect"], M{"ticket": "test"})
+			if tc.take {
+				next := read()
+				if str(next, "method") != "session.own_block" || str(obj(next, "payload"), "mode") != "take" {
+					t.Fatalf("expected full-screen takeover, got %v", next)
+				}
+				reply(next, M{})
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("unexpected extra control request")
+			}
+		})
+	}
+}
+
 func TestDesktopStartupRoundTrips(t *testing.T) {
 	for _, flavor := range []string{"current", "legacy"} {
 		t.Run(flavor, func(t *testing.T) {

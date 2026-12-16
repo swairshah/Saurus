@@ -150,7 +150,7 @@ func (r *publicClient) startTerminalDial() *terminalDial {
 const maxTerminalOpens = 8
 
 type terminalOpen struct {
-	sid, bid, mode              string
+	sid, bid, mode, clientID    string
 	resize                      M
 	dial                        *terminalDial
 	ticket, grid, screen, claim *controlQuery
@@ -182,6 +182,7 @@ func (r *publicClient) prepareGroup(group []*terminalOpen) error {
 		}
 		if o.mode == "interactive" {
 			o.screen = batch.add("block.method", M{"session_id": o.sid, "block_id": o.bid, "method": "modes", "args": M{}})
+			o.claim = o.own(&batch, "request")
 		} else if o.mode != "" {
 			o.claim = o.own(&batch, o.mode)
 		}
@@ -190,17 +191,18 @@ func (r *publicClient) prepareGroup(group []*terminalOpen) error {
 		cancelGroup(group)
 		return err
 	}
-	// Only a pane without a recent focus probe needs another round trip.
+	// Request leaves another viewer's grid intact. A full-screen app needs
+	// the exact local grid, so take it if the request did not make us owner.
 	var claims controlBatch
 	for _, o := range group {
-		if o.screen == nil || o.ticket.err != nil || o.grid != nil && o.grid.err != nil {
+		if o.screen == nil || str(o.screen.result, "screen") != "alternate" ||
+			o.ticket.err != nil || o.claim.err != nil || o.grid != nil && o.grid.err != nil {
 			continue
 		}
-		mode := "request"
-		if str(o.screen.result, "screen") == "alternate" {
-			mode = "take"
+		owner := str(findRow(o.claim.result, "blocks", "block_id", o.bid), "owner")
+		if owner == "" || owner != o.clientID {
+			o.claim = o.own(&claims, "take")
 		}
-		o.claim = o.own(&claims, mode)
 	}
 	if err := r.exchange(claims, 12*time.Second); err != nil {
 		cancelGroup(group)

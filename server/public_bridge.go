@@ -24,7 +24,6 @@ type publicDesktop struct {
 	orderedWrites  bool
 	clientID       string
 	prepared       string
-	alternate      bool
 	preparedAt     time.Time
 	probedGrid     *gridCandidate
 	upgrade        *terminalDial
@@ -505,11 +504,13 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		if candidate = prior.candidate.Load(); candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
-	} else if bid != "" && !d.background[bid].paused && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
-		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
-		if networkEndpoint(d.endpoint) {
-			d.upgrade = d.startTerminalDial()
-		}
+	} else if networkEndpoint(d.endpoint) && bid != "" && !d.background[bid].paused &&
+		d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil &&
+		!d.hasPreview(sid, bid) {
+		// Start the upgrade during layout. The first measured watch probes
+		// the screen in the same batch as its non-disruptive grid request.
+		d.upgrade = d.startTerminalDial()
+		d.prepared, d.preparedAt = bid, time.Now()
 	}
 	if err := d.exchange(batch, 12*time.Second); err != nil {
 		return nil, err
@@ -524,9 +525,6 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 			current.err == nil && str(current.result, "owner") == candidate.owner {
 			d.probedGrid, d.preparedAt = candidate, time.Now()
 		}
-	} else if screen != nil && screen.err == nil {
-		d.prepared, d.preparedAt = bid, time.Now()
-		d.alternate = str(screen.result, "screen") == "alternate"
 	}
 	if focus == nil {
 		return M{}, nil
@@ -605,7 +603,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			// waiting for it. Restore data without changing that order.
 			mode = ""
 		}
-		planned = append(planned, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize})
+		planned = append(planned, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize, clientID: d.clientID})
 	}
 	// Send separate releases together. A stale block ID must not prevent
 	// the remaining blocks in its session from relinquishing ownership.
@@ -669,12 +667,6 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 				}
 			}
 			preview.close()
-		}
-		if o.mode == "interactive" && d.prepared == o.bid && time.Since(d.preparedAt) < time.Second {
-			o.mode = "request"
-			if d.alternate {
-				o.mode = "take"
-			}
 		}
 		opens = append(opens, o)
 	}
