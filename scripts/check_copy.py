@@ -1,10 +1,50 @@
 """Exercise the Mac client's local copy buffer with two delayed private servers."""
 
+import json
 from pathlib import Path
 import subprocess
+import threading
+import time
 
 from check_remote_latency import delayed
 from compare import ROOT, REX, SAURUS, endpoint
+from reverse import bridge
+
+
+def input_during_copy():
+    # An arrow or first key after Escape must reach the PTY even before
+    # either of two in-flight style requests has received a reply.
+    replies = threading.Event()
+    replies.set()
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=replies) as address:
+        marker = lab.home / "typed"
+        lab("new", "keys", "--shell=none", "--", "/bin/sh", "-c",
+            r"""printf '\033cfirst\r\nsecond\r\n'; read -r key; printf %s "$key" >"$1"; exec /bin/cat""",
+            "fixture", str(marker))
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe", label="Copy mode input")
+            send("saurus.watch", blocks=[bid])
+            until(lambda m: m.get("type") == "replay" and m.get("block_id") == bid)
+            replies.clear()
+            try:
+                captures = []
+                for row in (0, 1):
+                    area = {"from": {"tag": "active", "x": 0, "y": row},
+                            "to": {"tag": "active", "x": 14, "y": row}}
+                    captures.append(send.start("block.method", block_id=bid, method="format",
+                        args={"format": "vt", "area": area, "trim": True, "max_bytes": 524288}))
+                key = send.start("block.method", block_id=bid, method="write", args={"data": "go\r"})
+                deadline = time.monotonic() + 2
+                while not marker.exists() or marker.read_text() != "go":
+                    assert time.monotonic() < deadline, "typing blocked on a copy-mode response"
+                    time.sleep(.01)
+            finally:
+                replies.set()
+            assert send.finish(key)["bytes_written"] == 3
+            for token, expected in zip(reversed(captures), ("second", "first")):
+                assert expected in send.finish(token)["content"]
+            print("Rex received input before either copy-mode response was released.", flush=True)
 
 
 def check(exe):
@@ -31,5 +71,6 @@ def check(exe):
 
 
 if __name__ == "__main__":
+    input_during_copy()
     check(SAURUS)
     check(REX)

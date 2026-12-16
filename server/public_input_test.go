@@ -37,3 +37,26 @@ func TestCoalesceQueuedTerminalWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopReadsOnlyPipelineBoundedCaptures(t *testing.T) {
+	area := M{"from": M{"tag": "screen", "y": 20}, "to": M{"tag": "screen", "y": 70}}
+	capture := func(args M) M {
+		return M{"block_id": "block:demo", "method": "format", "args": args}
+	}
+	if !desktopRead(M{"method": "size"}) || !desktopRead(capture(M{
+		"format": "vt", "max_bytes": float64(512 << 10), "area": area,
+	})) {
+		t.Fatal("viewport reads would stall input")
+	}
+	for _, p := range []M{
+		capture(M{"format": "vt", "area": area}),
+		capture(M{"format": "vt", "max_bytes": float64(1024)}),
+		capture(M{"format": "vt", "max_bytes": float64(1 << 20), "area": area}),
+		capture(M{"format": "text", "max_bytes": float64(1024), "area": area}),
+		{"method": "write"}, {"method": "resize"}, {"method": "set_theme"}, {"method": "input"},
+	} {
+		if desktopRead(p) {
+			t.Fatalf("treated ordered request as an independent viewport read: %v", p)
+		}
+	}
+}

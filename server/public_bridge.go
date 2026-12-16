@@ -972,11 +972,27 @@ func (d *publicDesktop) listen(bid string, stream *terminalStream) {
 	}()
 }
 
+// Size queries and bounded VT previews (copy mode and Canvas) are
+// independent reads. A late preview must not hold the user's next key.
+func desktopRead(p M) bool {
+	switch str(p, "method") {
+	case "size":
+		return true
+	case "format":
+		a := obj(p, "args")
+		limit := num(a, "max_bytes", 0)
+		area := obj(a, "area")
+		return str(p, "block_id") != "" && str(a, "format") == "vt" && limit > 0 && limit <= 512<<10 &&
+			len(obj(area, "from")) != 0 && len(obj(area, "to")) != 0
+	}
+	return false
+}
+
 // Terminal replies use the desktop queue so the bridge can still relay
 // output and client prompts while an input acknowledgement is pending.
-func interactiveMethod(p M) bool {
+func interactiveWrite(p M) bool {
 	switch str(p, "method") {
-	case "write", "input", "resize", "set_theme", "size":
+	case "write", "input", "resize", "set_theme":
 		return true
 	}
 	return false
@@ -1297,8 +1313,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				pending[id] = msg["id"]
 				continue
 			}
+			readOnly := method == "block.method" && desktopRead(p)
 			if refreshed == nil || method != "block.method" || first(str(p, "session_id"), watchedSID) != watchedSID ||
-				(str(p, "method") != "write" && str(p, "method") != "input" && str(p, "method") != "size") {
+				(str(p, "method") != "write" && str(p, "method") != "input" && !readOnly) {
 				watchedSID = ""
 			}
 			if watchedSID == "" {
@@ -1311,7 +1328,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			switch method {
 			case "client.action", "client.perform", "block.method":
 				input := method == "block.method"
-				if input && !interactiveMethod(p) {
+				if input && !readOnly && !interactiveWrite(p) {
 					answer, err = d.request(method, p)
 					break
 				}
@@ -1353,7 +1370,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				// A pre-mount theme can travel alongside the handshake. Keep
 				// writes and individual resizes ordered on all bridge versions.
-				if input && str(p, "method") != "size" && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
+				if input && !readOnly && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
 					writes[id] = pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
 					barrier = !ordered
 					if stalled == nil {
