@@ -28,7 +28,10 @@ struct SidebarGrid: Equatable {
   var row: CGFloat { 30 + 2 * (font - 13) }
   var gap: CGFloat { 2 + (font - 13) }
   var pitch: CGFloat { row + gap }
-  var host: CGFloat { row - 2 }
+  // At 13 pt the host label sits 46 pt after the last tab and 26 pt
+  // before its first session. Keep the full row available for clicking.
+  var host: CGFloat { row - 8 }
+  var hostLabelInset: CGFloat { 4 * scale }
   // Extra separation between machines, outside the draggable session grid.
   var hostSpacing: CGFloat { pitch / 2 }
 }

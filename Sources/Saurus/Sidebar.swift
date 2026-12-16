@@ -353,11 +353,13 @@ struct GroupLine: View {
   var body: some View {
     HStack(spacing: 6 * grid.scale) {
       if !icon.isEmpty {
-        Image(systemName: icon).font(.system(size: 14 * grid.scale, weight: .medium)).frame(
-          width: 21 * grid.scale)
+        Image(systemName: icon).font(.system(size: 11.5 * grid.scale, weight: .medium))
+          .frame(width: 16 * grid.scale)
+          .padding(.trailing, 6 * grid.scale).padding(.top, grid.hostLabelInset)
       }
       Text(label).font(.system(size: (icon.isEmpty ? 11.5 : 12.5) * grid.scale, weight: .semibold))
         .lineLimit(1)
+        .padding(.top, icon.isEmpty ? 0 : grid.hostLabelInset)
       Spacer(minLength: 0)
       if hover, let add { IconButton("plus.circle", plusTitle, add) }
       if hover || collapsed {

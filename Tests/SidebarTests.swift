@@ -16,7 +16,7 @@ import Testing
     ws.local.connected = true
     let studio = Host("studio", "Studio", "ssh://studio.example.test")
     studio.connected = true
-    studio.record["icon"] = "macmini"
+    studio.record["icon"] = "desktopcomputer"
     ws.hosts.append(studio)
     func session(_ label: String, _ entries: [(String, String, String)]) -> Session {
       var windows: [Object] = []
@@ -142,7 +142,13 @@ import Testing
     #expect(abs(height(grid) - (2 * section + grid.gap + grid.hostSpacing)) <= 0.5)
     ws.hostFilter = .only(["second"])
     #expect(height(grid) == section)
-    if size == 13 { #expect(grid.hostSpacing == 16) }
+    let tabToHost = grid.row / 2 + grid.gap + grid.hostSpacing + (grid.host + grid.hostLabelInset) / 2
+    let hostToSession = (grid.host - grid.hostLabelInset) / 2 + grid.gap + grid.row / 2
+    #expect(tabToHost > grid.pitch && hostToSession < grid.pitch)
+    if size == 13 {
+      #expect(tabToHost == 46)
+      #expect(hostToSession == 26)
+    }
   }
 }
 
