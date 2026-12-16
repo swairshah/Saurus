@@ -23,6 +23,9 @@ enum TabProgram: Equatable {
 
 struct AppTile: View {
   let program: String
+  let dark: Bool
+  private var width: CGFloat { dark ? 20 : 18 }
+  private var height: CGFloat { dark ? 16 : 14 }
   var shellTint = Color(red: 0.48, green: 0.86, blue: 0.53)
   var slug: String?
   var customShell = false
@@ -70,23 +73,26 @@ struct AppTile: View {
 
   @ViewBuilder var body: some View {
     let name = slug ?? ProgramArtwork.slug(program: program)
-    Group {
+    let tile = Group {
       if !(customShell && name == "shell"), let image = ProgramArtwork.image(name) {
-        Image(nsImage: image).resizable().interpolation(.high).frame(width: 18, height: 18)
-          .frame(width: 18, height: 14)
+        Image(nsImage: image).resizable().interpolation(.high).frame(width: width, height: width)
+          .frame(width: width, height: height)
       } else {
         fallback
       }
+    }.accessibilityHidden(true)
+    if dark {
+      tile
+    } else {
+      tile.padding(1).background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 4.5))
+        .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
     }
-    .padding(1).background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 4.5))
-    .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.6))
-    .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
-    .accessibilityHidden(true)
   }
 
   private var fallback: some View {
     glyph.font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-      .frame(width: 18, height: 14)
+      .frame(width: width, height: height)
       .background(
         LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom),
         in: RoundedRectangle(cornerRadius: 3.6)
@@ -127,7 +133,7 @@ struct ProgramIcon: View {
           .frame(width: 14, height: 12)
       } else {
         AppTile(
-          program: block.program, shellTint: tint, slug: slug,
+          program: block.program, dark: ws.dark, shellTint: tint, slug: slug,
           customShell: theme == "theme_accent" || theme == "theme"
         )
         .saturation(color ? 1 : 0).scaleEffect(header ? 0.84 : 1)

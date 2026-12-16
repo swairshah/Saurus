@@ -357,7 +357,7 @@ extension Preferences {
               TabIconStack(count: Int(ws.metric("interface.tabs.count"))) { index in
                 let theme = ws.option("interface.tabs.shell_icon_theme")
                 AppTile(
-                  program: ["zsh", "python", "node"][index],
+                  program: ["zsh", "python", "node"][index], dark: ws.dark,
                   shellTint: theme == "default" ? .green : theme == "theme" ? ws.ink : .accentColor,
                   customShell: theme != "default"
                 )

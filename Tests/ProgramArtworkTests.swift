@@ -46,6 +46,22 @@ import Testing
   #expect(tab("a", ["a", "c", "d"], third).iconBlocks.map(\.id) == ["a", "d", "c"])
 }
 
+@Test @MainActor func tabIconBorderFollowsAppearance() throws {
+  _ = NSApplication.shared
+  for dark in [true, false] {
+    // Exercise the fallback even on a Mac without the optional artwork pack.
+    let renderer = ImageRenderer(
+      content: AppTile(program: "zsh", dark: dark, customShell: true)
+        .padding(2).background(Color.black))
+    renderer.scale = 2
+    let image = try #require(renderer.cgImage)
+    #expect(image.width == 48 && image.height == 40)
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    let edge = try #require(bitmap.colorAt(x: 5, y: 20)?.usingColorSpace(.sRGB))
+    #expect(dark ? edge.redComponent < 0.5 : edge.redComponent > 0.6)
+  }
+}
+
 @Test @MainActor func programIconPreview() throws {
   _ = NSApplication.shared
   #expect(ProgramArtwork.image("../../app") == nil)
@@ -81,15 +97,21 @@ import Testing
   }
   ws.local.sessions = [Session(["session_id": "work", "windows": rows, "active_window_id": "1"])]
   ws.local.active = "work"
-  let view = ImageRenderer(
-    content: VStack(spacing: 2) {
-      ForEach(ws.local.sessions[0].tabs) { tab in TabRow(ws: ws, h: ws.local, tab: tab).appearance }
-    }.padding(10).frame(width: 167).background(ws.tabStrip).environment(\.colorScheme, .light))
-  view.scale = 2
-  let image = try #require(view.cgImage)
-  let rep = NSBitmapImageRep(cgImage: image)
-  let data = try #require(rep.representation(using: .png, properties: [:]))
-  try data.write(to: URL(fileURLWithPath: path))
+  for dark in [false, true] {
+    ws.dark = dark
+    ws.nightTheme = "Charcoal Atelier"
+    let view = ImageRenderer(
+      content: VStack(spacing: 2) {
+        ForEach(ws.local.sessions[0].tabs) { tab in TabRow(ws: ws, h: ws.local, tab: tab).appearance }
+      }.padding(10).frame(width: 167).background(ws.tabStrip)
+        .environment(\.colorScheme, dark ? .dark : .light))
+    view.scale = 2
+    let image = try #require(view.cgImage)
+    let rep = NSBitmapImageRep(cgImage: image)
+    let data = try #require(rep.representation(using: .png, properties: [:]))
+    let url = URL(fileURLWithPath: path)
+    try data.write(to: dark ? url.deletingPathExtension().appendingPathExtension("dark.png") : url)
+  }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PROGRAM_LAB"] != nil))
