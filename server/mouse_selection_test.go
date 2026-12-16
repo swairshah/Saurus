@@ -149,3 +149,42 @@ func TestWheelMovesViewportOrReportsToPTY(t *testing.T) {
 	}
 	check(3)
 }
+
+func TestMouseMotionAndOutOfBoundsRelease(t *testing.T) {
+	b := &Block{Cols: 80, Rows: 25, cellWidth: 9, cellHeight: 17,
+		ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25), input: make(chan []byte, 16)}
+	defer b.ghost.free()
+	defer b.vt.Close()
+	var pointer mouseSelection
+	send := func(action string, x, y int, want string) {
+		t.Helper()
+		payload := M{"x": float64(x), "y": float64(y), "button": "right", "action": action}
+		if err := b.pointerEvent("mouse", payload, &pointer, nil); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		select {
+		case data := <-b.input:
+			got = string(data)
+		default:
+		}
+		if got != want {
+			t.Fatalf("%s at (%d, %d) sent %q, want %q", action, x, y, got, want)
+		}
+	}
+	b.ghost.write([]byte("\x1b[?1003h\x1b[?1006h"))
+	b.ghost.fallbackMode(1003, true)
+	b.ghost.fallbackMode(1006, true)
+	send("motion", 3, 1, "\x1b[<34;4;2M")
+	send("motion", 3, 1, "")
+	b.cellWidth = 11
+	send("motion", 3, 1, "\x1b[<34;4;2M")
+	send("motion", -1, 29, "")
+	send("release", -1, 29, "\x1b[<2;1;25m")
+	b.ghost.write([]byte("\x1b[?1016h"))
+	b.ghost.fallbackMode(1016, true)
+	send("release", -1, 29, "\x1b[<2;-6;502m")
+	b.ghost.write([]byte("\x1b[?1000h"))
+	b.ghost.fallbackMode(1000, true)
+	send("motion", 4, 1, "")
+}

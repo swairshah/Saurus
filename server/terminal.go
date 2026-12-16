@@ -38,7 +38,6 @@ type Block struct {
 	Generation                      int    `json:"generation,omitempty"`
 	clip                            clip
 	focusOut                        bool
-	lastMouseCell                   [2]int
 	ports                           portWatch
 	theme                           *terminalTheme
 	themes                          map[string]*terminalTheme
@@ -433,7 +432,6 @@ func (b *Block) prompt() []string {
 }
 func (d *Server) spawn(b *Block, o M) error {
 	b.focusOut = false
-	b.lastMouseCell = [2]int{}
 	b.Cwd = expand(b.Cwd)
 	if info, err := os.Stat(b.Cwd); err != nil || !info.IsDir() {
 		b.Cwd = home()

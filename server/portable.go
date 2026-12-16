@@ -6,6 +6,7 @@ package main
 type ghostScreen struct {
 	bracketed, cursor, focusEvents bool
 	mouseTracking, mouseFormat     int
+	mouse                          portableMouse
 	viewportRow                    int // one-based, zero follows output
 }
 

@@ -182,7 +182,10 @@ import (
 	"unsafe"
 )
 
-type ghostScreen struct{ ptr C.GhosttyTerminal }
+type ghostScreen struct {
+	ptr   C.GhosttyTerminal
+	mouse nativeMouse
+}
 
 func (g *ghostScreen) promptRows() []byte {
 	n := int(C.screen_rows(g.ptr))
@@ -308,7 +311,7 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	if len(frame) == 0 {
 		return nil, false
 	}
-	screen := ghostScreen{C.restore_vt((*C.uint8_t)(unsafe.Pointer(&frame[0])), C.size_t(len(frame)))}
+	screen := ghostScreen{ptr: C.restore_vt((*C.uint8_t)(unsafe.Pointer(&frame[0])), C.size_t(len(frame)))}
 	if screen.ptr == nil {
 		return nil, false
 	}
@@ -351,7 +354,7 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	return append(prefix, result...), alternate
 }
 func newScreen(cols, rows int) *ghostScreen {
-	return &ghostScreen{C.create_vt(C.int(cols), C.int(rows))}
+	return &ghostScreen{ptr: C.create_vt(C.int(cols), C.int(rows))}
 }
 func (g *ghostScreen) write(data []byte) {
 	if g.ptr != nil && len(data) > 0 {
@@ -372,6 +375,7 @@ func (g *ghostScreen) resize(cols, rows int) {
 	}
 }
 func (g *ghostScreen) free() {
+	g.mouse.free()
 	if g.ptr != nil {
 		C.ghostty_terminal_free(g.ptr)
 		g.ptr = nil

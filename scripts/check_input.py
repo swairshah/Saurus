@@ -16,6 +16,8 @@ from reverse import bridge
 COLLECT = r"""
 import os, sys, tty
 tty.setraw(0)
+if sys.argv[2] == "pointer":
+    os.write(1, b"".join(b"\x1b[?" + n.encode() + b"h" for n in sys.argv[3:] + ["1004"]))
 if sys.argv[2] == "kitty":
     os.write(1, b"\x1b[>31u")
 if sys.argv[2] == "bracketed":
@@ -235,6 +237,106 @@ def forwarded_keys(server):
     return recorded
 
 
+def wait_for_modes(send, pane, out):
+    for _ in range(250):
+        state = send("block.method", **pane, method="modes", args={})
+        if out.exists() and any(m["number"] == 1004 and m["set"] for m in state["modes"]):
+            return state
+        time.sleep(.01)
+    raise AssertionError("raw event fixture did not enable focus tracking")
+
+
+def pointer_moves():
+    # The original single-byte format ends at cell 222. UTF-8 switches
+    # to multibyte coordinates at 95. Both boundaries matter on wide screens.
+    for x in (0, 1, 60, 94, 95, 96, 98, 120, 126, 127, 188, 220, 221, 222, 223, 224, 230, 249, 250, -1):
+        yield dict(action="press", button="left", x=x, y=1)
+    for i, button in enumerate(("left", "middle", "right", "four", "five", "six", "seven", "eight",
+                                "nine", "ten", "eleven", "twelve", "none", "unknown", "")):
+        for action in ("press", "motion", "motion", "release"):
+            yield dict(action=action, button=button, x=i, y=2 if action == "motion" else 3)
+    for i, mods in enumerate(("ctrl+alt", "shift", "alt", "ctrl", "super", "shift+ctrl+alt", "option",
+                              "control", "cmd", "meta", "a", "CTRL", "Shift", "ctrl+bogus")):
+        for action in ("press", "release"):
+            yield dict(action=action, button="right", x=i, y=1, mods=mods)
+        yield dict(delta_y=5, x=i, y=2, mods=mods)
+    for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+        yield dict(delta_x=dx, delta_y=dy, mods="shift+alt")
+    for x, y in [(-1, 0), (0, -1), (-5, -5), (250, 1), (251, 23), (3, 43), (251, 48), (0, 0), (249, 42), (0, 16)]:
+        for action in (0, 2, 1):
+            yield dict(action=action, button="right", x=x, y=y)
+    for action in ("0", "2", "1"):
+        for button in ("left", "right", "none", "ten", "bogus", "nine", "unknown"):
+            yield dict(action=action, button=button, x=4, y=2)
+
+
+def pointer_reports(server, modes):
+    with endpoint(server) as lab:
+        out = lab.home / "pointer"
+        created = json.loads(lab("new", "pointer", "--json", "--shell=none", "--",
+                                 sys.executable, "-c", COLLECT, str(out), "pointer", *map(str, modes)))
+        sid = created["session_id"]
+        bid = created["initial_windows"][0]["block_ids"][0]
+        pane = dict(session_id=sid, block_id=bid)
+        cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cmd, lab.env, raw=True) as (send, _), bridge(cmd, lab.env, raw=True) as (peer, _):
+            for client in (send, peer):
+                client("session.attach", session_id=sid)
+            send("session.own_block", session_id=sid, mode="request", block_ids=[bid])
+
+            def resize(cols, w):
+                send("block.method", **pane, method="resize",
+                     args=dict(columns=cols, rows=43, cell_width_px=w, cell_height_px=17))
+
+            resize(250, 9)
+            wait_for_modes(send, pane, out)
+            calls = []
+
+            def report(client, payload):
+                kind = "wheel" if "delta_y" in payload else "mouse"
+                client("block.event", **pane, event=dict(type=kind, payload=payload))
+                calls.append(payload)
+                # Always delimit even a suppressed event. An extra byte on
+                # one client must not hide a missing report on the other.
+                send("block.method", **pane, method="write", args=dict(data="~END~"))
+
+            for event in pointer_moves():
+                report(send, event)
+            motion = dict(action="motion", button="right", x=6, y=7)
+            for client in (send, peer, peer, send):
+                report(client, motion)
+            for cols, cell in [(250, 9), (250, 11), (250, 11), (190, 11), (190, 11)]:
+                resize(cols, cell)
+                report(send, motion)
+            report(send, dict(button="left", x=1, y=1, mods="shift"))
+            report(send, dict(action="motion", button="left", x=2, y=1, mods="shift"))
+            report(send, dict(action="release", button="left", x=3, y=1, mods="shift"))
+            for _ in range(200):
+                parts = out.read_bytes().split(b"~END~")
+                if len(parts) == len(calls) + 1:
+                    break
+                time.sleep(.01)
+            assert len(parts) == len(calls) + 1 and not parts[-1] and any(parts), modes
+            return list(zip(calls, parts[:-1]))
+
+
+def compare_pointers(servers):
+    cases = [(tracking,) + fmt for tracking in (9, 1000, 1002, 1003)
+             for fmt in ((), (1005,), (1006,), (1015,), (1016,))]
+    # The last mode set determines how events are encoded.
+    cases.extend([(1003, 1000, 1006), (9, 1003, 1006), (1003, 1016, 1006), (1003, 1006, 1005)])
+    count = 0
+    for modes in cases:
+        reference = pointer_reports(REX, modes)
+        for server in servers:
+            local = pointer_reports(server, modes)
+            assert len(reference) == len(local)
+            for i, (want, got) in enumerate(zip(reference, local)):
+                assert want == got, (server, modes, i, want, got)
+        count += len(reference)
+    print(f"{count} pointer reports matched Rex in {len(cases)} mode combinations on {len(servers)} server builds.")
+
+
 def input_actions(server):
     """Exercise the same raw key through the shortcut and direct terminal APIs."""
     with endpoint(server) as lab:
@@ -245,13 +347,7 @@ def input_actions(server):
         pane = dict(session_id=sid, block_id=created["initial_windows"][0]["block_ids"][0])
         with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
             send("session.attach", session_id=sid)
-            for _ in range(250):
-                modes = send("block.method", **pane, method="modes", args={})["modes"]
-                if out.exists() and any(m["number"] == 1004 and m["set"] for m in modes):
-                    break
-                time.sleep(.01)
-            else:
-                raise AssertionError("missing raw terminal")
+            wait_for_modes(send, pane, out)
 
             def event(kind, payload):
                 return send.start("block.event", **pane, event=dict(type=kind, payload=payload))
@@ -312,13 +408,7 @@ def block_events(executable):
                 send("session.own_block", session_id=sid, mode="request", block_ids=[bid])
                 send("block.method", **pane, method="resize",
                      args=dict(columns=80, rows=25, cell_width_px=10, cell_height_px=20))
-                for _ in range(250):
-                    state = send("block.method", **pane, method="modes", args={})
-                    if out.exists() and any(m["number"] == 1004 and m["set"] for m in state["modes"]):
-                        break
-                    time.sleep(0.01)
-                else:
-                    raise AssertionError("raw event fixture did not enable focus tracking")
+                wait_for_modes(send, pane, out)
 
                 def event(name, **payload):
                     assert send("block.event", **pane, event=dict(type=name, payload=payload)) == {}
@@ -356,6 +446,10 @@ def block_events(executable):
 
 
 if __name__ == "__main__":
+    builds = [SAURUS]
+    if os.environ.get("SAURUS_PORTABLE"):
+        builds.append(os.environ["SAURUS_PORTABLE"])
+    compare_pointers(builds)
     input_actions(REX)
     input_actions(SAURUS)
     expected, actual = block_events(REX), block_events(SAURUS)
