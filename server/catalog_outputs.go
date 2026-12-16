@@ -1,9 +1,7 @@
 package main
 
-import "strings"
-
 // check_responses.py compares the published result types against both servers.
-// Dynamic methods without a published result type retain an open object.
+// Empty signatures return {}. Absent signatures have no declared result type.
 var checkedResults = map[string]string{
 	"block.event":                        "",
 	"client.action":                      "result:any +client_actions:?[]clientAction ordered_after",
@@ -176,11 +174,4 @@ var responseObjects = map[string]string{
 	"resumeRecord":  "+owner:processID +program cwd +reported_at:timestamp source chosen:boolean trusted:boolean rule untrusted_reason +command:[]string reported_command:[]string env:[]string program_path",
 	"sizeRequest":   "+client_id:?string +columns:uint32 +rows:uint32 +updated_at:timestamp",
 	"dirEntry":      "+name symlink:boolean file:boolean",
-}
-
-func resultSchema(method string) M {
-	if spec, ok := checkedResults[method]; ok {
-		return catalogObject(strings.Fields(spec))
-	}
-	return M{"type": "object"}
 }

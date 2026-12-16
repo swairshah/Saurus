@@ -16,7 +16,7 @@ def output_schemas(executable):
     methods = catalog["methods"] + [
         m for group in catalog["block_types"] for m in group["methods"]
     ]
-    return {m["invoke"]["method"]: m.get("output_schema", {}) for m in methods}
+    return {m["invoke"]["method"]: m.get("output_schema") for m in methods}
 
 
 def issues(value, spec, path, extras, layout=None):
@@ -65,7 +65,7 @@ def issues(value, spec, path, extras, layout=None):
                 yield from issues(field, spec["additionalProperties"], path + "." + key, extras, layout)
 
 
-def inspect(executable, schemas, advertised):
+def inspect(executable, schemas):
     values = {}
     with endpoint(executable) as lab:
         lab("new", "example", "--shell=none", "--", "/bin/cat")
@@ -158,12 +158,11 @@ def inspect(executable, schemas, advertised):
             session("detach")
     failures, extra = set(), set()
     for key, value in values.items():
-        assert structure(advertised[key]) == structure(schemas[key]), key
         failures.update(issues(value, schemas[key], key, extra))
     return failures, extra, set(values)
 
 
-def session_mutations(executable, schemas, advertised):
+def session_mutations(executable, schemas):
     """Check replies and the resulting workspace with a second read after every edit."""
     seen = set()
     leaf = {"block": {"flavor": "com.superlogical.onboarding.onboarding"}}
@@ -175,9 +174,7 @@ def session_mutations(executable, schemas, advertised):
         def request(method, **args):
             name = "session." + method
             value = send(name, **args)
-            if name not in seen:
-                assert structure(advertised[name]) == structure(schemas[name]), name
-                seen.add(name)
+            seen.add(name)
             extras = set()
             failures = list(issues(value, schemas[name], name, extras))
             assert not failures and not extras, (name, failures, extras)
@@ -430,15 +427,16 @@ def osc_metadata(executable, schemas):
 if __name__ == "__main__":
     schemas = output_schemas(REX)
     advertised = output_schemas(SAURUS)
-    published = {name for name, spec in schemas.items() if spec}
+    published = {name for name, spec in schemas.items() if spec is not None}
     assert set(schemas) == set(advertised)
+    assert {name for name, spec in advertised.items() if spec is not None} == published
     for name in sorted(published):
         assert structure(schemas[name]) == structure(advertised[name]), name
     print(len(published), "published response schemas matched.")
     for executable in (REX, SAURUS):
-        missing, extra, checked = inspect(executable, schemas, advertised)
+        missing, extra, checked = inspect(executable, schemas)
         assert not missing and not extra, (sorted(missing), sorted(extra))
-        checked.update(session_mutations(executable, schemas, advertised))
+        checked.update(session_mutations(executable, schemas))
         checked.update(client_and_data(executable, schemas))
         # Pairing and account operations require a separate network/device lab.
         remaining = {m for m in published if m.startswith(("server.pairing.", "server.tailscale."))}

@@ -144,10 +144,12 @@ func signatures(spec, creator string) []M {
 		if creator != "" {
 			key, method = "args_schema", creator+"."+method
 		}
-		item := M{"name": fields[0], key: input, "invoke": M{"method": method}, "output_schema": resultSchema(method)}
+		item := M{"name": fields[0], key: input, "invoke": M{"method": method}}
+		if result, declared := checkedResults[method]; declared {
+			item["output_schema"] = catalogObject(strings.Fields(result))
+		}
 		if method == "help.all" {
 			delete(item, key)
-			delete(item, "output_schema")
 		}
 		if localMethod(method) {
 			item["local"] = true
