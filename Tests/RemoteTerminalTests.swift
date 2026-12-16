@@ -459,8 +459,10 @@ private struct RemoteTabsView: View {
   #expect(h.surfaces[cold] === agent)
   #expect(!ws.tabUnread(h, done))
   try #require(agent.state.paste(text: "-NEXT"))
+  try await waitFor("last line of completed job") { log().contains("LOG-END") }
+  let fresh = resumed.duration(to: .now)
   try await waitFor("resumed terminal") { log().contains("LOG-END-NEXT") }
-  print("Visited busy pane to fresh viewport and echo \(resumed.duration(to: .now))")
+  print("Visited busy pane to fresh viewport \(fresh), to echo \(resumed.duration(to: .now))")
   #expect(log().components(separatedBy: "LOG-END").count == 2)
   #expect(log().components(separatedBy: "-NEXT").count == 2)
   #expect(tones == ["success"])

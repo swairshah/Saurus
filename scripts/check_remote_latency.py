@@ -710,6 +710,79 @@ def input_during_resume():
             print("A paused tab resumed in its new session and released its grid.")
 
 
+def completed_session():
+    """The last line of a completed job should be ready before selection."""
+    gate = threading.Event()
+    gate.set()
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+        def create(name):
+            info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                  "stty raw -echo; printf ready; exec /bin/cat"))
+            return info["session_id"], info["initial_windows"][0]["block_ids"][0]
+
+        first, job = create("Agent")
+        second, visible = create("Current")
+        grid = {"cols": 86, "rows": 25, "cell_width_px": 9, "cell_height_px": 18}
+
+        def owner():
+            return json.loads(lab("block", "call", "size", "-b", job))["owner"]
+
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for sid, blocks in [(first, [job]), (second, [job, visible])]:
+                send("saurus.watch", blocks=blocks, sizes={blocks[-1]: grid}, prefetch_session_id=sid)
+                until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
+            initial = owner()
+            opened = len(connections)
+
+            def report(state, text=""):
+                send("block.method", block_id=job, method="write",
+                     args={"data": text + "\x1b]7501;state=" + state + ":app=codex\x07"})
+                until(lambda m: m["type"] == "state" and any(
+                    b["block_id"] == job and b.get("state") == state
+                    for s in m["state"]["sessions"] for w in s["windows"]
+                    for layer in w["layers"] for b in layer["blocks"]))
+
+            report("working")
+            report("done", "background\r\n" * 2048 + "FINISHED>")
+            deadline = time.monotonic() + 3
+            while len(connections) == opened and time.monotonic() < deadline:
+                time.sleep(.015)
+            assert len(connections) == opened + 1, "no data connection prepared on completion"
+            time.sleep(.25)
+            # Exercise the boundary between saved and subsequent PTY bytes.
+            send("block.method", block_id=job, method="write", args={"data": "late"})
+            time.sleep(.15)
+            send("saurus.state")
+            assert initial and owner() == initial
+            timeout = threading.Timer(3, gate.set)
+            gate.clear()
+            timeout.start()
+            try:
+                send("saurus.prepare_tab", block_id=job)
+                watch = send.start("saurus.watch", blocks=[job, visible], prefetch_session_id=first)
+                key = send.start("block.method", block_id=job, method="write", args={"data": "X"})
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
+                assert b64decode(replay["data"]).count(b"FINISHED>late") == 1
+                while "FINISHED>lateX" not in lab("capture", "-b", job, "--trim"):
+                    assert not gate.is_set(), "input waited on downstream traffic"
+                    time.sleep(.015)
+                assert not gate.is_set(), "replay needed a round trip"
+            finally:
+                timeout.cancel()
+                gate.set()
+            send.finish(watch)
+            assert send.finish(key)["bytes_written"] == 1
+            echo = until(lambda m: m["type"] == "output" and m["block_id"] == job
+                         and b"X" in b64decode(m["data"]))
+            assert b64decode(echo["data"]) == b"X"
+            assert owner() == initial and len(connections) == opened + 1
+            send("saurus.watch", blocks=[])
+            assert not owner()
+            print("Completed Rex pane restored once and accepted input while all replies were held.")
+
+
 def return_visits(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for index in range(12):
@@ -825,6 +898,7 @@ if __name__ == "__main__":
     recover_stream()
     prefetch_input()
     input_during_resume()
+    completed_session()
     first_visit()
     for server in (REX, SAURUS):
         forwarded_input(server)
