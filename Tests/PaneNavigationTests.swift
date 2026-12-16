@@ -148,3 +148,30 @@ import Testing
   ws.visitActivity(build)
   try await verifyServer(build.pane.id, zoomed: false)
 }
+
+@Test func zoomedTileStaysBehindFloatingPanes() {
+  let tiled = Layer(["kind": "tiled", "blocks": [["block_id": "a"], ["block_id": "b"]]])
+  let floating = Layer(["kind": "floating", "blocks": [["block_id": "c"], ["block_id": "d"]]])
+  var tab = Tab([
+    "focused_block_id": "c", "tiled_zoomed_block_id": "a",
+    "layers": [
+      ["kind": "tiled", "blocks": [["block_id": "a"], ["block_id": "b"]]],
+      ["kind": "floating", "blocks": [["block_id": "c"], ["block_id": "d"]]],
+    ],
+  ])
+  #expect(tab.zoom.isEmpty)
+  #expect(tab.displayedPanes(in: tiled).map(\.id) == ["a"])
+  #expect(tab.displayedPanes(in: floating).map(\.id) == ["c", "d"])
+  tab.focusPane("c", restoringZoom: true)
+  #expect(tab.displayedPanes(in: floating).map(\.id) == ["c"])
+  tab.focusPane("d")
+  #expect(tab.zoom.isEmpty && tab.tiledZoom == "a")
+  tab.focusPane("a")
+  #expect(tab.zoom == "a")
+  tab.focusPane("b")
+  #expect(tab.zoom.isEmpty && tab.tiledZoom.isEmpty)
+  #expect(tab.displayedPanes(in: tiled).map(\.id) == ["a", "b"])
+  tab.focusPane("c", restoringZoom: true)
+  tab.focusPane("a", restoringZoom: true)
+  #expect(tab.zoom == "a" && tab.tiledZoom == "a")
+}

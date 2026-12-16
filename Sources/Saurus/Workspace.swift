@@ -509,6 +509,7 @@ final class Workspace: ObservableObject {
           {
             session.tabs[i].focus = prior.focus
             session.tabs[i].zoom = prior.zoom
+            session.tabs[i].tiledZoom = prior.tiledZoom
           }
           session.tabs[i].inheritPaneOrder(from: prior)
         }
@@ -642,12 +643,8 @@ final class Workspace: ObservableObject {
   func refresh() {
     if let range = tabSelection, !range.matches(host) { tabSelection = nil }
     let active = tab
-    var ids = Set(
-      active?.layers.filter { !$0.minimized }.flatMap(\.blocks).filter {
-        !$0.onboarding && !$0.plugin
-      }.map(\.id)
-        ?? [])
-    if let zoom = active?.zoom.nonempty { ids.formIntersection([zoom]) }
+    let panes = active.map { $0.layers.flatMap($0.displayedPanes(in:)) } ?? []
+    let ids = Set(panes.filter { !$0.onboarding && !$0.plugin }.map(\.id))
     for h in hosts where h.connected {
       let next: Set<String> = h === host ? ids : []
       let added = next.subtracting(h.surfaces.keys)
@@ -732,14 +729,12 @@ final class Workspace: ObservableObject {
     canvas = false
     h.active = h.sessions[i].id
     h.sessions[i].active = tab.id
-    let wasZoomed = !h.sessions[i].tabs[j].zoom.isEmpty
-    let zoomed = restoringZoom ?? wasZoomed
-    h.sessions[i].tabs[j].focus = target
-    h.sessions[i].tabs[j].zoom = zoomed ? target : ""
+    let wasZoomed = h.sessions[i].tabs[j].zoom == target
+    h.sessions[i].tabs[j].focusPane(target, restoringZoom: restoringZoom)
     unreadPanes.removeValue(forKey: PaneAddress(host: h.id, block: target))
     unread.remove(tab.id)
     updateBadge()
-    if let bridge = h.bridge, changedPane || zoomed != wasZoomed {
+    if let bridge = h.bridge, changedPane || (restoringZoom ?? wasZoomed) != wasZoomed {
       let token = UUID().uuidString
       h.pendingTabFocus = (token, tab.id)
       h.routes[token] = { [weak self, weak h] message in
@@ -752,7 +747,7 @@ final class Workspace: ObservableObject {
           }
         }
       }
-      if zoomed != wasZoomed {
+      if let zoomed = restoringZoom {
         bridge.send("session.zoom_block", ["block_id": target, "zoom": zoomed], id: token)
       } else {
         bridge.send("session.focus_block", ["block_id": target], id: token)

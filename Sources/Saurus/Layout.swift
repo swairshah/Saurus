@@ -8,10 +8,9 @@ struct LayoutView: View {
     GeometryReader { g in
       ZStack(alignment: .topLeading) {
         ForEach(tab.layers) { layer in
-          if !layer.minimized
-            && (tab.zoom.isEmpty || layer.blocks.contains(where: { $0.id == tab.zoom }))
-          {
+          if !layer.minimized {
             LayerView(ws: ws, tab: tab, layer: layer, total: g.size)
+              .zIndex(layer.floating && tab.zoomedPane(in: layer) != nil ? 1 : 0)
           }
         }
         let hidden = tab.layers.filter(\.minimized)
@@ -32,7 +31,7 @@ struct LayerView: View {
   let total: CGSize
   @State private var delta = CGSize.zero
   @State private var resize = CGSize.zero
-  var floating: Bool { layer.floating && tab.zoom.isEmpty }
+  var floating: Bool { layer.floating && tab.zoomedPane(in: layer) == nil }
   var area: CGRect {
     if !floating { return CGRect(origin: .zero, size: total) }
     let bounds = ws.host.pendingLayerBounds[layer.id]?.bounds ?? layer.bounds
@@ -48,7 +47,7 @@ struct LayerView: View {
   }
   var body: some View {
     let size = area.size
-    let tree: Object = tab.zoom.isEmpty ? layer.layout : ["block_id": tab.zoom]
+    let tree: Object = tab.zoomedPane(in: layer).map { ["block_id": $0] } ?? layer.layout
     let parts = LayoutPart.collect(
       tree, size: size, gap: ws.paneGap, pending: ws.host.dividerMoves.ratios)
     ZStack(alignment: .topLeading) {
@@ -271,8 +270,9 @@ struct Pane: View {
         guard ws.enabled("interface.keyboard_trackpad.use_gestures"), let tab = ws.tab,
           ws.palette == nil, !ws.canvas, tab.blocks.count > 1
         else { return }
-        if (tab.zoom.isEmpty && event.magnification > 1.14)
-          || (tab.zoom == block.id && event.magnification < 0.87)
+        let zoom = tab.zoomedPane(in: layer)
+        if (zoom == nil && event.magnification > 1.14)
+          || (zoom == block.id && event.magnification < 0.87)
         {
           ws.perform("pane.zoom", ["block_id": block.id])
         }
@@ -393,10 +393,10 @@ struct Pane: View {
         } else {
           IconButton("rectangle.on.rectangle", ws.shortcutHelp("Float Pane", "pane.float")) {
             ws.perform("pane.float", ["block_id": block.id])
-          }.disabled(layer.blocks.count < 2 || ws.tab?.zoom.isEmpty != true)
+          }.disabled(layer.blocks.count < 2 || ws.tab?.zoomedPane(in: layer) != nil)
         }
         IconButton(
-          ws.tab?.zoom.isEmpty == false
+          ws.tab?.zoomedPane(in: layer) == block.id
             ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
           ws.shortcutHelp("Zoom Pane", "pane.zoom")
         ) { ws.perform("pane.zoom", ["block_id": block.id]) }.disabled(ws.tab?.blocks.count == 1)
@@ -495,8 +495,9 @@ extension Layer {
 extension Workspace {
   func movePane(_ id: String, on h: Host, toward direction: String) -> Bool {
     guard h.connected, h.bridge != nil, !h.closingBlocks.contains(id),
-      let tab = h.tabContaining(id), tab.zoom.isEmpty,
-      let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } })
+      let tab = h.tabContaining(id),
+      let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } }),
+      tab.zoomedPane(in: layer) == nil
     else { return false }
     guard layer.floating else {
       let parts = LayoutPart.collect(layer.layout)

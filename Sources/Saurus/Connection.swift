@@ -87,7 +87,7 @@ struct Layer: Identifiable {
 }
 struct Tab: Identifiable {
   let id, label: String
-  var focus, zoom: String
+  var focus, zoom, tiledZoom: String
   let layers: [Layer]
   var blocks: [Block] { layers.flatMap(\.blocks) }
   private(set) var recentPanes: [String] = []
@@ -138,7 +138,35 @@ struct Tab: Identifiable {
     label = rawLabel == "Window \(id.suffix(8))" ? "" : rawLabel
     focus = o.text("focused_block_id")
     zoom = o.text("zoomed_block_id")
+    tiledZoom = o.text("tiled_zoomed_block_id")
     layers = o.rows("layers").map(Layer.init)
+    // Older servers expose only the active zoom.
+    if tiledZoom.isEmpty, !zoom.isEmpty,
+      layers.contains(where: { !$0.floating && $0.blocks.contains { $0.id == zoom } })
+    {
+      tiledZoom = zoom
+    }
+  }
+
+  func zoomedPane(in layer: Layer) -> String? {
+    let id = layer.floating ? zoom : tiledZoom
+    return !id.isEmpty && layer.blocks.contains(where: { $0.id == id }) ? id : nil
+  }
+
+  func displayedPanes(in layer: Layer) -> [Block] {
+    guard !layer.minimized else { return [] }
+    guard let selected = zoomedPane(in: layer) else { return layer.blocks }
+    return layer.blocks.filter { $0.id == selected }
+  }
+
+  // Match session.focus_block before its reply arrives. Floating windows
+  // can take focus without changing the tiled pane underneath them.
+  mutating func focusPane(_ id: String, restoringZoom: Bool? = nil) {
+    guard let layer = layers.first(where: { $0.blocks.contains { $0.id == id } }) else { return }
+    focus = id
+    let maximized = restoringZoom ?? (zoomedPane(in: layer) == id)
+    zoom = maximized ? id : ""
+    if !layer.floating { tiledZoom = zoom }
   }
 }
 struct Session: Identifiable {
@@ -558,7 +586,7 @@ final class Host: Identifiable {
       var retained = [String: PanePlacement]()
       for layer in tab.layers where !layer.minimized {
         let position = PanePlacement(tab: address, layer: layer.id)
-        for pane in layer.blocks where tab.zoom.isEmpty || tab.zoom == pane.id {
+        for pane in tab.displayedPanes(in: layer) {
           let id = pane.id
           guard !closingBlocks.contains(id), placement[id] == position,
             let surface = surfaces[id], surface.ready, surface.state.attachedPlatformView != nil

@@ -144,7 +144,7 @@ extension Workspace {
     let h = host
     guard h.bridge != nil, h.connected,
       let id = args.text("block_id").nonempty ?? block?.id,
-      !h.closingBlocks.contains(id), let tab = h.tabContaining(id), tab.zoom.isEmpty,
+      !h.closingBlocks.contains(id), let tab = h.tabContaining(id), tab.tiledZoom.isEmpty,
       let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } }),
       !layer.floating else { return false }
     let direction = args.text("direction")
