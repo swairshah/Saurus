@@ -12,6 +12,48 @@ from reverse import bridge
 TERMINAL = {"creator_name": "com.superlogical.terminal", "data_ref_id": "terminal"}
 
 
+def placed_panes(exe):
+    """A saved tab can be behind another tab, zoomed split or minimized layer."""
+    leaf = {"block": {"flavor": "com.superlogical.terminal.shell",
+                      "options": {"command": ["/bin/cat"], "shell": "none"}}}
+    protocol = "rex.data.terminal.v1"
+    explicit = dict(TERMINAL, subprotocol=protocol)
+    with endpoint(exe) as lab, bridge(cli(lab), lab.env, raw=True) as (send, _):
+        created = send("session.create", label="work", initial_windows=[{"layout": leaf}] * 2)
+        sid = created["session_id"]
+        first, last = created["initial_windows"]
+        left, = last["block_ids"]
+
+        def session(method, **options):
+            return send("session." + method, session_id=sid, **options)
+
+        session("attach")
+        split = session("new_split", anchor_id=left, layout=leaf, direction="horizontal", side="before")
+        layer = session("new_layer", window_id=last["window_id"], layout=leaf,
+                        bounds=[0.2, 0.1, 0.4, 0.6])
+        session("new_block", **leaf["block"])  # Detached jobs are outside the view.
+        order = first["block_ids"] + split["block_ids"] + [left] + layer["block_ids"]
+
+        def verify():
+            for opts in ({"preferred_session_id": sid}, {"attach_session_ids": [sid]}):
+                with bridge(cli(lab), lab.env, raw=True) as (ask, _):
+                    result = ask("session.bootstrap", event_scope="session", **opts,
+                                 data_tickets=[TERMINAL, explicit, explicit])
+                    tickets = result["data_tickets"]
+                    assert [(t["block_id"], t.get("subprotocol")) for t in tickets] == [
+                        (bid, prop) for bid in order for prop in (None, protocol)]
+                    assert all(t["session_id"] == sid and t["data_ref_id"] == "terminal" for t in tickets)
+                    assert len({t["ticket"] for t in tickets}) == len(tickets)
+
+        verify()
+        session("set_layer_state", layer_id=layer["layer_id"], state="minimized")
+        session("zoom_block", block_id=left)
+        verify()
+        session("focus_window", window_id=first["window_id"])
+        verify()
+        print(f"{Path(exe).name} covered inactive tabs, zoom, minimized layers and duplicate protocols.")
+
+
 def check(exe):
     with endpoint(exe) as lab:
         with bridge(cli(lab), lab.env, raw=True) as (send, _):
@@ -88,5 +130,7 @@ def check(exe):
 
 if __name__ == "__main__":
     check(SAURUS)
+    placed_panes(SAURUS)
     if os.access(REX, os.X_OK):
         check(REX)
+        placed_panes(REX)

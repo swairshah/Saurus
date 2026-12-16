@@ -43,6 +43,45 @@ func TestRetryAndBootstrap(t *testing.T) {
 	}
 }
 
+func TestBootstrapReservesAllWindowTicketsTogether(t *testing.T) {
+	f := setup(t)
+	window := M{"layout": leaf("/bin/cat")}
+	info := f.call("session.create", M{"initial_windows": []M{window, window}})
+	windows := asMaps(info, "initial_windows")
+	first := list(windows[0], "block_ids")[0].(string)
+	second := list(windows[1], "block_ids")[0].(string)
+	req := M{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}
+	params := M{"event_scope": "session", "data_tickets": []any{req, req}}
+
+	f.d.Lock()
+	defer f.d.Unlock()
+	f.d.tickets = map[string]ticket{}
+	held := ticket{owner: f.p, block: f.d.blocks[first], expires: time.Now().Add(time.Minute)}
+	for i := range maxOutstandingTickets - 1 {
+		f.d.tickets[fmt.Sprint(i)] = held
+	}
+	if _, err := f.d.bootstrap(f.p, params); err == nil || len(f.d.tickets) != maxOutstandingTickets-1 {
+		t.Fatal("under capacity pressure bootstrap must not leave a partial batch")
+	}
+	held.expires = time.Now().Add(-time.Second)
+	f.d.tickets["0"] = held
+	result, err := f.d.bootstrap(f.p, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tickets := result.(M)["data_tickets"].([]M)
+	if len(tickets) != 2 || len(f.d.tickets) != maxOutstandingTickets {
+		t.Fatal("expected a ticket for each of two windows after expiry")
+	}
+	for i, bid := range []string{first, second} {
+		key, err := base64.RawURLEncoding.DecodeString(str(tickets[i], "ticket"))
+		entry := f.d.tickets[string(key)]
+		if err != nil || entry.owner != f.p || entry.block != f.d.blocks[bid] || tickets[i]["block_id"] != bid {
+			t.Fatalf("misrouted ticket for %s", bid)
+		}
+	}
+}
+
 func TestUndoPreservesLayout(t *testing.T) {
 	f := setup(t)
 	k := f.create()

@@ -14,6 +14,7 @@ import (
 )
 
 const dataProtocol = "rex.data.terminal.v1"
+const maxOutstandingTickets = 2048
 
 type ticket struct {
 	audio    *audioPipe
@@ -52,6 +53,15 @@ func (d *Server) ticketFor(peer *Peer, b *Block, p M) (any, error) {
 	return d.issue(peer, b, nil)
 }
 func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, error) {
+	if err := d.reserveTickets(1); err != nil {
+		return nil, err
+	}
+	return d.newTicket(peer, b, x, refs...), nil
+}
+
+// The server lock spans reservation and issuance. Expire old entries once
+// per batch so a large bootstrap doesn't rescan the map for every pane.
+func (d *Server) reserveTickets(count int) error {
 	if d.tickets == nil {
 		d.tickets = map[string]ticket{}
 	}
@@ -61,9 +71,13 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 			delete(d.tickets, k)
 		}
 	}
-	if len(d.tickets) >= 2048 {
-		return nil, fmt.Errorf("too many outstanding tickets")
+	if len(d.tickets)+count > maxOutstandingTickets {
+		return fmt.Errorf("too many outstanding tickets")
 	}
+	return nil
+}
+
+func (d *Server) newTicket(peer *Peer, b *Block, x *transfer, refs ...string) M {
 	key := make([]byte, 16)
 	rand.Read(key)
 	ref := ""
@@ -71,8 +85,8 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 		ref = refs[0]
 	}
 	const lifetime = time.Minute
-	d.tickets[string(key)] = ticket{ref: ref, block: b, audio: b.audio, expires: now.Add(lifetime), owner: peer, transfer: x}
-	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}, nil
+	d.tickets[string(key)] = ticket{ref: ref, block: b, audio: b.audio, expires: time.Now().Add(lifetime), owner: peer, transfer: x}
+	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}
 }
 
 type dataChannel struct {

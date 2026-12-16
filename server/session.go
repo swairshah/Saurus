@@ -17,14 +17,17 @@ func (s *Session) detached(key string) *Block {
 	}
 	return nil
 }
-func (s *Session) allBlocks() []*Block {
+func (s *Session) placedBlocks() []*Block {
 	var blocks []*Block
 	for _, w := range s.Windows {
 		for _, l := range w.Layers {
 			blocks = append(blocks, l.Blocks...)
 		}
 	}
-	return append(blocks, s.Detached...)
+	return blocks
+}
+func (s *Session) allBlocks() []*Block {
+	return append(s.placedBlocks(), s.Detached...)
 }
 func (d *Server) dropSession(s *Session) []M {
 	blocks := s.allBlocks()
@@ -384,10 +387,20 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	if len(requests) > 8 {
 		return nil, badRequest("too many data ticket requests")
 	}
+	var protocols []string
 	for i, v := range requests {
 		req, _ := v.(M)
 		if str(req, "creator_name") == "" || str(req, "data_ref_id") == "" {
 			return nil, badRequest(fmt.Sprintf("data_tickets[%d] requires a creator_name and data_ref_id", i))
+		}
+		if str(req, "creator_name") == terminal && str(req, "data_ref_id") == "terminal" {
+			protocol := str(req, "subprotocol")
+			if protocol != "" && protocol != dataProtocol {
+				return nil, badRequest("unsupported data protocol")
+			}
+			if !slices.Contains(protocols, protocol) {
+				protocols = append(protocols, protocol)
+			}
 		}
 	}
 	// Omitted and null select a single session. An explicit list, even
@@ -425,7 +438,8 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 		return nil, err
 	}
 	result := M{"attach_all": attach, "server_status": status, "client_id": peer.ID, "selected_session": nil}
-	attached, tickets := []M{}, []M{}
+	attached := []M{}
+	var panes []*Block
 	seen := map[string]bool{}
 	for _, id := range ids {
 		key, _ := id.(string)
@@ -441,34 +455,13 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 		} else {
 			result["selected_session"] = entry
 		}
-		if w := s.window(s.Active); w != nil {
-			for _, l := range w.Layers {
-				if l.Minimized {
-					continue
-				}
-				for _, b := range l.Blocks {
-					if w.Zoom != "" && b.ID != w.Zoom {
-						continue
-					}
-					for _, v := range requests {
-						req, _ := v.(M)
-						if str(req, "creator_name") != b.Creator || str(req, "data_ref_id") != "terminal" {
-							continue
-						}
-						t, e := d.ticketFor(peer, b, req)
-						if e != nil {
-							return nil, e
-						}
-						m := t.(M)
-						m["block_id"] = b.ID
-						m["session_id"] = key
-						m["data_ref_id"] = "terminal"
-						if protocol := str(req, "subprotocol"); protocol != "" {
-							m["subprotocol"] = protocol
-						}
-						tickets = append(tickets, m)
-						break
-					}
+		// A reconnecting desktop can restore a different tab than the
+		// server's active one. Follow the complete view in layout order,
+		// including minimized and zoom-hidden panes, excluding detached jobs.
+		if len(protocols) > 0 {
+			for _, b := range s.placedBlocks() {
+				if b.Creator == terminal {
+					panes = append(panes, b)
 				}
 			}
 		}
@@ -476,7 +469,21 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	if len(attached) > 0 {
 		result["attached_sessions"] = attached
 	}
-	if len(tickets) > 0 {
+	if count := len(panes) * len(protocols); count != 0 {
+		if err := d.reserveTickets(count); err != nil {
+			return nil, err
+		}
+		tickets := make([]M, 0, count)
+		for _, b := range panes {
+			for _, protocol := range protocols {
+				t := d.newTicket(peer, b, nil)
+				t["block_id"], t["session_id"], t["data_ref_id"] = b.ID, b.Session, "terminal"
+				if protocol != "" {
+					t["subprotocol"] = protocol
+				}
+				tickets = append(tickets, t)
+			}
+		}
 		result["data_tickets"] = tickets
 	}
 	return result, nil
