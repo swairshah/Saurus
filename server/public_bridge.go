@@ -422,21 +422,56 @@ func (d *publicDesktop) prunePanes(blocks map[string]M) []string {
 	}
 	return exits
 }
-func (d *publicDesktop) rememberLaunch(method string, params, result M) {
-	if method == "session.create" {
+
+// Only a single shell layout has a known terminal destination before the
+// creation reply. Plugins and arbitrary split trees use the normal watch.
+func launchOptions(method string, params M) M {
+	switch method {
+	case "session.create":
 		windows := asMaps(params, "initial_windows")
-		if len(windows) == 0 {
-			return
+		if len(windows) != 1 {
+			return nil
 		}
 		params = windows[0]
-	} else if method != "session.new_window" && method != "session.new_split" && method != "session.new_layer" {
-		return
+	case "session.new_window", "session.new_split", "session.new_layer":
+	default:
+		return nil
 	}
-	bid := str(result, "block_id")
 	block, ok := obj(params, "layout")["block"].(M)
-	if bid == "" || !ok || first(str(block, "flavor"), terminal+".shell") != terminal+".shell" {
-		return
+	if !ok || first(str(block, "flavor"), terminal+".shell") != terminal+".shell" {
+		return nil
 	}
+	return obj(block, "options")
+}
+
+// Start only the transport while the server is creating the shell. Redeem
+// the ticket after AppKit has actually selected and measured this pane.
+func (d *publicDesktop) layoutRequest(method string, params M) (M, error) {
+	options := launchOptions(method, params)
+	if options == nil {
+		return d.request(method, params)
+	}
+	var dial *terminalDial
+	if networkEndpoint(d.endpoint) && flag(params, "focus", true) {
+		dial = d.startTerminalDial()
+	}
+	result, err := d.request(method, params)
+	bid := str(result, "block_id")
+	if err != nil || bid == "" {
+		if dial != nil {
+			dial.cancel()
+		}
+		return result, err
+	}
+	if dial != nil {
+		d.cancelUpgrade()
+		d.upgrade, d.prepared, d.preparedAt = dial, bid, time.Now()
+	}
+	d.rememberLaunch(params, result, options)
+	return result, nil
+}
+
+func (d *publicDesktop) rememberLaunch(params, result, options M) {
 	// request records the resolved session in active for a focused launch.
 	// An unfocused creation may belong to a different session.
 	sid := str(result, "session_id")
@@ -447,14 +482,14 @@ func (d *publicDesktop) rememberLaunch(method string, params, result M) {
 			sid = requested
 		}
 	}
-	cwd := str(obj(block, "options"), "cwd")
+	cwd := str(options, "cwd")
 	if cwd == "~" {
 		cwd = ""
 	}
 	if d.launches == nil {
 		d.launches = map[string]terminalLaunch{}
 	}
-	d.launches[bid] = terminalLaunch{session: sid, cwd: cwd}
+	d.launches[str(result, "block_id")] = terminalLaunch{session: sid, cwd: cwd}
 }
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
@@ -538,10 +573,11 @@ func (d *publicDesktop) release(sid, bid string) {
 // Both tab selection and pane focus can prepare a terminal before AppKit
 // mounts its view. Only a change of pane should mutate shared session focus.
 func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
-	d.cancelUpgrade()
-	d.prepared = ""
 	d.probedGrid = nil
 	sid, _, bid, err := d.scope(p)
+	if !d.preparing(bid) {
+		d.cancelUpgrade()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +594,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		if candidate = prior.candidate.Load(); candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
-	} else if networkEndpoint(d.endpoint) && bid != "" && !d.background[bid].paused &&
+	} else if networkEndpoint(d.endpoint) && bid != "" && !d.preparing(bid) && !d.background[bid].paused &&
 		d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil &&
 		!d.hasPreview(sid, bid) {
 		// Start the upgrade during layout. The first measured watch probes
@@ -587,7 +623,12 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 	return focus.result, nil
 }
 
+func (d *publicDesktop) preparing(bid string) bool {
+	return d.upgrade != nil && d.prepared == bid && time.Since(d.preparedAt) < time.Second
+}
+
 func (d *publicDesktop) cancelUpgrade() {
+	d.prepared = ""
 	if d.upgrade != nil {
 		d.upgrade.cancel()
 		d.upgrade = nil
@@ -744,7 +785,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	for group := range slices.Chunk(opens, maxTerminalOpens) {
 		for _, o := range group {
 			if d.prepared == o.bid {
-				if time.Since(d.preparedAt) < time.Second {
+				if d.preparing(o.bid) {
 					o.dial, d.upgrade = d.upgrade, nil
 				} else {
 					d.cancelUpgrade()
@@ -1319,9 +1360,8 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			case "saurus.state":
 				answer, err = d.snapshot(true, nil)
 			default:
-				answer, err = d.request(method, p)
+				answer, err = d.layoutRequest(method, p)
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {
-					d.rememberLaunch(method, p, answer)
 					d.signal()
 				}
 			}

@@ -42,7 +42,7 @@ func TestDesktopLaunchRoundTrips(t *testing.T) {
 				d.views[sid] = M{"session_id": sid}
 				d.revisions[sid] = true
 			}
-			d.rememberLaunch(tc.method, params, result)
+			d.rememberLaunch(params, result, launchOptions(tc.method, params))
 			done := make(chan error, 1)
 			go func() {
 				_, err := d.snapshot(false, nil)
@@ -117,5 +117,64 @@ func TestDesktopLaunchRoundTrips(t *testing.T) {
 				t.Fatal("missing launch state", got)
 			}
 		})
+	}
+}
+
+// The watch and an optional prepare message may both follow a creation
+// reply. Neither should race an extra preview socket against the upgrade.
+func TestLaunchSelection(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		conn, peer := testSocketPair(t, controlProtocol)
+		sid, fresh, other := id("session"), id("block"), id("block")
+		cancellations := 0
+		dial := &terminalDial{cancel: func() { cancellations++ }}
+		d := &publicDesktop{
+			publicClient: publicConnection(conn, ""), prepared: fresh, preparedAt: time.Now(), upgrade: dial,
+			streams: map[string]*terminalStream{other: {}},
+		}
+		d.attached[sid] = true
+		blocks := []any{M{"block_id": fresh, "creator_name": terminal}, M{"block_id": other, "creator_name": terminal}}
+		d.views[sid] = M{"windows": []any{M{"window_id": id("window"), "layers": []any{M{"blocks": blocks}}}}}
+		if err := d.prefetch(sid); err != nil || len(d.previews) != 0 {
+			t.Fatalf("duplicate preview %v %v", err, d.previews)
+		}
+		if _, err := d.prepareTab(M{"block_id": fresh}, false); err != nil || d.upgrade != dial || cancellations != 0 {
+			t.Fatalf("did not reuse creation upgrade: %v", err)
+		}
+		target := other
+		if expired {
+			target = fresh
+			d.preparedAt = time.Now().Add(-2 * time.Second)
+		}
+		if _, err := d.prepareTab(M{"block_id": target}, false); err != nil || d.upgrade != nil || cancellations != 1 {
+			t.Fatalf("stale upgrade for %s: %v", target, err)
+		}
+		if err := d.prefetch(sid); err != nil || len(d.previews) != 1 {
+			t.Fatalf("did not restore preview: %v", err)
+		}
+		var req M
+		if err := peer.ReadJSON(&req); err != nil || str(req, "method") != "data.connect" || str(obj(req, "payload"), "block_id") != fresh {
+			t.Fatalf("wrong preview request %v %v", req, err)
+		}
+		d.previews[fresh].close()
+	}
+}
+
+func TestLaunchOptions(t *testing.T) {
+	shell := M{"layout": M{"block": M{"flavor": terminal + ".shell"}}}
+	if launchOptions("session.new_window", shell) == nil || launchOptions("session.create", M{"initial_windows": []any{shell}}) == nil {
+		t.Fatal("missing shell options")
+	}
+	for _, params := range []M{
+		nil,
+		{"layout": M{"split": M{"before": shell, "after": shell}}},
+		{"layout": M{"block": M{"flavor": "plugin.tab"}}},
+	} {
+		if launchOptions("session.new_split", params) != nil {
+			t.Fatalf("unexpected shell: %v", params)
+		}
+	}
+	if launchOptions("session.create", M{"initial_windows": []any{shell, shell}}) != nil || launchOptions("session.rename", shell) != nil {
+		t.Fatal("ambiguous layout started an upgrade")
 	}
 }

@@ -200,7 +200,8 @@ func (d *publicDesktop) prefetch(sid string) error {
 			for _, layer := range asMaps(w, "layers") {
 				for _, b := range asMaps(layer, "blocks") {
 					id := str(b, "block_id")
-					if id != "" && d.streams[id] == nil && str(b, "creator_name") == terminal && len(wanted) < maxPrefetchedPanes {
+					// The focused shell already has a data connection on the way.
+					if id != "" && d.streams[id] == nil && !d.preparing(id) && str(b, "creator_name") == terminal && len(wanted) < maxPrefetchedPanes {
 						wanted[id] = sid
 					}
 				}
