@@ -462,7 +462,15 @@ func (d *Server) spawn(b *Block, o M) error {
 			return e
 		}
 	}
-	exe, _ := os.Executable()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// macOS can return the Homebrew or dist symlink used to start us.
+	// Look up shell hooks and companion commands beside the actual helper.
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
 	// A typed resume plan can only be supplied by the local snapshot loader.
 	resuming, _ := o["resumeProgram"].(*savedProgram)
 	if resuming != nil {
