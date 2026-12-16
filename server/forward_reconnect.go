@@ -121,24 +121,15 @@ func (g *forwardGroup) reconnect(ctx context.Context) (*websocket.Conn, error) {
 			return nil, nil
 		case <-time.After(delay):
 		}
-		g.beginAttempt()
-		c, err := g.dial(ctx)
-		if err != nil {
-			g.endAttempt()
-			continue
+		if ctx.Err() != nil {
+			return nil, nil
 		}
-		stop := context.AfterFunc(ctx, func() { c.Close() })
-		c.SetReadDeadline(time.Now().Add(10 * time.Second))
-		c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		err = g.reclaim(c)
-		stop()
-		if err == nil && len(g.blocks) != 0 && ctx.Err() == nil {
-			c.SetReadDeadline(time.Time{})
-			c.SetWriteDeadline(time.Time{})
+		g.beginAttempt()
+		c, err := g.restoreConnection(ctx)
+		if c != nil {
 			return c, nil
 		}
 		g.endAttempt()
-		c.Close()
 		if err == nil || ctx.Err() != nil {
 			return nil, nil
 		}
@@ -148,9 +139,41 @@ func (g *forwardGroup) reconnect(ctx context.Context) (*websocket.Conn, error) {
 	}
 }
 
-func (g *forwardGroup) dial(parent context.Context) (*websocket.Conn, error) {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+// The server can restore listeners before the welcome reaches the helper.
+// If interrupted in that interval, allow one bounded ownership check so
+// we can close just our surviving blocks instead of orphaning them.
+func (g *forwardGroup) restoreConnection(parent context.Context) (*websocket.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 10*time.Second)
 	defer cancel()
+	defer context.AfterFunc(parent, func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(1500 * time.Millisecond):
+			cancel()
+		}
+	})()
+	c, err := g.dial(ctx)
+	if err != nil {
+		return nil, errForwardTransport
+	}
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	err = g.reclaim(c)
+	if !stop() || err != nil {
+		c.Close()
+		if err == nil {
+			err = errForwardTransport
+		}
+		return nil, err
+	}
+	if parent.Err() != nil || len(g.blocks) == 0 {
+		closeForwardBlocks(c, g.sid, g.blocks, nil)
+		gracefulClose(c)
+		return nil, nil
+	}
+	return c, nil
+}
+
+func (g *forwardGroup) dial(ctx context.Context) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, NetDialContext: dialHost}
 	url := "ws://localhost/api/control"
 	if strings.HasPrefix(g.host, "https://") {

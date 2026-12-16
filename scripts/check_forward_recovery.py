@@ -233,7 +233,9 @@ def removed_during_outage(server, destroy):
             lab("new", "links", "--shell=none", "--", "/bin/cat")
         else:
             lab("forward", "close", "-s", "links", before[0]["block_id"])
-        assert cleanup.enter_context(delayed(lab, .002)) == address
+        # Stop the helper as soon as the server restores the listener, while
+        # its welcome and ownership replies may still be in flight.
+        assert cleanup.enter_context(delayed(lab, .17)) == address
         if destroy:
             assert proc.wait(timeout=10) == 3, proc.stderr.read()
             assert not rows(lab)
