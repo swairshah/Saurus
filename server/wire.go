@@ -54,6 +54,7 @@ type Peer struct {
 	done           chan struct{}
 	watch          map[string]*Block
 	background     backgroundPanes
+	responders     map[string]*Block
 	gui            bool
 	notices        bool
 	restoreSession string
@@ -278,8 +279,8 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 				delete(d.tickets, k)
 			}
 		}
-		for _, b := range p.watch {
-			b.viewers.Add(-1)
+		for _, b := range p.responders {
+			b.responders.Add(-1)
 		}
 		close(p.done)
 		d.Unlock()

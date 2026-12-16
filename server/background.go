@@ -39,3 +39,37 @@ func (panes backgroundPanes) pause(bid string, n int) bool {
 	}
 	return p.paused()
 }
+
+// A watched pane can keep its grid and receive output without being
+// allowed to send anything back. Let the server answer terminal queries
+// whenever no desktop can respond. Older clients omit visible_blocks.
+func (p *Peer) updateResponders(visible []any) {
+	next := make(map[string]*Block)
+	include := func(id string) {
+		if b := p.watch[id]; b != nil && p.background[id].session == "" {
+			next[id] = b
+		}
+	}
+	if visible == nil {
+		for id := range p.watch {
+			include(id)
+		}
+	} else {
+		for _, v := range visible {
+			if id, ok := v.(string); ok {
+				include(id)
+			}
+		}
+	}
+	for id, b := range p.responders {
+		if next[id] != b {
+			b.responders.Add(-1)
+		}
+	}
+	for id, b := range next {
+		if p.responders[id] != b {
+			b.responders.Add(1)
+		}
+	}
+	p.responders = next
+}

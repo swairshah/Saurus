@@ -239,9 +239,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 					b.Owner != peer.ID && b.alternateScreen()
 				if peer.watch[k] == nil || take {
 					d.setOwnership(peer, b, true, !take, changes)
-					if peer.watch[k] == nil {
-						b.viewers.Add(1)
-					}
 				}
 				if peer.watch[k] == nil || take || resuming {
 					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot(b.desired[peer.ID])}))
@@ -253,10 +250,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				if d.blocks[k] == b {
 					d.setOwnership(peer, b, false, false, changes)
 				}
-				b.viewers.Add(-1)
 			}
 		}
 		peer.watch, peer.background = desired, background
+		peer.updateResponders(list(p, "visible_blocks"))
 		changes.publish(d)
 		return ok, nil
 	case "saurus.selection":

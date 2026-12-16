@@ -59,7 +59,10 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 			if peer.watch[id] != nil {
 				delete(peer.watch, id)
 				delete(peer.background, id)
-				b.viewers.Add(-1)
+				if peer.responders[id] != nil {
+					delete(peer.responders, id)
+					b.responders.Add(-1)
+				}
 			}
 		}
 		for key, t := range d.tickets {

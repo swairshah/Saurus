@@ -91,7 +91,7 @@ type Block struct {
 	records                         map[string]M
 	autoClose                       bool
 	closed, held                    bool
-	viewers                         atomic.Int32
+	responders                      atomic.Int32
 }
 
 func (b *Block) kill() {
@@ -653,7 +653,7 @@ func (d *Server) spawn(b *Block, o M) error {
 			}
 		}
 	}()
-	// Always drain the headless parser's reply pipe. Live Ghostty surfaces answer queries when attached.
+	// Always drain the headless parser's reply pipe. Only visible Ghostty surfaces can send replies.
 	go func() {
 		buf := make([]byte, 4096)
 		for {
@@ -661,7 +661,7 @@ func (d *Server) spawn(b *Block, o M) error {
 			if e != nil {
 				return
 			}
-			if b.viewers.Load() == 0 {
+			if b.responders.Load() == 0 {
 				b.writeReply(buf[:n])
 			}
 		}
