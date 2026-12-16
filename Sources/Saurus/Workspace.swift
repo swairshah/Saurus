@@ -77,6 +77,7 @@ final class Workspace: ObservableObject {
   @Published var unread = Set<String>()
   @Published var unreadPanes = [PaneAddress: UnreadReason]()
   var playActivitySound: (String, Float) -> Void = { ActivitySound.play($0, volume: $1) }
+  var notifications = DesktopNotifications()
   var completedPanes = Set<PaneAddress>()
   @Published var activityPriority = true {
     didSet { if activity && oldValue != activityPriority { recordLocation() } }
@@ -339,6 +340,7 @@ final class Workspace: ObservableObject {
       var subscription: Object = [
         "label": option("general.client.label").nonempty ?? Host.currentName,
         "remote_control": enabled("general.client.remote_control"),
+        "terminal_notifications": true,
         "actions": h === local
           ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
       ]
@@ -414,6 +416,7 @@ final class Workspace: ObservableObject {
       let event = msg.object("payload")
       let data = event.object("payload")
       switch event.text("type") {
+      case "session_event": receiveTerminalNotification(data, from: h)
       case "client_perform_requested": performRequest(data, h)
       case "client_call_requested": routeRequest(data, from: h)
       case "client_prompt_requested": prompt(data, h)
@@ -426,6 +429,7 @@ final class Workspace: ObservableObject {
     case "state":
       h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
       h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
+      h.supportsTerminalNotifications = msg["terminal_notifications"] as? Bool == true
       h.supportsSelectionRanges = msg["selection_ranges"] as? Bool == true
       let s = msg.object("state")
       let previous = h.sessions

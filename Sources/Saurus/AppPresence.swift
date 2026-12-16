@@ -68,6 +68,11 @@ final class AppPresence: NSObject, NSMenuDelegate {
     return presenter == nil || presenter === source
   }
 
+  func openNotification(_ id: String, host: String?) {
+    let candidates = windows.allObjects + [QuickTerminal.workspace].compactMap { $0 }
+    DesktopNotifications.open(id, host: host, in: candidates.filter(\.isRunning))
+  }
+
   private var current: Workspace? {
     windows.allObjects.first(where: { $0.window?.isKeyWindow == true })
       ?? windows.allObjects.first(where: { $0.window?.isVisible == true })

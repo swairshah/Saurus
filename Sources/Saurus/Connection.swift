@@ -421,6 +421,7 @@ final class Host: Identifiable {
   var watching = Set<String>()
   var sizesOnWatch = false
   var supportsSelectionRanges = false
+  var supportsTerminalNotifications = false
   weak var workspace: Workspace?
   var pendingTabFocus: (token: String, tab: String)?
   var supportsTabPreparation = false

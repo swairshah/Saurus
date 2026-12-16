@@ -216,14 +216,14 @@ struct Pane: View {
             .bottom, ws.metric("interface.pane_padding.vertical")
           ).padding(.top, ws.headers ? 4 : ws.metric("interface.pane_padding.vertical"))
           .opacity(focused ? 1 : ws.metric("interface.inactive_panes.content_opacity") / 100)
-          .onReceive(surface.state.$lastDesktopNotificationAt.compactMap { $0 }) { _ in
-            if !NSApp.isActive && ws.enabled("notifications.macos.terminal_notifications")
-              && !ws.muted.contains(block.window)
-            {
-              ws.notify(
-                surface.state.lastDesktopNotificationTitle ?? ws.displayTitle(block).name,
-                surface.state.lastDesktopNotificationBody ?? "", block.id)
-            }
+          .onReceive(surface.state.$lastDesktopNotificationAt.dropFirst().compactMap { $0 }) { _ in
+            // Older helpers have no live event stream. Never resubmit the
+            // last published value when SwiftUI mounts the pane again.
+            guard !ws.host.supportsTerminalNotifications, ws.host.surfaces[block.id] === surface
+            else { return }
+            ws.terminalNotification(
+              surface.state.lastDesktopNotificationTitle ?? "",
+              surface.state.lastDesktopNotificationBody ?? "", for: block, on: ws.host)
           }
           .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
             if size.columns > 1 && size.rows > 1 {

@@ -119,14 +119,6 @@ extension Workspace {
       }
     }
   }
-  func notify(_ title: String, _ message: String, _ block: String) {
-    let content = UNMutableNotificationContent()
-    content.title = title
-    content.body = message
-    content.userInfo = ["block": block]
-    UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: block, content: content, trigger: nil))
-  }
   func acknowledgeCurrentActivity() {
     guard let block else { return }
     let address = PaneAddress(host: host.id, block: block.id)
@@ -211,9 +203,11 @@ extension Workspace {
       playStatusSound(state)
     }
     if visible && !focused && enabled("notifications.activity.system_notifications")
-      && statusEnabled(state, "notifications") && !NSApp.isActive
+      && statusEnabled(state, "notifications")
     {
-      notify(pane.name, pane.message.nonempty ?? state.capitalized, pane.id)
+      notifications.post(
+        pane.name, pane.message.nonempty ?? state.capitalized,
+        for: PaneAddress(host: host.id, block: pane.id), replaceStatus: true)
     }
   }
   func openBlock(_ id: String) {

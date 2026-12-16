@@ -53,10 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    if let id = response.notification.request.content.userInfo["block"] as? String {
-      DispatchQueue.main.async {
-        NotificationCenter.default.post(name: Notification.Name("SaurusOpenBlock"), object: id)
-      }
+    let info = response.notification.request.content.userInfo
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let id = info["block"] as? String
+    {
+      let host = info["host"] as? String
+      DispatchQueue.main.async { AppPresence.shared.openNotification(id, host: host) }
     }
     completionHandler()
   }
@@ -256,9 +258,6 @@ struct RootView: View {
     .focusedSceneValue(\.currentWorkspace, ws)
     .focusedSceneValue(\.saurusMenus, menus)
     .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
-    .onReceive(NotificationCenter.default.publisher(for: Notification.Name("SaurusOpenBlock"))) {
-      if let id = $0.object as? String { ws.openBlock(id) }
-    }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
       notification in
       guard let window = notification.object as? NSWindow, window === ws.window else { return }
