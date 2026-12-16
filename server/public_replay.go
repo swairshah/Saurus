@@ -50,6 +50,14 @@ func (c *replayCache) resolve(applied bool) {
 	}
 }
 
+func (c *replayCache) feed(part []byte, metadata bool, emit func(bool, []byte) error) error {
+	if metadata {
+		return c.metadata(part, emit)
+	}
+	c.appendOutput(part)
+	return emit(false, part)
+}
+
 func (c *replayCache) appendOutput(data []byte) {
 	if c.frame == nil {
 		return

@@ -286,11 +286,7 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 		cache.start(frame)
 		return emit(true, replay)
 	}, func(part []byte, metadata bool) error {
-		if metadata {
-			return cache.metadata(part, emit)
-		}
-		cache.appendOutput(part)
-		return emit(false, part)
+		return cache.feed(part, metadata, emit)
 	})
 }
 

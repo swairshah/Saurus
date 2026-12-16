@@ -760,9 +760,8 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			delete(d.previews, o.bid)
 			resuming := preview.resume && o.mode == "" && o.resize == nil
 			if preview.sid == o.sid && (o.resize != nil || resuming) {
-				stream, replay, alternate := preview.activate(d.sizes[o.bid])
+				stream, replay, alternate := preview.activate(d.sizes[o.bid], d.clientID)
 				if stream != nil {
-					stream.size, stream.clientID = d.sizes[o.bid], d.clientID
 					d.streams[o.bid] = stream
 					// The reader now queues subsequent bytes. Emit this replay
 					// before the event loop can drain the queue.

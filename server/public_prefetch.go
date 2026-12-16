@@ -30,6 +30,7 @@ type prefetchedPane struct {
 	claim         chan *terminalStream
 	stream        *terminalStream
 	frame, output []byte
+	cache         replayCache
 	cols, rows    int
 	live, closed  bool
 }
@@ -93,14 +94,11 @@ func (p *prefetchedPane) capture(frame []byte) error {
 	return nil
 }
 
-func (p *prefetchedPane) feed(data []byte, metadata bool, emit func([]byte) error) error {
+func (p *prefetchedPane) feed(data []byte, metadata bool, emit func(bool, []byte) error) error {
 	p.mu.Lock()
 	if p.live {
 		p.mu.Unlock()
-		if metadata {
-			return nil
-		}
-		return emit(data)
+		return p.cache.feed(data, metadata, emit)
 	}
 	defer p.mu.Unlock()
 	if p.closed {
@@ -137,7 +135,7 @@ func (p *prefetchedPane) feed(data []byte, metadata bool, emit func([]byte) erro
 	return nil
 }
 
-func (p *prefetchedPane) activate(size terminalSizeRequest) (*terminalStream, []byte, bool) {
+func (p *prefetchedPane) activate(size terminalSizeRequest, clientID string) (*terminalStream, []byte, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || p.frame == nil || size.cols < 2 || size.rows < 2 {
@@ -149,6 +147,21 @@ func (p *prefetchedPane) activate(size terminalSizeRequest) (*terminalStream, []
 	replay, alternate := decodeReplay(p.frame, p.output, size, true)
 	if len(replay) == 0 {
 		return nil, nil, alternate
+	}
+	// Hand the original frame, its preselection output and the last marker
+	// to the live reader together. There is no second greeting on promotion.
+	s := p.stream
+	s.size, s.clientID = size, clientID
+	p.cache = replayCache{stream: s, shared: alternate}
+	if p.cols == size.cols && p.rows == size.rows {
+		s.aligned.Store(true)
+		if alternate && cap(p.frame) <= maxSharedFrame && len(p.output) <= maxSharedOutput {
+			p.cache.start(p.frame)
+			p.cache.cols, p.cache.rows, p.cache.output = p.cols, p.rows, p.output
+		}
+	} else if p.cols == 0 && len(p.output) == 0 {
+		// Activation can race the first marker on the same socket.
+		p.cache.start(p.frame)
 	}
 	p.live = true
 	p.frame, p.output = nil, nil
@@ -289,12 +302,11 @@ func (d *publicDesktop) showInputPreview(p *prefetchedPane) error {
 		return nil
 	}
 	delete(d.previews, p.bid)
-	stream, replay, _ := p.activate(p.inputSize)
+	stream, replay, _ := p.activate(p.inputSize, d.clientID)
 	if stream == nil {
 		p.close()
 		return nil
 	}
-	stream.size, stream.clientID = p.inputSize, d.clientID
 	d.streams[p.bid] = stream
 	d.background[p.bid] = backgroundPane{session: p.sid}
 	if err := d.encoder.Encode(M{"type": "saurus.background_output", "block_id": p.bid}); err != nil {
@@ -378,8 +390,8 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	}
 	p.stream = s
 	p.mu.Unlock()
-	emit := func(data []byte) error {
-		return d.queuePacket(streamPacket{source: s, id: p.bid, data: data})
+	emit := func(replay bool, data []byte) error {
+		return d.queuePacket(streamPacket{source: s, id: p.bid, replay: replay, data: data})
 	}
 	err = s.readTerminal(maxReplayFrame, func(frame []byte) error {
 		release()
@@ -395,6 +407,7 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	})
 	p.close()
 	if p.live {
+		p.cache.discard(false)
 		d.queuePacket(streamPacket{source: s, id: p.bid, err: err})
 	}
 }

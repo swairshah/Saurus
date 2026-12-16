@@ -179,19 +179,19 @@ func TestPrefetchedPaneBoundary(t *testing.T) {
 			s := &terminalStream{}
 			p := &prefetchedPane{stream: s, frame: frame}
 			var output []byte
-			emit := func(b []byte) error { output = append(output, b...); return nil }
+			emit := func(_ bool, b []byte) error { output = append(output, b...); return nil }
 			if err := p.feed([]byte(text[:split]), false, emit); err != nil || len(output) != 0 {
 				t.Fatalf("emitted hidden output at %d: %v", split, err)
 			}
 			size := terminalSizeRequest{cols: 80, rows: 24}
-			stream, replay, _ := p.activate(size)
+			stream, replay, _ := p.activate(size, "client")
 			if stream != s || !bytes.Equal(replay, replayAtResize(frame, []byte(text[:split]), size)) || p.frame != nil || p.output != nil {
 				t.Fatalf("lost preselection state at split %d in %q", split, text)
 			}
 			if err := p.feed([]byte(text[split:]), false, emit); err != nil || string(output) != text[split:] {
 				t.Fatalf("lost live stream at split %d in %q: %q %v", split, text, output, err)
 			}
-			if again, _, _ := p.activate(size); again != nil {
+			if again, _, _ := p.activate(size, "client"); again != nil {
 				t.Fatal("reused the same snapshot twice")
 			}
 		}
@@ -199,7 +199,7 @@ func TestPrefetchedPaneBoundary(t *testing.T) {
 }
 
 func TestPrefetchedPaneFallback(t *testing.T) {
-	emit := func([]byte) error { t.Fatal("sent hidden terminal output"); return nil }
+	emit := func(bool, []byte) error { t.Fatal("sent hidden terminal output"); return nil }
 	p := &prefetchedPane{frame: []byte("frame")}
 	if p.feed(make([]byte, maxReplayOutput+1), false, emit) == nil || p.ready() {
 		t.Fatal("unbounded output")
@@ -221,11 +221,11 @@ func TestPrefetchedPaneFallback(t *testing.T) {
 	size := terminalSizeRequest{cols: 60, rows: 20}
 	s := &terminalStream{}
 	p = &prefetchedPane{frame: frame, stream: s, output: []byte("ls")}
-	if stream, replay, alt := p.activate(size); stream != s || alt || !bytes.Contains(replay, []byte("shell>ls")) {
+	if stream, replay, alt := p.activate(size, "client"); stream != s || alt || !bytes.Contains(replay, []byte("shell>ls")) {
 		t.Fatal("shell text did not reflow")
 	}
 	p = &prefetchedPane{frame: frame, stream: s, output: []byte("\x1b[?1049h\x1b[Htable")}
-	if stream, replay, alt := p.activate(size); stream != nil || replay != nil || !alt {
+	if stream, replay, alt := p.activate(size, "client"); stream != nil || replay != nil || !alt {
 		t.Fatal("used a full-screen snapshot with mismatched grids")
 	}
 }
@@ -275,5 +275,66 @@ func TestPrefetchScopeAndCancellation(t *testing.T) {
 		default:
 			t.Fatal("did not retire a pending terminal")
 		}
+	}
+}
+
+func TestPrefetchedFullScreenHandoff(t *testing.T) {
+	src := newScreen(80, 24)
+	defer src.free()
+	src.write([]byte("shell>\x1b[?1049h\x1b[Heditor"))
+	frame := src.render(3)
+	if frame == nil {
+		t.Skip("requires libghostty")
+	}
+	p := &prefetchedPane{frame: frame, stream: &terminalStream{}}
+	size := terminalSizeRequest{cols: 80, rows: 24}
+	var output, replay []byte
+	emit := func(reset bool, data []byte) error {
+		if reset {
+			if replay != nil {
+				t.Fatal("duplicated a prefetched replay")
+			}
+			replay = data
+		} else {
+			output = append(output, data...)
+		}
+		return nil
+	}
+	resize := func(owner string, cols int) {
+		t.Helper()
+		m := M{"type": "resize", "owner": owner, "cols": cols, "rows": 24}
+		if err := p.feed(encoded(m), true, emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(text string) {
+		t.Helper()
+		src.write([]byte(text))
+		if err := p.feed([]byte(text), false, emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resize("remote", 80)
+	write("-pre")
+	stream, initial, alt := p.activate(size, "local")
+	if stream == nil || !alt || !stream.aligned.Load() || !bytes.Contains(initial, []byte("editor-pre")) {
+		t.Fatal("lost the prefetched terminal")
+	}
+	write("-live")
+	src.resize(65, 24)
+	resize("remote", 65)
+	candidate := stream.candidate.Load()
+	if candidate == nil || stream.aligned.Load() {
+		t.Fatal("promoted stream dropped its resize marker")
+	}
+	write("\x1b[6;65HXY")
+	src.resize(80, 24)
+	resize("local", 80)
+	if !bytes.Equal(replay, replaySnapshot(src.render(3), size)) || len(candidate.applied) != 1 || !<-candidate.applied {
+		t.Fatal("missing preselection output or incorrect wrap at column 65")
+	}
+	write("!")
+	if !stream.aligned.Load() || string(output) != "-live\x1b[6;65HXY!" {
+		t.Fatalf("unexpected output after promotion: %q", output)
 	}
 }
