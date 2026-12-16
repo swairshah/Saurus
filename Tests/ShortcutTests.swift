@@ -251,6 +251,9 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let home = URL(fileURLWithPath: try #require(env["SAURUS_REXD_TEST_HOME"]))
+  let original = try #require(env["SAURUS_REXD_TEST_BLOCK"])
+  let leader = env["SAURUS_REXD_LEADER"] == "cmd+p"
   let ws = Workspace(helperURL: helper)
   ws.shortcutOverrides = [:]
   ws.prefs = [:]
@@ -258,33 +261,98 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   defer { ws.stop() }
   let host = ws.local
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
+    for _ in 0..<320 {
       if ready() { return }
       try await Task.sleep(for: .milliseconds(25))
     }
-    throw NSError(domain: "\(label) \(host.status) \(host.configError) \(ws.notice)", code: 1)
+    throw NSError(domain: "\(label) \(host.status) \(host.configError) \(ws.notice) \(ws.block?.name ?? "-")", code: 1)
   }
   try await waitFor("load plugin") {
-    ws.block != nil && host.config.object("actions")["rexstack_files"] != nil
+    host.hasPane(original) && host.config.object("actions")["rexstack_files"] != nil
   }
+  let tab = try #require(host.sessions.flatMap(\.tabs).first {
+    $0.blocks.contains { $0.id == original }
+  })
+  ws.select(host, tab, block: original)
+  try await waitFor("project") { host.pendingTabFocus == nil && ws.block?.id == original }
   let choices = ws.choices().filter { $0.detail == "rex-stack" }
   #expect(choices.count == 7)
-  let files = try #require(choices.first { $0.id == "rexstack_files" })
-  #expect(!files.shortcut.isEmpty)
-  let original = try #require(ws.block?.id)
-  let event = try #require(
-    NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [.control, .option, .shift],
-      timestamp: 1, windowNumber: 0, context: nil, characters: "E", charactersIgnoringModifiers: "E",
-      isARepeat: false, keyCode: 14))
-  try #require(ws.handle(event))
-  try await waitFor("open Files with shortcut") {
-    ws.block?.label == "files" && host.tab?.blocks.count == 2
+  #expect(choices.first { $0.id == "rexstack_tui_setup" }?.shortcut == "")
+  let chords: [String: (String, UInt16, String, UInt16)] = [
+    "files": ("e", 14, "e", 14), "monitor": ("m", 46, "m", 46),
+    "github": ("o", 31, "o", 31), "claude": ("i", 34, "a", 0),
+    "checkpoints": ("z", 6, "c", 8), "snapshot": ("s", 1, "i", 34),
+  ]
+  func press(_ letter: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws {
+    let text = flags.contains(.shift) ? letter.uppercased() : letter
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+        characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    try #require(ws.handle(event), "Key not handled: \(letter)")
   }
+  func invoke(_ action: String) throws {
+    let (chord, code, key, second) = try #require(chords[action])
+    let name = "rexstack_" + action
+    let expected = leader ? "cmd+p>" + key : "ctrl+alt+shift+" + chord
+    try #require(ws.shortcuts.shortcuts[name] == expected, "Expected \(expected) for \(name)")
+    if leader {
+      try press("p", 35, flags: .command)
+      try #require(ws.sequence.keys == ["cmd+p"] && ws.palette == nil)
+      try press(key, second)
+    } else {
+      try press(chord, code, flags: [.control, .option, .shift])
+    }
+    #expect(ws.sequence.isEmpty)
+  }
+  for action in ["files", "monitor", "github"] {
+    try invoke(action)
+    try await waitFor("open \(action)") {
+      ws.block?.label == action && ws.block?.exited == false && host.tab?.blocks.count == 2
+    }
+    try invoke(action)
+    try await waitFor("close \(action)") { ws.block?.id == original && host.tab?.blocks.count == 1 }
+  }
+  // A second activation through the palette must target the same project.
+  try invoke("files")
+  try await waitFor("reopen files") { ws.block?.label == "files" }
+  ws.perform("client.palette.toggle")
+  let files = try #require(ws.palette?.choices.first { $0.id == "rexstack_files" })
+  ws.dismiss(cancel: false)
   files.run()
-  try await waitFor("close Files from palette") {
-    ws.block?.id == original && host.tab?.blocks.count == 1
+  try await waitFor("close Files from palette") { ws.block?.id == original && host.tab?.blocks.count == 1 }
+
+  try invoke("checkpoints")
+  try await waitFor("checkpoint picker") { ws.palette?.title == "Checkpoints" }
+  let turn = try #require(ws.palette?.choices.first { $0.title == "Test" })
+  ws.dismiss(cancel: false)
+  turn.run()
+  try await waitFor("checkpoint details") { ws.palette?.choices.map(\.id) == ["show", "now", "restore"] }
+  ws.dismiss()
+
+  try invoke("claude")
+  let marker = home.appendingPathComponent("ide-probe")
+  try await waitFor("Claude review bridge") {
+    ws.block?.label == "claude" && FileManager.default.fileExists(atPath: marker.path)
   }
+  let ide = try #require(ws.block?.id)
+  let stamp = try String(contentsOf: marker, encoding: .utf8).split(separator: "\n")
+  try #require(stamp.count == 3 && stamp[0] == ide && stamp[1] == "true" && Int(stamp[2]) != nil)
+  host.call("block.close", ["block_id": ide])
+  try await waitFor("return to project") { ws.block?.id == original && host.tab?.blocks.count == 1 }
+
+  func pngs() -> Set<URL> {
+    let files = (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
+    return Set(files.filter { $0.pathExtension == "png" })
+  }
+  let before = pngs()
+  try invoke("snapshot")
+  try await waitFor("snapshot") {
+    guard let saved = pngs().subtracting(before).first, let data = try? Data(contentsOf: saved) else { return false }
+    return data.starts(with: [137,80,78,71,13,10,26,10])
+  }
+  #expect(ws.block?.id == original)
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_HOST_KEYS"] == "1"))

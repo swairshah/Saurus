@@ -245,13 +245,21 @@ With rexd 0.4.0, Go, Xcode command line tools, Node.js 24 or newer and npm on PA
 ./dist/saurus rexd daemon
 ```
 
-Keep the last command running for automatic checkpoints and resume. In another terminal run `./dist/saurus rexd status`. Open a new Saurus pane to get the plugin environment. Press Control-Option-Shift-E to toggle Files or Control-Option-Shift-M for Monitor. Find the other actions under **rex-stack** in the command palette.
+Keep the last command running for automatic checkpoints and resume. In another terminal run `./dist/saurus rexd status`. Open a new Saurus pane to get the plugin environment. Press Control-Option-Shift-E to toggle Files or Control-Option-Shift-M for Monitor. For two-key shortcuts, run the following command once.
+
+```sh
+./dist/saurus rexd set tornikegomareli.rex-stack leader=cmd+p
+```
+
+Press and release ⌘P, then press **E** for Files, **M** for Monitor, **O** for GitHub, **A** for Claude Review, **C** for Checkpoints or **I** for Snapshot. This takes over the standalone ⌘P shortcut. The command palette lists all seven actions under **rex-stack**, including TUI Setup.
+
+If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, run `scripts/rexstack-legacy.sh --install` after setup and installation. This wraps only the private rex-stack executable so it uses Saurus’s CLI and pane ID. Run `scripts/rexstack-legacy.sh --remove` after switching to the updated server or before updating the plugin. This preserves running shells but cannot add newer server APIs to an older process.
 
 The wrapper defaults to the current local Saurus socket and skips login service installation. It keeps plugins, logs, daemon state and a private `rex` link under `$SAURUS_HOME/rexd` (by default `~/.local/state/saurus/rexd`). Ordinary shells keep their PATH. With this integration enabled, new panes receive Rex block and session identifiers. On macOS they may use a shorter TMPDIR alias pointing to the same directory so the TUI can open its Unix socket. After moving the app, rerun setup to refresh the link.
 
 The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./dist/saurus rexd logs tornikegomareli.rex-stack` or `./dist/saurus rexd remove tornikegomareli.rex-stack`. To disconnect the manager as well, stop the foreground daemon and run `./dist/saurus rexd teardown`. Claude Code hook and MCP setup are separate operations that can affect other projects.
 
-To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to exercise the native shortcut and command palette too. See the [test coverage and limits](docs/PARITY.md).
+To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to test both shortcut layouts and the command palette. Add `SAURUS_TEST_REXD_LEGACY=1` to test the compatibility wrapper. See the [test coverage and limits](docs/PARITY.md).
 
 ### Executable block plugins
 

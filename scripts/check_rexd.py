@@ -75,18 +75,14 @@ def exercise(lab, stack, rexd):
     manager("setup")
     assert 'require("rexd")' in (home / "init.lua").read_text()
     manager("install", stack)
+    if os.getenv("SAURUS_TEST_REXD_LEGACY") == "1":
+        shim = ROOT / "scripts/rexstack-legacy.sh"
+        for flag in ("--install", "--install", "--remove", "--install"):
+            call(shim, flag)
     assert ACTIONS <= json.loads(cli("keymap", "--json"))["actions"].keys()
     manager("set", PLUGIN, "snapshot_copy=false", f"snapshot_dir={home}")
     assert not (home / "rexd" / "state.json").exists()
     print("Loaded seven rex-stack actions in a separate rexd profile.", flush=True)
-    if os.getenv("SAURUS_TEST_REXD_DESKTOP") == "1":
-        mac = subprocess.run(
-            ["swift", "test", "--skip-build", "--filter", "desktopRexStack"],
-            cwd=ROOT, env=dict(env, SAURUS_REXD_LAB="1", SAURUS_TEST_HELPER=SAURUS),
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        assert mac.returncode == 0 and "desktopRexStack() passed" in mac.stdout, mac.stdout[-1800:]
-        print("The Mac keyboard shortcut opened Files and the palette closed it.", flush=True)
-
     # Seed one record from a previous server. A shell function records what
     # was typed without starting Claude Code or installing user hooks.
     rc = home / "bashrc"
@@ -136,6 +132,23 @@ def exercise(lab, stack, rexd):
         assert git("log", "-1", "--format=%s", ref) == "Test"
         assert git("rev-parse", "HEAD") == before and not git("diff", "--cached")
         print("Daemon received a later session's agent turn and saved a Git checkpoint.", flush=True)
+
+        if os.getenv("SAURUS_TEST_REXD_DESKTOP") == "1":
+            for leader in ("", "cmd+p"):
+                if leader:
+                    manager("set", PLUGIN, "leader=" + leader)
+                mac = subprocess.run(
+                    ["swift", "test", "--skip-build", "--filter", "desktopRexStack"],
+                    cwd=ROOT, env=dict(env, SAURUS_REXD_LAB="1", SAURUS_TEST_HELPER=SAURUS,
+                                       SAURUS_REXD_TEST_HOME=str(home), SAURUS_REXD_TEST_BLOCK=pane,
+                                       SAURUS_REXD_LEADER=leader),
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=100)
+                assert mac.returncode == 0 and "desktopRexStack() passed" in mac.stdout, mac.stdout[-1800:]
+                (home / "ide-probe").unlink()
+                for image in home.glob("*.png"):
+                    image.unlink()
+                print(f"Mac {leader or 'ctrl+alt+shift'} passed all six shortcuts, the Files palette "
+                      "toggle, checkpoint navigation, the IDE probe and PNG export.", flush=True)
 
         cli("send", "-b", block, "sample output")
         cli("do", "-b", block, "rexstack_snapshot")
