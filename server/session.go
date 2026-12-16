@@ -121,11 +121,11 @@ func (d *Server) reassign(b *Block, old, reason string) {
 			}
 			d.audioChanged(b)
 		}
-		if t := b.themes[b.Owner]; t != nil {
-			b.applyTheme(t)
-		}
 		if dims, ok := b.desired[b.Owner]; ok {
 			d.resizeTerminal(b, dims, d.peers[b.Owner])
+		}
+		if t := b.themes[b.Owner]; t != nil {
+			b.applyTheme(t)
 		}
 		data := M{"session_id": b.Session, "block_id": b.ID, "owner": b.Owner, "previous": old}
 		if len(d.plugins) > 0 {
@@ -182,6 +182,9 @@ func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) err
 		return err
 	}
 	b.cellWidth, b.cellHeight = size.width, size.height
+	if len(b.channels) > 0 {
+		b.publishMetadata(b.resizeMetadata())
+	}
 	payload := M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "columns": cols, "rows": rows, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight, "owner": b.Owner}
 	if p != nil {
 		payload["principal"] = p.summary()["principal"]

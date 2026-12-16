@@ -81,6 +81,33 @@ type dataChannel struct {
 	out   chan []byte
 }
 
+// A resize or theme update belongs at a precise point in the PTY stream.
+// Each data connection has its own marker from the binary greeting.
+func (ch *dataChannel) metadata(payload []byte) []byte {
+	return []byte(fmt.Sprintf("\x1b_rex1;%d;%s\x1b\\", ch.nonce, payload))
+}
+
+func (b *Block) resizeMetadata() []byte {
+	var owner any
+	if b.Owner != "" {
+		owner = b.Owner
+	}
+	return encoded(struct {
+		Type   string `json:"type"`
+		Cols   int    `json:"cols"`
+		Rows   int    `json:"rows"`
+		Width  int    `json:"cell_width_px"`
+		Height int    `json:"cell_height_px"`
+		Owner  any    `json:"owner"`
+	}{"resize", b.Cols, b.Rows, b.cellWidth, b.cellHeight, owner})
+}
+
+func (b *Block) publishMetadata(payload []byte) {
+	for ch := range b.channels {
+		ch.push(ch.metadata(payload))
+	}
+}
+
 func (ch *dataChannel) push(buf []byte) {
 	select {
 	case ch.out <- buf:
@@ -163,6 +190,12 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	rand.Read(welcome[24:])
 	welcome[24] |= 1
 	ch := &dataChannel{conn: conn, out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:])}
+	// Capture the state under the same lock as the snapshot, before any
+	// later PTY data or owner changes can reach this connection.
+	snapshot = append(snapshot, ch.metadata(b.resizeMetadata())...)
+	if b.theme != nil {
+		snapshot = append(snapshot, ch.metadata(b.theme.metadata)...)
+	}
 	if b.channels == nil {
 		b.channels = make(map[*dataChannel]bool)
 	}

@@ -11,9 +11,10 @@ import (
 )
 
 type terminalTheme struct {
-	colors  [3]int32
-	palette [256]int32
-	scheme  string
+	colors   [3]int32
+	palette  [256]int32
+	scheme   string
+	metadata []byte
 }
 
 func parseRGB(text string) (int32, error) {
@@ -42,6 +43,7 @@ func parseTheme(a M) (*terminalTheme, error) {
 	for i := range t.palette {
 		t.palette[i] = -1
 	}
+	var palette []string
 	for _, spec := range list(a, "palette") {
 		entry, _ := spec.(string)
 		key, v, ok := strings.Cut(entry, "=")
@@ -54,7 +56,18 @@ func parseTheme(a M) (*terminalTheme, error) {
 			return nil, e
 		}
 		t.palette[idx] = rgb
+		palette = append(palette, entry)
 	}
+	// Preserve the original RGB spelling and any explicitly supplied scheme.
+	// A derived light/dark mode is local to this server's terminal.
+	t.metadata = encoded(struct {
+		Type       string   `json:"type"`
+		Foreground string   `json:"foreground,omitempty"`
+		Background string   `json:"background,omitempty"`
+		Cursor     string   `json:"cursor,omitempty"`
+		Palette    []string `json:"palette,omitempty"`
+		Scheme     string   `json:"scheme,omitempty"`
+	}{"theme", str(a, "foreground"), str(a, "background"), str(a, "cursor"), palette, t.scheme})
 	if t.scheme == "" {
 		t.scheme = "dark"
 		if c := t.colors[1]; c >= 0 && 299*(c>>16)+587*((c>>8)&255)+114*(c&255) >= 128000 {
@@ -80,6 +93,7 @@ func (b *Block) applyTheme(t *terminalTheme) {
 		}
 	}
 	b.theme = t
+	b.publishMetadata(t.metadata)
 }
 
 type clip struct {

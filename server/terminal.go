@@ -142,9 +142,6 @@ func (b *Block) resize(cols, rows int) error {
 	b.Rows = rows
 	b.vt.Resize(cols, rows)
 	b.ghost.resize(cols, rows)
-	for ch := range b.channels {
-		ch.push([]byte(fmt.Sprintf("\x1b_rex1;%d;%s\x1b\\", ch.nonce, encoded(M{"type": "resize", "cols": cols, "rows": rows}))))
-	}
 	return nil
 }
 func (b *Block) format(ansi, active bool) string {
