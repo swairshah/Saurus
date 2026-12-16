@@ -183,6 +183,7 @@ struct TabRow: View {
   var lifted = false
   var suppressHover = false
   @State private var hovering = false
+  @State private var overClose = false
   var hover: Bool { hovering && !lifted && !suppressHover }
   var selected: Bool {
     ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
@@ -228,10 +229,12 @@ struct TabRow: View {
         Button {
           ws.closeTabs(h, including: tab.id)
         } label: {
-          Image(systemName: "xmark").font(.system(size: 10 * grid.scale, weight: .bold)).frame(
-            width: 16 * grid.scale, height: 20 * grid.scale)
-        }.buttonStyle(.plain).help(
-          ws.rangeIncluding(h, tab.id) == nil ? "Close Tab" : "Close Selected Tabs")
+          Image(systemName: "xmark").font(.system(size: 10 * grid.scale, weight: .bold))
+            .foregroundStyle(ws.ink.opacity(0.72))
+            .frame(width: 16 * grid.scale, height: 20 * grid.scale)
+        }.buttonStyle(.plain)
+          .onHover { overClose = $0 }.onDisappear { overClose = false }
+          .help(ws.rangeIncluding(h, tab.id) == nil ? "Close Tab" : "Close Selected Tabs")
       } else if ws.muted.contains(tab.id) {
         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
       } else if let alert = tab.alert, ws.enabled("notifications.activity.tab_activity"),
@@ -267,7 +270,11 @@ struct TabRow: View {
             }
           }
       )
-      .help(title.text)
+      .background {
+        if hover && !overClose && (horizontalBar || ws.sidebar && ws.sidebarPreview == nil) {
+          TabTooltipAnchor(ws: ws, hover: ws.tabTooltip, host: h, tab: tab, horizontal: horizontalBar)
+        }
+      }
       .accessibilityElement(children: .combine).accessibilityLabel(title.text)
       .accessibilityValue(tab.alert.map { $0.message.nonempty ?? $0.state } ?? "")
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

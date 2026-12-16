@@ -41,6 +41,7 @@ struct WindowTarget: Hashable, Codable {
 final class Workspace: ObservableObject {
   let controller = TerminalController()
   let preview = TerminalPreview()
+  let tabTooltip = TabTooltipHover()
   let local = Host("local", "This Mac", "")
   var hosts: [Host] = []
   @Published var homeList = HomeDirectory()
@@ -268,10 +269,12 @@ final class Workspace: ObservableObject {
     guard monitor == nil else { return }
     signal(SIGPIPE, SIG_IGN)
     monitor = NSEvent.addLocalMonitorForEvents(matching: [
-      .keyDown, .keyUp, .swipe, .scrollWheel, .leftMouseDown,
+      .keyDown, .keyUp, .swipe, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) {
       [weak self] event in
       guard let self, event.window == self.window else { return event }
+      self.tabTooltip.dismiss()
+      if event.type == .rightMouseDown || event.type == .otherMouseDown { return event }
       if event.type == .leftMouseDown { return self.handleTitlebarClick(event) ? nil : event }
       if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
       if event.type != .keyDown { return self.handleSidebarGesture(event) ? nil : event }
