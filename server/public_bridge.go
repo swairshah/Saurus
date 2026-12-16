@@ -477,7 +477,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		var resize M
 		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
 			var err error
-			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, nil)
+			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, "")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -564,6 +564,12 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 		opens = append(opens, o)
 	}
+	// A paused pane still has an input path. Start restoring its data
+	// socket off the desktop loop so typing doesn't wait for the snapshot.
+	if len(opens) > 0 && len(changes) == 0 && handoff == nil &&
+		!slices.ContainsFunc(opens, func(o *terminalOpen) bool { return o.mode != "" || o.resize != nil }) {
+		return nil, &mountBatch{restoring: opens, session: selected}, nil
+	}
 	if len(promoted) > 0 && len(opens) == 0 && handoff == nil && len(changes) <= maxControlBatch {
 		pending, err := d.sendBatch(changes)
 		if err != nil {
@@ -589,24 +595,66 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		if err := d.openGroup(group); err != nil {
 			return nil, nil, err
 		}
-		for _, o := range group {
-			if o.err != nil {
-				d.release(o.sid, o.bid)
-				if firstErr == nil {
-					firstErr = o.err
-				}
-				continue
-			}
-			d.listen(o.bid, o.stream)
+		if err := d.finishOpens(group); firstErr == nil {
+			firstErr = err
 		}
 	}
 	return handoff, nil, firstErr
 }
 
+func (d *publicDesktop) finishOpens(group []*terminalOpen) error {
+	var firstErr error
+	for _, o := range group {
+		if o.err != nil {
+			d.release(o.sid, o.bid)
+			if firstErr == nil {
+				firstErr = o.err
+			}
+			continue
+		}
+		d.listen(o.bid, o.stream)
+	}
+	return firstErr
+}
+
 type mountBatch struct {
 	pending   *pendingBatch
 	panes     []*terminalOpen
+	restoring []*terminalOpen
+	session   string
 	requestID any
+}
+
+func (m *mountBatch) run(r *publicClient) error {
+	if m.pending != nil {
+		return r.receiveBatch(m.pending, 12*time.Second)
+	}
+	for group := range slices.Chunk(m.restoring, maxTerminalOpens) {
+		if err := r.openGroup(group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only read immutable addresses while the worker populates ticket and stream.
+func (m *mountBatch) restoringSession(bid string) string {
+	if m != nil {
+		for _, o := range m.restoring {
+			if o.bid == bid {
+				return o.sid
+			}
+		}
+	}
+	return ""
+}
+
+func (m *mountBatch) discard() {
+	for _, o := range m.restoring {
+		if o.stream != nil {
+			o.stream.c.Close()
+		}
+	}
 }
 
 func (d *publicDesktop) finishMounts(promoted []*terminalOpen) error {
@@ -655,9 +703,9 @@ func interactiveMethod(p M) bool {
 	return false
 }
 
-func (d *publicDesktop) inputParameters(p M, watched *terminalStream) (M, error) {
-	if watched != nil {
-		return blockParameters(watched.sid, str(p, "block_id"), p)
+func (d *publicDesktop) inputParameters(p M, watchedSID string) (M, error) {
+	if watchedSID != "" {
+		return blockParameters(watchedSID, str(p, "block_id"), p)
 	}
 	sid, _, bid, err := d.scope(p)
 	if err != nil {
@@ -718,7 +766,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if m := mounting; m != nil {
 			mounting = nil
 			if refreshErr != nil {
+				m.discard()
 				return refreshErr
+			}
+			if len(m.restoring) > 0 {
+				err := d.finishOpens(m.restoring)
+				if err == nil {
+					if e := d.prefetch(m.session); e != nil {
+						return e
+					}
+				}
+				return replyDesktop(enc, m.requestID, nil, err)
 			}
 			return replyDesktop(enc, m.requestID, nil, d.finishMounts(m.panes))
 		}
@@ -756,6 +814,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if refreshed != nil {
 			c.Close()
 			<-refreshed
+			if mounting != nil {
+				mounting.discard()
+			}
 			if handoff != nil && handoff.next.stream != nil {
 				handoff.next.stream.c.Close()
 			}
@@ -902,8 +963,13 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			kind := str(obj(p, "event"), "type")
 			orderedEvent := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
 				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse" || kind == "wheel"))
+			bid := str(p, "block_id")
+			watchedSID := mounting.restoringSession(bid)
+			if s := d.streams[bid]; s != nil {
+				watchedSID = s.sid
+			}
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
-				(d.streams[str(p, "block_id")] != nil || str(p, "creator_name") == terminal)
+				(watchedSID != "" || str(p, "creator_name") == terminal)
 			if !ordered && !orderedEvent && len(writes) > 0 {
 				deferred <- msg
 				barrier = true
@@ -917,13 +983,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				pending[id] = msg["id"]
 				continue
 			}
-			var watched *terminalStream
-			if refreshed != nil && method == "block.method" && (str(p, "method") == "write" || str(p, "method") == "input" || str(p, "method") == "size") {
-				if s := d.streams[str(p, "block_id")]; s != nil && first(str(p, "session_id"), s.sid) == s.sid {
-					watched = s
-				}
+			if refreshed == nil || method != "block.method" || first(str(p, "session_id"), watchedSID) != watchedSID ||
+				(str(p, "method") != "write" && str(p, "method") != "input" && str(p, "method") != "size") {
+				watchedSID = ""
 			}
-			if watched == nil {
+			if watchedSID == "" {
 				if err := finishRefresh(); err != nil {
 					return err
 				}
@@ -943,7 +1007,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				args := p
 				if input {
-					args, err = d.inputParameters(p, watched)
+					args, err = d.inputParameters(p, watchedSID)
 				} else if method == "client.action" {
 					args, err = d.actionParameters(p)
 				}
@@ -1005,17 +1069,23 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				var h *gridHandoff
 				h, mounting, err = d.watch(p)
 				if err == nil {
-					if e := d.prefetch(str(p, "prefetch_session_id")); e != nil {
+					sid := str(p, "prefetch_session_id")
+					if mounting != nil && len(mounting.restoring) > 0 {
+						// Cancel old previews now. Open the new set once restored
+						// streams are registered so they get only one ticket.
+						sid = ""
+					}
+					if e := d.prefetch(sid); e != nil {
 						return e
 					}
 				}
 				if mounting != nil {
 					mounting.requestID = msg["id"]
 					refreshed = make(chan struct{})
-					go func(batch *pendingBatch, done chan struct{}) {
-						refreshErr = d.receiveBatch(batch, 12*time.Second)
+					go func(m *mountBatch, done chan struct{}) {
+						refreshErr = m.run(d.publicClient)
 						close(done)
-					}(mounting.pending, refreshed)
+					}(mounting, refreshed)
 					continue
 				}
 				if err == nil && h != nil {

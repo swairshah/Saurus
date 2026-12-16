@@ -641,6 +641,52 @@ def background_output(server):
             assert median(samples) < 3 * rtt, samples
 
 
+def input_during_resume():
+    """A paused data socket must not delay typing on the existing control socket."""
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate) as address:
+        def create(name):
+            result = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                    "stty raw -echo; printf ready; exec /bin/cat"))
+            return result["session_id"], result["initial_windows"][0]["block_ids"][0]
+
+        first, busy = create("Busy")
+        second, visible = create("Visible")
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for sid, blocks in [(first, [busy]), (second, [busy, visible])]:
+                send("saurus.watch", blocks=blocks, prefetch_session_id=sid)
+                until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
+            send("block.method", block_id=busy, method="write",
+                 args={"data": "line\r\n" * 4096 + "LAST>"})
+            deadline = time.monotonic() + 4
+            while "LAST>" not in lab("capture", "-b", busy, "--trim"):
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+            time.sleep(.15)
+            send("saurus.state")
+            gate.clear()
+            timeout = threading.Timer(4, gate.set)
+            timeout.start()
+            try:
+                send("saurus.prepare_tab", block_id=busy)
+                watch = send.start("saurus.watch", blocks=[busy, visible], prefetch_session_id=first)
+                key = send.start("block.method", block_id=busy, method="write", args={"data": "Y"})
+                while "LAST>Y" not in lab("capture", "-b", busy, "--trim"):
+                    assert not gate.is_set(), "first keystroke waited for the new data channel"
+                    time.sleep(.02)
+                assert not gate.is_set()
+            finally:
+                timeout.cancel()
+                gate.set()
+            send.finish(watch)
+            assert send.finish(key)["bytes_written"] == 1
+            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == busy)
+            assert b64decode(replay["data"]).count(b"LAST>Y") == 1
+            print("A parked Rex terminal accepted input before the data connection could reopen.")
+
+
 def return_visits(server):
     with endpoint(server) as lab, delayed(lab, .12) as address:
         for index in range(12):
@@ -755,6 +801,7 @@ if __name__ == "__main__":
     input_during_handoff()
     recover_stream()
     prefetch_input()
+    input_during_resume()
     first_visit()
     for server in (REX, SAURUS):
         forwarded_input(server)
