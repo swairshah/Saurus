@@ -297,7 +297,9 @@ extension WorkspaceInteractionTests {
     "session_id": "work", "label": "Studio", "active_window_id": "working", "windows": rows,
   ])]
   let tabs = ws.local.sessions[0].tabs
+  ws.unreadPanes[PaneAddress(host: ws.local.id, block: "pane-done")] = .program("done")
   let listing = ProgramActivity(ws, query: "")
+  #expect(listing.items.first(where: { $0.state == "done" })?.unread == true)
   #expect(listing.sections.map(\.title) == ["Blocked", "Failed", "Done", "Working"])
   #expect(listing.items.allSatisfy { $0.sessionName == "Studio" })
   #expect(ws.animatedAttention(listing.items[1].pane, reduceMotion: false))
