@@ -234,7 +234,7 @@ The development build also reports [terminal mouse events](https://www.superlogi
 ./dist/saurus do -s "$SAURUS_BLOCK" --for 30s -e 'rex.on("terminal.selection_copied", function(ctx, e) print(ctx.block_id, e.bytes) end)'
 ```
 
-A short selection includes `e.text`. When the encoded payload exceeds 48 KiB, use `e.id` with the terminal’s `blob_read` method. Clicking an OSC 8 hyperlink emits `terminal.url_clicked` with `e.url`. The Mac sends cell positions on the active grid. It skips scrollback and rectangular or clipped selections. These events require a rebuilt client and a server that supports them.
+A short selection includes `e.text`. When the encoded payload exceeds 48 KiB, use `e.id` with the terminal’s `blob_read` method. Clicking an OSC 8 hyperlink emits `terminal.url_clicked` with `e.url`. With a rebuilt Saurus app and server, these events also work in scrollback and with Option-drag rectangles. The Mac sends cell coordinates and a digest of the selection or clicked row. The server checks its own terminal and skips the event if the text or grid has changed. With Rex Server and older Saurus servers that support mouse events, the Mac reports links and linear selections on the live screen. It skips ranges that the public mouse events cannot express.
 
 Control clients can send a `wheel` event through `block.event`. Its payload takes zero-based cell coordinates `x` and `y`, pixel deltas `delta_x` and `delta_y`, and optional `mods`. Mouse-aware programs receive a wheel report. Otherwise the vertical delta scrolls the server viewport, and subsequent mouse positions refer to that viewport.
 
