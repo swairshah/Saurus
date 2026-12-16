@@ -23,6 +23,7 @@ type forwardGroup struct {
 	attempt        atomic.Pointer[forwardAttempt]
 	queued         []forwardRequest
 	owners         map[string]bool
+	signIn         chan struct{}
 }
 
 // The server may report restored listeners as active before welcome has
@@ -77,6 +78,9 @@ func (g *forwardGroup) accept(ctx context.Context, key string, l net.Listener) {
 		if attempt == nil {
 			conn.Close()
 			continue
+		}
+		if g.signIn != nil {
+			conn = &signInConn{Conn: conn, traffic: g.signIn}
 		}
 		select {
 		case attempt.incoming <- forwardRequest{block: key, ref: id("conn"), conn: conn}:

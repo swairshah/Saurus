@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/gorilla/websocket"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 type forwardSpec struct {
@@ -221,6 +223,22 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 	ready := false
 	created := map[string]forwardRequest{}
 	var reuse []string
+	var ipv6 net.Listener
+	if shortcut != nil && shortcut.signIn {
+		// Never take ownership of somebody else's retained tunnel.
+		available = nil
+		g.signIn = make(chan struct{}, 1)
+		if strings.HasPrefix(shortcut.address, "localhost:") {
+			// A browser may resolve localhost to either family. Reserve
+			// both before announcing readiness, or fail without browsing.
+			_, port, _ := net.SplitHostPort(shortcut.bind)
+			ipv6, e = net.Listen("tcp6", net.JoinHostPort("::1", port))
+			if e != nil {
+				return e
+			}
+			defer ipv6.Close()
+		}
+	}
 	defer func() {
 		for _, l := range g.listeners {
 			l.Close()
@@ -319,9 +337,17 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 		}
 	}
 	ready = true
+	if g.signIn != nil {
+		go watchSignIn(ctx, stop, g.signIn, 10*time.Minute, 5*time.Second)
+		// The app keeps a pipe open for the lifetime of the request.
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); stop() }()
+	}
 	g.beginAttempt()
 	for key, l := range g.listeners {
 		go g.accept(ctx, key, l)
+		if ipv6 != nil {
+			go g.accept(ctx, key, ipv6)
+		}
 	}
 	return g.run(ctx, c)
 }

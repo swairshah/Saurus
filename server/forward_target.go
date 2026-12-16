@@ -46,6 +46,7 @@ type forwardTarget struct {
 	bind, block, address string
 	link                 *url.URL
 	share, open          bool
+	signIn               bool
 	serverName           string
 }
 
@@ -63,6 +64,10 @@ func parseForwardTarget(mode, raw string, opts map[string]string) (*forwardTarge
 	}
 	for key := range opts {
 		switch key {
+		case "--sign-in":
+			if mode != "open" || opts[key] != "true" || opts["--url-only"] != "true" {
+				return nil, fmt.Errorf("a sign-in forward requires open --url-only")
+			}
 		case "-p", "--port", "-b", "--bind", "-S", "--server", "-s", "--session", "--timeout", "--autostart", "-C", "--client", "-v", "--verbose", "--color":
 		case "--url-only":
 			if mode == "share" || opts[key] != "true" && opts[key] != "false" {
@@ -84,6 +89,20 @@ func parseForwardTarget(mode, raw string, opts map[string]string) (*forwardTarge
 		return nil, fmt.Errorf("listening port must be between 0 and 65535")
 	}
 	t := &forwardTarget{share: mode == "share", open: mode == "open" && opts["--url-only"] != "true", bind: net.JoinHostPort(bind, strconv.Itoa(int(port)))}
+	if opts["--sign-in"] == "true" {
+		// The desktop supplies only a socket, never the authorization URL.
+		// An explicit redirect must not turn into an arbitrary port or bind.
+		target, service, err := net.SplitHostPort(raw)
+		n, portErr := forwardPort(service)
+		if err != nil || portErr != nil || port < 1024 || n < 1024 || opts["--bind"] != "" || opts["-b"] != "" ||
+			(target != "127.0.0.1" && target != "::1" && target != "localhost") {
+			return nil, fmt.Errorf("sign-in requires an unprivileged loopback port")
+		}
+		t.signIn = true
+		if target == "::1" {
+			t.bind = net.JoinHostPort("::1", strconv.Itoa(int(port)))
+		}
+	}
 	if !t.share {
 		t.link = &url.URL{Scheme: "http"}
 	}
