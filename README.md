@@ -512,7 +512,9 @@ Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in 
 
 When you select a terminal running a full-screen app such as Vim, Saurus asks the server to size the app for the focused pane. This also happens if you start the app after connecting or select an existing split with the keyboard. Other viewers can see the size change. An ordinary shell keeps its existing owner and Saurus reflows the history locally.
 
-When you switch between tabs or sessions on the same host, Saurus keeps recently visited terminals live. Return to a tab to see its latest output and scrollback immediately. A background pane can retain control of its terminal size. Only visible panes can send keystrokes or new size requests from their views.
+When you switch tabs, Saurus keeps recently visited terminals in the selected session up to date. A background pane can retain its terminal size. Only visible panes can send keystrokes or new size requests from their views.
+
+In other sessions, Saurus keeps short updates live. When a pane produces 8 KiB of background output, Saurus pauses the display stream until you return to that session. The program keeps running, and completion alerts still arrive. You can type while the screen refreshes. The available history after a refresh depends on the server’s snapshot. Older Saurus servers may continue streaming all output.
 
 Each window keeps up to 48 background panes on its selected host. Saurus releases older views as it reaches the limit and clears background views when macOS reports memory pressure. Switching hosts or disconnecting releases the previous host’s views and size requests. The processes continue running on the server.
 
@@ -520,7 +522,7 @@ On Rex Server, Saurus also reads up to 16 other terminals in the selected sessio
 
 During a size change on Rex Server, you can keep typing in a connected pane. When the two viewers have different sizes, Saurus can use the resize message on the existing connection to rebuild the screen locally. If the message is unavailable or the buffered output grows too large, it requests a fresh screen from the server. If Rex requests a new connection for a stalled terminal, Saurus reopens only that pane’s data stream. The other panes keep their connections. On servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
 
-To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Both checks use temporary sockets and sessions. With the Python package `websocket-client` installed, `python3 scripts/check_terminal_stream.py` also compares the size, owner and theme messages that each server sends to two clients.
+To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Run `python3 scripts/check_session_traffic.py --reference` to compare the bytes received by the packaged Mac clients during a 512 KiB burst. These checks use temporary sockets and sessions. With the Python package `websocket-client` installed, `python3 scripts/check_terminal_stream.py` also compares the size, owner and theme messages that each server sends to two clients.
 
 ### Home server
 
