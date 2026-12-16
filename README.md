@@ -1,14 +1,15 @@
+Saurus is a macOS terminal modeled on Rex. It works with Rex Server and supports plugins written in Lua.
 
-Saurus is a macOS terminal modeled on Rex. Compatible with Rex server and plugins written in Lua. 
+**Install** · `brew install --cask swairshah/tap/saurus`
 
-Install : `brew install --cask swairshah/tap/saurus`
-Optional CLI and standalone server · macOS or Linux, arm64 or x86-64. `brew install swairshah/tap/saurus-server`
+**Optional CLI and standalone server** · macOS or Linux, arm64 or x86-64<br>
+`brew install swairshah/tap/saurus-server`
 
 [Run](#run) · [Lua plugins](#three-lua-plugins-to-try) · [Themes](#terminal-settings) · [Hosts](#saved-hosts)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.png">
-  <img width="100%" src="docs/screenshots/workspace-light.png" alt="Saurus with Neovim editing a Lua plugin configuration beside two shells showing Git changes and running sessions. The sidebar groups tabs under This Mac and Studio.">
+  <img width="100%" src="docs/screenshots/workspace-light.png" alt="Saurus with Neovim editing a Lua plugin configuration beside two shells showing Git changes and running sessions. The sidebar shows program icons and a blue completion dot on Claude under Landing page.">
 </picture>
 
 <p align="center">
@@ -24,7 +25,7 @@ Optional CLI and standalone server · macOS or Linux, arm64 or x86-64. `brew ins
 
 The Mac app renders each pane with libghostty. A separate Go server manages the pseudoterminals, layout, scrollback, Lua runtime and connections.
 
-**Status** — Working development build. The [parity ledger](docs/PARITY.md) describes what works with the original CLI, what has been checked visually, and the remaining differences. Keep your existing Rex installation and its configuration in place.
+**Compatibility** — The [parity ledger](docs/PARITY.md) describes what works with the original CLI, what has been checked visually, and the remaining differences. Keep your existing Rex installation and its configuration in place.
 
 ## Run
 
@@ -117,7 +118,7 @@ Choose **Open Onboarding Session…** from the command palette to set a light an
 
 **Program icons** follow each terminal’s foreground process, including panes on a connected Rex server. Split tabs show the focused pane first, followed by the most recently focused panes. In **Settings → Interface → Customize tabs**, choose zero to three icons, when to use color, and the shell tint. Renaming the tab leaves its icon alone. If the server identifies a script run by Python, Node, Bun, Ruby or PHP, its file name can appear in the tab. Nested activity reports leave the editor or multiplexer title in place. **Settings → Terminal → Prefer program name over reported title** also applies to search, Activity, pane headers and history. Explicit names take priority.
 
-The development build uses the original vector glyphs and silhouette layers from Rex.app when it is installed. Saurus draws the tile colors, highlights and stack. Switching to dark mode removes the light rim and retains the same glyph size. Run `scripts/import-rex-icons.sh` from the checkout to keep a local copy of the image catalog in `~/Library/Application Support/Saurus/Program Icons` after removing Rex. Reopen Saurus after importing.
+Saurus uses the original vector glyphs and silhouette layers from Rex.app when it is installed. Saurus draws the tile colors, highlights and stack. Switching to dark mode removes the light rim and retains the same glyph size. Run `scripts/import-rex-icons.sh` from the checkout to keep a local copy of the image catalog in `~/Library/Application Support/Saurus/Program Icons` after removing Rex. Reopen Saurus after importing.
 
 Without Rex, you can install the [156 tiles and glyphs shared by Rex Rune](https://github.com/shuv1337/rex-rune/tree/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons). Install Git and librsvg, run `scripts/install-program-icons.sh` and reopen Saurus. Superlogical owns the artwork. See the [upstream notice](https://github.com/shuv1337/rex-rune/blob/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons/NOTICE.md). Saurus ships its own fallback icons. Its packages omit both collections and the app never downloads icons on launch.
 
