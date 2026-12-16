@@ -132,6 +132,8 @@ When an agent finishes or a terminal exits successfully, Saurus plays a short ch
 
 Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. **Play sounds** and **Volume** apply across statuses. Mute a tab from its context menu to silence it. Closing a tab yourself does not play the completion sound.
 
+To see macOS banners from tools that send OSC 9 or OSC 777, enable **Settings → Notifications → Show terminal notifications** and allow notifications in macOS. While Saurus is inactive, messages can come from any unmuted tab, including a background session on Rex Server. Click a banner to focus the reporting pane in its current window. Older Saurus helpers can only report messages from visible terminals.
+
 Enable **Settings → Interface → Show Back and Forward buttons** to put history controls in the sidebar or toolbar. Click to step through visits or press and hold to pick a destination. History remembers the focused pane and zoom, and skips panes that were closed.
 
 Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
