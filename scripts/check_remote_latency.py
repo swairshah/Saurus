@@ -68,7 +68,9 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
             if meter is not None:
                 meter.accept(client)
             sockets.extend([client, remote])
-            for pair in [(client, remote), (remote, client, reply_gate, True)]:
+            # Some tests delay only sockets accepted after the initial mount.
+            gate = reply_gate() if callable(reply_gate) else reply_gate
+            for pair in [(client, remote), (remote, client, gate, True)]:
                 threading.Thread(target=forward, args=pair, daemon=True).start()
 
     with socket.socket(socket.AF_UNIX) as listener:
@@ -710,12 +712,16 @@ def input_during_resume():
             print("A paused tab resumed in its new session and released its grid.")
 
 
-def completed_session():
+def completed_session(*, during_upgrade=False):
     """The last line of a completed job should be ready before selection."""
     gate = threading.Event()
     gate.set()
     connections = []
-    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+
+    def replies():
+        return gate if not during_upgrade or not gate.is_set() else None
+
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=replies, connections=connections) as address:
         def create(name):
             info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
                                   "stty raw -echo; printf ready; exec /bin/cat"))
@@ -745,6 +751,8 @@ def completed_session():
                     for layer in w["layers"] for b in layer["blocks"]))
 
             report("working")
+            if during_upgrade:
+                gate.clear()
             report("done", "background\r\n" * 2048 + "FINISHED>")
             deadline = time.monotonic() + 3
             while len(connections) == opened and time.monotonic() < deadline:
@@ -763,8 +771,9 @@ def completed_session():
                 send("saurus.prepare_tab", block_id=job)
                 watch = send.start("saurus.watch", blocks=[job, visible], prefetch_session_id=first)
                 key = send.start("block.method", block_id=job, method="write", args={"data": "X"})
-                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
-                assert b64decode(replay["data"]).count(b"FINISHED>late") == 1
+                if not during_upgrade:
+                    replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
+                    assert b64decode(replay["data"]).count(b"FINISHED>late") == 1
                 while "FINISHED>lateX" not in lab("capture", "-b", job, "--trim"):
                     assert not gate.is_set(), "input waited on downstream traffic"
                     time.sleep(.015)
@@ -774,13 +783,20 @@ def completed_session():
                 gate.set()
             send.finish(watch)
             assert send.finish(key)["bytes_written"] == 1
-            echo = until(lambda m: m["type"] == "output" and m["block_id"] == job
-                         and b"X" in b64decode(m["data"]))
-            assert b64decode(echo["data"]) == b"X"
+            if during_upgrade:
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
+                assert b64decode(replay["data"]).count(b"FINISHED>lateX") == 1
+            else:
+                echo = until(lambda m: m["type"] == "output" and m["block_id"] == job
+                             and b"X" in b64decode(m["data"]))
+                assert b64decode(echo["data"]) == b"X"
             assert owner() == initial and len(connections) == opened + 1
             send("saurus.watch", blocks=[])
             assert not owner()
-            print("Completed Rex pane restored once and accepted input while all replies were held.")
+            if during_upgrade:
+                print("The selected Rex pane reused its pending connection and accepted input during the upgrade.")
+            else:
+                print("Completed Rex pane restored once and accepted input while all replies were held.")
 
 
 def return_visits(server):
@@ -899,6 +915,7 @@ if __name__ == "__main__":
     prefetch_input()
     input_during_resume()
     completed_session()
+    completed_session(during_upgrade=True)
     first_visit()
     for server in (REX, SAURUS):
         forwarded_input(server)

@@ -595,6 +595,11 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 					promoted = append(promoted, o)
 					continue
 				}
+				if resuming && len(planned) == 1 && len(changes) == 0 && handoff == nil {
+					if opening := preview.takeOpening(o); opening != nil {
+						return nil, &mountBatch{opening: opening, restoring: planned, session: selected}, nil
+					}
+				}
 			}
 			preview.close()
 		}
@@ -661,6 +666,7 @@ func (d *publicDesktop) finishOpens(group []*terminalOpen) error {
 
 type mountBatch struct {
 	pending   *pendingBatch
+	opening   <-chan *terminalStream
 	panes     []*terminalOpen
 	restoring []*terminalOpen
 	session   string
@@ -670,6 +676,13 @@ type mountBatch struct {
 func (m *mountBatch) run(r *publicClient) error {
 	if m.pending != nil {
 		return r.receiveBatch(m.pending, 12*time.Second)
+	}
+	if m.opening != nil {
+		if stream := <-m.opening; stream != nil {
+			m.restoring[0].stream = stream
+			return nil
+		}
+		// A failed speculative greeting can still use the regular mount.
 	}
 	for group := range slices.Chunk(m.restoring, maxTerminalOpens) {
 		if err := r.openGroup(group); err != nil {

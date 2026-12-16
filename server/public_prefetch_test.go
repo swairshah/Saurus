@@ -2,9 +2,36 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"testing"
 	"time"
 )
+
+func TestCompletedPreviewOpeningTransfer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dial := &terminalDial{cancel: cancel}
+	p := &prefetchedPane{request: "waiting", dial: dial, stop: make(chan struct{})}
+	o := &terminalOpen{}
+	if p.takeOpening(o) != nil || o.dial != dial || p.dial != nil {
+		t.Fatal("failed to transfer pending upgrade")
+	}
+	p.close()
+	if ctx.Err() != nil {
+		t.Fatal("retiring the preview cancelled the mount's dial")
+	}
+	p = &prefetchedPane{stop: make(chan struct{})}
+	claim := p.takeOpening(o)
+	p.close()
+	select {
+	case stream := <-claim:
+		if stream != nil {
+			t.Fatal("unexpected stream after failed greeting")
+		}
+	default:
+		t.Fatal("failed greeting left the mount waiting")
+	}
+}
 
 func TestCompletedSessionPrefetch(t *testing.T) {
 	const sid, bid = "elsewhere", "background"

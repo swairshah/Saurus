@@ -23,6 +23,7 @@ type prefetchedPane struct {
 	// selected. Each byte goes into either the initial replay or live output.
 	mu            sync.Mutex
 	dial          *terminalDial
+	claim         chan *terminalStream
 	stream        *terminalStream
 	frame, output []byte
 	cols, rows    int
@@ -48,6 +49,9 @@ func (p *prefetchedPane) close() {
 	if !p.closed {
 		p.closed = true
 		close(p.stop)
+		if p.claim != nil {
+			close(p.claim)
+		}
 		p.frame, p.output = nil, nil
 		if p.dial != nil {
 			p.dial.cancel()
@@ -56,6 +60,23 @@ func (p *prefetchedPane) close() {
 			p.stream.c.Close()
 		}
 	}
+}
+
+// Selection can arrive between the ticket request and the first byte of
+// the snapshot. Transfer the upgrade if the ticket is still outstanding,
+// or let the greeting finish and give the sole reader to the mount worker.
+func (p *prefetchedPane) takeOpening(o *terminalOpen) <-chan *terminalStream {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.stream != nil {
+		return nil
+	}
+	if p.request != "" {
+		o.dial, p.dial = p.dial, nil
+		return nil
+	}
+	p.claim = make(chan *terminalStream, 1)
+	return p.claim
 }
 
 func (p *prefetchedPane) capture(frame []byte) error {
@@ -255,6 +276,11 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	if p.closed {
 		p.mu.Unlock()
 		s.c.Close()
+		return
+	}
+	if p.claim != nil {
+		p.claim <- s
+		p.mu.Unlock()
 		return
 	}
 	p.stream = s
