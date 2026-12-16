@@ -1,5 +1,6 @@
 """Exercise the Mac Activity list and history with two live panes on each server."""
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -32,7 +33,27 @@ def check(server):
         print(f"{Path(server).name} restored both reporting panes, their focus and zoom.")
 
 
+def completions(server):
+    with endpoint(server) as lab:
+        lab("new", "main", "--shell=none", "--", "/bin/cat")
+        lab("new", "job", "--shell=none", "--", "/bin/sh", "-c", "read -r command")
+        lab("new", "agent", "--shell=none", "--", "/bin/sh", "-c",
+            r"printf '\033]7501;state=working:app=codex\007'; read -r command; "
+            r"printf '\033]7501;state=done:app=codex\007'; read -r command")
+        env = dict(lab.env, SAURUS_COMPLETION_LAB=lab.address,
+                   SAURUS_AUDIBLE_COMPLETION=os.environ.get("SAURUS_AUDIBLE_COMPLETION", ""),
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopCompletionEvents"],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=45)
+        assert result.returncode == 0 and "desktopCompletionEvents() passed" in result.stdout, (
+            result.stdout[-2000:])
+        print(f"{Path(server).name} delivered one agent chime, cleared its dot, and signaled one clean exit.")
+
+
 if __name__ == "__main__":
     for executable in (SAURUS, REX):
         check(executable)
+        completions(executable)
 
