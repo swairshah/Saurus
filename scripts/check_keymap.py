@@ -21,6 +21,16 @@ rex.unbind("cmd+k")
 """
 
 
+def action_shape(value):
+    """Compare the presence of help text, allowing different wording."""
+    if isinstance(value, list):
+        return [action_shape(v) for v in value]
+    if isinstance(value, dict):
+        return {k: bool(v.strip()) if k == "description" else action_shape(v)
+                for k, v in value.items()}
+    return value
+
+
 def compare(server):
     with endpoint(server) as test:
         cli = [SAURUS, "-S", test.address, "--autostart=false"]
@@ -38,6 +48,13 @@ def compare(server):
         call("config", "reload")
         with bridge(cli, test.env) as (send, _):
             send("saurus.subscribe", label="Keys")
+            blocks = [a for a in send("client.keymap")["actions"] if a["kind"] == "block"]
+            assert len(blocks) == 27
+            assert [a["title"] for a in blocks if "title" in a] == [
+                "Clear Terminal", "Reset Terminal"
+            ]
+            for action in blocks:
+                assert action["description"].strip()
             base = send("client.keymap", server_actions="configured")
             assert base["config"]["exists"] and len(base["config"]["hash"]) == 64
             assert base["config"]["generation"] >= 2
@@ -268,7 +285,7 @@ rex.bind("a>>b","a")"""
             )
             for obj in (base, m):
                 obj.pop("config")
-            return base, m, rows, extra
+            return base, m, rows, extra, action_shape(blocks)
 
 
 if __name__ == "__main__":
@@ -276,4 +293,4 @@ if __name__ == "__main__":
     if os.access(REX, os.X_OK):
         reference = compare(REX)
         assert reference == local, (reference, local)
-        print("Both keymaps and diagnostics match across servers.")
+        print("Keymaps, diagnostics and all 27 block action schemas match across servers.")

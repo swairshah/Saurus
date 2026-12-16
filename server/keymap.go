@@ -277,13 +277,16 @@ var blockActions = func() []M {
 	for _, creator := range apiHelp["block_types"].([]M) {
 		for _, method := range creator["methods"].([]M) {
 			name := str(creator, "creator") + "." + str(method, "name")
-			action := M{"name": name, "kind": "block", "args": method["args_schema"]}
+			action := M{"name": name, "kind": "block", "args": method["args_schema"], "description": blockDescriptions[name]}
 			if name == terminal+".clear" || name == terminal+".reset" {
 				delete(action, "args")
+				action["category"] = "Pane"
 				if name == terminal+".clear" {
 					action["title"] = "Clear Terminal"
+					action["keywords"] = "terminal clear screen scrollback erase cmd+k ctrl+l"
 				} else {
 					action["title"] = "Reset Terminal"
+					action["keywords"] = "terminal reset clear scrollback emulator can ris"
 				}
 			}
 			rows = append(rows, action)

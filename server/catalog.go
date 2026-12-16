@@ -143,6 +143,7 @@ func signatures(spec, creator string) []M {
 		key, method := "input_schema", fields[0]
 		if creator != "" {
 			key, method = "args_schema", creator+"."+method
+			describeFields(input, blockFields[method])
 		}
 		item := M{"name": fields[0], key: input, "invoke": M{"method": method}}
 		if result, declared := checkedResults[method]; declared {

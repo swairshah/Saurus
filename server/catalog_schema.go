@@ -61,7 +61,20 @@ func catalogType(kind string) M {
 		return M{"type": "array", "items": catalogType(item)}
 	}
 	if spec, ok := catalogObjects[kind]; ok {
-		return catalogObject(strings.Fields(spec))
+		schema := catalogObject(strings.Fields(spec))
+		switch kind {
+		case "selection":
+			describeFields(schema, map[string]string{
+				"from": "First cell of the selection.", "to": "Last cell of the selection.",
+				"rectangle": "Select the same column range on every row.",
+			})
+		case "part":
+			describeFields(schema, map[string]string{
+				"key": "Key name with optional modifiers.", "text": "Text to type.",
+				"paste": "Text to paste using the terminal's current paste mode.",
+			})
+		}
+		return schema
 	}
 	if spec, ok := responseObjects[kind]; ok {
 		return catalogObject(strings.Fields(spec))
@@ -119,8 +132,12 @@ func catalogType(kind string) M {
 	case "point":
 		point := catalogObject(strings.Fields("tag x:unsigned y:unsigned"))
 		delete(point, "additionalProperties")
-		return M{"type": []string{"null", "object", "string"}, "anyOf": []M{
-			catalogType("string"), point, {"type": "null"},
+		describeFields(point, map[string]string{
+			"tag": "Coordinate space of the cell, one of active, history or screen.",
+			"x":   "Zero-based column.", "y": "Zero-based row in the selected space.",
+		})
+		return M{"type": []string{"null", "string", "object"}, "anyOf": []M{
+			{"type": "string", "description": "Use cursor for the current cursor position."}, point, {"type": "null"},
 		}}
 	default:
 		panic("unknown catalog type " + kind)
