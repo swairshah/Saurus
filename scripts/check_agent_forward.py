@@ -113,6 +113,11 @@ def check(server, client):
         data = json.loads(lab("block", "call", "info", "-b", row["block_id"]))
         assert data["ssh_agent"] and data["flavor"] == "listen"
         assert data["client_target"] == name and "requested_path" not in data
+        if client == server == SAURUS:
+            with forward(client, lab, first, False) as loop:
+                error = loop.communicate(timeout=3)[1]
+                assert loop.returncode and b"back to itself" in error, error
+            assert wait_for(lab, name, "active", active)["block_id"] == row["block_id"]
         exchange(first, alpha)
         exchange(other, server_sock)
         _, late = shell(lab, "late", "window", "new", "-s", "one")

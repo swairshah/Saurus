@@ -73,6 +73,18 @@ func TestSessionAgentLinks(t *testing.T) {
 		return id, path
 	}
 	id1, route1 := start(sid)
+	alias := filepath.Join(dir, "symlink")
+	if err := os.Symlink(a, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, socket := range []string{a, alias, route1} {
+		if _, err := agentDialPath(socket, sid); err == nil {
+			t.Fatal("accepted agent loop via", socket)
+		}
+	}
+	if dial, err := agentDialPath(alias, dst); err != nil || dial != route1 {
+		t.Fatalf("expected stable source %s before moving the window, got %s: %v", route1, dial, err)
+	}
 	if _, err := f.d.call(f.p, "session.new_block", params); err == nil {
 		t.Fatal("two concurrent agents in one session")
 	}

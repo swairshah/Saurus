@@ -39,6 +39,35 @@ func selectedAgentSocket(options map[string]string) (string, error) {
 	return filepath.Abs(expand(path))
 }
 
+// A Saurus pane's SSH_AUTH_SOCK follows the pane when it moves. Resolve
+// those links once so a later move never switches the agent being shared.
+// Reject a route back to this session before replacing a working forward.
+func agentDialPath(path, sid string) (string, error) {
+	dial := path
+	for range 32 {
+		dir := agentDirectory{dir: filepath.Dir(path)}
+		managed := strings.HasPrefix(filepath.Base(dir.dir), "saurus-agent-")
+		if managed && (path == dir.path("s", sid) || path == dir.path("f", sid)) {
+			return "", fmt.Errorf("cannot forward a session's SSH agent back to itself, use --agent with a separate socket")
+		}
+		next, err := os.Readlink(path)
+		if err != nil {
+			if managed && os.IsNotExist(err) {
+				return "", fmt.Errorf("no active SSH agent in the source session")
+			}
+			return dial, nil
+		}
+		if !filepath.IsAbs(next) {
+			next = filepath.Join(dir.dir, next)
+		}
+		path = filepath.Clean(next)
+		if managed {
+			dial = path
+		}
+	}
+	return "", fmt.Errorf("too many symbolic links in SSH agent path")
+}
+
 // Use a dedicated SSH channel. ForwardAgent selects the relay independently
 // of the login identity. The local path is never part of the remote command.
 func sshAgentForward(host, sid, path string) error {

@@ -174,11 +174,15 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent 
 		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
 	}
 	if agent != "" {
+		dial, err := agentDialPath(agent, sid)
+		if err != nil {
+			return err
+		}
 		key, err := agentBlock(c, sid, owner, agent)
 		if err != nil {
 			return err
 		}
-		g.blocks[key] = forwardRequest{block: key, network: "unix", address: agent}
+		g.blocks[key] = forwardRequest{block: key, network: "unix", address: dial}
 		if watchStdin {
 			// The SSH channel closes its stdin when the invoking client goes away.
 			go func() {
