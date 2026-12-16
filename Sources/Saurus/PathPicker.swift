@@ -146,9 +146,10 @@ final class PathPicker: ObservableObject {
 
 struct PathBrowserView: View {
   @ObservedObject var model: PathPicker
+  let card: ListCardBounds
   var body: some View {
     ZStack(alignment: .top) {
-      Color.black.opacity(0.22).contentShape(Rectangle()).onTapGesture { model.ws?.dismiss() }
+      Color.black.opacity(0.22).allowsHitTesting(false)
       VStack(spacing: 0) {
         HStack {
           Text(model.inserting ? "Insert Path" : "Go to Directory").fontWeight(.semibold)
@@ -223,6 +224,7 @@ struct PathBrowserView: View {
         }.padding(12)
       }.frame(maxWidth: 580)
         .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 17))
+        .background(ListCardAnchor(card: card))
         .overlay(RoundedRectangle(cornerRadius: 17).stroke(.primary.opacity(0.18), lineWidth: 0.8))
         .shadow(color: .black.opacity(0.32), radius: 32, y: 10)
         .padding(.horizontal, 24).padding(.top, 68).padding(.bottom, 12)

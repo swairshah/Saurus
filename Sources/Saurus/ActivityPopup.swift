@@ -113,9 +113,7 @@ struct ActivityPopup: View {
       let list = ProgramActivity(ws, query: state.query, includeMatches: true)
       let highlight = state.highlighted(in: list)?.id
       ZStack(alignment: .top) {
-        Button { ws.dismissActivityPopup() } label: {
-          Color.black.opacity(0.18).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("Dismiss Activity")
+        Color.black.opacity(0.18).allowsHitTesting(false)
         VStack(spacing: 0) {
           HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 16))
@@ -182,9 +180,11 @@ struct ActivityPopup: View {
           RoundedRectangle(cornerRadius: 17).fill(ws.tabStrip)
             .shadow(color: .black.opacity(0.24), radius: 30, y: 9)
         }
+        .background(ListCardAnchor(card: ws.activityCard))
         .overlay(RoundedRectangle(cornerRadius: 17).stroke(ws.tabStroke, lineWidth: 0.8))
         .padding(.horizontal, 24).padding(.top, ws.isQuick ? 12 : 58).padding(.bottom, 12)
         .accessibilityElement(children: .contain).accessibilityLabel("Activity")
+        .accessibilityAction(.escape) { ws.dismissActivityPopup() }
       }
     }
   }

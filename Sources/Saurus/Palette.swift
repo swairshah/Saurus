@@ -1,6 +1,34 @@
 import GhosttyTheme
 import SwiftUI
 
+// Measure the actual card in window coordinates so the original mouse event
+// can continue to the underlying tab, terminal or toolbar without reposting it.
+final class ListCardBounds {
+  weak var view: NSView?
+
+  @MainActor func outside(_ event: NSEvent) -> Bool {
+    guard let view, let window = view.window, event.window === window, !view.bounds.isEmpty,
+      window.attachedSheet == nil else { return false }
+    return !view.bounds.contains(view.convert(event.locationInWindow, from: nil))
+  }
+}
+
+struct ListCardAnchor: NSViewRepresentable {
+  let card: ListCardBounds
+  func makeNSView(context: Context) -> NSView { NSView() }
+  func updateNSView(_ view: NSView, context: Context) { card.view = view }
+}
+
+extension Workspace {
+  func dismissListIfOutside(_ event: NSEvent) {
+    if let palette {
+      if palette.passesOutsideClicks && palette.card.outside(event) { dismiss() }
+    } else if activityPopup != nil && activityCard.outside(event) {
+      dismissActivityPopup()
+    }
+  }
+}
+
 struct PaletteView: View {
   @ObservedObject var ws: Workspace
   let model: Palette
@@ -12,7 +40,11 @@ struct PaletteView: View {
     let filtered = model.visibleChoices(text)
     let keys = model.editsShortcuts ? ws.shortcuts.shortcuts : nil
     ZStack(alignment: .top) {
-      Color.black.opacity(0.22).contentShape(Rectangle()).onTapGesture { ws.dismiss() }
+      if model.passesOutsideClicks {
+        Color.black.opacity(0.22).allowsHitTesting(false)
+      } else {
+        Color.black.opacity(0.22).contentShape(Rectangle()).onTapGesture { ws.dismiss() }
+      }
       VStack(spacing: 0) {
         if !model.placeholder.isEmpty || !model.requestID.isEmpty {
           Text(model.title).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 12)
@@ -128,6 +160,7 @@ struct PaletteView: View {
       }
       .frame(maxWidth: 580)
       .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 17))
+      .background(ListCardAnchor(card: model.card))
       .overlay(RoundedRectangle(cornerRadius: 17).stroke(.primary.opacity(0.18), lineWidth: 0.8))
       .shadow(color: .black.opacity(0.32), radius: 32, y: 10).padding(.horizontal, 24).padding(
         .top, 68)

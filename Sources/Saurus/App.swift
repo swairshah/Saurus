@@ -235,7 +235,7 @@ struct RootView: View {
       if ws.activityPopup != nil { ActivityPopup(ws: ws).zIndex(4) }
       if let p = ws.palette {
         if let picker = p.pathPicker {
-          PathBrowserView(model: picker).id(p.id).zIndex(5)
+          PathBrowserView(model: picker, card: p.card).id(p.id).zIndex(5)
         } else {
           PaletteView(ws: ws, model: p).id(p.id).zIndex(5)
         }

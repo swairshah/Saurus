@@ -16,6 +16,7 @@ struct Choice: Identifiable {
 }
 struct Palette: Identifiable {
   let id = UUID()
+  let card = ListCardBounds()
   var title: String
   var text = ""
   var choices = [Choice]()
@@ -33,6 +34,7 @@ struct Palette: Identifiable {
   var optionReturn: ((String) -> Void)?
   var editsShortcuts = false
   var listMode: ListShortcutMode?
+  var passesOutsideClicks: Bool { listMode != nil || pathPicker != nil }
 }
 
 struct WindowTarget: Hashable, Codable {
@@ -115,6 +117,7 @@ final class Workspace: ObservableObject {
       }
     }
   }
+  let activityCard = ListCardBounds()
   @Published var activityPopup: ActivityPopupState? {
     didSet {
       if (oldValue == nil) != (activityPopup == nil) { endSequence() }
@@ -288,6 +291,12 @@ final class Workspace: ObservableObject {
   func start() {
     guard monitor == nil else { return }
     signal(SIGPIPE, SIG_IGN)
+    installEventMonitor()
+    connect(local)
+    if isQuick && host !== local { connect(host) }
+  }
+  func installEventMonitor() {
+    guard monitor == nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: [
       .keyDown, .keyUp, .swipe, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) {
@@ -295,15 +304,15 @@ final class Workspace: ObservableObject {
       guard let self, event.window == self.window else { return event }
       self.tabTooltip.dismiss()
       if self.pendingClose != nil && event.type != .keyDown && event.type != .keyUp { return event }
-      if event.type == .rightMouseDown || event.type == .otherMouseDown { return event }
-      if event.type == .leftMouseDown { return self.handleTitlebarClick(event) ? nil : event }
+      if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+        self.dismissListIfOutside(event)
+        return self.handleTitlebarClick(event) ? nil : event
+      }
       if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
       if event.type != .keyDown { return self.handleSidebarGesture(event) ? nil : event }
       guard self.handle(event) else { return event }
       return nil
     }
-    connect(local)
-    if isQuick && host !== local { connect(host) }
   }
   func stop() {
     pendingClose = nil

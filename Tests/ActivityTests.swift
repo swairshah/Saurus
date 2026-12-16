@@ -204,6 +204,8 @@ extension WorkspaceInteractionTests {
     window.isExcludedFromWindowsMenu = true
     window.isReleasedWhenClosed = false
     ws.window = window
+    ws.installEventMonitor()
+    defer { ws.stop() }
     let view = NSHostingView(
       rootView: ActivityPopup(ws: ws)
         .frame(width: frame.width, height: frame.height).background(ws.chrome))
@@ -237,7 +239,7 @@ extension WorkspaceInteractionTests {
           with: type, location: NSPoint(x: 12, y: 80), modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-      window.sendEvent(mouse)
+      NSApp.sendEvent(mouse)
       try await Task.sleep(for: .milliseconds(35))
     }
     #expect(ws.activityPopup == nil)
