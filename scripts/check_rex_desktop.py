@@ -166,6 +166,9 @@ def check(server, reference):
             def perform(action, **args):
                 local("-C", client, "do", action, *[f"{key}={value}" for key, value in args.items()])
 
+            def owns(block):
+                return json.loads(lab("block", "call", "size", "-b", block))["owner"]
+
             expected = {w["focused_block_id"]: [] for w in view()["windows"]}
 
             def verify(key, selected, shared, pane=None):
@@ -198,6 +201,13 @@ def check(server, reference):
             verify("c", first, second)
             perform("session.select", session_id=sid, window_id=second)
             verify("d", second, second)
+            if server == REX:
+                # Both Mac apps should keep the two visited terminals live.
+                def both_owned():
+                    a, b = [owns(bid) for bid in expected]
+                    return a if a and a == b else None
+
+                owner = wait_for("two live tabs after returning to the second", both_owned)
             change("focus_window", window_id=first)
             verify("e", second, first)
             lab("window", "new", "third", "-s", sid, "--shell=none", "--", "/bin/cat")
@@ -242,6 +252,23 @@ def check(server, reference):
                 wait_for(f"{action} on the shared active tab", lambda:
                          view()["windows"][1]["focused_block_id"] == target)
                 verify(key, second, third, left)
+            if local is not lab:
+                # A third tab must release the oldest grid, then returning
+                # to the local machine must release every remote grid.
+                perform("session.select", session_id=sid, window_id=third)
+                wait_for("third tab", lambda: owns(other_left) == owner and owns(other_right) == owner)
+                lab("window", "new", "fourth", "-s", sid, "--shell=none", "--", "/bin/cat")
+                fourth = view()["windows"][-1]
+                time.sleep(.3)
+                perform("session.select", session_id=sid, window_id=fourth["window_id"])
+                last = fourth["focused_block_id"]
+                wait_for("oldest tab released", lambda:
+                         owns(last) == owner and owns(other_left) == owner
+                         and not owns(left) and not owns(right))
+                perform("client.tab.goto", index=1)
+                wait_for("remote host released", lambda:
+                         not any(owns(b) for b in (last, other_left, other_right)))
+                print("Saurus.app retained one remote tab and released the remaining grids on host switch.")
         print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed all 15 input and focus checks.")
         return offered
 
