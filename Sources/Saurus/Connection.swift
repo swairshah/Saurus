@@ -443,6 +443,14 @@ final class AccessibleTerminal: AppTerminalView {
     selectionCorners.update(self)
   }
   override func scrollWheel(with event: NSEvent) {
+    // Ghostty's scroll API carries only deltas. After a tab switch the new
+    // surface may never have seen the stationary pointer, so mouse-reporting
+    // programs need the event's cell before the first wheel delta.
+    if terminalState?.isMouseCaptured == true,
+      visibleRect.contains(convert(event.locationInWindow, from: nil))
+    {
+      super.mouseMoved(with: event)
+    }
     super.scrollWheel(with: event)
     linkSurface?.display.sampleAfterOutput()
     selectionCorners.update(self)

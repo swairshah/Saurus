@@ -203,6 +203,32 @@ def desktop(server):
             print(f"Native Mac Ghostty displayed consecutive commands and prompts across a resize on {Path(server).name}.")
 
 
+def first_wheel(server):
+    # Neither a click nor a mouse-moved event precedes the first scroll.
+    with endpoint(server) as lab, delayed(lab, .04) as address:
+        app = lab.home / "wheel.py"
+        app.write_text(r"""
+import os, re, tty
+tty.setraw(0)
+os.write(1, b"\033[?1049h\033[?1003h\033[?1006h\033[HREADY")
+data = b""
+while True:
+    data += os.read(0, 1)
+    match = re.search(rb"\033\[<(6[45]);(\d+);(\d+)M", data)
+    if match:
+        os.write(1, b"\033[2;1HWHEEL " + b" ".join(match.groups()))
+        data = b""
+""")
+        for name in ("first", "second"):
+            lab("new", name, "--shell=none", "--", sys.executable, str(app))
+        env = dict(lab.env, SAURUS_WHEEL_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "scrollImmediatelyAfterTabSwitch"],
+                              cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=45)
+        assert proc.returncode == 0 and "scrollImmediatelyAfterTabSwitch() passed" in proc.stdout, proc.stdout[-1900:]
+        print(f"{Path(server).name} received first trackpad and wheel events at the correct cell without a click.")
+
+
 def handoff(server):
     with endpoint(server) as lab:
         lab("new", "active", "--shell=none", "--", "/bin/sh", "-c",
@@ -291,5 +317,6 @@ if __name__ == "__main__":
     ordered_input()
     for server in (REX, SAURUS):
         desktop(server)
+        first_wheel(server)
         handoff(server)
         fullscreen(server)
