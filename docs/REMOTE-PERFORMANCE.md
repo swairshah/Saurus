@@ -39,6 +39,19 @@ These times end at the helper. The sub-millisecond result measures delivery of a
 | Four panes on Rex Server, then another session, then back | 353, 332, 10 ms |
 | Four panes on Saurus Server, then another session, then back | 201, 174, 8 ms |
 
+## Typing while switching panes
+
+Two visible splits ran a raw terminal echo command on Rex Server. The [bridge test](../scripts/check_remote_latency.py) sends a focus request and one character together. For an alternate screen, it also asks the server to check which client controls the grid. Each result below is the median of six switches at 120 ms simulated round-trip delay, measured until the helper returned the character from the correct terminal.
+
+| Screen | Before, `7a93903` | After, `361a42b` |
+| --- | ---: | ---: |
+| Shell | 263.5 ms | 132.5 ms |
+| Alternate screen | 264.5 ms | 131.5 ms |
+
+The helper keeps focus changes in order while sending keys addressed to a live pane. With all replies held back, a separate client verified that five characters typed across five switches had reached the correct PTYs. After the relay resumed, the final shared focus matched the Mac.
+
+The [native Mac test](../Tests/RemoteTerminalTests.swift) sends ⌘], ⌘[ and ⌥⌘↑, each followed immediately by a letter. It checks the AppKit first responder before every letter and reads both Ghostty viewports. In one run, all three letters appeared within 158 ms of the first shortcut on Rex Server and 143 ms on Saurus Server. These figures measure Saurus on a local relay. Real network delay and display scanout can change the result.
+
 ## Typing after dragging a divider
 
 The [Mac drag test](../Tests/RemoteTerminalTests.swift) opens two Ghostty panes in a hidden 1,100 × 520 point AppKit window. It sends 24 mouse movements of seven points each, about 16 ms apart, and pastes a marker immediately after mouse-up. The relay adds 120 ms round-trip latency to a private Rex Server. Each measurement uses the same two PTYs for the entire drag.
@@ -65,6 +78,7 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 ```sh
 python3 scripts/check_remote_startup.py
 python3 scripts/check_remote_latency.py
+python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_floating.py
 ```

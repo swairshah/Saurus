@@ -72,6 +72,7 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘N · ⌘T · ⇧⌘N | New session · tab · window |
 | ⌘D · ⇧⌘D | Split right · down |
 | ⌘[ · ⌘] | Previous · next pane |
+| ⌥⌘← · ⌥⌘↑ · ⌥⌘→ · ⌥⌘↓ | Focus a pane in that direction |
 | ⌥⌘[ · ⌥⌘] | Go Back · Go Forward across panes and hosts |
 | ⇧⌘Return · ⌥⌘Return | Zoom · float |
 | ⌃Tab · ⌃⇧Tab | Next · previous tab across session groups |
@@ -85,6 +86,8 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘Y | Quick Look for visible files and links |
 | ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
 | ⌘, · ⇧⌘, | Settings · diagnostics |
+
+You can type immediately after switching between visible splits. The Mac gives the selected pane keyboard focus while the server catches up. Directional shortcuts wrap at the edge of the layout.
 
 Closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
 
