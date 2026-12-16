@@ -109,6 +109,30 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
   }
 }
 
+@Test @MainActor func completionSettingsReachOtherWindows() throws {
+  let saved = UserDefaults.standard.object(forKey: "preferences")
+  defer { UserDefaults.standard.set(saved, forKey: "preferences") }
+  let settings = activityFixture()
+  let other = activityFixture()
+  AppPresence.shared.register(other)
+  var sounds = [String]()
+  other.playActivitySound = { name, _ in sounds.append(name) }
+  publish(other, oneProgram("pi", "working"))
+  settings.setActivity("done", ["sound": false, "tabs": false])
+  publish(other, oneProgram("pi", "done"))
+  let tab = try #require(other.local.sessions.last?.tab)
+  #expect(sounds.isEmpty)
+  #expect(other.tabIndicator(other.local, tab) == nil)
+  settings.perform("client.setting.notifications.activity.status_done", [
+    "sound": true, "sound_name": "tap", "tabs": true,
+  ])
+  #expect(other.tabIndicator(other.local, tab) == .program("done"))
+  #expect(sounds.isEmpty)
+  publish(other, oneProgram("pi", "working"))
+  publish(other, oneProgram("pi", "done"))
+  #expect(sounds == ["tap"])
+}
+
 @Test @MainActor func completionSplitPreservesOtherStates() throws {
   let ws = activityFixture()
   let h = ws.local

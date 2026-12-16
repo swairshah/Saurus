@@ -67,6 +67,8 @@ extension Workspace {
       prefs[prefix + "sound_name"] = sound
     }
     UserDefaults.standard.set(prefs, forKey: "preferences")
+    // Any connected window can be chosen to present the next completion.
+    AppPresence.shared.sync(self, key: "notifications.activity.status_" + state)
     updateBadge()
   }
 }
