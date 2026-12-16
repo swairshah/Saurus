@@ -221,6 +221,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.send(encoded(d.desktopState(d.desktopSession(peer))))
 		return M{"client_id": peer.ID}, nil
 	case "saurus.watch":
+		changes := ownershipChanges{}
 		desired := map[string]*Block{}
 		for _, v := range list(p, "blocks") {
 			k, _ := v.(string)
@@ -232,7 +233,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				take := k == str(p, "interactive") && size.cols > 0 && size.rows > 0 &&
 					b.Owner != peer.ID && b.alternateScreen()
 				if peer.watch[k] == nil || take {
-					d.setOwnership(peer, b, true, !take)
+					d.setOwnership(peer, b, true, !take, changes)
 					if peer.watch[k] == nil {
 						b.viewers.Add(1)
 					}
@@ -243,12 +244,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		for k, b := range peer.watch {
 			if desired[k] == nil {
 				if d.blocks[k] == b {
-					d.setOwnership(peer, b, false, false)
+					d.setOwnership(peer, b, false, false, changes)
 				}
 				b.viewers.Add(-1)
 			}
 		}
 		peer.watch = desired
+		changes.publish(d)
 		return ok, nil
 	case "saurus.state":
 		return d.desktopState(d.desktopSession(peer)), nil
@@ -553,6 +555,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "session.detach":
 		d.clearUndo(func(u undoItem) bool { return u.owner == peer.ID && u.session == s })
 		if peer.attached[sid] {
+			changes := ownershipChanges{}
+			for _, b := range s.allBlocks() {
+				if b.Creator == terminal || b.plugin != nil {
+					d.releaseOwnership(peer, b, "disconnect", changes)
+				}
+			}
+			changes.publish(d)
 			delete(peer.attached, sid)
 			d.event("client_disconnected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.summary()["principal"]})
 		}

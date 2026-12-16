@@ -76,31 +76,60 @@ func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 		blocks = append(blocks, b)
 	}
 	result := []M{}
+	changes := ownershipChanges{}
 	for _, b := range blocks {
-		d.setOwnership(p, b, own, str(args, "mode") == "request")
+		d.setOwnership(p, b, own, str(args, "mode") == "request", changes)
 		row := M{"block_id": b.ID}
 		if b.Owner != "" {
 			row["owner"] = b.Owner
 		}
 		result = append(result, row)
 	}
+	changes.publish(d)
 	return M{"blocks": result}, nil
 }
-func (d *Server) setOwnership(p *Peer, b *Block, own, request bool) {
+
+// Multiple panes may change hands together. Observers see all the owner
+// transitions, then a single revision for each affected visible layout.
+type ownershipChanges map[string]bool
+
+func (changes ownershipChanges) publish(d *Server) {
+	for sid := range changes {
+		if d.session(sid) != nil {
+			d.event("session_view_changed", M{"session_id": sid})
+		}
+	}
+}
+
+func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes ownershipChanges) {
 	old := b.Owner
+	reason := "disown"
 	b.waiters = remove(b.waiters, p.ID)
 	if own {
-		if old == "" || !request {
+		if request {
+			reason = "request"
+			if old == "" {
+				b.Owner = p.ID
+			} else if old != p.ID {
+				b.waiters = append(b.waiters, p.ID)
+			}
+		} else {
+			reason = "take"
+			// A temporarily displaced terminal viewer should get its grid
+			// back when the new foreground client leaves.
+			if previous := d.peers[old]; b.Creator == terminal && old != p.ID && previous != nil &&
+				(previous.attached[b.Session] || previous.watch[b.ID] != nil) {
+				b.waiters = append([]string{old}, remove(b.waiters, old)...)
+			}
 			b.Owner = p.ID
-		} else if old != p.ID {
-			b.waiters = append(b.waiters, p.ID)
 		}
-	} else if b.Owner == p.ID {
+	} else if old == p.ID {
 		b.Owner = ""
 	}
-	d.reassign(b, old, "request")
+	d.reassign(b, old, reason, changes)
 }
-func (d *Server) reassign(b *Block, old, reason string) {
+
+func (d *Server) reassign(b *Block, old, reason string, changes ownershipChanges) {
 	if b.Owner == "" && len(b.waiters) > 0 {
 		b.Owner = b.waiters[0]
 		b.waiters = b.waiters[1:]
@@ -127,13 +156,36 @@ func (d *Server) reassign(b *Block, old, reason string) {
 		if t := b.themes[b.Owner]; t != nil {
 			b.applyTheme(t)
 		}
-		data := M{"session_id": b.Session, "block_id": b.ID, "owner": b.Owner, "previous": old}
-		if len(d.plugins) > 0 {
-			data["reason"] = reason
+		data := M{"session_id": b.Session, "block_id": b.ID, "reason": reason}
+		if old != "" {
+			data["previous"] = old
+		}
+		if b.Owner != "" {
+			data["owner"] = b.Owner
+		}
+		if b.Placement == "placed" {
+			changes[b.Session] = true
 		}
 		d.event("block_owner_changed", data)
 	}
 }
+
+func (d *Server) releaseOwnership(p *Peer, b *Block, reason string, changes ownershipChanges) {
+	delete(b.desired, p.ID)
+	delete(b.themes, p.ID)
+	b.waiters = remove(b.waiters, p.ID)
+	if b.Owner != p.ID {
+		return
+	}
+	if f := b.forward; f != nil {
+		f.away = p.summary()
+		f.away["connection_state"] = "lost"
+		f.away["connection_lost_at"] = time.Now().UTC()
+	}
+	b.Owner = ""
+	d.reassign(b, p.ID, reason, changes)
+}
+
 func (d *Server) releasePeer(p *Peer) {
 	d.clearUndo(func(u undoItem) bool { return u.owner == p.ID })
 	d.dropPrompt(p, promptResult{reason: "no_client"})
@@ -146,20 +198,11 @@ func (d *Server) releasePeer(p *Peer) {
 	}
 	p.uploads = nil
 	d.releaseTransientBlocks(p)
+	changes := ownershipChanges{}
 	for _, b := range d.blocks {
-		delete(b.desired, p.ID)
-		delete(b.themes, p.ID)
-		b.waiters = remove(b.waiters, p.ID)
-		if b.Owner == p.ID {
-			if f := b.forward; f != nil {
-				f.away = p.summary()
-				f.away["connection_state"] = "lost"
-				f.away["connection_lost_at"] = time.Now().UTC()
-			}
-			b.Owner = ""
-			d.reassign(b, p.ID, "disconnect")
-		}
+		d.releaseOwnership(p, b, "lost", changes)
 	}
+	changes.publish(d)
 }
 
 type terminalSizeRequest struct {

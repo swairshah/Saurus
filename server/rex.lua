@@ -395,7 +395,13 @@ function _event(name,fields)
     ev.type="block_event"
     ev.source="session"
     payload.session_id,payload.block_id,payload.creator_name=nil,nil,nil
-  else ev.type=name end
+  else
+    ev.type=name
+    if fields.session_id and name~="session_created" and name~="session_destroyed" and name~="session_moved" then
+      ev.source="session"
+      payload.session_id=nil
+    else ev.source="server" end
+  end
   ev.payload=payload
   return ev
 end

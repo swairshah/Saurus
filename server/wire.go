@@ -122,7 +122,13 @@ func (d *Server) event(name string, data M) {
 	}
 	d.pluginEvent(name, data)
 	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report" || name == "terminal.ports_changed"
-	packet := encoded(M{"type": "event", "payload": wireEvent(name, data), "seq": d.seq})
+	if name == "block_owner_changed" {
+		// A placed owner change is followed by one complete view per session.
+		b := d.blocks[str(data, "block_id")]
+		transient = b != nil && b.Placement == "placed"
+	}
+	frame := wireEvent(name, data)
+	packet := encoded(M{"type": "event", "payload": frame, "seq": d.seq})
 	var snapshots map[string][]byte
 	for _, p := range d.peers {
 		if p.gui && !transient {
@@ -135,7 +141,8 @@ func (d *Server) event(name string, data M) {
 			}
 			p.send(snapshots[active])
 		}
-		if p.wants(name, data) {
+		// The local Lua extension block_label_changed has no public frame.
+		if name != "block_label_changed" && p.wants(name, data) {
 			p.send(packet)
 		}
 	}
@@ -144,6 +151,12 @@ func (d *Server) event(name string, data M) {
 		case d.changed <- struct{}{}:
 		default:
 		}
+	}
+	// Local Lua handlers use the same fields as public session subscribers.
+	if str(frame, "type") == "session_event" && !strings.Contains(name, ".") {
+		payload := obj(obj(obj(frame, "payload"), "event"), "payload")
+		data = maps.Clone(payload)
+		data["session_id"] = obj(frame, "payload")["session_id"]
 	}
 	for r := range d.scripts {
 		r.publish(name, data)
@@ -219,6 +232,11 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			select {
 			case d.changed <- struct{}{}:
 			default:
+			}
+		}
+		for sid := range p.attached {
+			if d.session(sid) != nil {
+				d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "lost", "connection_lost_at": time.Now().UTC()})
 			}
 		}
 		d.releasePeer(p)
@@ -686,13 +704,33 @@ func wireEvent(name string, data M) M {
 	if name == "session_created" {
 		return M{"type": name, "payload": M{"session": data}}
 	}
-	if sid == "" || name == "session_destroyed" {
+	if sid == "" {
 		return event
 	}
-	if name == "window_created" {
+	switch name {
+	case "session_destroyed":
+		return M{"type": name, "payload": fields(data, "session_id")}
+	case "session_moved":
+		return event
+	case "session_view_changed":
+		event["payload"] = fields(data, "revision")
+	case "session_label_changed":
+		event["payload"] = fields(data, "label")
+	case "window_created", "window_label_changed":
 		event["payload"] = fields(data, "window_id label")
-	}
-	if name == "block_event" {
+	case "window_closed", "active_window_changed":
+		payload := M{}
+		if id := str(data, "window_id"); id != "" {
+			payload["window_id"] = id
+		}
+		event["payload"] = payload
+	case "client_connected", "client_disconnected", "client_connection_changed":
+		event["payload"] = fields(data, "client_id principal connected_at connection_state connection_lost_at")
+	case "block_owner_changed":
+		event["payload"] = fields(data, "block_id owner previous reason")
+	case "block_created", "block_closed":
+		event["payload"] = fields(data, "block_id creator_name flavor label reason")
+	case "block_event":
 		event["payload"] = fields(data, "block_id creator_name name payload")
 	}
 	if prefix, key, ok := strings.Cut(name, "."); ok {
