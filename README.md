@@ -1,6 +1,26 @@
 # Saurus
 
-Saurus is an independent macOS terminal and persistent session server modeled on Rex. The Mac app hosts real libghostty surfaces. A separate Go process owns the pseudoterminals, layout, scrollback, Lua runtime and connections. Quitting the app leaves running processes on the server.
+Saurus is an independent macOS terminal modeled on Rex. Manage local and remote sessions in one sidebar, split tabs into panes, and automate your workspace with Lua. Your shells keep running when you quit the app.
+
+[Run](#run) · [Lua plugins](#three-lua-plugins-to-try) · [Themes](#terminal-settings) · [Hosts](#saved-hosts)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.png">
+  <img width="100%" src="docs/screenshots/workspace-light.png" alt="Saurus with Neovim editing a Lua plugin configuration beside two shells showing Git changes and running sessions. The sidebar groups tabs under This Mac and Studio.">
+</picture>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/themes-dark.png">
+    <img width="49%" src="docs/screenshots/themes-light.png" alt="Themes set to follow macOS, with Coastal Linen for light mode and Ink Meridian for dark mode.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hosts-dark.png">
+    <img width="49%" src="docs/screenshots/hosts-light.png" alt="Remote Hosts showing an active SSH connection to Studio, an HTTPS build server, and SSH agent settings.">
+  </picture>
+</p>
+
+The Mac app renders each pane with libghostty. A separate Go server manages the pseudoterminals, layout, scrollback, Lua runtime and connections.
 
 **Status** — Working development build. The [parity ledger](docs/PARITY.md) describes what works with the original CLI, what has been checked visually, and the remaining differences. Keep your existing Rex installation and its configuration in place.
 
@@ -87,7 +107,7 @@ Shift-click a tab in the same session to select the range from the focused tab. 
 
 Drag a session heading to move its tabs as a group. Drag an individual tab up or down to change its position or move it into another session on the same host. Neighboring rows make room before you drop. A short drag back to the original position leaves the order unchanged. Click the heading to collapse or expand it. Clear the tab filter and leave Activity to use the full list for reordering.
 
-A [preview of both sidebar appearances](dist/Saurus-sidebar.png) uses sample sessions. Tab shortcuts follow the sidebar across sessions and visible connected hosts. Quick Terminal stays separate. When the target tab is already open in a window on a different macOS Space, Saurus asks macOS to bring that window forward.
+The [light](docs/screenshots/workspace-light.png) and [dark](docs/screenshots/workspace-dark.png) screenshots show the sidebar with sample sessions. Tab shortcuts follow the sidebar across sessions and visible connected hosts. Quick Terminal stays separate. When the target tab is already open in a window on a different macOS Space, Saurus asks macOS to bring that window forward.
 
 Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 30 seconds, the maximum is 600 and zero disables undo. Disconnecting releases those processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
 
