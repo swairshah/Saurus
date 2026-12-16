@@ -12,6 +12,23 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestClientReplyErrorCodes(t *testing.T) {
+	f := setup(t)
+	caller := &Peer{ID: "client:source", Info: M{"kind": "app"}}
+	for code, status := range map[string]int{
+		"invalid_value": 500, "custom_error": 500, "not_supported": 400, "refused": 403,
+		"not_found": 404, "conflict": 409, "client_unavailable": 409, "too_large": 413, "timeout": 504,
+	} {
+		q := f.d.beginPerform(caller, M{"client_id": f.p.ID, "action": "client.setting.themes.light.palette"})
+		<-f.p.out
+		f.call("client.reply", M{"call_id": q.id, "error": M{"code": code, "message": "Choose a light theme"}})
+		_, err := q.wait()
+		if failure, ok := err.(*requestError); !ok || *failure != (requestError{code, "Choose a light theme", status}) {
+			t.Fatalf("%s: got %#v, want original error with status %d", code, err, status)
+		}
+	}
+}
+
 func TestPerformQueue(t *testing.T) {
 	f := setup(t)
 	p := f.p

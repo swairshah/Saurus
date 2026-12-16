@@ -159,6 +159,8 @@ func (d *Server) answerPerform(p *Peer, a M, fail M) (M, error) {
 		if code == "" || message == "" {
 			return nil, badRequest("client errors need code and message")
 		}
+		// A client may supply a more specific error (e.g. invalid_value).
+		// Keep that code for callers and subscribers even without a status mapping.
 		status := 500
 		switch code {
 		case "refused":
@@ -167,10 +169,12 @@ func (d *Server) answerPerform(p *Peer, a M, fail M) (M, error) {
 			status = 400
 		case "not_found":
 			status = 404
+		case "client_unavailable", "conflict":
+			status = 409
+		case "too_large":
+			status = 413
 		case "timeout":
 			status = 504
-		default:
-			code = "internal"
 		}
 		e = &requestError{code, message, status}
 	}

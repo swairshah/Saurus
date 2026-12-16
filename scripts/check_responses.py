@@ -336,6 +336,14 @@ def client_and_data(executable, schemas):
                 check("client.reply", peer("client.reply", call_id=ident, result={"done": True}))
                 reply = check("client.perform", send.finish(pending))
                 assert reply == {"performed_by": target, "result": {"done": True}}
+                for code, status in (("invalid_value", 500), ("conflict", 409), ("too_large", 413)):
+                    pending = send.start("client.perform", client_id=target, action="pane.split",
+                                         timeout_ms=3000)
+                    request = wait(lambda m: m["type"] == "event" and
+                                   m["payload"]["type"] == "client_perform_requested")
+                    error = dict(code=code, message="Unable to split")
+                    peer("client.reply", call_id=request["payload"]["payload"]["call_id"], error=error)
+                    assert send.finish(pending, error=code) == dict(error, status=status)
 
             call("session.own_block", session_id=sid, block_ids=[bid], mode="request")
             protocol = "rex.data.terminal.v1"
