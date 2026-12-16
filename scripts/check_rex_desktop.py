@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import signal
 import subprocess
 import time
@@ -144,6 +145,16 @@ def check_default_control(server, reference):
                 return any(a["name"] == "pane.send_key" for a in entries)
 
             wait_for("action catalog on a fresh profile", registered)
+            info = json.loads(lab("client", "inspect", client, "--json"))["client"]["info"]
+            assert info["kind"] == "app" and info["platform"] == "macos" and info.get("label")
+
+            def describe(cli, *args):
+                text = output(cli, "-S", lab.address, "--autostart=false", "client", *args,
+                              env=lab.env, cwd=lab.home)
+                return re.sub(r"\b\d+s ago\b", "0s ago", text)
+
+            for args in [("ls", "-s", "Primary"), ("inspect", client)]:
+                assert describe(SAURUS, *args) == describe(REX, *args), args
             for cli in (REX, SAURUS):
                 proc = subprocess.run([cli, "-S", lab.address, "--autostart=false", "-C", client,
                                        "do", "pane.send_key", "key=a"], env=lab.env, cwd=lab.home,
@@ -152,7 +163,8 @@ def check_default_control(server, reference):
             assert not lab("capture", "-b", block, "--trim").strip()
             assert not json.loads(lab("api", "call", "hosts.list", "{}"))["hosts"]
         print(f"Fresh {'Rex' if reference else 'Saurus'}.app on {Path(server).name} "
-              "listed actions and rejected both external key requests.")
+              "matched directory and action output and rejected both external key requests.")
+        return info["label"]
 
 
 def check_catalog(reference, actual):
@@ -403,9 +415,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
     options = parser.parse_args()
-    check_default_control(SAURUS, False)
+    label = check_default_control(SAURUS, False)
     if options.reference:
-        check_default_control(REX, True)
+        for server, reference in [(REX, True), (REX, False), (SAURUS, True)]:
+            assert check_default_control(server, reference) == label
         check_visited_tabs(REX, True)
         check_last_tab(REX, True)
         check_last_tab(SAURUS, True)
