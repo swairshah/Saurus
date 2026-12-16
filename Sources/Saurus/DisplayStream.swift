@@ -12,10 +12,10 @@ struct TextPalette {
       return (i, c >> 16 & 255, c >> 8 & 255, c & 255)
     }
   }
-  func match(_ rgb: [Int]) -> String? {
+  func closestIndex(_ rgb: [Int]) -> Int? {
     guard rgb.count == 3, rgb.allSatisfy({ (0...255).contains($0) }) else { return nil }
     var best = Int.max
-    var code: String?
+    var nearest: Int?
     for (index, r, g, b) in entries {
       let dr = r - rgb[0]
       let dg = g - rgb[1]
@@ -23,10 +23,14 @@ struct TextPalette {
       let distance = 3 * dr * dr + 6 * dg * dg + 2 * db * db
       if distance < best {
         best = distance
-        code = String(index < 8 ? index + 30 : index - 8 + 90)
+        nearest = index
       }
     }
-    return code
+    return nearest
+  }
+  func match(_ rgb: [Int]) -> String? {
+    guard let index = closestIndex(rgb) else { return nil }
+    return String(index < 8 ? index + 30 : index - 8 + 90)
   }
 
   func indexed(_ n: Int) -> String? {

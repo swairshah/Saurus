@@ -27,7 +27,13 @@ import Testing
 
     ~/work $ swift test
     Test run passed.
-    """)
+    """, columns: 56)
+  let colored = buffer.lines.map {
+    $0.replacingOccurrences(of: "~/work", with: "\u{1b}[1;34m~/work\u{1b}[0m")
+      .replacingOccurrences(of: " M ", with: " \u{1b}[31mM\u{1b}[0m ")
+      .replacingOccurrences(of: "passed.", with: "\u{1b}[1;32mpassed.\u{1b}[0m")
+  }.joined(separator: "\r\n")
+  buffer.styles = try #require(buffer.sample.decode(colored))
   buffer.move("history_top")
   buffer.move("down", 2)
   buffer.move("right", 3)
@@ -69,4 +75,61 @@ import Testing
   let inverted = TerminalSelectionColors(dark)
   #expect(inverted.fill == inverted.foreground)
   #expect(inverted.text == inverted.background)
+}
+
+@Test func copyStylesRejectChangesAndTrackReflow() throws {
+  var buffer = CopyBuffer("abc界dd\nxyz", columns: 5)
+  buffer.move("history_top")
+  #expect(buffer.sample.decode("abc界\r\ndd\r\nnew") == nil)
+  #expect(buffer.sample.decode("abc界\r\ndd") == nil)
+  let esc = "\u{1b}"
+  let vt = "ab\(esc)[3;4:3;38:2::15:16:17mc界\r\nd\(esc)[0md\r\n\(esc)]52;c;ignored\u{7}xyz  "
+  buffer.styles = try #require(buffer.sample.decode(vt))
+  let span = try #require(buffer.spans(0).first)
+  #expect(span.range == 2..<4)
+  #expect(span.style.ink == .rgb(0x0f1011))
+  #expect(span.style.italic && span.style.underline && !span.style.dim)
+  #expect(buffer.spans(1).first?.range == 0..<1)
+  buffer.resize(columns: 2, rows: 3)
+  #expect(buffer.spans(0).isEmpty)
+  #expect(buffer.spans(1).first?.range == 0..<1)
+  #expect(buffer.spans(2).first?.style == span.style)
+  #expect(buffer.spans(3).first?.range == 0..<1)
+  #expect(buffer.spans(4).isEmpty)
+  #expect(buffer.selected == "ab")
+}
+
+@Test @MainActor func copyStyleFollowsThemeAndCellSelectionPreferences() throws {
+  let ws = Workspace()
+  ws.prefs = [
+    "terminal.selection.foreground": "cell_background",
+    "terminal.selection.background": "cell_foreground",
+    "terminal.colors.bold_bright": "dark_themes",
+    "terminal.advanced_fonts.bold_italic": "bold_only",
+  ]
+  var buffer = CopyBuffer("abcdef", columns: 40)
+  let vt = "\u{1b}[1;3;31;44mabcd\u{1b}[0m\u{1b}[38;2;1;2;3mef"
+  buffer.styles = try #require(buffer.sample.decode(vt))
+  buffer.move("right")
+  buffer.toggle("char")
+  buffer.move("right")
+  for dark in [false, true] {
+    ws.dark = dark
+    let colors = TerminalSelectionColors(ws)
+    let palette = ws.definition(dark: dark).palette
+    let ink = Color(terminalHex: try #require(palette[dark ? 9 : 1]), wide: ws.wideGamut)
+    let paper = Color(terminalHex: try #require(palette[4]), wide: ws.wideGamut)
+    let row = CopyOverlay(ws: ws, buffer: buffer).row(0, colors)
+    func cell(_ i: Int) -> AttributedSubstring {
+      let a = row.characters.index(row.startIndex, offsetBy: i)
+      return row[a..<row.characters.index(after: a)]
+    }
+    #expect(cell(0).foregroundColor == ink && cell(0).backgroundColor == paper)
+    #expect(cell(0).inlinePresentationIntent == .stronglyEmphasized)
+    #expect(cell(1).foregroundColor == paper && cell(1).backgroundColor == ink)
+    #expect(
+      cell(2).backgroundColor == colors.cursor && cell(2).foregroundColor == colors.cursorText)
+    #expect(cell(3).foregroundColor == ink)
+    #expect(cell(4).foregroundColor == Color(terminalHex: "010203", wide: ws.wideGamut))
+  }
 }

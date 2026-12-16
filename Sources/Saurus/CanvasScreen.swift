@@ -4,11 +4,27 @@ import SwiftUI
 // runs the terminal's escape sequences through another interactive surface.
 struct CanvasScreen: Equatable {
   struct Style: Equatable {
-    var foreground: Int?
-    var background: Int?
+    enum Ink: Equatable {
+      case index(Int)
+      case rgb(Int)
+      var value: Int {
+        switch self {
+        case .index(let n): return Style.palette(n)
+        case .rgb(let n): return n
+        }
+      }
+    }
+    // Retain the original palette slots for views which follow theme changes.
+    var ink: Ink?
+    var paper: Ink?
+    var foreground: Int? { ink?.value }
+    var background: Int? { paper?.value }
     var bold = false
     var dim = false
     var inverse = false
+    var italic = false
+    var underline = false
+    var strike = false
 
     static func palette(_ n: Int) -> Int {
       let ansi = [
@@ -24,9 +40,14 @@ struct CanvasScreen: Equatable {
     }
 
     mutating func apply(_ raw: String) {
-      let p = raw.replacingOccurrences(of: "::", with: ":").split(
-        omittingEmptySubsequences: false, whereSeparator: { $0 == ":" || $0 == ";" }
-      ).map { Int($0) ?? 0 }
+      let p = raw.components(separatedBy: ";").flatMap { field -> [Int] in
+        if field.hasPrefix("4:") { return [field == "4:0" ? 24 : 4] }
+        let parts = field.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 6, parts[1] == "2" {
+          return [Int(parts[0]) ?? -1, 2] + parts.suffix(3).map { Int($0) ?? -1 }
+        }
+        return parts.map { Int($0) ?? 0 }
+      }
       var i = 0
       while i < p.count {
         let code = p[i]
@@ -35,28 +56,33 @@ struct CanvasScreen: Equatable {
         case 0: self = Style()
         case 1: bold = true
         case 2: dim = true
+        case 3, 23: italic = code == 3
+        case 4, 21, 24: underline = code != 24
+        case 9, 29: strike = code == 9
         case 7: inverse = true
         case 22:
           bold = false
           dim = false
         case 27: inverse = false
-        case 30...37, 90...97: foreground = Self.palette(code < 90 ? code - 30 : code - 82)
-        case 40...47, 100...107: background = Self.palette(code < 100 ? code - 40 : code - 92)
-        case 39: foreground = nil
-        case 49: background = nil
+        case 30...37, 90...97: ink = .index(code < 90 ? code - 30 : code - 82)
+        case 40...47, 100...107: paper = .index(code < 100 ? code - 40 : code - 92)
+        case 39: ink = nil
+        case 49: paper = nil
         case 38, 48, 58:
-          let color: Int
+          let color: Ink
           if i + 1 < p.count && p[i] == 5 {
-            color = Self.palette(p[i + 1])
+            guard (0...255).contains(p[i + 1]) else { return }
+            color = .index(p[i + 1])
             i += 2
           } else if i + 3 < p.count && p[i] == 2 {
-            color = ((p[i + 1] & 255) << 16) | ((p[i + 2] & 255) << 8) | (p[i + 3] & 255)
+            guard p[(i + 1)...(i + 3)].allSatisfy({ (0...255).contains($0) }) else { return }
+            color = .rgb((p[i + 1] << 16) | (p[i + 2] << 8) | p[i + 3])
             i += 4
           } else {
             return
           }
-          if code == 38 { foreground = color }
-          if code == 48 { background = color }
+          if code == 38 { ink = color }
+          if code == 48 { paper = color }
         default: break
         }
       }
@@ -136,14 +162,7 @@ struct CanvasScreen: Equatable {
         while i < bytes.count && bytes[i] >= 32 && bytes[i] != 127 { i += 1 }
         guard x < columns else { continue }
         let text = String(decoding: bytes[start..<i], as: UTF8.self)
-        let width = text.reduce(0) { count, char in
-          let n = char.unicodeScalars.first?.value ?? 0
-          let wide =
-            (0x2e80...0xa4cf).contains(n) || (0xac00...0xd7a3).contains(n)
-            || (0xff01...0xff60).contains(n) || (0x1f300...0x1faff).contains(n)
-            || (0x20000...0x3fffd).contains(n)
-          return count + (wide ? 2 : 1)
-        }
+        let width = text.reduce(0) { $0 + TerminalCells.width($1) }
         runs.append(Run(x: x, y: y, width: width, text: text, style: style))
         x += width
       }

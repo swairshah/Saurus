@@ -162,6 +162,10 @@ private struct ScrollTestTabs: View {
   #expect(live.page == Int(s.state.surfaceSize?.rows ?? 0))
   try press("g", 5)
   #expect(ws.copyBuffer?.cursor.row == 0)
+  try await wait("active colors") {
+    ws.copyBuffer?.spans(live.cursor.row).first?.style.ink == .rgb(0x0c2238)
+  }
+  #expect(ws.copyBuffer?.cursor.row == 0)
   try press("q", 12)
   #expect(s.state.scrollToRow(5))
   try await wait("scrollbar") { s.state.scrollbar?.offset == 5 }
@@ -175,6 +179,11 @@ private struct ScrollTestTabs: View {
   try press("v", 9, .shift)
   try press("j", 38)
   let expected = visible.components(separatedBy: "\n").prefix(2).joined(separator: "\n") + "\n"
+  #expect(ws.copyBuffer?.selected == expected)
+  try await wait("scrollback colors") {
+    ws.copyBuffer?.spans(scrolled.top).first?.style.ink == .index(1)
+  }
+  #expect(ws.copyBuffer?.spans(scrolled.top).first?.style.bold == true)
   #expect(ws.copyBuffer?.selected == expected)
   try press("g", 5, .shift)
   #expect(ws.copyBuffer?.cursor.row == scrolled.lines.count - 1)

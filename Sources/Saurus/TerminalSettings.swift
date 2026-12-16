@@ -283,10 +283,24 @@ private struct StartFolder: View {
 
 struct TerminalSelectionColors {
   let foreground, background, text, fill, cursor, cursorText: Color
+  let palette: [Int: String]
+  let forcedPalette: TextPalette?
+  let wide, bright, bold, italic: Bool
+  let selectionText, selectionFill: String
 
   @MainActor init(_ ws: Workspace) {
     let item = ws.definition(dark: ws.dark)
     let wide = ws.wideGamut
+    self.wide = wide
+    palette = item.palette
+    forcedPalette = ws.enabled("terminal.colors.palette") ? TextPalette(item.palette) : nil
+    let brightness = ws.option("terminal.colors.bold_bright")
+    bright = brightness == "always" || brightness == (ws.dark ? "dark_themes" : "light_themes")
+    let traits = ws.option("terminal.advanced_fonts.bold_italic")
+    bold = traits == "both" || traits == "bold_only"
+    italic = traits == "both" || traits == "italic_only"
+    selectionText = ws.option("terminal.selection.foreground")
+    selectionFill = ws.option("terminal.selection.background")
     let fg = Color(terminalHex: item.foreground, wide: wide)
     let bg = Color(terminalHex: item.background, wide: wide)
     func role(_ key: String, themeColor: String?, fallback: Color) -> Color {

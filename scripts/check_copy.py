@@ -15,10 +15,10 @@ def check(exe):
             r"""printf 'READY'; read -r reply
             i=1
             while [ "$i" -le 120 ]; do
-                printf 'line %03d  /workspace/milestones/task-%03d\n' "$i" "$i"
+                printf '\033[1;31mline %03d\033[0m  /workspace/milestones/task-%03d\n' "$i" "$i"
                 i=$((i+1))
             done
-            printf 'workspace > completed'
+            printf '\033[38;2;12;34;56mworkspace\033[0m > completed'
             exec /bin/cat""")
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_COPY_ADDRESS=address)

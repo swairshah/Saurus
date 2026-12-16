@@ -14,6 +14,17 @@ struct CopyBuffer {
   private(set) var lines = [String]()
   private(set) var columns: Int
   private var starts = [Point]()
+  let snapshotID = UUID()
+  var styles = CopyStyles()
+  var sample: CopySample {
+    let visible = top..<min(lines.count, top + page)
+    return CopySample(
+      lines: Array(lines[visible]), starts: Array(starts[visible]), columns: columns,
+      screenOffset: visible.upperBound == lines.count ? nil : top)
+  }
+  func spans(_ row: Int) -> [CopyStyles.Span] {
+    styles.spans(at: starts[row], length: lines[row].count)
+  }
   var cursor: Point
   var anchor: Point?
   private var selectingWithShift = false
@@ -335,6 +346,7 @@ extension Workspace {
         return
       }
       copyBuffer = snapshot
+      sampleCopyStyles(snapshot, blockID: target.id)
       return
     }
     guard var buf = copyBuffer else { return }
@@ -459,11 +471,15 @@ struct CopyOverlay: View {
   func row(_ index: Int, _ colors: TerminalSelectionColors) -> AttributedString {
     var result = AttributedString(buffer.lines[index] + " ")
     let start = result.startIndex
-    if let selection = buffer.selection(index) {
+    let selection = buffer.selection(index)
+    if let selection {
       let a = result.characters.index(start, offsetBy: selection.lowerBound)
       let b = result.characters.index(start, offsetBy: selection.upperBound)
       result[a..<b].foregroundColor = colors.text
       result[a..<b].backgroundColor = colors.fill
+    }
+    for span in buffer.spans(index) {
+      colors.apply(span, selection: selection, to: &result)
     }
     if index == buffer.cursor.row {
       let i = result.characters.index(start, offsetBy: buffer.cursor.col)
