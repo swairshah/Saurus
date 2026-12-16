@@ -720,6 +720,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["label"] = b.Label
 		return done("block_label_changed")
 	}
+	if method == "session.new_split" || method == "session.move_block" {
+		if err := validateSplitRatio(p); err != nil {
+			return nil, err
+		}
+	}
 	if detached != nil {
 		switch method {
 		case "block.close":
@@ -910,13 +915,21 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err := d.allowLayout(len(w.keys()), obj(p, "layout")); err != nil {
 			return nil, err
 		}
+		var bounds Rect
+		if method == "session.new_layer" {
+			var err error
+			bounds, err = floatingBounds(p, peer)
+			if err != nil {
+				return nil, err
+			}
+		}
 		node, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, peer.ID)
 		if e != nil {
 			return nil, e
 		}
 		if method == "session.new_layer" {
 			newLayer := layer(node, true)
-			newLayer.setBounds(p)
+			newLayer.Bounds = bounds
 			w.Layers = append(w.Layers, newLayer)
 			ok["layer_id"] = newLayer.ID
 		} else {
@@ -945,6 +958,12 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ok["zoomed"] = w.Zoom != ""
 		return done("session_view_changed")
 	case "session.resize_pane":
+		if before := str(p, "before_block_id"); before != "" {
+			l = w.layer(before)
+			if l == nil {
+				return nil, badRequest("unknown pane")
+			}
+		}
 		split := l.Root.find(str(p, "split_id"))
 		if split == nil {
 			for n := l.Root; n != nil && n.Block == ""; {
@@ -962,7 +981,17 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if split == nil || split.ID == "" {
 			return nil, fmt.Errorf("no matching border")
 		}
-		split.Ratio = clamp(num(p, "ratio", split.Ratio+num(p, "delta", 0)), .05, .95)
+		ratio := num(p, "ratio", 0)
+		if _, explicit := p["ratio"]; !explicit && p["delta"] != nil {
+			ratio = clamp(split.Ratio+num(p, "delta", 0), .05, .95)
+		}
+		if !(ratio > 0 && ratio < 1) {
+			return nil, badRequest("ratio must be greater than 0 and less than 1")
+		}
+		if split.Ratio == ratio {
+			return M{"revision": s.Revision}, nil
+		}
+		split.Ratio = ratio
 		return done("session_view_changed")
 	case "session.swap_blocks", "session.move_block":
 		other := first(str(p, "other_block_id"), str(p, "anchor_block_id"), w.nearest(key, str(p, "toward")))
@@ -996,13 +1025,17 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		d.focus(peer, s, dest, key)
 		return done("session_view_changed")
 	case "session.float_block":
+		bounds, err := floatingBounds(p, peer)
+		if err != nil {
+			return nil, err
+		}
 		if len(l.Root.leaves()) == 1 {
 			return nil, fmt.Errorf("split the pane before floating it")
 		}
 		n := l.Root.find(key)
 		l.Root = l.Root.cut(key)
 		f := layer(n, true)
-		f.setBounds(p)
+		f.Bounds = bounds
 		w.Layers = append(w.Layers, f)
 		w.Zoom = ""
 		ok["layer_id"] = f.ID
@@ -1029,7 +1062,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		switch method {
 		case "session.resize_layer":
-			l.setBounds(p)
+			bounds, err := floatingBounds(p, peer)
+			if err != nil {
+				return nil, err
+			}
+			if bounds == l.Bounds {
+				return M{"revision": s.Revision}, nil
+			}
+			l.Bounds = bounds
 		case "session.raise_layer", "session.lower_layer":
 			raising := method == "session.raise_layer"
 			idx := 1
@@ -1061,19 +1101,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return done("session_view_changed")
 	default:
 		return nil, fmt.Errorf("unknown method %q", method)
-	}
-}
-func (l *Layer) setBounds(p M) {
-	if a := list(p, "bounds"); len(a) == 4 {
-		for i, v := range a {
-			if f, ok := v.(float64); ok {
-				l.Bounds[i] = f
-			}
-		}
-	}
-	for i := 0; i < 2; i++ {
-		l.Bounds[i+2] = clamp(l.Bounds[i+2], .14, 1)
-		l.Bounds[i] = clamp(l.Bounds[i], 0, 1-l.Bounds[i+2])
 	}
 }
 func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, error) {

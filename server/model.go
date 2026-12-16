@@ -129,13 +129,26 @@ func (n *Node) cut(key string) *Node {
 	}
 	return n
 }
+func validateSplitRatio(p M) error {
+	if p["ratio"] != nil {
+		if r := num(p, "ratio", -1); !(r >= 0 && r < 1) {
+			return badRequest("invalid split ratio")
+		}
+	}
+	return nil
+}
+
 func (n *Node) split(o M, newNode *Node) {
 	old := *n
 	a, b := &old, newNode
 	if str(o, "side") == "before" {
 		a, b = b, a
 	}
-	*n = Node{ID: id("split"), Direction: first(str(o, "direction"), "horizontal"), Ratio: clamp(num(o, "ratio", .5), .05, .95), Before: a, After: b}
+	ratio := num(o, "ratio", .5)
+	if ratio == 0 {
+		ratio = .5
+	}
+	*n = Node{ID: id("split"), Direction: first(str(o, "direction"), "horizontal"), Ratio: ratio, Before: a, After: b}
 }
 
 type Layer struct {
@@ -398,11 +411,39 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 	d.blocks[b.ID] = b
 	return &Node{Block: b.ID}, nil
 }
+func defaultFloatBounds() Rect { return Rect{.16, .14, .68, .68} }
+
+// Decode both wire representations before allocating blocks or editing a tree.
+func floatingBounds(p M, peer *Peer) (Rect, error) {
+	if p["bounds"] == nil && (peer.gui || peer.revision == 0) {
+		return defaultFloatBounds(), nil
+	}
+	values := list(p, "bounds")
+	if m, ok := p["bounds"].(M); ok {
+		values = []any{m["x"], m["y"], m["w"], m["h"]}
+	}
+	var r Rect
+	if len(values) != len(r) {
+		return r, badRequest("expected four bounds coordinates")
+	}
+	for i, value := range values {
+		n, ok := value.(float64)
+		if !ok || !(n >= 0 && n <= 1) {
+			return Rect{}, badRequest("invalid bounds coordinate")
+		}
+		r[i] = n
+	}
+	if r[2] == 0 || r[3] == 0 || r[0]+r[2] > 1 || r[1]+r[3] > 1 {
+		return Rect{}, badRequest("bounds must have positive size and fit inside the window")
+	}
+	return r, nil
+}
+
 func layer(root *Node, floating bool) *Layer {
 	l := &Layer{ID: id("layer"), Root: root, Kind: "tiled", Bounds: Rect{0, 0, 1, 1}}
 	if floating {
 		l.Kind = "floating"
-		l.Bounds = Rect{.16, .14, .68, .68}
+		l.Bounds = defaultFloatBounds()
 	}
 	return l
 }

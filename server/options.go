@@ -136,6 +136,9 @@ func layoutSize(layout M, depth int) (int, error) {
 		return 1, err
 	}
 	split := obj(layout, "split")
+	if err := validateSplitRatio(split); err != nil {
+		return 0, err
+	}
 	n, err := layoutSize(obj(split, "before"), depth+1)
 	if err != nil {
 		return 0, err
