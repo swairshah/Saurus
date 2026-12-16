@@ -262,6 +262,53 @@ type terminalSizeRequest struct {
 	updated                   time.Time
 }
 
+func (d *Server) requestGrid(peer *Peer, b *Block, size terminalSizeRequest) error {
+	// Remember a spectator's size without disturbing the current owner.
+	if b.Owner == "" || b.Owner == peer.ID {
+		if err := d.resizeTerminal(b, size, peer); err != nil {
+			return err
+		}
+	}
+	b.desired[peer.ID] = size
+	return nil
+}
+
+func (d *Server) measureWatchedPanes(peer *Peer, p M) error {
+	sizes := obj(p, "sizes")
+	if len(sizes) == 0 {
+		return nil
+	}
+	// Validate the entire split before changing a grid. A closing pane may
+	// already be gone, and an unrelated ID must never resize another PTY.
+	requests := map[*Block]terminalSizeRequest{}
+	for _, id := range list(p, "blocks") {
+		key, _ := id.(string)
+		b := d.blocks[key]
+		if b == nil || b.held || b.Creator != terminal || sizes[key] == nil {
+			continue
+		}
+		args := obj(sizes, key)
+		cols, rows := num(args, "cols", num(args, "columns", 0)), num(args, "rows", 0)
+		if cols < 1 || cols > 1024 || rows < 1 || rows > 512 || cols != float64(int(cols)) || rows != float64(int(rows)) {
+			return badRequest("invalid terminal size")
+		}
+		size := terminalSizeRequest{cols: int(cols), rows: int(rows), updated: time.Now()}
+		// The first drawable can report zero pixels. Until both metrics
+		// arrive, retain the working cell dimensions on the server.
+		w, h := num(args, "cell_width_px", 0), num(args, "cell_height_px", 0)
+		if w > 0 && h > 0 && w <= 65535 && h <= 65535 && w == float64(int(w)) && h == float64(int(h)) {
+			size.width, size.height = int(w), int(h)
+		}
+		requests[b] = size
+	}
+	for b, size := range requests {
+		if err := d.requestGrid(peer, b, size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) error {
 	cols, rows := size.cols, size.rows
 	if size.width <= 0 {

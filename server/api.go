@@ -222,6 +222,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.send(encoded(d.desktopState(d.desktopSession(peer))))
 		return M{"client_id": peer.ID}, nil
 	case "saurus.watch":
+		// Apply AppKit's first real measurements under the same lock as
+		// the grid handoff and snapshot. Old clients resize separately.
+		if err := d.measureWatchedPanes(peer, p); err != nil {
+			return nil, err
+		}
 		changes := ownershipChanges{}
 		desired := map[string]*Block{}
 		selected := str(p, "prefetch_session_id")
@@ -1293,11 +1298,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 			return nil, fmt.Errorf("invalid terminal size")
 		}
 		size := terminalSizeRequest{cols, rows, int(num(a, "cell_width_px", 0)), int(num(a, "cell_height_px", 0)), time.Now()}
-		b.desired[peer.ID] = size
-		if b.Owner != "" && b.Owner != peer.ID {
-			return M{}, nil
-		}
-		return M{}, d.resizeTerminal(b, size, peer)
+		return M{}, d.requestGrid(peer, b, size)
 	case "clear", "reset":
 		seq := "\x18\x1bc" // Cancel an unfinished escape sequence before RIS.
 		if name == "reset" {

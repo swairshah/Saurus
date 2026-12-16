@@ -109,8 +109,8 @@ func (d *Server) desktopState(active string) M {
 	maps.Copy(config, d.config.meta)
 	return M{
 		"type": "state", "extended_status": true, "selection_ranges": true, "live_programs": true,
-		"terminal_notifications": true,
-		"state":                  state, "config": config, "config_error": d.configError, "seq": d.seq,
+		"terminal_notifications": true, "sizes_on_watch": true,
+		"state": state, "config": config, "config_error": d.configError, "seq": d.seq,
 	}
 }
 func closedEvent(sid string, b *Block, reason string) M {

@@ -224,6 +224,45 @@ func TestSignedResume(t *testing.T) {
 	}
 }
 
+func TestDesktopWatchMeasurements(t *testing.T) {
+	f := setup(t)
+	a := f.create()
+	b := str(f.call("session.new_split", M{"anchor_id": a, "layout": leaf("/bin/cat")}), "block_id")
+	f.call("saurus.subscribe", M{})
+	if !flag(f.call("saurus.state", M{}), "sizes_on_watch", false) {
+		t.Fatal("desktop cannot discover measured watches")
+	}
+	grid := func(cols float64) M {
+		return M{"cols": cols, "rows": 29.0, "cell_width_px": 10.0, "cell_height_px": 19.0}
+	}
+	size := func(id string) M { return f.call(terminal+".size", M{"block_id": id}) }
+	args := M{"blocks": []any{a, b}, "sizes": M{a: grid(62), b: grid(0)}}
+	if _, err := f.d.call(f.p, "saurus.watch", args); err == nil || num(size(a), "columns", 0) != 80 || str(size(a), "owner") != "" {
+		t.Fatal("invalid split changed a sibling")
+	}
+	args["blocks"] = []any{a}
+	obj(args, "sizes")[b] = grid(66)
+	f.call("saurus.watch", args)
+	if num(size(a), "columns", 0) != 62 || num(size(a), "cell_height_px", 0) != 19 || num(size(b), "columns", 0) != 80 {
+		t.Fatal("measurement escaped the watch", size(a), size(b))
+	}
+	obj(args, "sizes")[a] = M{"cols": 61, "rows": 30, "cell_width_px": 0, "cell_height_px": 0}
+	f.call("saurus.watch", args)
+	if num(size(a), "columns", 0) != 61 || num(size(a), "cell_width_px", 0) != 10 || num(size(a), "cell_height_px", 0) != 19 {
+		t.Fatal("provisional metrics erased the measured cells", size(a))
+	}
+	g := fixture{t, f.d, &Peer{ID: "client:spectator", Info: M{}, watch: map[string]*Block{}, out: make(chan []byte, 100)}}
+	g.call("saurus.subscribe", M{})
+	g.call("saurus.watch", M{"blocks": []string{a}, "interactive": a, "sizes": M{a: grid(83)}})
+	if str(size(a), "owner") != f.p.ID || num(size(a), "columns", 0) != 61 {
+		t.Fatal("a second viewer resized the shell", size(a))
+	}
+	f.call("saurus.watch", M{})
+	if str(size(a), "owner") != g.p.ID || num(size(a), "columns", 0) != 83 {
+		t.Fatal("viewer lost the grid on handoff", size(a))
+	}
+}
+
 func TestDesktopHandOff(t *testing.T) {
 	f := setup(t)
 	a := f.create()
