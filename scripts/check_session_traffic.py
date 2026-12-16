@@ -1,5 +1,6 @@
 """Measure only bytes sent over disposable lab sockets. No terminal contents are logged."""
 import argparse
+from base64 import b64decode
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import time
 from check_remote_latency import delayed
 from check_rex_desktop import desktop, wait_for
 from compare import REX, SAURUS, endpoint
+from reverse import bridge
 
 
 class Meter:
@@ -118,6 +120,41 @@ def measured(server, reference):
                      lambda: not owner(first) and not owner(second))
 
 
+def completed_history():
+    """A long finished log must stay on the server until its tab is selected."""
+    meter = Meter()
+    with endpoint(REX) as lab, delayed(lab, 0, meter=meter) as address:
+        def create(name, command):
+            info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                  "stty raw -echo; printf ready; " + command + "exec /bin/cat"))
+            return info["session_id"], info["initial_windows"][0]["block_ids"][0]
+
+        sid, job = create("Job", r"read -r start; printf '\033]7501;state=working:app=codex\007'; "
+                          r"sleep .15; /usr/bin/yes 'a line of background output' | head -n 20000; "
+                          r"printf 'DONE>\033]7501;state=done:app=codex\007'; ")
+        other, visible = create("Current", "")
+        grid = {"cols": 86, "rows": 25, "cell_width_px": 9, "cell_height_px": 18}
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for session, blocks in [(sid, [job]), (other, [job, visible])]:
+                send("saurus.watch", blocks=blocks, sizes={blocks[-1]: grid}, prefetch_session_id=session)
+                until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
+            send("block.method", block_id=job, method="write", args={"data": "x\n"})
+            until(lambda m: m["type"] == "state" and any(
+                b["block_id"] == job and b.get("state") == "done" for s in m["state"]["sessions"]
+                for w in s["windows"] for layer in w["layers"] for b in layer["blocks"]))
+            reported = meter.bytes
+            time.sleep(.4)
+            finished = meter.bytes
+            send("saurus.prepare_tab", block_id=job)
+            send("saurus.watch", blocks=[job, visible], prefetch_session_id=sid)
+            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
+            assert b64decode(replay["data"]).count(b"DONE>") == 1
+            assert finished - reported < 64 * 1024 and meter.bytes - finished > 512 * 1024
+            print(f"20,000-line Rex job, {finished - reported} bytes after completion and "
+                  f"{meter.bytes - finished} bytes on selection.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also measure a private Rex.app")
@@ -125,3 +162,4 @@ if __name__ == "__main__":
         measured(REX, True)
     for executable in (REX, SAURUS):
         measured(executable, False)
+    completed_history()

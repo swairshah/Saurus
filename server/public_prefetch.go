@@ -13,11 +13,13 @@ import (
 // AppKit measures the destination. Limit both concurrent opens and memory.
 const maxPrefetchedPanes = 16
 const prefetchPrefix = "desktop:prefetch:"
+const maxCompletionRows = 4096
 
 type prefetchedPane struct {
 	sid, bid, request string
 	stop              chan struct{}
 	resume            bool
+	history, ticket   string
 
 	// The socket reader and the desktop loop meet once, when a pane is
 	// selected. Each byte goes into either the initial replay or live output.
@@ -71,7 +73,7 @@ func (p *prefetchedPane) takeOpening(o *terminalOpen) <-chan *terminalStream {
 	if p.closed || p.stream != nil {
 		return nil
 	}
-	if p.request != "" {
+	if p.request != "" || p.history != "" {
 		o.dial, p.dial = p.dial, nil
 		return nil
 	}
@@ -224,7 +226,18 @@ func (d *publicDesktop) prefetch(sid string) error {
 		}
 		p := &prefetchedPane{sid: session, bid: bid, request: id, stop: make(chan struct{}), resume: session != sid}
 		if p.resume {
-			// Overlap the WebSocket upgrade with ticket delivery.
+			// A snapshot includes the whole scrollback. Rex's size method
+			// gives only the grid, so check whether one distant cell exists
+			// without formatting or storing a copy of the entire transcript.
+			point := M{"tag": "screen", "x": 0, "y": maxCompletionRows}
+			p.history, err = d.sendControl(prefetchPrefix, "block.method", M{
+				"session_id": session, "block_id": bid, "method": "format",
+				"args": M{"area": M{"from": point, "to": point}},
+			})
+			if err != nil {
+				return err
+			}
+			// Overlap the WebSocket upgrade with both control replies.
 			p.dial = d.startTerminalDial()
 		}
 		d.previews[bid] = p
@@ -237,15 +250,33 @@ func (d *publicDesktop) prefetchReply(id string, response M) bool {
 		return false
 	}
 	for _, p := range d.previews {
-		if p.request == id {
-			p.request = ""
-			if ticket := str(obj(response, "payload"), "ticket"); ticket != "" && response["error"] == nil {
-				go d.readAhead(p, ticket)
-			} else {
+		switch id {
+		case p.history:
+			p.history = ""
+			// Only the expected out-of-bounds response confirms a short
+			// screen. With large or unknown histories wait for selection.
+			failure := obj(response, "error")
+			if str(failure, "code") != "bad_request" || !strings.Contains(str(failure, "message"), "outside the terminal") {
+				p.request, p.ticket = "", ""
 				p.close()
+				return true
 			}
-			break
+		case p.request:
+			p.request = ""
+			p.ticket = str(obj(response, "payload"), "ticket")
+			if p.ticket == "" || response["error"] != nil {
+				p.history, p.ticket = "", ""
+				p.close()
+				return true
+			}
+		default:
+			continue
 		}
+		if p.history == "" && p.request == "" {
+			go d.readAhead(p, p.ticket)
+			p.ticket = ""
+		}
+		break
 	}
 	return true
 }

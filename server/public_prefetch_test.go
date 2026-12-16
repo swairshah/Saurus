@@ -33,6 +33,30 @@ func TestCompletedPreviewOpeningTransfer(t *testing.T) {
 	}
 }
 
+func TestCompletedPreviewDefersLargeAndUnknownHistories(t *testing.T) {
+	for _, result := range []M{
+		{"payload": M{"content": " "}},
+		{"error": M{"code": "unsupported"}},
+		{"error": M{"code": "bad_request", "message": "no such block"}},
+	} {
+		for _, historyFirst := range []bool{true, false} {
+			const check, ticket = prefetchPrefix + "1", prefetchPrefix + "2"
+			p := &prefetchedPane{resume: true, history: check, request: ticket, stop: make(chan struct{})}
+			d := publicDesktop{previews: map[string]*prefetchedPane{"job": p}}
+			if historyFirst {
+				d.prefetchReply(check, result)
+			}
+			d.prefetchReply(ticket, M{"payload": M{"ticket": "pending"}})
+			if !historyFirst {
+				d.prefetchReply(check, result)
+			}
+			if !p.closed || p.ticket != "" || p.request != "" || p.history != "" {
+				t.Fatalf("used a speculative ticket for %v, history first=%v", result, historyFirst)
+			}
+		}
+	}
+}
+
 func TestCompletedSessionPrefetch(t *testing.T) {
 	const sid, bid = "elsewhere", "background"
 	view := M{"windows": []any{M{"layers": []any{M{"blocks": []any{M{"block_id": bid}}}}}}}
