@@ -132,7 +132,7 @@ Press ⌘. to see Activity. A split tab can have several reporting panes. Select
 
 When an agent finishes or a terminal exits successfully, Saurus plays a short chime. A background pane gets a soft blue dot on its program icon. Visit that pane to clear the dot. In a split tab, visiting a different pane leaves the dot in place. A terminal that closes automatically can still sound the chime.
 
-Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. **Play sounds** and **Volume** apply across statuses. Mute a tab from its context menu to silence it. Closing a tab yourself does not play the completion sound.
+Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. These choices take effect in open windows. **Play sounds** and **Volume** apply across statuses. Mute a tab from its context menu to silence it. Closing a tab yourself does not play the completion sound.
 
 To see macOS banners from tools that send OSC 9 or OSC 777, enable **Settings → Notifications → Show terminal notifications** and allow notifications in macOS. While Saurus is inactive, messages can come from any unmuted tab, including a background session on Rex Server. Click a banner to focus the reporting pane in its current window. Older Saurus helpers can only report messages from visible terminals.
 
