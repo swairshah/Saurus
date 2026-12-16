@@ -128,6 +128,10 @@ Click the filter button at the foot of the sidebar. Choose **Online Hosts** to f
 
 Press ⌘. to see Activity. A split tab can have several reporting panes. Select one to focus that pane. The Dock badge counts a tab once even when two panes have unread updates. With horizontal tabs, Activity and ⌥⌘F open a searchable popup. Use the arrow keys to move, Return to visit a pane and Escape to dismiss it.
 
+When an agent finishes or a terminal exits successfully, Saurus plays a short chime. A background pane gets a soft blue dot on its program icon. Visit that pane to clear the dot. In a split tab, visiting a different pane leaves the dot in place. A terminal that closes automatically can still sound the chime.
+
+Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. **Play sounds** and **Volume** apply across statuses. Mute a tab from its context menu to silence it. Closing a tab yourself does not play the completion sound.
+
 Enable **Settings → Interface → Show Back and Forward buttons** to put history controls in the sidebar or toolbar. Click to step through visits or press and hold to pick a destination. History remembers the focused pane and zoom, and skips panes that were closed.
 
 Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
