@@ -1,9 +1,10 @@
-"""Keep Lua callbacks busy while a second client sends a numbered burst."""
+"""Check Lua event delivery and reloads while callbacks are busy."""
 
 import json
 from pathlib import Path
 import select
 import subprocess
+import time
 
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
@@ -90,7 +91,65 @@ def check(server, client, count=240):
         print(f"{Path(client).name} on {Path(server).name} delivered all {count} callbacks in order.")
 
 
+def reload_action(server, valid):
+    with endpoint(server) as lab:
+        lab("new", "work", "--shell=none", "--", "/bin/cat")
+        config = lab.home / "init.lua"
+        start = lab.home / "started"
+        release = lab.home / "release"
+        late = lab.home / "late"
+        config.write_text(f'''
+local dir = {json.dumps(str(lab.home) + "/")}
+rex.action{{name="hold", title="Hold", run=function()
+    assert(io.open(dir.."started", "w")):close()
+    -- Stay inside the VM. Waiting on a child process would only check
+    -- cancellation of that process, not cancellation of Lua execution.
+    local deadline = os.clock() + 4
+    repeat
+        local file = io.open(dir.."release", "r")
+        if file then file:close() break end
+        assert(os.clock() < deadline, "test did not release handler")
+    until false
+    assert(io.open(dir.."late", "w")):close()
+    return "settled"
+end}}
+rex.action{{name="who", title="Who", run=function() return "old" end}}
+''')
+        lab("config", "reload")
+        proc = subprocess.Popen([REX, "-S", lab.address, "--autostart=false", "do", "hold"],
+                                env=lab.env, cwd=lab.home, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 3
+            while not start.exists() and proc.poll() is None and time.monotonic() < deadline:
+                time.sleep(.01)
+            assert start.exists(), "action did not start"
+            replacement = 'rex.action{name="who", title="Who", run=function() return "new" end}'
+            config.write_text(replacement if valid else "syntax ??")
+            try:
+                lab("config", "reload")
+            except ValueError:
+                assert not valid
+            else:
+                assert valid
+            release.touch()
+            out, err = proc.communicate(timeout=5)
+            if valid:
+                assert proc.returncode and "reload" in err and not late.exists(), (out, err)
+            else:
+                assert not proc.returncode and json.loads(out) == "settled" and late.exists(), (out, err)
+            assert json.loads(lab("do", "who")) == ("new" if valid else "old")
+        finally:
+            release.touch()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 if __name__ == "__main__":
     for executable in (REX, SAURUS):
         for cli in (REX, SAURUS):
             check(executable, cli)
+        for valid in (True, False):
+            reload_action(executable, valid)
+        print(f"{Path(executable).name} cancelled a busy action only after a successful reload.")
