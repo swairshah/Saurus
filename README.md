@@ -578,6 +578,8 @@ When you select a terminal running a full-screen app such as Vim, Saurus asks th
 
 When you switch tabs, Saurus keeps recently visited terminals in the selected session up to date. A background pane can retain its terminal size. Only visible panes can send keystrokes or new size requests from their views.
 
+When you first open a tab on Rex Server, Saurus can send keystrokes as soon as the server confirms the pane and its size, even while the first screen is loading. Wait for the prompt if you need to check which program has focus.
+
 When you leave a session on Rex Server, Saurus closes its terminal streams and keeps listening for status changes. Programs keep running and completion alerts still arrive. When you return, Saurus refreshes the visible panes first. You can type while the screen refreshes. The server’s snapshot determines how much history is available.
 
 If an image upload finishes after you switch sessions, Saurus sends the path to the original pane. It can refresh that pane without waiting for you to switch back. On Saurus Server, hidden sessions continue to receive short updates until a pane produces 8 KiB of output. Older servers may continue streaming all output.
