@@ -1,6 +1,6 @@
 # Remote terminal performance
 
-We ran Saurus on a Mac against Rex Server from Rex build 2435. A local relay added 60 ms of delay in each direction. The comparison measures changes in Saurus. Actual display time, bandwidth limits, loss, tailnet routing and the Rex Mac app are outside these measurements.
+We ran Saurus on a Mac against Rex Server from Rex build 2435. Unless noted otherwise, a local relay added 60 ms of delay in each direction. The comparison measures changes in Saurus. Actual display time, bandwidth limits, loss, tailnet routing and the Rex Mac app are outside these measurements.
 
 ## Restoring a saved tab
 
@@ -39,6 +39,25 @@ These times end at the helper. The sub-millisecond result measures delivery of a
 | Four panes on Rex Server, then another session, then back | 353, 332, 10 ms |
 | Four panes on Saurus Server, then another session, then back | 201, 174, 8 ms |
 
+## Typing after dragging a divider
+
+The [Mac drag test](../Tests/RemoteTerminalTests.swift) opens two Ghostty panes in a hidden 1,100 × 520 point AppKit window. It sends 24 mouse movements of seven points each, about 16 ms apart, and pastes a marker immediately after mouse-up. The relay adds 120 ms round-trip latency to a private Rex Server. Each measurement uses the same two PTYs for the entire drag.
+
+| Measurement | Before, `75c58e0` | After, `718cd9d` |
+| --- | ---: | ---: |
+| Distance the left pane grew by mouse-up, in points | 21 | 168, 168, 168 |
+| Time from release to marker in the Ghostty viewport, in ms | 3,903 | 127, 142, 134 |
+
+The baseline is a single reproduction. The earlier build waited for the remote layout and sent each pane’s grid change only after the previous reply. The new build draws the divider locally, with at most one outstanding request per divider. The helper sends terminal sizes and keystrokes through the same ordered queue when the server advertises both actions. A server snapshot older than the resize reply can no longer move the divider backwards.
+
+A separate [test with replies held back](../scripts/check_remote_latency.py) checks the two terminal widths and input from an independent connection. The native test also checks that each PTY matches its Ghostty view and that Balance Splits supersedes pending keyboard moves. These checks measure the Saurus client on this Mac, up to the text available in Ghostty. They exclude physical display scanout, real network loss and the Rex Mac client.
+
+## Moving and resizing a floating pane
+
+The [floating pane test](../scripts/check_floating.py) adds 180 ms of round-trip delay. It measures the terminal frame during the last drag event and again 55 ms after mouse-up. Before the fix, a move of 100 points right and 60 points down snapped back to its starting position at release. A resize from 480 × 253 to 540 × 283 points also reverted while the server was processing the request.
+
+With the fix, each frame stayed in place at release on both Rex Server and Saurus Server. The test then moved the same terminal left and up using keyboard commands. An independent client checked the final position, size and pane ID.
+
 ## Reproduce on macOS
 
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.
@@ -47,6 +66,7 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 python3 scripts/check_remote_startup.py
 python3 scripts/check_remote_latency.py
 python3 scripts/check_remote_launch.py --packaged --native
+python3 scripts/check_floating.py
 ```
 
 To compare two helpers, add `--baseline /path/to/previous/saurus` to the first command. The second command also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
