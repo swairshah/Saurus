@@ -493,11 +493,8 @@ for _,direction in ipairs({"horizontal","vertical"}) do
 end
 function rex.host(h)
   loadOnly("host")
-  if type(h) ~= "table" then h={} end
-  local addresses=h.endpoints
-  if h.endpoint and not addresses then addresses={h.endpoint} end
-  table.insert(meta.declared_hosts, {label=h.label, endpoints=addresses, id=h.id,
-    icon=h.icon, source=source()})
+  local host=_declare_host(h,source())
+  if host then table.insert(meta.declared_hosts,host) end
 end
 function rex.servers() return _servers() end
 function rex.server(label)

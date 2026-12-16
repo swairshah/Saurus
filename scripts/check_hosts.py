@@ -10,6 +10,64 @@ from compare import REX, SAURUS, endpoint
 from reverse import bridge
 
 
+def declarations(server):
+    source = """local list={"ssh://office.invalid","unix:///tmp/example.sock"}
+rex.host{label="Office",endpoints=list,id="host:6F5E4057C2F04ECAB92DE857FD440001",icon=""}
+list[1]="ssh://changed.invalid"
+rex.host{label="office",endpoint="ssh://duplicate.invalid"}
+rex.host{label="Both",endpoint="x",endpoints={"y"}}
+rex.host{label="Wrong",endpoint="x",icon=function()end}
+rex.host{label="Empty",endpoints={}}
+rex.host{label="Typo",endpoint="x",name="wrong"}
+rex.host{label="Invalid",endpoints={"x","ftp://example.invalid"}}
+rex.host{label="BadID",endpoint="x",id="host:bad"}
+rex.host{label="BadList",endpoints={[2]="two"}}
+rex.host{label="Mixed",endpoints={"x",false}}
+rex.host{label="Later",endpoint="ssh://later.invalid"}
+"""
+    with endpoint(server) as lab:
+        path = lab.home / "init.lua"
+        path.write_text(source)
+        report = json.loads(subprocess.check_output(
+            [server, "config", "check", str(path), "--json"],
+            env=lab.env, cwd=lab.home, timeout=10,
+        ))
+        assert not report["settings_incomplete"]
+        reload = json.loads(lab("api", "call", "server.config_reload", "{}"))
+        warnings = report["diagnostics"]
+        assert len(warnings) == 7 and warnings == reload["diagnostics"], reload
+        result = json.loads(lab("api", "call", "hosts.list", "{}"))
+        assert result["diagnostics"][:7] == warnings and len(result["diagnostics"]) == 9
+        later, office = result["hosts"]
+        assert office["endpoints"] == ["ssh://office.invalid", "unix:///tmp/example.sock"]
+        assert office["id"] == "host:6f5e4057-c2f0-4eca-b92d-e857fd440001"
+        assert later["label"] == "Later"
+        # Generated IDs are private to the host store. Their stability matters
+        # to saved edits, including when the declaration changes case or address.
+        key = later.pop("id")
+        path.write_text('rex.host{label="later",endpoint="ssh://new.invalid"}\n')
+        assert not json.loads(lab("api", "call", "server.config_reload", "{}")).get("diagnostics")
+        updated = json.loads(lab("api", "call", "hosts.list", "{}"))
+        assert not updated.get("diagnostics") and len(updated["hosts"]) == 1, updated
+        assert updated["hosts"][0]["id"] == key and updated["hosts"][0]["label"] == "later"
+        path.write_text(
+            'rex.host{label="Later",endpoint="ssh://first.invalid"}\n'
+            'rex.host{label="LATER",endpoint="ssh://duplicate.invalid"}\n'
+        )
+        lab("api", "call", "server.config_reload", "{}")
+        duplicate = json.loads(lab("api", "call", "hosts.list", "{}"))
+        saved, = duplicate["hosts"]
+        saved["label"] = "Renamed"
+        lab("api", "call", "hosts.put", json.dumps({"host": saved}))
+        edited = json.loads(lab("api", "call", "hosts.list", "{}"))
+        assert [v["label"] for v in edited["hosts"]] == ["Renamed"]
+        assert edited["diagnostics"] == duplicate["diagnostics"]
+        lab("api", "call", "hosts.remove", json.dumps({"id": key}))
+        hidden = json.loads(lab("api", "call", "hosts.list", "{}"))
+        assert not hidden["hosts"] and hidden["diagnostics"] == duplicate["diagnostics"]
+        return result["hosts"], result["diagnostics"]
+
+
 def check(server):
     with endpoint(server) as lab:
 
@@ -142,6 +200,9 @@ def fallback():
 
 
 if __name__ == "__main__":
+    reference, current = declarations(REX), declarations(SAURUS)
+    assert reference == current, (reference, current)
+    print("Lua hosts matched across config checks, reloads and host listings.")
     check(REX)
     check(SAURUS)
     fallback()

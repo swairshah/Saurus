@@ -1,10 +1,75 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestLuaHostValidationAndReload(t *testing.T) {
+	f := setup(t)
+	const source = `local addresses={"ssh://office.invalid","unix:///tmp/example.sock"}
+rex.host{label="Office",endpoints=addresses,id="host:6F5E4057C2F04ECAB92DE857FD440001",icon=""}
+addresses[1]="ssh://changed.invalid"
+rex.host{label="Wrong",endpoint="x",endpoints={"y"}}
+rex.host{label="Wrong",endpoint="x",icon=function() end}
+rex.host{label="Wrong",endpoint="x",id="other"}
+rex.host{label="Wrong",endpoints={[2]="x"}}
+rex.host{label="Wrong",endpoints={"x",false}}
+rex.host{label="Wrong",endpoint="x",typo=1}
+rex.host{label="Duplicate",endpoint="x",id="host:6f5e4057-c2f0-4eca-b92d-e857fd440001"}
+rex.host{label="office",endpoint="ssh://other.invalid"}
+rex.host{label="Invalid",endpoints={"x","ftp://example.invalid"}}
+rex.host{label="Later",endpoint="ssh://second.invalid"}
+rex.action{name="after",title="Still available",run=function()return 7 end}`
+	if err := os.WriteFile(configPath(), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(configPath())
+	if err != nil || report["settings_incomplete"] != false {
+		t.Fatal(err, report)
+	}
+	ds := report["diagnostics"].([]M)
+	if len(ds) != 6 {
+		t.Fatal(ds)
+	}
+	for i, d := range ds {
+		if d["source"] != fmt.Sprintf("init.lua:%d", i+4) || d["severity"] != "warning" {
+			t.Fatal(i, d)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if reload := f.call("server.config_reload", M{}); !reflect.DeepEqual(ds, asMaps(reload, "diagnostics")) {
+			t.Fatal(reload)
+		}
+		list := f.call("hosts.list", M{})
+		office := namedHost(list, "Office")
+		if len(asMaps(list, "hosts")) != 2 || namedHost(list, "Later") == nil ||
+			office["id"] != "host:6f5e4057-c2f0-4eca-b92d-e857fd440001" || office["icon"] != nil ||
+			!reflect.DeepEqual(hostAddresses(office), []string{"ssh://office.invalid", "unix:///tmp/example.sock"}) {
+			t.Fatal(list)
+		}
+		issues := asMaps(list, "diagnostics")
+		if len(issues) != 9 || !reflect.DeepEqual(issues[:6], ds) ||
+			!strings.Contains(str(issues[6], "message"), "endpoints[1]") ||
+			!strings.Contains(str(issues[7], "message"), "already set at init.lua:2") ||
+			!strings.Contains(str(issues[8], "message"), "ssh://office.invalid declared at init.lua:2") {
+			t.Fatal(issues)
+		}
+		if result := f.call("client.action", M{"action": "after"}); result["result"] != float64(7) {
+			t.Fatal(result)
+		}
+	}
+	if err := os.WriteFile(configPath(), []byte(`rex.host{label="Office",endpoint="ssh://example.invalid"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	if list := f.call("hosts.list", M{}); list["diagnostics"] != nil || len(asMaps(list, "hosts")) != 1 {
+		t.Fatal(list)
+	}
+}
 
 func TestDeclaredHostOverlay(t *testing.T) {
 	f := setup(t)

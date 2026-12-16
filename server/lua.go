@@ -29,6 +29,7 @@ type Runtime struct {
 	scriptMode   bool
 	scriptCaller *Peer
 	diagnostics  []M
+	hostWarnings []M
 	public       *publicClient
 	eventSession string
 	work         *processScope
@@ -173,6 +174,7 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
 	register("_encode", encodeLua)
 	register("_setting", r.setResume)
+	register("_declare_host", r.declareHost)
 	register("_log", logLua)
 	register("_diagnostic", r.diagnostic)
 	register("_normalize_keys", normalizeKeys)

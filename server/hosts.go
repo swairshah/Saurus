@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,14 +47,57 @@ func hostAddresses(row M) []string {
 	return values
 }
 
+// Explain failures from the same endpoint parser used to connect. Avoid
+// echoing credentials or a query string from a malformed URL into the UI.
+func hostEndpointProblem(s string, err error) string {
+	switch {
+	case s == "":
+		return "server endpoint is empty"
+	case strings.TrimSpace(s) != s:
+		return "server endpoint has leading or trailing space"
+	}
+	if u, e := url.Parse(s); e == nil && strings.Contains(s, "://") {
+		switch u.Scheme {
+		case "ssh", "http", "https":
+			if u.Hostname() == "" {
+				kind := "server"
+				if u.Scheme == "ssh" {
+					kind = "ssh"
+				}
+				return fmt.Sprintf("%s endpoint %q must include a host", kind, u.Scheme+"://")
+			}
+		case "unix":
+			if u.User == nil && u.RawQuery == "" && u.Fragment == "" {
+				if u.Host != "" {
+					return fmt.Sprintf("Unix server endpoint %q must not include a host", s)
+				}
+				return fmt.Sprintf("Unix server endpoint %q must contain an absolute path", s)
+			}
+		default:
+			return fmt.Sprintf("unsupported server endpoint scheme %q", u.Scheme)
+		}
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "invalid host endpoint"
+}
+
 func validatedHost(data M) (M, error) {
 	h := maps.Clone(data)
 	if h == nil {
 		return nil, badRequest("expected host")
 	}
 	label := str(h, "label")
-	if label == "" || strings.TrimSpace(label) != label || utf8.RuneCountInString(label) > 64 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
-		return nil, badRequest("host label must be 1–64 characters without surrounding whitespace or controls")
+	switch {
+	case label == "":
+		return nil, badRequest("host record label: is empty")
+	case strings.IndexFunc(label, unicode.IsControl) >= 0:
+		return nil, badRequest("host record label: contains control characters")
+	case strings.TrimSpace(label) != label:
+		return nil, badRequest(fmt.Sprintf("host record label: %q has leading or trailing space", label))
+	case utf8.RuneCountInString(label) > 64:
+		return nil, badRequest("host record label: is longer than 64 characters")
 	}
 	if key, ok := h["id"]; ok {
 		if _, ok := key.(string); !ok || !validHostID(str(h, "id")) {
@@ -69,56 +113,86 @@ func validatedHost(data M) (M, error) {
 	}
 	addresses := hostAddresses(h)
 	if len(addresses) == 0 {
-		return nil, badRequest("a host needs at least one endpoint")
+		return nil, badRequest("host record endpoints: is empty, but a host needs at least one endpoint")
 	}
 	normalized := make([]any, len(addresses))
 	for i, s := range addresses {
 		normalized[i] = normalizeHostEndpoint(s)
 		if _, err := hostTarget(s); err != nil || s == "" || strings.TrimSpace(s) != s {
-			return nil, badRequest("invalid host endpoint")
+			return nil, badRequest(fmt.Sprintf("host record endpoints[%d]: %s", i, hostEndpointProblem(s, err)))
 		}
 	}
 	h["endpoints"] = normalized
 	return h, nil
 }
 
-func (d *Server) rebuildHosts() {
-	b := &d.book
-	b.rows = []M{}
-	b.desktop = []M{}
-	b.warnings = nil
-	labels, ids := map[string]bool{}, map[string]bool{}
-	add := func(h M) bool {
-		label := strings.ToLower(str(h, "label"))
-		id := str(h, "id")
-		if labels[label] || ids[id] {
-			return false
+func (b *hostBook) warn(h M, message string) {
+	b.warnings = append(b.warnings, M{"source": h["source"], "severity": "warning", "message": message})
+}
+
+func labelConflict(old M) string {
+	msg := fmt.Sprintf("the label %q is already used by the host at %s", old["label"], hostAddresses(old)[0])
+	if source := str(old, "source"); source != "" {
+		return msg + " declared at " + source
+	}
+	return msg + ", which was stored through the API"
+}
+
+// A saved edit or removal can hide a declaration, but it cannot fix an
+// invalid endpoint or two declarations for the same record in the file.
+func (b *hostBook) declarations(r *Runtime) []M {
+	b.warnings = slices.Clone(r.hostWarnings)
+	ids := map[string]M{}
+	var records, conflicts []M
+	for _, config := range asMaps(r.meta, "declared_hosts") {
+		h, err := validatedHost(config)
+		if err != nil {
+			b.warn(config, fmt.Sprintf("host %q is ignored: %s", config["label"], err))
+			continue
 		}
-		b.rows = append(b.rows, h)
-		labels[label], ids[id] = true, true
-		return true
-	}
-	for _, h := range b.overlay.Records {
-		add(h)
-	}
-	for _, config := range asMaps(d.config.meta, "declared_hosts") {
-		h := maps.Clone(config)
 		if h["id"] == nil {
 			h["id"] = hostID(str(h, "label"))
 		}
 		key := str(h, "id")
+		if old := ids[key]; old != nil {
+			if strings.EqualFold(str(old, "label"), str(h, "label")) {
+				b.warn(h, labelConflict(old))
+			} else {
+				conflicts = append(conflicts, h)
+			}
+			continue
+		}
+		ids[key] = h
+		records = append(records, h)
+	}
+	for _, h := range conflicts {
+		key := str(h, "id")
+		b.warn(h, fmt.Sprintf("%q is already set at %s, so this entry at %s is ignored", key, ids[key]["source"], h["source"]))
+	}
+	return records
+}
+
+func (d *Server) rebuildHosts() {
+	b := &d.book
+	b.rows = []M{}
+	b.desktop = []M{}
+	labels := map[string]M{}
+	for _, h := range b.overlay.Records {
+		labels[strings.ToLower(str(h, "label"))] = h
+		b.rows = append(b.rows, h)
+	}
+	for _, h := range b.declarations(d.config) {
+		key := str(h, "id")
 		if b.overlay.Hidden[key] || b.overlay.Records[key] != nil {
 			continue
 		}
-		v, e := validatedHost(h)
-		if e == nil && add(v) {
+		label := strings.ToLower(str(h, "label"))
+		if old := labels[label]; old != nil {
+			b.warn(h, labelConflict(old))
 			continue
 		}
-		msg := "host label or id is already in use"
-		if e != nil {
-			msg = e.Error()
-		}
-		b.warnings = append(b.warnings, M{"source": str(h, "source"), "severity": "warning", "message": msg})
+		labels[label] = h
+		b.rows = append(b.rows, h)
 	}
 	slices.SortFunc(b.rows, func(a, c M) int {
 		return strings.Compare(strings.ToLower(str(a, "label")), strings.ToLower(str(c, "label")))
