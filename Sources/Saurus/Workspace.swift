@@ -255,7 +255,7 @@ final class Workspace: ObservableObject {
     updateTitle()
     for h in hosts where h.connected {
       for surface in h.surfaces.values { surface.preferences(self) }
-      if publishTheme { sendTheme(h, to: h.watching) }
+      if publishTheme { sendTheme(h, to: Set(h.surfaces.keys)) }
     }
     let defaults = UserDefaults.standard
     for (key, val) in [
@@ -549,7 +549,7 @@ final class Workspace: ObservableObject {
     if let zoom = active?.zoom.nonempty { ids.formIntersection([zoom]) }
     for h in hosts where h.connected {
       let next: Set<String> = h === host ? ids : []
-      let added = next.subtracting(h.watching)
+      let added = next.subtracting(h.surfaces.keys)
       h.watch(next, controller: controller, workspace: self)
       sendTheme(h, to: added)
     }

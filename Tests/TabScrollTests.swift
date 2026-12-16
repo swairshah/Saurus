@@ -83,7 +83,12 @@ private struct ScrollTestTabs: View {
     #expect(ws.tab?.id == tabs[index].id)
     let id = try #require(ws.block?.id)
     let surface = try #require(h.surfaces[id])
-    try await wait("mouse mode") { surface.session.readViewportText()?.contains("READY") == true }
+    // A retained terminal already has READY in memory before SwiftUI has
+    // switched the window's content. Check focus at the first mounted frame.
+    try await wait("mounted mouse mode") {
+      surface.state.attachedPlatformView?.window === window
+        && surface.session.readViewportText()?.contains("READY") == true
+    }
     let view = try #require(surface.state.attachedPlatformView as? AccessibleTerminal)
     let grid = try #require(surface.state.surfaceSize)
     let wheel = PaneWheel()

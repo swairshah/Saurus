@@ -426,7 +426,16 @@ final class Host: Identifiable {
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
-  var placement = [String: String]()
+  struct TabAddress: Equatable {
+    let session, window: String
+  }
+  struct PanePlacement: Equatable {
+    let tab: TabAddress
+    let layer: String
+  }
+  var visibleRemoteTab: TabAddress?
+  var previousRemoteTab: TabAddress?
+  var placement = [String: PanePlacement]()
   var closingBlocks = Set<String>()
   var surfaces = [String: Surface]() {
     didSet {
@@ -444,7 +453,7 @@ final class Host: Identifiable {
   }
   func markClosing(_ ids: Set<String>, pending: Bool) {
     if pending { closingBlocks.formUnion(ids) } else { closingBlocks.subtract(ids) }
-    for id in ids { surfaces[id]?.output.enabled = !pending }
+    for id in ids { surfaces[id]?.output.enabled = !pending && watching.contains(id) }
   }
   var session: Session? { sessions.first { $0.id == active } ?? sessions.first }
   var tab: Tab? { session?.tab }
@@ -469,16 +478,51 @@ final class Host: Identifiable {
   }
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
     self.workspace = workspace
+    guard let bridge else { return }
     // A change of layer mounts a new native NSView. Reattach even if the
     // set of visible terminal IDs stayed identical.
-    var next = [String: String]()
-    for l in tab?.layers ?? [] {
-      for b in l.blocks where ids.contains(b.id) { next[b.id] = l.id }
+    var next = [String: PanePlacement]()
+    var visible: TabAddress?
+    if !ids.isEmpty, let session, let tab {
+      let address = TabAddress(session: session.id, window: tab.id)
+      if self !== workspace.local { visible = address }
+      for layer in tab.layers {
+        for pane in layer.blocks where ids.contains(pane.id) {
+          next[pane.id] = PanePlacement(tab: address, layer: layer.id)
+        }
+      }
     }
-    guard let bridge, watching != ids || placement != next else { return }
-    let previouslyReady = surfaces.contains { $0.value.ready }
+    // Keep one recently displayed remote tab live, including its native
+    // scrollback. Never open unseen panes, keep a different host subscribed
+    // or reuse a view after its pane moves between sessions or layers.
+    let changed = visible != visibleRemoteTab
+    let previous = changed ? visibleRemoteTab : previousRemoteTab
+    if let visible, let previous, previous != visible,
+      let old = sessions.first(where: { $0.id == previous.session })?.tabs.first(where: {
+        $0.id == previous.window
+      }), old.blocks.count <= 4
+    {
+      for layer in old.layers where !layer.minimized {
+        for pane in layer.blocks where old.zoom.isEmpty || old.zoom == pane.id {
+          let id = pane.id
+          let position = PanePlacement(tab: previous, layer: layer.id)
+          guard !closingBlocks.contains(id), placement[id] == position,
+            let surface = surfaces[id], surface.ready, surface.state.attachedPlatformView != nil
+          else { continue }
+          next[id] = position
+        }
+      }
+    }
+    guard changed || watching != ids || placement != next else { return }
+    let previouslyReady = Set(surfaces.compactMap { $1.ready ? $0 : nil })
+    visibleRemoteTab = visible
+    previousRemoteTab = visible == nil ? nil : previous
+    surfaces = surfaces.filter { next[$0.key] != nil && next[$0.key] == placement[$0.key] }
+    for (id, surface) in surfaces where watching.contains(id) != ids.contains(id) {
+      if !ids.contains(id) { surface.park() }
+      surface.output.enabled = ids.contains(id) && !closingBlocks.contains(id)
+    }
     watching = ids
-    surfaces = surfaces.filter { ids.contains($0.key) && next[$0.key] == placement[$0.key] }
     placement = next
     for id in ids where surfaces[id] == nil {
       surfaces[id] = Surface(id, bridge: bridge, controller: controller)
@@ -500,7 +544,7 @@ final class Host: Identifiable {
         }
       }
     }
-    if previouslyReady { subscribeReadyPanes() }
+    if previouslyReady.contains(where: { surfaces[$0]?.ready != true }) { subscribeReadyPanes() }
   }
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
@@ -721,6 +765,14 @@ final class Surface {
   var hoveredLink: String?
   var ready = false
   var awaiting: DispatchWorkItem?
+  // Ghostty keeps parsing on a detached view and stops its display link.
+  // TerminalViewState holds this view weakly, so retain it until SwiftUI
+  // asks to display it again. Its delegate and link back to us are weak.
+  private var parkedView: AppTerminalView?
+  func park() {
+    parkedView = state.attachedPlatformView
+    hoveredLink = nil
+  }
   init(_ id: String, bridge: Bridge, controller: TerminalController) {
     let gate = output
     session = InMemoryTerminalSession(
@@ -734,6 +786,10 @@ final class Surface {
       }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
     state.makePlatformView = { [weak self, weak session, weak state] in
+      if let view = self?.parkedView {
+        self?.parkedView = nil
+        return view
+      }
       let view = AccessibleTerminal(frame: .zero)
       view.linkSurface = self
       view.session = session

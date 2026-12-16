@@ -73,6 +73,8 @@ extension Host {
     pendingTabFocus = nil
     cancelSelectionRequest()
     pendingLayerBounds.removeAll()
+    visibleRemoteTab = nil
+    previousRemoteTab = nil
     placement.removeAll()
     surfaces.removeAll()
     replies.removeAll()

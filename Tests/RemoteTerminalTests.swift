@@ -34,6 +34,8 @@ import Testing
   ws.connect(h)
   try await waitFor("connect") { h.connected && h.sessions.count == 2 }
   print("Split host connected in \(start.duration(to: .now))")
+  var firstViews = [ObjectIdentifier]()
+  var firstIDs = [String]()
   for (turn, name) in ["first", "second", "first"].enumerated() {
     let tab = try #require(h.sessions.first { $0.label == name }?.tab)
     try #require(tab.blocks.count == 4)
@@ -62,9 +64,32 @@ import Testing
     content.layoutSubtreeIfNeeded()
     func screens() -> [String] { surfaces.map { $0.session.readViewportText() ?? "" } }
     try await waitFor("split replay \(name)") {
-      screens().allSatisfy { $0.contains("\(name)-pane-") }
+      surfaces.allSatisfy { $0.state.attachedPlatformView?.window === window }
+        && screens().allSatisfy { $0.contains("\(name)-pane-") }
     }
     print("Split switch \(turn) all four in \(start.duration(to: .now))")
+    let views = surfaces.compactMap { $0.state.attachedPlatformView.map(ObjectIdentifier.init) }
+    if turn == 0 {
+      firstIDs = paneIDs
+      firstViews = views
+    } else if turn == 1 {
+      for (i, id) in firstIDs.enumerated() {
+        let inactive = try #require(h.surfaces[id])
+        #expect(inactive.state.attachedPlatformView?.window == nil)
+        #expect(!inactive.output.enabled)
+        h.terminal("write", ["data": "background-\(i)"], block: id)
+      }
+      try await waitFor("live background panes") {
+        firstIDs.enumerated().allSatisfy { i, id in
+          h.surfaces[id]?.session.readViewportText()?.contains("background-\(i)") == true
+        }
+      }
+    } else {
+      #expect(views == firstViews)
+      for (i, text) in screens().enumerated() {
+        #expect(text.components(separatedBy: "background-\(i)").count == 2)
+      }
+    }
     for (i, surface) in surfaces.enumerated() {
       #expect(surface.state.paste(text: "typed-\(turn)-\(i)"))
     }
@@ -79,12 +104,13 @@ import Testing
     if turn == 2 { #expect(text.components(separatedBy: "typed-0-").count == 5) }
     #expect(ws.notice.isEmpty)
   }
-  // Measure reconnect separately so both switches above include releasing
-  // four old panes. Select the non-default session to catch silent fallback.
+  // A disconnect must drop both sets of panes. Select the non-default
+  // session to catch silent fallback.
   let second = try #require(h.sessions.first { $0.label == "second" })
   ws.select(h, try #require(second.tab))
   try await waitFor("focus before reconnect") { h.pendingTabFocus == nil }
   h.detach("Reconnect test")
+  #expect(h.surfaces.isEmpty && h.previousRemoteTab == nil)
   let reconnect = ContinuousClock.now
   ws.connect(h)
   try await waitFor("reconnect") { h.connected && h.sessions.count == 2 }
