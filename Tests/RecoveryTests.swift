@@ -3,6 +3,21 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func clientLabelsFitTheServerLimit() {
+  let ws = Workspace()
+  let prefix = String(repeating: "界", count: 20)
+  ws.prefs = ["general.client.label": prefix + "😀!"]
+  #expect(ws.clientLabel == prefix + "😀")
+  #expect(ws.clientLabel.utf8.count == 64)
+  #expect(Workspace.clientLabelText(prefix + "👩🏽‍💻") == prefix)
+  #expect(Workspace.clientLabelText("Néon 👩🏽‍💻") == "Néon 👩🏽‍💻")
+  #expect(Workspace.clientLabelText("Lab\t A\r\n ") == "Lab A ")
+  ws.prefs["general.client.label"] = "  Studio  "
+  #expect(ws.clientLabel == "Studio")
+  ws.prefs["general.client.label"] = " \n "
+  #expect(!ws.clientLabel.isEmpty && ws.clientLabel.utf8.count <= 64)
+}
+
 @Test @MainActor func endpointSelectionIsScopedToTheSavedAddress() {
   let address = "https://studio.tail.ts.net"
   let host = Saurus.Host("test", "Test", address)
@@ -78,7 +93,8 @@ import Testing
   let ws = Workspace(helperURL: helper)
   let address = try #require(env["SAURUS_RECOVERY_ADDRESS"])
   let marker = env["SAURUS_RECOVERY_MARKER"]
-  ws.prefs = ["interface.undo_close.time_limit": "30"]
+  let label = String(repeating: "é", count: 32)
+  ws.prefs = ["interface.undo_close.time_limit": "30", "general.client.label": label + "x"]
   if let agent = env["SAURUS_SSH_AGENT_SOCKET"] {
     ws.prefs["remote_hosts.ssh.agent"] = "custom"
     ws.prefs["remote_hosts.ssh.custom_path"] = agent
@@ -108,6 +124,18 @@ import Testing
   let original = try #require(first.focused?.id)
   let client = h.controlID
   try #require(!client.isEmpty)
+  func checkLabel(_ expected: String) async throws {
+    var info: Object?
+    h.call("client.inspect", ["client_id": h.controlID]) { result in
+      info = result.object("client").object("info")
+    }
+    try await waitFor("inspect connected client") { info != nil }
+    #expect(info?.text("label") == expected)
+  }
+  try await checkLabel(label)
+  ws.prefs["general.client.label"] = "  Review 🦕  "
+  ws.updateClientLabel()
+  try await checkLabel("Review 🦕")
   let scope = h.undoScope
   ws.closeItem(h, tab: first.id)
   try await waitFor("held tab") {
@@ -125,6 +153,7 @@ import Testing
     if marker == nil { ws.connect(h) }
     try await waitFor("recovery") { h.connected && h.session?.tabs.count == 1 }
     try #require(h.controlID == client && h.undoScope == scope)
+    try await checkLabel("Review 🦕")
   }
   ws.reopen()
   try await waitFor("original pane restored") {

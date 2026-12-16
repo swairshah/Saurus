@@ -3,6 +3,7 @@ import Combine
 import GhosttyTerminal
 import GhosttyTheme
 import SwiftUI
+import SystemConfiguration
 
 struct Choice: Identifiable {
   var id: String
@@ -388,7 +389,7 @@ final class Workspace: ObservableObject {
           if let self, let h, let pipe, h.bridge === pipe { self.disconnected(h, problem) }
         })
       var subscription: Object = [
-        "label": option("general.client.label").nonempty ?? Host.currentName,
+        "label": clientLabel,
         "remote_control": enabled("general.client.remote_control"),
         "terminal_notifications": true,
         "actions": h === local
@@ -886,9 +887,12 @@ final class Workspace: ObservableObject {
   }
 }
 extension Host {
-  // Foundation may wait for DNS when reading hostName. The kernel already
-  // has a usable client label, even when the network is unavailable.
+  // Read the Mac's display name locally. Foundation's hostName can wait for
+  // DNS, which would hold up the first terminal on an offline Mac.
   static var currentName: String {
+    if let name = SCDynamicStoreCopyComputerName(nil, nil) as String?, !name.isEmpty {
+      return name
+    }
     var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
     guard gethostname(&buffer, buffer.count - 1) == 0 else { return "This Mac" }
     return buffer.withUnsafeBufferPointer { pointer in

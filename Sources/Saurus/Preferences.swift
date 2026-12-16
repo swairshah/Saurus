@@ -216,7 +216,37 @@ let preferences = [
 let settingsPreferences = preferences + [ClipboardReadAccess.preference, Preference.animateBlocked]
 
 extension Workspace {
+  // Client labels have a 64-byte wire limit, unlike session and tab titles.
+  // Keep spaces while editing and never split a composed character.
+  static func clientLabelText(_ value: String) -> String {
+    var result = ""
+    for character in value {
+      if character.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+        continue
+      }
+      guard result.utf8.count + character.utf8.count <= 64 else { break }
+      result.append(character)
+    }
+    return result
+  }
+
+  var clientLabel: String {
+    let custom = option("general.client.label").trimmingCharacters(in: .whitespacesAndNewlines)
+    if !custom.isEmpty { return custom }
+    return Self.clientLabelText(Host.currentName).trimmingCharacters(in: .whitespacesAndNewlines)
+      .nonempty ?? "This Mac"
+  }
+
+  func updateClientLabel() {
+    let label = clientLabel
+    for host in hosts where host.connected {
+      host.call("client.set_label", ["label": label])
+    }
+  }
+
   func option(_ key: String) -> String {
+    // A saved value from an older build can otherwise abort Rex's initial subscription.
+    if key == "general.client.label" { return Self.clientLabelText(prefs[key] ?? "") }
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
     if isQuick {
       if key == "interface.panes.headers" { return quick("toolbar") }
@@ -286,19 +316,16 @@ extension Workspace {
     }
   }
 
-  func setPreference(_ item: Preference, _ value: String) {
+  func setPreference(_ item: Preference, _ input: String) {
     let key = item.id
+    let value = key == "general.client.label" ? Self.clientLabelText(input) : input
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
     if key == "terminal.cursor.shader" { prefs["terminal.cursor.shaders"] = "true" }
     UserDefaults.standard.set(prefs, forKey: "preferences")
     if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
       AppPresence.shared.apply()
     }
-    if key == "general.client.label" {
-      for host in hosts where host.connected {
-        host.call("client.set_label", ["label": value.nonempty ?? Host.currentName])
-      }
-    }
+    if key == "general.client.label" { updateClientLabel() }
     if key == "general.client.remote_control" { updateRemoteControl() }
     if key == "interface.toolbar.layout" {
       horizontal = ["above", "below"].contains(value)

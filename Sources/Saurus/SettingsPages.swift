@@ -100,7 +100,8 @@ extension Preferences {
         } else if !item.options.isEmpty {
           SettingsMenu(item: item, value: value)
         } else {
-          TextField(item.title, text: value).labelsHidden().textFieldStyle(.roundedBorder).frame(
+          TextField(item.title, text: value, prompt: id == "general.client.label" ? Text(ws.clientLabel) : nil)
+            .labelsHidden().textFieldStyle(.roundedBorder).frame(
             maxWidth: 230)
         }
       }

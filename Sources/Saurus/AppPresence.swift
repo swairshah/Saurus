@@ -186,11 +186,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
       }
       if key == "interface.panes.headers" { other.headers = ws.headers }
       if key == "general.client.remote_control" { other.updateRemoteControl() }
-      if key == "general.client.label" {
-        for host in other.hosts where host.connected {
-          host.call("client.set_label", ["label": ws.option(key).nonempty ?? Host.currentName])
-        }
-      }
+      if key == "general.client.label" { other.updateClientLabel() }
       if key == "terminal.titles.prefer_generated" { other.updateTitle() }
       if Workspace.affectsSurface(key) {
         other.updateAppearance()
