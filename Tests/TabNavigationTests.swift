@@ -135,6 +135,19 @@ import Testing
     try press("1", 18, .command)
     #expect(ws.tab?.id == first.id)
   }
+  // Keeping the empty group must not leave the window without a terminal.
+  ws.prefs["interface.tab_closing.last_tab"] = "keep_session"
+  try press("w", 13, .command)
+  try await waitFor("kept session") {
+    h.sessions.count == 2 && h.sessions.first?.tabs.isEmpty == true
+      && ws.recentCloses.last?.pending == false
+  }
+  #expect(ws.block?.id == second.focused?.id)
+  let resumedID = try #require(second.focused?.id)
+  #expect(h.watching.contains(resumedID))
+  try press("T", 17, [.command, .shift])
+  try await waitFor("undo kept session") { ws.recentCloses.isEmpty && ws.block?.id == originalID }
+  ws.prefs["interface.tab_closing.last_tab"] = "close_session"
   // No wait between close and reopen. The server reply can arrive after both keystrokes.
   try press("w", 13, .command)
   try press("T", 17, [.command, .shift])

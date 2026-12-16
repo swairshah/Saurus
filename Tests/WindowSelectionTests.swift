@@ -59,3 +59,59 @@ private func sampleSession(_ id: String, _ active: String, _ tabs: [String]) -> 
   host.selectResult(["session_id": "two"], session: "")
   #expect(host.tab?.id == "c")
 }
+
+@MainActor @Test func windowSelectionReturnsToLastPaneAcrossHosts() throws {
+  let ws = activityFixture()
+  let local = ws.local
+  let remote = Host("remote", "Remote", "")
+  remote.connected = true
+  ws.hosts.append(remote)
+  func row(_ id: String, _ label: String, empty: Bool = false) -> Object {
+    let pane: Object = ["block_id": id, "session_id": id, "window_id": id]
+    let tab: Object = [
+      "window_id": id, "focused_block_id": id, "layers": [["blocks": [pane]]],
+    ]
+    return ["session_id": id, "label": label, "windows": empty ? [] : [tab]]
+  }
+  let quick = row("q", "Quick Terminal")
+  let work = row("new", "New")
+  let other = row("other", "Other")
+  let empty = row("new", "New", empty: true)
+  func snapshot(_ rows: [Object]) {
+    ws.receive(["type": "state", "state": ["sessions": rows, "active_session_id": "new"]], remote)
+  }
+  snapshot([quick, other, work])
+  ws.select(local, try #require(local.tab), block: "review")
+  ws.select(remote, try #require(remote.sessions.last?.tab))
+  ws.collapsed = [local.id, "work"]
+  snapshot([quick, other, empty])
+  #expect(ws.host === local && ws.block?.id == "review")
+  #expect(ws.collapsed.isEmpty)
+  #expect(remote.tab?.id == "other")
+  // A later snapshot from the background host must not take focus back.
+  snapshot([quick, other, work])
+  #expect(ws.host === local && ws.block?.id == "review")
+  ws.select(remote, try #require(remote.tab))
+  ws.select(remote, try #require(remote.sessions.last?.tab))
+  snapshot([quick, other])
+  #expect(ws.host === remote && ws.block?.id == "other")
+  snapshot([quick])
+  #expect(ws.host === local && ws.block?.id == "review")
+  #expect(remote.tab == nil)
+}
+
+@MainActor @Test func windowSelectionSkipsRetainedEmptySessions() {
+  let h = Host("local", "Lab", "")
+  let empty = sampleSession("one", "", [])
+  let other = sampleSession("two", "b", ["b"])
+  h.sessions = [empty, other]
+  #expect(!h.reconcileSelection(previous: [], defaultSession: "one", quick: false))
+  #expect(h.tab?.id == "b")
+  let previous = h.sessions
+  h.sessions = [empty]
+  #expect(h.reconcileSelection(previous: previous, defaultSession: "one", quick: false))
+  #expect(h.tab == nil)
+  h.active = "two"
+  #expect(!h.reconcileSelection(previous: previous, defaultSession: "one", quick: true))
+  #expect(h.active == "two")
+}

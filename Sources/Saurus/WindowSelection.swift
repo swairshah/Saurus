@@ -1,8 +1,10 @@
 // A server advertises its default session and tab to new attachments. Each
 // Mac window keeps its own selection, including while it reconnects.
 extension Host {
-  func reconcileSelection(previous: [Session], defaultSession: String, quick: Bool) {
+  @discardableResult
+  func reconcileSelection(previous: [Session], defaultSession: String, quick: Bool) -> Bool {
     let prior = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var lostLastTab = false
     for i in sessions.indices {
       sessions[i].keepSelection(prior[sessions[i].id])
     }
@@ -13,12 +15,18 @@ extension Host {
       {
         active = sessions[i].id
         sessions[i].active = selected
-      } else if !sessions.contains(where: { $0.id == active }) {
-        let preferred = sessions.first { $0.id == defaultSession && $0.label != "Quick Terminal" }
-        active = preferred?.id ?? sessions.first { $0.label != "Quick Terminal" }?.id ?? defaultSession
+      } else if !sessions.contains(where: { $0.id == active && !$0.tabs.isEmpty }) {
+        lostLastTab = prior[active]?.tab != nil
+        let regular = sessions.filter { $0.label != "Quick Terminal" }
+        let open = regular.filter { !$0.tabs.isEmpty }
+        active = open.first { $0.id == defaultSession }?.id ?? open.first?.id
+          ?? regular.first { $0.id == active }?.id ?? regular.first?.id ?? ""
       }
     }
+    // A local create, move or undo takes precedence over navigation history.
+    let followHistory = lostLastTab && pendingSelection == nil
     applySelection()
+    return followHistory
   }
 
   func cancelSelectionRequest() {
@@ -60,5 +68,27 @@ extension Host {
     active = sessions[i].id
     if let wid { sessions[i].active = wid }
     pendingSelection = nil
+  }
+}
+
+extension Workspace {
+  // The host snapshot contains a server default, but the most recently used
+  // pane belongs to this window and may be on a different connected host.
+  func resumeAfterLastTab() -> Bool {
+    let targets = navigationTargets
+    let live = Set(targets.keys)
+    let recent = paneNavigation.choices(forward: false, live: live).first
+    let current = block.map { PaneAddress(host: host.id, block: $0.id) }
+    let destination = recent.flatMap { targets[$0.pane] }
+      ?? current.flatMap { targets[$0] }
+      ?? tabOrder.lazy.compactMap { h, tab in
+        tab.iconBlocks.lazy.compactMap { targets[PaneAddress(host: h.id, block: $0.id)] }.first
+      }.first
+    guard let destination else { return false }
+    revealHost(destination.host)
+    collapsed.remove(destination.host.id)
+    collapsed.remove(destination.pane.session)
+    select(destination.host, destination.tab, block: destination.pane.id)
+    return true
   }
 }

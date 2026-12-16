@@ -446,7 +446,9 @@ final class Workspace: ObservableObject {
         let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
         h.closingBlocks.formIntersection(live)
       }
-      h.reconcileSelection(previous: previous, defaultSession: s.text("active_session_id"), quick: isQuick)
+      let lostLastTab = h.reconcileSelection(
+        previous: previous, defaultSession: s.text("active_session_id"), quick: isQuick)
+      let resume = lostLastTab && h === host && pendingTarget == nil
       if let target = pendingTarget, target.host == h.id {
         pendingTarget = nil
         if let i = h.sessions.firstIndex(where: { $0.tabs.contains(where: { $0.id == target.tab }) }
@@ -496,6 +498,7 @@ final class Workspace: ObservableObject {
           newSession(h, "home")
         }
       }
+      if resume && resumeAfterLastTab() { return }
       refresh()
     default: break
     }

@@ -457,7 +457,9 @@ final class Host: Identifiable {
     if pending { closingBlocks.formUnion(ids) } else { closingBlocks.subtract(ids) }
     for id in ids { surfaces[id]?.output.enabled = !pending && watching.contains(id) }
   }
-  var session: Session? { sessions.first { $0.id == active } ?? sessions.first }
+  var session: Session? {
+    sessions.first { $0.id == active } ?? sessions.first { $0.label != "Quick Terminal" }
+  }
   var tab: Tab? { session?.tab }
   var block: Block? { tab?.focused }
   init(_ id: String, _ label: String, _ address: String) {
