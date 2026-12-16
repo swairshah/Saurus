@@ -414,7 +414,11 @@ Lua can declare a host with `rex.host{label="Studio", endpoints={"unix:///tmp/st
 
 Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in the row menu or sidebar. **Disconnect** pauses automatic retries on this Mac, including after relaunch, and closes its app-managed forwards to that host. Remote jobs keep running. **Reconnect** starts with the first address. The CLI's `hosts check` asks only the selected saved hosts for server status, or all saved hosts when no names are given. It remembers a successful address for subsequent commands until the address list changes.
 
-When you select a terminal running a full-screen app such as Vim, Saurus asks the server to size that app for the focused pane. Another viewer can see the size change. An ordinary shell keeps its existing owner and Saurus reflows the history locally. Saurus waits for the measured grid and ownership before it displays the snapshot. On Rex servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
+When you select a terminal running a full-screen app such as Vim, Saurus asks the server to size the app for the focused pane. This also happens if you start the app after connecting or select an existing split with the keyboard. Other viewers can see the size change. An ordinary shell keeps its existing owner and Saurus reflows the history locally.
+
+During a size change on Rex Server, you can keep typing in a connected pane while Saurus requests a fresh screen. On servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
+
+To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Both checks use temporary sockets and sessions.
 
 ### Home server
 
