@@ -239,6 +239,57 @@ while True:
         print(f"{Path(server).name} received first trackpad and wheel events at the correct cell without a click.")
 
 
+def replay_boundaries(server):
+    # The first viewer provides an exact byte fence. No sleeps or estimates
+    # of how much data the server has received before the second attaches.
+    with endpoint(server) as lab:
+        cases = ((b"\x1b[48;2;22", b";43;33mhi"), (b"\x1b[2;", b"4Hhi"),
+                 (b"\xe7\x95", b"\x8chi"), (b"\x1b]2;new", b" title\x07hi"),
+                 (b"\x1b[?10", b"49h\x1b[Hhi"))
+        program = f"""
+import os, tty
+tty.setraw(0)
+os.write(1, b"ready")
+for start, tail in {cases!r}:
+    for part in (b"\\x1bcshell>" + start, tail):
+        while os.read(0, 1) != b"g":
+            pass
+        os.write(1, part)
+os.read(0, 1)
+"""
+        lab("new", "join", "--shell=none", "--", sys.executable, "-c", program)
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env) as (a, read_a), bridge(cli, lab.env) as (b, read_b):
+            for send in (a, b):
+                send("saurus.subscribe", label="join")
+                send("block.method", block_id=bid, method="resize", args={"cols": 80, "rows": 24})
+            a("saurus.watch", blocks=[bid])
+            ready = b""
+            while b"ready" not in ready:
+                ready += b64decode(read_a(lambda m: m["type"] in ("replay", "output"))["data"])
+
+            def send_bytes(data):
+                a("block.method", block_id=bid, method="write", args={"data": "g"})
+                seen = b""
+                while len(seen) < len(data):
+                    seen += b64decode(read_a(lambda m: m["type"] == "output")["data"])
+                assert seen == data
+
+            for start, tail in cases:
+                send_bytes(b"\x1bcshell>" + start)
+                b("saurus.watch", blocks=[bid])
+                snapshot = b64decode(read_b(lambda m: m["type"] == "replay")["data"])
+                assert snapshot.endswith(start), (start, snapshot[-60:])
+                send_bytes(tail)
+                seen = b""
+                while len(seen) < len(tail):
+                    seen += b64decode(read_b(lambda m: m["type"] == "output")["data"])
+                assert seen == tail
+                b("saurus.watch", blocks=[])
+            print(f"{Path(server).name} preserved all five incomplete sequences through live attachment.")
+
+
 def input_during_handoff():
     # Hold every response to the foreground client. A second connection must
     # see input reach the PTY *before* the bridge knows who owns the grid.
@@ -398,6 +449,7 @@ if __name__ == "__main__":
     ordered_input()
     input_during_handoff()
     for server in (REX, SAURUS):
+        replay_boundaries(server)
         desktop(server)
         first_wheel(server)
         handoff(server)
