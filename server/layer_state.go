@@ -79,6 +79,7 @@ func (l *Layer) preferredBlock() string {
 
 func (w *Window) recordFocus() {
 	if l := w.layer(w.Focus); l != nil {
+		w.recordedFocus = w.Focus
 		w.focusCounter++
 		if n := len(l.focusOrder); n == 0 || l.focusOrder[n-1] != w.Focus {
 			l.focusOrder = slices.DeleteFunc(l.focusOrder, func(id string) bool {

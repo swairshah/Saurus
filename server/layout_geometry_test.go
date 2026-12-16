@@ -4,6 +4,32 @@ import "testing"
 
 func layoutLeaf() M { return M{"block": M{"flavor": onboarding + ".onboarding"}} }
 
+func TestMinimizeAfterFloatingFocusedPane(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		f := setup(t)
+		tile := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")
+		w := f.d.Sessions[0].Windows[0]
+		pane := str(f.call("session.new_split", M{"anchor_id": tile, "layout": layoutLeaf(), "focus": true}), "block_id")
+		layer := f.call("session.float_block", M{"block_id": pane, "bounds": []any{.2, .2, .4, .4}})
+		if w.Focus != pane {
+			t.Fatal("floating lost the focused pane")
+		}
+		want := tile
+		if explicit {
+			// A focus command for the already selected pane counts as
+			// a visit to its new layer, even without a revision change.
+			f.call("session.focus_block", M{"block_id": pane})
+			want = pane
+		}
+		f.call("session.resize_layer", M{"layer_id": layer["layer_id"], "bounds": []any{.3, .2, .4, .4}})
+		front := f.call("session.new_layer", M{"window_id": w.ID, "layout": layoutLeaf(), "focus": true})
+		f.call("session.set_layer_state", M{"layer_id": front["layer_id"], "state": "minimized"})
+		if w.Focus != want {
+			t.Errorf("after explicit focus=%t, minimizing returned to %s, want %s", explicit, w.Focus, want)
+		}
+	}
+}
+
 func TestFloatLastTile(t *testing.T) {
 	f := setup(t)
 	a := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")

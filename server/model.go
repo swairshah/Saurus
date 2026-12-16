@@ -180,13 +180,14 @@ type Layer struct {
 	Minimized  bool     `json:"minimized"`
 }
 type Window struct {
-	focusCounter uint64
-	tiledID      string
-	ID           string   `json:"window_id"`
-	Label        string   `json:"label"`
-	Focus        string   `json:"focused_block_id"`
-	Zoom         string   `json:"zoomed_block_id,omitempty"`
-	Layers       []*Layer `json:"layers"`
+	focusCounter  uint64
+	recordedFocus string
+	tiledID       string
+	ID            string   `json:"window_id"`
+	Label         string   `json:"label"`
+	Focus         string   `json:"focused_block_id"`
+	Zoom          string   `json:"zoomed_block_id,omitempty"`
+	Layers        []*Layer `json:"layers"`
 }
 
 func (w *Window) keys() []string {
@@ -410,7 +411,11 @@ func (d *Server) tidy() {
 				}
 				w.Focus = next.preferredBlock()
 			}
-			w.recordFocus()
+			// Moving the focused pane to a new layer preserves focus.
+			// A layout refresh alone must not promote that layer in history.
+			if w.Focus != w.recordedFocus {
+				w.recordFocus()
+			}
 			if w.layer(w.Zoom) == nil {
 				w.Zoom = ""
 			}
@@ -436,6 +441,7 @@ func (d *Server) focus(peer *Peer, s *Session, w *Window, k string) {
 		d.Active = s.ID
 		s.Active = w.ID
 		w.Focus = k
+		w.recordFocus()
 		if w.Zoom != "" {
 			w.Zoom = k
 		}
