@@ -207,7 +207,11 @@ Under **Titles**, enable **Prefer generated titles** to replace shell titles wit
 
 In **Settings → Terminal → Typography**, click **Choose…** to search monospaced fonts or all installed families. If the selected face has a variable weight axis, type a weight or use the stepper. Right-click the weight control to restore the face’s default. Saurus remembers the weight separately for each face. Fixed faces show their weight as a read-only value. Changing families from the picker or through Lua selects the new family’s default style.
 
-In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Click after the prompt in the preview to move the cursor. To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Style ignores cursor shape requests from terminal programs. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
+In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Click after the prompt to move the preview cursor. Turn on **Cursor shaders** to choose a trail and try it in the second preview. Switching effects off keeps your selection.
+
+Programs can request a steady cursor or change its color. **Force style** locks the shape while letting the program control blinking and color. Set **Blink speed** to **Off** for a steady cursor everywhere. An exited process leaves its final output visible with no cursor.
+
+To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
 The theme picker and Lua actions accept display names and IDs. For example, `Buttercream Diner` and `buttercream-diner` refer to the same theme. Use `client.theme.change` with a `name` argument to match a fragment. For predictable light and dark selections use `client.setting.themes.light.palette` or `client.setting.themes.dark.palette` with a full name or ID in `value`.
 
