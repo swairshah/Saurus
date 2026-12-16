@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -78,4 +80,59 @@ func TestTunnelConnectionLifetime(t *testing.T) {
 func isNetTimeout(err error) bool {
 	e, ok := err.(net.Error)
 	return ok && e.Timeout()
+}
+
+func TestForwardSockets(t *testing.T) {
+	tmp, err := os.MkdirTemp("/tmp", "fwd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmp)
+	path := filepath.Join(tmp, "private", "test.sock")
+	a, b, err := parseForward("./local.sock:/tmp/server.sock", false)
+	if err != nil || !filepath.IsAbs(str(a, "path")) || str(b, "path") != "/tmp/server.sock" {
+		t.Fatal(a, b, err)
+	}
+	if _, _, err := parseForward("./server.sock:./local.sock", true); err == nil {
+		t.Fatal("relative socket allowed on remote")
+	}
+	l, err := listenForward("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatal(fi, err)
+	}
+	if second, err := listenForward("unix", path); err == nil {
+		second.Close()
+		t.Fatal("replaced live socket")
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.SetUnlinkOnClose(false)
+	stale.Close()
+	recovered, err := listenForward("unix", path)
+	if err != nil {
+		t.Fatal("failed to replace stale socket", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered.Close()
+	if bad, err := listenForward("unix", path); err == nil {
+		bad.Close()
+		t.Fatal("replaced regular file")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
+		t.Fatal("lost replacement", err)
+	}
 }

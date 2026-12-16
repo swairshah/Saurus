@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,7 +25,7 @@ type forwardRequest struct {
 
 // Recognize [address:]port:host:port and absolute or ~/ Unix socket paths
 // in place of either endpoint. Require brackets for IPv6 literals.
-func parseForward(spec string) (M, M, error) {
+func parseForward(spec string, reverse bool) (M, M, error) {
 	raw := strings.ReplaceAll(spec, "[::1]", "[v6]")
 	if strings.Contains(raw, "::") {
 		return nil, nil, fmt.Errorf("invalid port mapping")
@@ -32,6 +33,13 @@ func parseForward(spec string) (M, M, error) {
 	parts := strings.Split(raw, ":")
 	parse := func(s string, listen bool) (M, error) {
 		if strings.Contains(s, "/") {
+			if listen != reverse {
+				path, err := filepath.Abs(expand(s))
+				if err != nil {
+					return nil, err
+				}
+				s = path
+			}
 			return M{"path": s}, nil
 		}
 		k := "host"
@@ -171,7 +179,7 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 		}
 	}()
 	for _, spec := range specs {
-		left, right, e := parseForward(spec.spec)
+		left, right, e := parseForward(spec.spec, spec.reverse)
 		if e != nil {
 			return e
 		}
@@ -183,15 +191,9 @@ func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec) error 
 			kind, flavor, opts = "-R", tunnel+".listen", left
 			opts["client_target"] = dst
 		} else {
-			l, e = net.Listen(netType, addr)
+			l, e = listenForward(netType, addr)
 			if e != nil {
 				return e
-			}
-			if netType == "unix" {
-				if e := os.Chmod(addr, 0600); e != nil {
-					l.Close()
-					return e
-				}
 			}
 			opts["client_address"] = l.Addr().String()
 		}

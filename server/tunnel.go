@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -95,15 +94,9 @@ func newTunnel(p *Peer, host, sid string, spec M) (*Block, error) {
 		lastOwner: p.ID, principal: p.principal(),
 	}
 	if listen {
-		l, e := net.Listen(network, addr)
+		l, e := listenForward(network, addr)
 		if e != nil {
 			return nil, e
-		}
-		if network == "unix" {
-			if e := os.Chmod(addr, 0600); e != nil {
-				l.Close()
-				return nil, e
-			}
 		}
 		f.l = l
 		f.addr = l.Addr().String()
