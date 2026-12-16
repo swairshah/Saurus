@@ -26,6 +26,27 @@ The Mac app renders each pane with libghostty. A separate Go server manages the 
 
 ## Run
 
+### Homebrew
+
+Install the Mac app on Apple Silicon or Intel with macOS 15 or later. It includes its own server and starts it on demand.
+
+```sh
+brew install --cask swairshah/tap/saurus
+open -a Saurus
+```
+
+For the `saurus` CLI and standalone server, install the formula on macOS or Linux (arm64 or x86-64). Both packages can be installed on the same Mac.
+
+```sh
+brew install swairshah/tap/saurus-server
+saurus version
+saurus ls
+```
+
+The app and CLI share your local server by default. To run the server as a user service, use `brew services start swairshah/tap/saurus-server` before opening the app or starting sessions. If a server is already running, leave it in place until you can end its sessions. Use `brew upgrade --cask swairshah/tap/saurus` and `brew upgrade swairshah/tap/saurus-server` for updates.
+
+### From source
+
 Open **dist/Saurus.app** on this Mac. The local server starts on demand. The CLI lives in the bundle and is linked as **dist/saurus**.
 
 For development, run `swift run` from the checkout. Saurus wraps SwiftPM’s executable in a development app in `.build/swift-run` before starting SwiftUI. This gives macOS notifications an app identity and includes the Ghostty resources, Sparkle and server helper. The first launch builds the helper. Subsequent launches reuse the signed app if its inputs are unchanged. Quit Saurus Dev with ⌘Q to return to your shell. Saurus Dev has separate app preferences and uses the same local server by default. It leaves `dist` alone.
@@ -606,7 +627,7 @@ python3 scripts/reverse.py
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 
-The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. Builds use local ad hoc signing. These builds are unnotarized.
+The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. By default, local builds use ad hoc signing and are unnotarized.
 
 `uv run --script scripts/check_ssh.py` exercises OpenSSH with disposable credentials, an isolated AsyncSSH endpoint and a temporary SFTP root. The release script includes this test when `uv` is available. With the Rex helper installed, `SAURUS_TEST_DESKTOP_PASTE=1 uv run --script scripts/check_ssh.py` adds image transfers via SSH and a forwarded Rex socket. After building the tests, `python3 scripts/check_reorder.py` drives an isolated AppKit sidebar against both servers. `python3 scripts/check_swift_run.py` checks the development bundle on a temporary profile.
 
@@ -621,3 +642,5 @@ Run `scripts/linux.sh` on macOS to build both static Linux executables. It verif
 The offline guest also tests the audio path with a private PulseAudio daemon and generated PCM. The fixture downloads checksum-pinned Alpine packages into the build cache. The two release binaries use the local `pactl` executable and do not bundle the fixture or its libraries.
 
 For a portable server build use `cd server && CGO_ENABLED=0 go build -o saurus .`. Add `GOOS=linux GOARCH=arm64` or `GOOS=linux GOARCH=amd64` before `go build` to cross-compile.
+
+For the Homebrew packages, set `SAURUS_SIGN_IDENTITY` to a Developer ID Application identity and `SAURUS_UPDATE_SEED_FILE` to a private release key. Run `scripts/build.sh --distribution` from a clean checkout. It builds universal, hardened `Saurus.app` and `SaurusServer.app` bundles in `dist/macos`. The second bundle gives the command-line server a place for its notarization ticket and supporting files. Signatures alone do not complete notarization. Submit each bundle in a ZIP to Apple, wait for acceptance, staple and validate each ticket, then create fresh ZIPs for Homebrew. The formula runs `saurus server run` as a user service only when requested.
