@@ -37,25 +37,86 @@ def navigation(server, seed, *, extra=0, fixtures=None):
             ids.append(split(seed.choice(ids), seed.choice(["right", "left", "below", "above"]),
                              seed.randrange(20, 80)))
         api("session.attach", session_id=sid)
-        targets = {}
-        for index, bid in enumerate(ids):
-            for action in ("left", "up", "right", "down", "next", "previous"):
-                for wrap in (False, True):
-                    api("session.focus_block", session_id=sid, block_id=bid)
-                    if action in ("next", "previous"):
-                        api(f"session.focus_{action}_pane", session_id=sid, wrap=wrap)
-                    else:
-                        api("session.focus_direction", session_id=sid, direction=action, wrap=wrap)
-                    window = api("session.view", session_id=sid)["windows"][0]
-                    targets[index, action, wrap] = ids.index(window["focused_block_id"])
-        if fixtures is not None:
-            with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (send, until):
-                send("saurus.subscribe")
-                tab = until(lambda m: m["type"] == "state")["state"]["sessions"][0]["windows"][0]
-                moves = [{"direction": action, "wrap": wrap, "to": ids[target], "from": ids[index]}
-                         for (index, action, wrap), target in targets.items()]
-                fixtures.append(dict(tab=tab, moves=moves))
-        return targets
+        return moves(lab, api, sid, ids, fixtures)
+
+
+def moves(lab, api, sid, ids, fixtures):
+    targets = {}
+    for index, bid in enumerate(ids):
+        for action in ("left", "up", "right", "down", "next", "previous"):
+            for wrap in (False, True):
+                api("session.focus_block", session_id=sid, block_id=bid)
+                if action in ("next", "previous"):
+                    api(f"session.focus_{action}_pane", session_id=sid, wrap=wrap)
+                else:
+                    api("session.focus_direction", session_id=sid, direction=action, wrap=wrap)
+                window = api("session.view", session_id=sid)["windows"][0]
+                targets[index, action, wrap] = ids.index(window["focused_block_id"])
+    if fixtures is not None:
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            tab = until(lambda m: m["type"] == "state")["state"]["sessions"][0]["windows"][0]
+            moves = [{"direction": action, "wrap": wrap, "to": ids[target], "from": ids[index]}
+                     for (index, action, wrap), target in targets.items()]
+            fixtures.append(dict(tab=tab, moves=moves))
+    return targets
+
+
+def floating(server, fixtures):
+    shell = ("--json", "--shell=none", "--", "/bin/cat")
+    with endpoint(server) as lab, bridge(
+            [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (api, _):
+        info = json.loads(lab("new", "floating", *shell))
+        sid = info["session_id"]
+
+        def call(method, **kwargs):
+            return api("session." + method, session_id=sid, **kwargs)
+
+        def split(anchor, direction="right"):
+            return json.loads(lab("split", "-b", anchor, "--split", direction, *shell))["block_ids"][0]
+
+        def layers():
+            return call("view")["windows"][0]["layers"]
+
+        call("attach")
+        a = info["initial_windows"][0]["block_ids"][0]
+        b = split(a)
+        c = split(b)
+        d = split(c)
+        for block, x in ((c, .06), (d, .52)):
+            call("float_block", block_id=block, bounds=[x, .2, .4, .55])
+        e = split(c, "below")
+        floats = [layer["layer_id"] for layer in layers() if layer["kind"] == "floating"]
+        assert len(floats) == 2
+
+        def measure(hidden):
+            visible = []
+            for layer in layers():
+                assert layer["layout"]["rect"] == layer["bounds"]
+                if layer["layer_id"] not in hidden:
+                    visible.extend(block["block_id"] for block in layer["blocks"])
+            answers = moves(lab, api, sid, [k for k in (a, b, c, d, e) if k in visible], fixtures)
+            assert {row["layer_id"] for row in layers() if row.get("state") == "minimized"} == hidden
+            return answers
+
+        results = [measure(set())]
+        for pair in [
+            ([0, 0, .4, .4], [.6, .6, .4, .4]),
+            ([.31, .12, .55, .6], [.22, .2, .55, .6]),
+            ([.4, .05, .4, .3], [.2, .75, .6, .24]),
+            ([.03, .13, .31, .52], [.37, .04, .33, .28]),
+            ([0, 0, 1, 1], [0, 0, 1, 1]),
+        ]:
+            for lid, bounds in zip(floats, pair):
+                call("resize_layer", layer_id=lid, bounds=bounds)
+            results.append(measure(set()))
+        hidden = set()
+        for state in ("minimized", "normal"):
+            for lid in floats:
+                call("set_layer_state", layer_id=lid, state=state, focus=state == "normal")
+                hidden.symmetric_difference_update({lid})
+                results.append(measure(hidden))
+        return results
 
 
 def check(mac=False):
@@ -70,7 +131,10 @@ def check(mac=False):
         for key, expected in rex.items():
             assert saurus[key] == expected, (trial, key, expected, saurus[key])
         count += len(rex)
-    print(f"Rex and Saurus agreed on {count} pane moves across 13 layouts, with and without wrap.")
+    for trial, (rex, saurus) in enumerate(zip(floating(REX, fixtures), floating(SAURUS, fixtures))):
+        assert rex == saurus, (trial, rex.items() ^ saurus.items())
+        count += len(rex)
+    print(f"Rex and Saurus agreed on {count} pane moves across 13 tiled and 10 mixed layouts.")
     if mac:
         with TemporaryDirectory() as folder:
             path = Path(folder) / "pane-moves.json"

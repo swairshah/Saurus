@@ -138,8 +138,15 @@ func remoteWindow(view M) *Window {
 	w := &Window{}
 	for _, l := range asMaps(view, "layers") {
 		if n := remoteNode(obj(l, "layout")); n != nil {
-			n.arrange(Rect{0, 0, 1, 1})
-			w.Layers = append(w.Layers, &Layer{ID: str(l, "layer_id"), Root: n})
+			bounds, err := decodeLayerBounds(l)
+			if err != nil {
+				bounds = Rect{0, 0, 1, 1}
+			}
+			n.arrange(bounds)
+			w.Layers = append(w.Layers, &Layer{
+				ID: str(l, "layer_id"), Kind: str(l, "kind"), Root: n, Bounds: bounds,
+				Minimized: str(l, "state") == "minimized" || flag(l, "minimized", false),
+			})
 		}
 	}
 	return w

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func layoutLeaf() M { return M{"block": M{"flavor": onboarding + ".onboarding"}} }
 
@@ -189,5 +192,43 @@ func TestDirectionalFocus(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestFloatingPaneNavigation(t *testing.T) {
+	f := setup(t)
+	a := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")
+	s := f.d.Sessions[0]
+	w := s.Windows[0]
+	makeFloat := func(x float64) string {
+		return str(f.call("session.new_layer", M{"window_id": w.ID, "layout": layoutLeaf(), "bounds": []float64{x, 0, .25, .5}}), "block_id")
+	}
+	b, c := makeFloat(0), makeFloat(.75)
+	d := str(f.call("session.new_split", M{"anchor_id": b, "direction": "vertical", "side": "after", "layout": layoutLeaf()}), "block_id")
+	f.call("session.resize_layer", M{"layer_id": w.layer(b).ID, "bounds": []float64{.125, .25, .5, .5}})
+	remote := func() *Window {
+		var view M
+		if err := json.Unmarshal(encoded(f.d.view(s)), &view); err != nil {
+			t.Fatal(err)
+		}
+		return remoteWindow(asMaps(view, "windows")[0])
+	}
+	for _, window := range []*Window{w, remote()} {
+		if rect := window.layer(d).Root.find(d).Rect; rect != (Rect{.125, .5, .5, .25}) {
+			t.Fatalf("floating split rect = %v", rect)
+		}
+		if window.paneTarget("session.focus_direction", b, "right", false) != c || window.paneTarget("session.focus_direction", c, "right", true) != a {
+			t.Fatal("failed to navigate between floating layers")
+		}
+	}
+	f.call("session.set_layer_state", M{"layer_id": w.layer(b).ID, "state": "minimized"})
+	for _, window := range []*Window{w, remote()} {
+		if window.paneTarget("session.focus_next_pane", a, "", true) != c || window.paneTarget("session.focus_previous_pane", c, "", true) != a || window.paneTarget("session.focus_direction", c, "left", false) != "" {
+			t.Fatal("navigated to minimized layer")
+		}
+	}
+	f.call("session.focus_block", M{"block_id": d})
+	if w.Focus != d || w.layer(d).Minimized {
+		t.Fatal("explicit focus did not restore hidden split")
 	}
 }

@@ -213,16 +213,23 @@ func (w *Window) layer(key string) *Layer {
 func (w *Window) paneTarget(method, key, direction string, wrap bool) string {
 	if method == "session.focus_direction" {
 		l := w.layer(key)
-		if l == nil {
+		if l == nil || l.Minimized {
 			return ""
 		}
 		leaf := l.Root.find(key)
 		if leaf == nil || leaf.Block == "" {
 			return ""
 		}
-		return l.Root.directionalFocus(leaf, direction, wrap)
+		return w.directionalFocus(leaf, direction, wrap)
 	}
-	keys := w.keys()
+	// A minimized pane remains addressable by ID, but cycling through
+	// visible panes must never implicitly restore its window.
+	var keys []string
+	for _, l := range w.Layers {
+		if !l.Minimized {
+			keys = append(keys, l.Root.leaves()...)
+		}
+	}
 	idx := slices.Index(keys, key)
 	if idx < 0 {
 		return ""
@@ -240,9 +247,9 @@ func (w *Window) paneTarget(method, key, direction string, wrap bool) string {
 
 // Directional focus compares the origins of panes entirely beyond the
 // requested edge. They need not share a border. On wrap, move the source
-// one layer width or height back and search in the same direction again.
+// one window width or height back and search in the same direction again.
 // Keep swap's adjacent-edge search separate.
-func (root *Node) directionalFocus(from *Node, direction string, wrap bool) string {
+func (w *Window) directionalFocus(from *Node, direction string, wrap bool) string {
 	axis := 0
 	if direction == "up" || direction == "down" {
 		axis = 1
@@ -274,14 +281,21 @@ func (root *Node) directionalFocus(from *Node, direction string, wrap bool) stri
 			distance, target = d, n.Block
 		}
 	}
-	visit(root)
+	search := func() {
+		for _, l := range w.Layers {
+			if !l.Minimized {
+				visit(l.Root)
+			}
+		}
+	}
+	search()
 	if target == "" && wrap {
 		if forward {
 			origin[axis]--
 		} else {
 			origin[axis]++
 		}
-		visit(root)
+		search()
 	}
 	return target
 }
@@ -421,7 +435,9 @@ func (d *Server) tidy() {
 			}
 			for _, l := range w.Layers {
 				l.Blocks = nil
-				l.Root.arrange(Rect{0, 0, 1, 1})
+				// Public rectangles and focus span the entire window, including
+				// leaves of a floating split after moving or resizing the layer.
+				l.Root.arrange(l.Bounds)
 				for _, k := range l.Root.leaves() {
 					b := d.blocks[k]
 					if b.Creator == terminal && b.Label == "" {
@@ -553,6 +569,10 @@ func floatingBounds(p M, peer *Peer) (Rect, error) {
 	if p["bounds"] == nil && (peer.gui || peer.revision == 0) {
 		return defaultFloatBounds(), nil
 	}
+	return decodeLayerBounds(p)
+}
+
+func decodeLayerBounds(p M) (Rect, error) {
 	values := list(p, "bounds")
 	if m, ok := p["bounds"].(M); ok {
 		values = []any{m["x"], m["y"], m["w"], m["h"]}
