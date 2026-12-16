@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import os
 import time
+import uuid
 from compare import SAURUS, REX, endpoint
 from check_catalog import structure
 from reverse import bridge
@@ -279,6 +280,112 @@ def session_mutations(executable, schemas, advertised):
     return seen
 
 
+def client_and_data(executable, schemas):
+    """Exercise local control calls and transfer setup using only private fixtures."""
+    checked = set()
+    with endpoint(executable) as lab:
+        path = lab.home / "fixture.txt"
+        path.write_bytes(b"example")
+        # OSC 52 is generated inside the fixture. No host pasteboard is used.
+        command = r"printf '\033]52;c;SGVsbG8h\007abcdefghijklmnopqrstuvwxyz\n'; cat"
+        lab("new", "data", "--shell=none", "--", "/bin/sh", "-c", command)
+        cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cmd, lab.env, raw=True) as (send, _):
+            def check(name, reply):
+                extras = set()
+                errors = list(issues(reply, schemas[name], name, extras))
+                assert not errors and not extras, (name, errors, extras)
+                checked.add(name)
+                return reply
+
+            def call(name, **args):
+                return check(name, send(name, **args))
+
+            sid = call("session.list")["sessions"][0]["session_id"]
+            window = call("session.attach", session_id=sid)["view"]["windows"][0]
+            bid = window["focused_block_id"]
+            pane = dict(session_id=sid, block_id=bid)
+
+            def block(method, *, creator="terminal", key=bid, **args):
+                result = send("block.method", session_id=sid, block_id=key, method=method, args=args)
+                return check(f"com.superlogical.{creator}.{method}", result)
+
+            def detached(flavor, **options):
+                return call("session.new_block", session_id=sid,
+                            flavor="com.superlogical." + flavor, options=options)["block_id"]
+
+            call("server.config_reload")
+            call("server.apple.privacy_status")
+            access = call("server.apple.grant_file_access", files=[dict(path=str(path))])
+            assert access["files"][0]["path"] == str(path)
+            host = dict(label="Lab", endpoints=[lab.address])
+            saved = call("hosts.put", host=host)["host"]
+            assert call("hosts.remove", id=saved["id"])["removed"]
+            call("client.set_script", scripts=[dict(name="empty", source="local x = 1")])
+            key = dict(key="key_g", mods="ctrl", action="press")
+            assert not call("client.key", session_id=sid, key=key)["handled"]
+            size = call("client.action", session_id=sid, action="com.superlogical.terminal.size")
+            assert size["result"]["columns"] > 0
+            with bridge(cmd, lab.env, raw=True) as (peer, wait):
+                peer("client.set_label", label="Responder")
+                client = next(c for c in call("client.list")["clients"]
+                              if c["info"].get("label") == "Responder")
+                target = client["client_id"]
+                pending = send.start("client.perform", client_id=target, action="pane.split",
+                                     args={"direction": "right"}, timeout_ms=3000)
+                message = wait(lambda m: m["type"] == "event" and
+                               m["payload"]["type"] == "client_perform_requested")
+                ident = message["payload"]["payload"]["call_id"]
+                check("client.reply", peer("client.reply", call_id=ident, result={"done": True}))
+                reply = check("client.perform", send.finish(pending))
+                assert reply == {"performed_by": target, "result": {"done": True}}
+
+            call("session.own_block", session_id=sid, block_ids=[bid], mode="request")
+            protocol = "rex.data.terminal.v1"
+            ticket = call("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)
+            assert ticket["ticket"] and ticket["expires_in_ms"] == 60000
+            for options in ({}, {"subprotocol": protocol}):
+                req = dict(data_ref_id="terminal", creator_name="com.superlogical.terminal", **options)
+                boot = call("session.bootstrap", event_scope="all", attach_session_ids=[sid],
+                            data_tickets=[req])
+                item, = boot["data_tickets"]
+                assert item["expires_in_ms"] == 60000 and item.get("subprotocol") == options.get("subprotocol")
+            call("block.event", **pane, event={"type": "focus", "payload": {"action": "in"}})
+            block("set_theme", scheme="dark", foreground="#eeeeee", background="#101010", cursor="#cccccc")
+            for _ in range(100):
+                if "abcdefghijklmnopqrstuvwxyz" in block("format")["content"]:
+                    break
+                time.sleep(0.02)
+            clip = block("clipboard_read", offset=1, max_bytes=3)
+            assert clip["data"] == "ell" and not clip["eof"]
+            short = block("format", max_bytes=4)
+            rest = block("blob_read", id=short["id"], offset=len(short["content"].encode()))
+            assert rest["eof"] and "abcdefghijklmnopqrstuvwxyz" in short["content"] + rest["data"]
+            fs = detached("fs.fs", working_dir=str(lab.home))
+            for action, options in [
+                ("upload", dict(name="fixture.png", size=7)),
+                ("download", dict(path=str(path))),
+                ("download", dict(key=fs, creator="fs", paths=[str(path)])),
+                ("upload", dict(key=fs, creator="fs", roots=1, entries=1, size=7)),
+                ("upload", dict(key=fs, creator="fs", roots=1, entries=1, size=7, path="incoming")),
+            ]:
+                result = block(action + "_begin", ref=f"{action}:{uuid.uuid4()}", **options)
+                assert result["ticket"] and result["expires_in_ms"] == 60000
+                if action == "download":
+                    assert result["size"] == 7
+                elif options.get("creator") == "fs":
+                    assert result["path"] == str(lab.home / options.get("path", ""))
+            forward = detached("tunnel.dial", host="127.0.0.1", port=3001)
+            assert block("info", key=forward, creator="tunnel")["connections"] == 0
+            speaker = detached("audio.speaker")
+            status = block("status", creator="audio", key=speaker)
+            assert status["flavor"] == "speaker" and not status["source"]["streaming"]
+            call("session.close_window", session_id=sid, window_id=window["window_id"], undoable_for_secs=10)
+            assert call("client.undo_close")["block_id"] == bid
+            call("server.stop")
+    return checked
+
+
 def osc_metadata(executable, schemas):
     with endpoint(executable) as lab:
         command = r"printf '\033]0;Test title\007\033]7;file://localhost/tmp\007'; cat"
@@ -323,13 +430,22 @@ def osc_metadata(executable, schemas):
 if __name__ == "__main__":
     schemas = output_schemas(REX)
     advertised = output_schemas(SAURUS)
+    published = {name for name, spec in schemas.items() if spec}
+    assert set(schemas) == set(advertised)
+    for name in sorted(published):
+        assert structure(schemas[name]) == structure(advertised[name]), name
+    print(len(published), "published response schemas matched.")
     for executable in (REX, SAURUS):
         missing, extra, checked = inspect(executable, schemas, advertised)
         assert not missing and not extra, (sorted(missing), sorted(extra))
         checked.update(session_mutations(executable, schemas, advertised))
+        checked.update(client_and_data(executable, schemas))
+        # Pairing and account operations require a separate network/device lab.
+        remaining = {m for m in published if m.startswith(("server.pairing.", "server.tailscale."))}
+        assert published - checked == remaining, sorted(published - checked)
         osc_metadata(executable, schemas)
         print(
             Path(executable).name,
             len(checked),
-            "response schemas matched and live samples passed, including OSC metadata.",
+            "live reply samples passed, including layout edits, OSC metadata and transfer tickets.",
         )

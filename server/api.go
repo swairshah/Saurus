@@ -99,7 +99,11 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 		}
 		d.Lock()
 		defer d.Unlock()
-		return M{"path": configPath(), "generation": d.config.configVersion["generation"], "diagnostics": d.config.diagnostics}, nil
+		result := M{"generation": d.config.configVersion["generation"], "diagnostics": d.config.diagnostics}
+		if peer.gui || peer.revision == 0 {
+			result["path"] = configPath()
+		}
+		return result, nil
 	case "client.action", "lua.run":
 		return d.action(peer, method, p)
 	}

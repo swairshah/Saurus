@@ -2,9 +2,42 @@ package main
 
 import "strings"
 
-// Advertise detailed results for the methods covered by check_responses.py.
-// Methods without a checked shape retain an open result object.
+// check_responses.py compares the published result types against both servers.
+// Dynamic methods without a published result type retain an open object.
 var checkedResults = map[string]string{
+	"block.event":                        "",
+	"client.action":                      "result:any +client_actions:?[]clientAction ordered_after",
+	"client.key":                         "+handled:boolean",
+	"client.perform":                     "result:any +performed_by",
+	"client.reply":                       "",
+	"client.set_script":                  "bindings:?[]string all_keys:boolean diagnostics:?[]diagnostic",
+	"client.undo_close":                  "session_id window_id block_id",
+	"data.connect":                       ticketFields,
+	"hosts.put":                          "+host:host +hash",
+	"hosts.remove":                       "+removed:boolean +hash",
+	"server.apple.grant_file_access":     "+files:?[]fileAccess",
+	"server.apple.privacy_status":        "+services:?[]serviceAccess responsible_path",
+	"server.config_reload":               "+generation:unsigned +diagnostics:?[]diagnostic",
+	"server.pairing.close":               "+pairing:pairStatus",
+	"server.pairing.open":                "+pairing:pairStatus +link",
+	"server.pairing.confirm":             "+pairing:pairStatus",
+	"server.pairing.reject":              "+pairing:pairStatus",
+	"server.pairing.remove":              "+pairing:pairStatus",
+	"server.stop":                        "",
+	"server.tailscale.disable":           "+tailscale:tailStatus",
+	"server.tailscale.enable":            "+tailscale:tailStatus",
+	"server.tailscale.login":             "+tailscale:tailStatus",
+	"server.tailscale.logout":            "+tailscale:tailStatus",
+	"server.tailscale.rename":            "+tailscale:tailStatus",
+	audio + ".status":                    "+flavor +ready:boolean +backend device +listening:boolean playing:boolean source:?audioSource problems:?[]audioProblem",
+	files + ".download_begin":            ticketFields + " +roots:integer +entries:integer +size:integer",
+	files + ".upload_begin":              ticketFields + " +path",
+	terminal + ".blob_read":              blobFields,
+	terminal + ".clipboard_read":         blobFields,
+	terminal + ".download_begin":         "ticket expires_in_ms:uint32 not_modified:boolean +path +name +size:integer +modified_at version",
+	terminal + ".set_theme":              "",
+	terminal + ".upload_begin":           ticketFields,
+	tunnel + ".info":                     "+flavor target address requested_path ssh_agent:boolean client_address client_target last_owner +connections:integer",
 	"block.close":                        "+block_id +revision:unsigned",
 	"client.inspect":                     "+client:client actions:?[]action",
 	"client.set_label":                   "",
@@ -80,10 +113,17 @@ var checkedResults = map[string]string{
 	terminal + ".list_dir":               "+path +home +status +entries:?[]dirEntry +truncated:boolean",
 }
 
+const ticketFields = "+ticket +expires_in_ms:uint32"
+const blobFields = "+id:unsigned +data +total:integer +eof:boolean"
 const statusFields = "+pid:integer +instance_id host_id +started_at +exit_empty:boolean +session_count:integer tailscale:tailStatus pairing:pairStatus api_revision:uint32 api_min_revision:uint32 +config:configVersion listeners:?[]listener device_policy:policy"
 const viewFields = "+revision:unsigned +session_id:?string label active_window_id:?string windows:?[]window"
 
 var responseObjects = map[string]string{
+	"clientAction":  "+action args:any",
+	"fileAccess":    "+path +access message",
+	"serviceAccess": "+service +status",
+	"audioSource":   "+client_id +streaming:boolean",
+	"audioProblem":  "+code +message",
 	"createdWindow": "+window_id +block_ids:?[]string +revision:unsigned",
 	"keyMode":       "+name +exclusive:boolean blocked:?[]?[]string",
 	"keyConfig":     "+path +exists:boolean +generation:unsigned +instance_id +hash",
