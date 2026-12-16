@@ -578,7 +578,9 @@ When you select a terminal running a full-screen app such as Vim, Saurus asks th
 
 When you switch tabs, Saurus keeps recently visited terminals in the selected session up to date. A background pane can retain its terminal size. Only visible panes can send keystrokes or new size requests from their views.
 
-In other sessions, Saurus keeps short updates live. When a pane produces 8 KiB of background output, Saurus pauses the display stream until you return to that session. The program keeps running, and completion alerts still arrive. You can type while the screen refreshes. The available history after a refresh depends on the server’s snapshot. Older Saurus servers may continue streaming all output.
+In other sessions, Saurus keeps short updates live. When a pane produces 8 KiB of background output, Saurus pauses its display stream. The program keeps running, and completion alerts still arrive. You can type while the screen refreshes. The available history after a refresh depends on the server’s snapshot. Older Saurus servers may continue streaming all output.
+
+On Rex Server, Saurus prepares one paused pane per host when a job reports completion. This lets you see the last line as soon as you switch back if the snapshot is ready. Saurus waits for selection to download histories longer than 4,096 screen rows or of unknown length. If the job starts streaming again, Saurus buffers up to 8 KiB of additional output before discarding the preview. A later visit then gets a fresh screen.
 
 Each window keeps up to 48 background panes on its selected host. Saurus releases older views as it reaches the limit and clears background views when macOS reports memory pressure. Switching hosts or disconnecting releases the previous host’s views and size requests. The processes continue running on the server.
 
