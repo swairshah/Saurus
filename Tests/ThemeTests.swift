@@ -55,3 +55,21 @@ import Testing
   #expect(ThemeLookup.resolve("!!!", among: names, fuzzy: true) == nil)
   #expect(ThemeLookup.resolve("missing scheme", among: names, fuzzy: true) == nil)
 }
+
+@Test func builtInTerminalPalettes() throws {
+  // Values reported by a fresh Rex 2439 terminal via OSC 4, 10, 11 and 12.
+  let light = try #require(TerminalSchemes.byName[TerminalSchemes.defaultLight])
+  let night = try #require(TerminalSchemes.byName[TerminalSchemes.defaultDark])
+  #expect(light.name == "Merino Light")
+  #expect(night.name == "Merino Dark")
+  #expect(light.definition(false).palette[20] == "6284E2")
+  #expect(night.definition(false).palette[20] == "4A85CB")
+  #expect(night.definition(true).palette[20] == "5483CB")
+  let buttercream = try #require(TerminalSchemes.byName["Buttercream Diner"])
+  #expect(buttercream.definition(false).palette[20] == "6B8CB3")
+  for wide in [true, false] {
+    let noir = try #require(TerminalSchemes.byName["Static Noir"]).definition(wide)
+    #expect(noir.palette[8] == "666666")
+    #expect(noir.palette[237] == "3A3A3A")
+  }
+}

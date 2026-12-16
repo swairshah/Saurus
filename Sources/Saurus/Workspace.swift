@@ -176,8 +176,8 @@ final class Workspace: ObservableObject {
   @Published var customThemes = ThemeFile.load()
   @Published var nightTheme =
     UserDefaults.standard.string(forKey: "nightTheme") ?? UserDefaults.standard.string(
-      forKey: "theme") ?? "Charcoal Atelier"
-  @Published var dayTheme = UserDefaults.standard.string(forKey: "dayTheme") ?? "Coastal Linen"
+      forKey: "theme") ?? TerminalSchemes.defaultDark
+  @Published var dayTheme = UserDefaults.standard.string(forKey: "dayTheme") ?? TerminalSchemes.defaultLight
   @Published var headers = !UserDefaults.standard.bool(forKey: "hideHeaders")
   var blinking: Bool { option("terminal.cursor.blink") != "off" }
   @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "bar"

@@ -3,7 +3,9 @@ import SwiftUI
 
 // Each record holds the six terminal roles (background, foreground, cursor,
 // cursor text, selection background and text), then ANSI indices 0...255.
-// Components are 8-bit values in the selected renderer color space.
+// Components are 8-bit values in the selected renderer color space. The two
+// extended palettes are independent. Matrix-converting one to the other
+// changes the colors reported to terminal programs through OSC 4.
 struct TerminalSchemes {
   let name: String
   let dark: Bool
@@ -30,6 +32,8 @@ struct TerminalSchemes {
         palette: Dictionary(uniqueKeysWithValues: (0..<256).map { ($0, hex($0 + 6)) }))
     }
   }
+  static let defaultLight = "Merino Light"
+  static let defaultDark = "Merino Dark"
   static let all: [TerminalSchemes] = {
     guard let url = Bundle.module.url(forResource: "ColorSchemes", withExtension: "json"),
       let bytes = try? Data(contentsOf: url),
@@ -159,8 +163,8 @@ extension Workspace {
     var stored = UserDefaults.standard.dictionary(forKey: "customThemes") ?? [:]
     stored.removeValue(forKey: name)
     UserDefaults.standard.set(stored, forKey: "customThemes")
-    if nightTheme == name { nightTheme = "Charcoal Atelier" }
-    if dayTheme == name { dayTheme = "Coastal Linen" }
+    if nightTheme == name { nightTheme = TerminalSchemes.defaultDark }
+    if dayTheme == name { dayTheme = TerminalSchemes.defaultLight }
     commitAppearance()
   }
 }

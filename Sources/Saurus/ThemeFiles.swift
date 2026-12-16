@@ -158,7 +158,7 @@ extension Workspace {
     let wide = enabled("terminal.colors.display_p3")
     return customThemes[name] ?? TerminalSchemes.byName[name]?.definition(wide)
       ?? GhosttyThemeCatalog.theme(named: name)
-      ?? TerminalSchemes.byName[dark ? "Charcoal Atelier" : "Coastal Linen"]!.definition(wide)
+      ?? TerminalSchemes.byName[dark ? TerminalSchemes.defaultDark : TerminalSchemes.defaultLight]!.definition(wide)
   }
   func definition(dark: Bool) -> GhosttyThemeDefinition {
     let name = dark ? nightTheme : dayTheme
