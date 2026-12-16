@@ -2,6 +2,7 @@
 """Compare CLI key actions, Lua interception and direct input on private PTYs."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,17 @@ from compare import REX, SAURUS, endpoint
 from reverse import bridge
 
 
-def exercise(cli, server, mode):
+def physical_keys():
+    with endpoint(REX) as lab:
+        schema = json.loads(lab("api", "describe", "client.key", "--json"))["input_schema"]
+        codes = schema["properties"]["key"]["properties"]["key"]["enum"]
+    # Positions which are themselves modifiers are not valid standalone bindings.
+    return ["[" + "".join(part.capitalize() for part in code.split("_")) + "]"
+            for code in codes if code != "unidentified"
+            and not code.startswith(("control_", "shift_", "alt_", "meta_"))]
+
+
+def exercise(cli, server, mode, positions):
     with endpoint(server) as lab:
         output = lab.home / "received"
         info = json.loads(lab("new", "keyboard", "--json", "--shell=none", "--",
@@ -39,7 +50,7 @@ rex.bind("ctrl+u", function() return false end)
                 return send("block.method", session_id=sid, block_id=bid,
                             method="input", args={"parts": parts})
 
-            def collect(label):
+            def collect(label, start):
                 # A marker lets us assert even a release or a consumed key
                 # wrote zero bytes, without relying on a sleep after each key.
                 marker = b"|boundary|"
@@ -53,17 +64,15 @@ rex.bind("ctrl+u", function() return false end)
                 raise AssertionError((label, data[-100:]))
 
             def keys(label, *args, error=False, target=("-b", bid), command=("send-key",)):
-                nonlocal start
                 start = output.stat().st_size
                 result = subprocess.run([cli, *prefix, *command, *target, *args], cwd=lab.home,
                                         env=lab.env, capture_output=True, timeout=10)
                 assert result.returncode == (2 if error else 0), (args, result.stderr[:300])
-                collect(label)
+                collect(label, start)
                 if error:
                     assert not records[label], (label, records[label])
                     records[label] = result.stderr.splitlines()[0]
 
-            start = 0
             keys("bound", "ctrl+g")
             keys("physical binding", "alt+y")
             keys("declined", "ctrl+u")
@@ -82,7 +91,7 @@ rex.bind("ctrl+u", function() return false end)
             parts = [dict(key=k) for k in ("ctrl+g", "alt+[KeyY]", "shift+1", "ctrl+[KeyQ]",
                                            "alt+shift+a", "numpad_add", "plus", "[Slash]")]
             count = direct(parts)["bytes_written"]
-            collect("direct")
+            collect("direct", start)
             assert len(records["direct"]) == count
             start = output.stat().st_size
             try:
@@ -91,8 +100,16 @@ rex.bind("ctrl+u", function() return false end)
                 records["rejection"] = str(error)
             else:
                 raise AssertionError("invalid direct input accepted")
-            collect("atomic")
+            collect("atomic", start)
             assert not records["atomic"]
+
+            start = output.stat().st_size
+            # Delimit each position so adjacent zero-byte events also compare correctly.
+            parts = [part for key in positions for part in (dict(key=key), dict(text="|"))]
+            count = direct(parts)["bytes_written"]
+            collect("positions", start)
+            assert len(records["positions"]) == count
+            assert records["positions"].count(b"|") == len(positions)
             assert records["bound press"] == records["bound repeat"] == b""
             if mode == "plain":
                 assert records["bound"] == records["physical binding"] == b""
@@ -105,10 +122,14 @@ rex.bind("ctrl+u", function() return false end)
 
 
 if __name__ == "__main__":
+    positions = physical_keys()
     for mode in ("plain", "kitty"):
-        reference = exercise(REX, REX, mode)
-        for cli, server in ((REX, SAURUS), (SAURUS, REX), (SAURUS, SAURUS)):
-            actual = exercise(cli, server, mode)
+        reference = exercise(REX, REX, mode, positions)
+        pairs = [(REX, SAURUS), (SAURUS, REX), (SAURUS, SAURUS)]
+        if mode == "plain" and os.environ.get("SAURUS_PORTABLE"):
+            pairs.append((SAURUS, os.environ["SAURUS_PORTABLE"]))
+        for cli, server in pairs:
+            actual = exercise(cli, server, mode, positions)
             for label, expected in reference.items():
                 assert actual[label] == expected, (mode, label, actual[label], expected)
-            print(f"{Path(cli).name} → {Path(server).name} matched {len(reference)} {mode} checks.")
+            print(f"{Path(cli).name} → {Path(server).name} matched {len(reference)} {mode} checks, including {len(positions)} keys.")

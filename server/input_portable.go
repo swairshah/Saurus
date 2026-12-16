@@ -28,6 +28,14 @@ func (g *ghostScreen) paste(text string) ([]byte, error) {
 	return data, nil
 }
 
+var legacyTildeKeys = map[string]int{
+	"help": 28, "context_menu": 29,
+	"insert": 2, "delete": 3, "pageup": 5, "pagedown": 6,
+	"f5": 15, "f6": 17, "f7": 18, "f8": 19, "f9": 20, "f10": 21, "f11": 23, "f12": 24,
+	"f13": 25, "f14": 26, "f15": 28, "f16": 29, "f17": 31, "f18": 32, "f19": 33, "f20": 34,
+	"f21": 42, "f22": 43, "f23": 44, "f24": 45, "f25": 46,
+}
+
 func (g *ghostScreen) encodeClientKey(input M) ([]byte, error) {
 	if str(input, "action") == "release" || flag(input, "composing", false) {
 		return nil, nil
@@ -100,9 +108,7 @@ func (g *ghostScreen) encodeClientKey(input M) ([]byte, error) {
 		}
 		return []byte("\x1b[" + last), nil
 	}
-	fn := map[string]int{"insert": 2, "delete": 3, "pageup": 5, "pagedown": 6, "f5": 15, "f6": 17, "f7": 18, "f8": 19, "f9": 20, "f10": 21, "f11": 23, "f12": 24,
-		"f13": 25, "f14": 26, "f15": 28, "f16": 29, "f17": 31, "f18": 32, "f19": 33, "f20": 34,
-		"f21": 42, "f22": 43, "f23": 44, "f24": 45, "f25": 46}[k.name]
+	fn := legacyTildeKeys[k.name]
 	if fn > 0 {
 		if modifier != 1 {
 			return []byte(fmt.Sprintf("\x1b[%d;%d~", fn, modifier)), nil
