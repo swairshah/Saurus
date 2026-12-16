@@ -243,7 +243,10 @@ struct Preferences: View {
       "Web Client Origins allowed origins origin pattern browser websocket security cors wildcard subdomain"
     )
     let showAPI = matches("Local API URL copy server address endpoint unix socket path")
-    let hits = settingsPreferences.filter { matches($0.title + " " + $0.id + " " + $0.group) }
+    let hits = settingsPreferences.filter {
+      matches($0.title + " " + $0.id + " " + $0.group)
+        || ($0.id == AppearanceMode.key && matches("Auto System Theme Follow macOS Light Dark Color scheme"))
+    }
     var pages = PageHistory.pages.filter(matches)
     if !pages.contains("Remote Hosts")
       && (matches(

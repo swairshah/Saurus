@@ -1,5 +1,40 @@
 import SwiftUI
 
+enum AppearanceMode: String, CaseIterable {
+  // Keep the existing preference and action value for Rex clients and scripts.
+  case system = "auto", light, dark
+  static let key = "interface.appearance.scheme"
+  var title: String { self == .system ? "System" : rawValue.capitalized }
+  var windowAppearance: NSAppearance? {
+    switch self {
+    case .system: nil
+    case .light: NSAppearance(named: .aqua)
+    case .dark: NSAppearance(named: .darkAqua)
+    }
+  }
+  func isDark(in appearance: NSAppearance?) -> Bool {
+    self == .dark || self == .system && appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+  }
+}
+
+extension Workspace {
+  var appearanceMode: AppearanceMode {
+    AppearanceMode(rawValue: option(AppearanceMode.key)) ?? .system
+  }
+
+  func applyAppearanceMode() {
+    window?.appearance = appearanceMode.windowAppearance
+    refreshAppearanceMode()
+  }
+
+  func refreshAppearanceMode() {
+    let resolved = appearanceMode.isDark(in: window?.effectiveAppearance ?? NSApp?.effectiveAppearance)
+    guard dark != resolved else { return }
+    dark = resolved
+    updateAppearance()
+  }
+}
+
 struct BackdropStyle: Equatable {
   let transparency, blur, saturation, brightness: Double
   let followsFocus, highlights: Bool

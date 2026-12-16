@@ -99,7 +99,7 @@ extension Workspace {
   static func sync(_ source: Workspace, key: String) {
     guard let model = workspace, let panel else { return }
     model.prefs = source.prefs
-    if key == "interface.appearance.scheme" { model.applyScheme(source.option(key)) }
+    if key == AppearanceMode.key { model.applyAppearanceMode() }
     if key == "interface.quick_terminal.host" && model.host.id != source.quick("host") {
       // Hide the old surface immediately so keystrokes can't go to the wrong host.
       panel.orderOut(nil)
@@ -174,6 +174,7 @@ extension Workspace {
     guard let panel, let model = workspace else { return }
     model.shortcutOverrides = source.shortcutOverrides
     model.prefs = source.prefs
+    model.applyAppearanceMode()
     if panel.isMiniaturized { panel.deminiaturize(nil) }
     panel.setFrame(rect, display: true)
     panel.makeKeyAndOrderFront(nil)

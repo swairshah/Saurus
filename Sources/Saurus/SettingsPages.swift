@@ -258,10 +258,10 @@ extension Preferences {
         VStack(alignment: .leading, spacing: 10) {
           Text("Color scheme").foregroundStyle(.secondary)
           HStack(spacing: 12) {
-            ForEach(["auto", "light", "dark"], id: \.self) { v in
-              sample("interface.appearance.scheme", v, settingTitle(v), width: 76.5) {
-                windowSample(v)
-              }
+            ForEach(AppearanceMode.allCases, id: \.self) { mode in
+              sample(AppearanceMode.key, mode.rawValue, mode.title, width: 76.5) {
+                windowSample(mode.rawValue)
+              }.help(mode == .system ? "Follow the macOS appearance" : "Always use \(mode.title) mode")
             }
           }
         }

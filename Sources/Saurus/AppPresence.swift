@@ -95,7 +95,7 @@ final class AppPresence: NSObject {
     QuickTerminal.sync(ws, key: key)
     for other in windows.allObjects where other !== ws {
       other.prefs = ws.prefs
-      if key == "interface.appearance.scheme" { other.applyScheme(ws.option(key)) }
+      if key == AppearanceMode.key { other.applyAppearanceMode() }
       if key == "interface.toolbar.layout" {
         other.horizontal = ws.horizontal
         other.sidebar = ws.sidebar

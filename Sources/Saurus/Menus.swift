@@ -120,9 +120,9 @@ struct DesktopCommands: Commands {
     Menu("Customize View") {
       action("Change Theme…", "client.theme.change")
       Menu("Color Scheme") {
-        select("Auto", "interface.appearance.scheme", "auto")
-        select("Light", "interface.appearance.scheme", "light")
-        select("Dark", "interface.appearance.scheme", "dark")
+        ForEach(AppearanceMode.allCases, id: \.self) { mode in
+          select(mode.title, AppearanceMode.key, mode.rawValue)
+        }
       }
       Divider()
       Menu("Toolbar Layout") {

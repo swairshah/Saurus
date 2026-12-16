@@ -31,13 +31,6 @@ extension Workspace {
     }
     return value / (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
   }
-  func applyScheme(_ choice: String) {
-    window?.appearance =
-      choice == "auto" ? nil : NSAppearance(named: choice == "dark" ? .darkAqua : .aqua)
-    let systemDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    dark = choice == "dark" || (choice == "auto" && systemDark)
-    updateAppearance()
-  }
 }
 
 extension Preferences {

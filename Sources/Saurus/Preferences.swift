@@ -25,6 +25,7 @@ struct Preference: Identifiable {
   var action: String { "client.setting." + id }
 
   func choiceTitle(_ value: String) -> String {
+    if id == AppearanceMode.key, let mode = AppearanceMode(rawValue: value) { return mode.title }
     switch (id, value) {
     case ("terminal.links.custom_schemes", "always"): return "Always Open"
     case ("terminal.links.custom_schemes", "never"): return "Never Open"
@@ -160,7 +161,7 @@ let preferences = [
   Preference(
     "terminal.selection.background", "Selection background", "theme",
     ["theme", "cell_foreground", "cell_background"]),
-  Preference("interface.appearance.scheme", "Appearance", "auto", ["auto", "light", "dark"]),
+  Preference(AppearanceMode.key, "Appearance", "auto", AppearanceMode.allCases.map(\.rawValue)),
   Preference(
     "interface.toolbar.layout", "Toolbar layout", "left", ["above", "left", "right", "below"]),
   Preference("interface.toolbar.navigation_buttons", "Show Back and Forward buttons", "false"),
@@ -298,10 +299,9 @@ extension Workspace {
       UserDefaults.standard.set(horizontal, forKey: "horizontal")
     }
     if key == "interface.panes.headers" { headers = value == "always_show" }
-    if key == "interface.appearance.scheme" {
-      applyScheme(value)
-      SettingsPanel.window?.appearance =
-        value == "auto" ? nil : NSAppearance(named: value == "dark" ? .darkAqua : .aqua)
+    if key == AppearanceMode.key {
+      applyAppearanceMode()
+      SettingsPanel.window?.appearance = appearanceMode.windowAppearance
     }
     if key == "notifications.activity.dock_badge" { updateBadge() }
     if key == "notifications.activity.system_notifications"
@@ -318,6 +318,7 @@ extension Workspace {
   func change(_ item: Preference, _ args: Object) {
     let current = option(item.id)
     var value = args["value"].map { String(describing: $0) } ?? ""
+    if item.id == AppearanceMode.key && value == "system" { value = AppearanceMode.system.rawValue }
     if let b = args["value"] as? Bool, item.toggle { value = String(b) }
     if item.id == "terminal.colors.contrast", let enabled = args["value"] as? Bool {
       setPreference(item, enabled ? "3" : "1")
@@ -355,7 +356,8 @@ extension Workspace {
           title: item.title,
           choices: item.options.map { v in
             Choice(
-              id: v, title: v.replacingOccurrences(of: "_", with: " ").capitalized,
+              id: v, title: item.id == AppearanceMode.key ? item.choiceTitle(v)
+                : v.replacingOccurrences(of: "_", with: " ").capitalized,
               icon: current == v ? "checkmark" : "circle", run: { self.setPreference(item, v) })
           })
       }

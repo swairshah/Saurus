@@ -163,11 +163,7 @@ final class Workspace: ObservableObject {
     hosts = [local]
     if size == 0 { size = 22 }
     if horizontal { sidebar = false }
-    let scheme = option("interface.appearance.scheme")
-    dark =
-      scheme == "dark"
-      || (scheme == "auto"
-        && NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    dark = appearanceMode.isDark(in: NSApp?.effectiveAppearance)
     updateAppearance()
   }
   // New attachments always get a theme in refresh(). Existing panes only need

@@ -127,15 +127,21 @@ struct WindowRef: NSViewRepresentable {
       super.viewDidMoveToWindow()
       attach()
     }
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      // AppKit can deliver this during SwiftUI layout. Resolve the latest
+      // window appearance after that pass, including inactive and quick windows.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let w = self.window, let ws = self.workspace, ws.window === w else { return }
+        ws.refreshAppearanceMode()
+      }
+    }
     func attach() {
       guard let w = window, let ws = workspace, ws.window !== w else { return }
       ws.window = w
       DispatchQueue.main.async { [weak w, weak ws] in
         guard let w, let ws, ws.window === w else { return }
-        let scheme = ws.option("interface.appearance.scheme")
-        if scheme != "auto" {
-          w.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
-        }
+        ws.applyAppearanceMode()
         ws.applyWindowOpacity()
         WorkspaceChrome.configure(w, quick: ws.isQuick)
         ws.updateTitle()
@@ -157,7 +163,6 @@ struct RootView: View {
   init(ws: Workspace? = nil, target: WindowTarget? = nil) {
     _ws = StateObject(wrappedValue: ws ?? Workspace(target: target))
   }
-  @Environment(\.colorScheme) var scheme
   @Environment(\.openWindow) var openWindow
   @State private var hoverToolbar = false
   var topBar: Bool {
@@ -253,6 +258,7 @@ struct RootView: View {
       if let window = notification.object as? NSWindow, window === ws.window, let block = ws.block,
         ws.host.connected
       {
+        ws.refreshAppearanceMode()
         ws.host.call("session.focus_block", ["block_id": block.id])
         if ws.host.surfaces[block.id]?.ready == true {
           ws.host.subscribeReadyPanes(activating: block.id)
@@ -269,15 +275,9 @@ struct RootView: View {
         open(id: "diagnostics")
       }
       ws.openTabWindow = { target in open(id: "workspace", value: target) }
-      ws.dark = scheme == .dark
-      ws.updateAppearance()
+      ws.applyAppearanceMode()
       ws.start()
       if !ws.isQuick { AppPresence.shared.register(ws) }
-    }
-    .onChange(of: scheme) { _, s in
-      ws.dark = s == .dark
-      ws.updateAppearance()
-      ws.objectWillChange.send()
     }
     .onDisappear { if !ws.isQuick { ws.stop() } }
   }

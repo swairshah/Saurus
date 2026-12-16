@@ -4,6 +4,22 @@ import SwiftUI
 extension Preferences {
   var themes: some View {
     scroll {
+      card {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Appearance")
+            Spacer()
+            Picker("Appearance", selection: string(AppearanceMode.key)) {
+              ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                Text(mode.title).tag(mode.rawValue)
+              }
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 218)
+          }
+          Text("System switches between your light and dark themes with macOS.")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }.padding(.vertical, 10)
+      }
       ThemeSection(ws: ws, dark: ws.dark)
       ThemeSection(ws: ws, dark: !ws.dark)
       card("Import Theme") {

@@ -105,10 +105,17 @@ extension Workspace {
     }
   }
   func copyAppearance(from source: Workspace) {
+    let modeChanged = appearanceMode != source.appearanceMode
     guard
-      dayTheme != source.dayTheme || nightTheme != source.nightTheme || font != source.font
+      modeChanged || dark != source.dark || dayTheme != source.dayTheme
+        || nightTheme != source.nightTheme || font != source.font
         || size != source.size || style != source.style || customThemes != source.customThemes
     else { return }
+    if modeChanged {
+      prefs[AppearanceMode.key] = source.prefs[AppearanceMode.key]
+      window?.appearance = source.appearanceMode.windowAppearance
+    }
+    dark = source.dark
     dayTheme = source.dayTheme
     nightTheme = source.nightTheme
     font = source.font

@@ -151,7 +151,7 @@ struct PaletteView: View {
     win.titleVisibility = .hidden
     win.minSize = NSSize(width: 740, height: 520)
     win.toolbarStyle = .unified
-    win.appearance = ws.window?.appearance
+    win.appearance = ws.appearanceMode.windowAppearance
     win.isReleasedWhenClosed = false
     win.contentView = NSHostingView(rootView: Preferences(ws: ws, section: section))
     if window == nil {
