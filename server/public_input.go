@@ -13,6 +13,7 @@ type writeReceipt struct {
 type pendingWrite struct {
 	ordered  bool
 	receipts []writeReceipt
+	preview  *prefetchedPane
 }
 
 // Send the first keystroke immediately. Join only consecutive writes

@@ -1,19 +1,17 @@
 package main
 
-// Keep brief prompt changes ready for an immediate return. After a pane
-// produces a screenful or so of output in another session, keep its grid
-// claim but replace the data stream with a new snapshot on the next visit.
-// Counts survive repeat watches (e.g. mounting another visible split).
+// Limit updates for native subscriptions and explicit input to a hidden
+// pane. The public desktop pauses other sessions as soon as it leaves them.
+// In both cases the grid stays claimed and the next visit gets a snapshot.
 const backgroundOutputLimit = 8 << 10
 
 type backgroundPane struct {
 	session string
 	bytes   int
+	paused  bool
 }
 
 type backgroundPanes map[string]backgroundPane
-
-func (p backgroundPane) paused() bool { return p.bytes >= backgroundOutputLimit }
 
 func (next backgroundPanes) retain(previous backgroundPanes, selected, sid, bid string) {
 	// Clients that explicitly watch a list without a selected session
@@ -36,11 +34,12 @@ func (panes backgroundPanes) pause(bid string, n int) (paused, firstWrite bool) 
 		return false, false
 	}
 	firstWrite = p.bytes == 0
-	if !p.paused() {
+	if !p.paused {
 		p.bytes += n
+		p.paused = p.bytes >= backgroundOutputLimit
 		panes[bid] = p
 	}
-	return p.paused(), firstWrite
+	return p.paused, firstWrite
 }
 
 // A watched pane can keep its grid and receive output without being

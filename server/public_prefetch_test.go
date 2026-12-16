@@ -7,6 +7,49 @@ import (
 	"time"
 )
 
+func TestDesktopParkedViewsRestoreOnlyVisibleSplit(t *testing.T) {
+	const sid = "session:one"
+	left, _ := testSocketPair(t, dataProtocol)
+	right, _ := testSocketPair(t, dataProtocol)
+	other, _ := testSocketPair(t, dataProtocol)
+	split := []any{M{"block_id": "left"}, M{"block_id": "right"}}
+	windows := []any{
+		M{"window_id": "w1", "layers": []any{M{"blocks": split}}},
+		M{"window_id": "w2", "layers": []any{M{"blocks": []any{M{"block_id": "other"}}}}},
+	}
+	d := publicDesktop{
+		publicClient: &publicClient{views: map[string]M{sid: {"windows": windows}}},
+		streams: map[string]*terminalStream{
+			"left": {sid: sid, c: left}, "right": {sid: sid, c: right}, "other": {sid: sid, c: other},
+		},
+	}
+	watch := func(selected string, visible []any) *mountBatch {
+		t.Helper()
+		h, m, err := d.watch(M{"prefetch_session_id": selected, "visible_blocks": visible,
+			"blocks": []any{"left", "right", "other"}})
+		if err != nil || h != nil {
+			t.Fatalf("unexpected handoff %v or watch error %v", h, err)
+		}
+		return m
+	}
+	if watch("session:two", []any{}) != nil || len(d.streams) != 0 || len(d.background) != 3 {
+		t.Fatal("switch left old data streams active or released their ownership")
+	}
+	if watch(sid, []any{}) != nil || len(d.background) != 3 {
+		t.Fatal("started restoring views before the desktop identified its visible panes")
+	}
+	m := watch(sid, []any{"left", "right"})
+	if m == nil || len(m.restoring) != 2 || m.restoringSession("left") != sid ||
+		m.restoringSession("right") != sid || !d.background["other"].paused {
+		t.Fatal("hidden tab delayed the selected split")
+	}
+	for _, o := range m.restoring {
+		if o.mode != "" || o.resize != nil {
+			t.Fatal("returning to a retained tab must not reclaim or resize the grid")
+		}
+	}
+}
+
 func TestCompletedPreviewOpeningTransfer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

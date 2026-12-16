@@ -231,7 +231,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal {
 				desired[k] = b
 				background.retain(peer.background, selected, b.Session, k)
-				resuming := peer.background[k].paused() && !background[k].paused()
+				resuming := peer.background[k].paused && !background[k].paused
 				// A full-screen app patches absolute cells on the owner's grid.
 				// Only the foreground viewer may change that grid on handoff.
 				size := b.desired[peer.ID]

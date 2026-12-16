@@ -45,11 +45,12 @@ type publicDesktop struct {
 	stopped        chan struct{}
 }
 type streamPacket struct {
-	source *terminalStream
-	id     string
-	replay bool
-	data   []byte
-	err    error
+	source  *terminalStream
+	preview *prefetchedPane
+	id      string
+	replay  bool
+	data    []byte
+	err     error
 }
 
 type paneInspection struct {
@@ -504,7 +505,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		if candidate = prior.candidate.Load(); candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
-	} else if bid != "" && !d.background[bid].paused() && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
+	} else if bid != "" && !d.background[bid].paused && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
 		if networkEndpoint(d.endpoint) {
 			d.upgrade = d.startTerminalDial()
@@ -550,20 +551,27 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 	}
 	selected := str(p, "prefetch_session_id")
+	visible := list(p, "visible_blocks")
 	background := backgroundPanes{}
 	var planned []*terminalOpen
 	for bid := range desired {
-		if prior := d.streams[bid]; prior != nil {
-			background.retain(d.background, selected, prior.sid, bid)
-		} else if parked := d.background[bid]; parked.paused() && selected != "" && selected != parked.session &&
+		parked, prior := d.background[bid], d.streams[bid]
+		args := obj(obj(p, "sizes"), bid)
+		// Restore the visible split first. Other visited tabs in the
+		// selected session can read ahead until they become visible.
+		// A move keeps the block ID, so verify its original session.
+		offscreen := visible != nil && !slices.Contains(visible, any(bid)) &&
+			bid != str(p, "interactive") && len(args) == 0
+		if parked.session != "" && selected != "" && (selected != parked.session || offscreen) &&
 			windowFor(d.views[parked.session], bid) != nil {
-			// A transferred tab keeps its block ID but now belongs to a
-			// different session. Only skip panes still in the old layout.
 			background[bid] = parked
 			continue
 		}
+		if prior != nil {
+			background.retain(d.background, selected, prior.sid, bid)
+		}
 		var resize M
-		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
+		if len(args) != 0 && prior == nil {
 			var err error
 			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, "")
 			if err != nil {
@@ -572,7 +580,6 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 		size := d.sizes[bid]
 		interactive := bid == str(p, "interactive") && size.cols > 0 && size.rows > 0
-		prior := d.streams[bid]
 		if prior != nil && !interactive {
 			continue
 		}
@@ -593,7 +600,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		background.retain(d.background, selected, sid, bid)
 		if interactive {
 			mode = "interactive"
-		} else if parked := d.background[bid]; parked.paused() && parked.session == sid {
+		} else if parked.paused && parked.session == sid {
 			// The existing control connection still owns the grid or is
 			// waiting for it. Restore data without changing that order.
 			mode = ""
@@ -608,10 +615,18 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			delete(d.streams, bid)
 			s.c.Close()
 			changes.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
+		} else if pane, hidden := background[bid]; hidden && d.background[bid].session != pane.session {
+			// Switching sessions retires every terminal data channel from
+			// the previous session. The control connection keeps ownership
+			// and delivers activity, including the completion chime.
+			delete(d.streams, bid)
+			s.c.Close()
+			pane.paused = true
+			background[bid] = pane
 		}
 	}
 	for bid, pane := range d.background {
-		if pane.paused() && !desired[bid] {
+		if pane.paused && !desired[bid] {
 			changes.add("session.disown_block", M{"session_id": pane.session, "block_ids": []string{bid}})
 		}
 	}
@@ -794,7 +809,7 @@ func (d *publicDesktop) listen(bid string, stream *terminalStream) {
 	d.streams[bid] = stream
 	go func() {
 		err := stream.read(func(replay bool, b []byte) error {
-			return d.queuePacket(streamPacket{stream, bid, replay, b, nil})
+			return d.queuePacket(streamPacket{source: stream, id: bid, replay: replay, data: b})
 		})
 		d.queuePacket(streamPacket{source: stream, id: bid, err: err})
 	}()
@@ -977,6 +992,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					if write.ordered && m["error"] == nil {
 						m["payload"] = obj(obj(m, "payload"), "result")
 					}
+					if p := write.preview; p != nil && d.previews[p.bid] == p {
+						if m["error"] != nil || num(obj(m, "payload"), "bytes_written", 0) == 0 {
+							delete(d.previews, p.bid)
+							p.close()
+						} else {
+							p.waitingInput = false
+							d.startPreview(p)
+						}
+					}
 					if len(write.receipts) > 0 {
 						if err := acknowledgeWrites(enc, m, write.receipts); err != nil {
 							return err
@@ -1006,6 +1030,12 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return err
 			}
 		case chunk := <-d.packets:
+			if chunk.preview != nil {
+				if err := d.showInputPreview(chunk.preview); err != nil {
+					return err
+				}
+				continue
+			}
 			if d.streams[chunk.id] != chunk.source || handoff != nil && handoff.old == chunk.source && handoff.retired() {
 				continue
 			}
@@ -1090,7 +1120,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				watchedSID = s.sid
 			}
 			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
-				(watchedSID != "" || str(p, "creator_name") == terminal)
+				(watchedSID != "" || d.background[bid].paused || str(p, "creator_name") == terminal)
 			if !ordered && !orderedEvent && len(writes) > 0 {
 				deferred <- msg
 				barrier = true
@@ -1151,10 +1181,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					return sendErr
 				}
 				pending[id] = msg["id"]
+				var preview *prefetchedPane
+				if input && str(p, "method") == "write" && d.notifyPaused && d.background[bid].paused {
+					preview, err = d.previewInput(str(args, "session_id"), bid, str(obj(args, "args"), "data"))
+					if err != nil {
+						return err
+					}
+				}
 				// A pre-mount theme can travel alongside the handshake. Keep
 				// writes and individual resizes ordered on all bridge versions.
 				if input && str(p, "method") != "size" && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
-					writes[id] = pendingWrite{ordered, receipts}
+					writes[id] = pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
 					barrier = !ordered
 					if stalled == nil {
 						stalled = time.After(12 * time.Second)

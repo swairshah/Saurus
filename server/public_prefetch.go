@@ -20,6 +20,8 @@ type prefetchedPane struct {
 	stop              chan struct{}
 	resume            bool
 	history, ticket   string
+	inputSize         terminalSizeRequest
+	waitingInput      bool
 
 	// The socket reader and the desktop loop meet once, when a pane is
 	// selected. Each byte goes into either the initial replay or live output.
@@ -182,7 +184,7 @@ func (d *publicDesktop) completedSession(selected string) string {
 		d.completedPane = ""
 		return ""
 	}
-	if !parked.paused() || d.previews[bid] == nil && time.Since(d.completedAt) > 2*time.Second {
+	if !parked.paused || d.previews[bid] == nil && time.Since(d.completedAt) > 2*time.Second {
 		return ""
 	}
 	return parked.session
@@ -209,42 +211,102 @@ func (d *publicDesktop) prefetch(sid string) error {
 		wanted[d.completedPane] = other
 	}
 	for bid, p := range d.previews {
+		// An explicit paste targets a mounted, off-session pane. It can
+		// outlive a metadata refresh but never a move or an eviction.
+		if p.inputSize.cols != 0 && sid != "" && d.background[bid].session == p.sid &&
+			windowFor(d.views[p.sid], bid) != nil {
+			continue
+		}
 		if wanted[bid] != p.sid {
 			p.close()
 			delete(d.previews, bid)
 		}
 	}
-	if len(wanted) > 0 && d.previews == nil {
+	for bid, session := range wanted {
+		if d.previews[bid] == nil {
+			if err := d.openPreview(session, bid); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (d *publicDesktop) openPreview(session, bid string) error {
+	if d.previews == nil {
 		d.previews = map[string]*prefetchedPane{}
 		d.openSlots = make(chan struct{}, maxTerminalOpens)
 	}
-	for bid, session := range wanted {
-		if d.previews[bid] != nil {
-			continue
-		}
-		id, err := d.sendControl(prefetchPrefix, "data.connect", M{"session_id": session, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+	id, err := d.sendControl(prefetchPrefix, "data.connect", M{"session_id": session, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+	if err != nil {
+		return err
+	}
+	p := &prefetchedPane{
+		sid: session, bid: bid, request: id, stop: make(chan struct{}),
+		resume: d.background[bid].paused,
+	}
+	if p.resume {
+		// A snapshot includes the whole scrollback. Rex's size method
+		// gives only the grid, so check whether one distant cell exists
+		// without formatting or storing a copy of the entire transcript.
+		point := M{"tag": "screen", "x": 0, "y": maxCompletionRows}
+		p.history, err = d.sendControl(prefetchPrefix, "block.method", M{
+			"session_id": session, "block_id": bid, "method": "format",
+			"args": M{"area": M{"from": point, "to": point}},
+		})
 		if err != nil {
 			return err
 		}
-		p := &prefetchedPane{sid: session, bid: bid, request: id, stop: make(chan struct{}), resume: session != sid}
-		if p.resume {
-			// A snapshot includes the whole scrollback. Rex's size method
-			// gives only the grid, so check whether one distant cell exists
-			// without formatting or storing a copy of the entire transcript.
-			point := M{"tag": "screen", "x": 0, "y": maxCompletionRows}
-			p.history, err = d.sendControl(prefetchPrefix, "block.method", M{
-				"session_id": session, "block_id": bid, "method": "format",
-				"args": M{"area": M{"from": point, "to": point}},
-			})
-			if err != nil {
-				return err
-			}
-			// Overlap the WebSocket upgrade with both control replies.
-			p.dial = d.startTerminalDial()
-		}
-		d.previews[bid] = p
+		// Overlap the WebSocket upgrade with both control replies.
+		p.dial = d.startTerminalDial()
 	}
+	d.previews[bid] = p
 	return nil
+}
+
+// Input can be addressed to a parked pane, for example when a file
+// finishes uploading in the background. Prepare a bounded snapshot in
+// parallel with the write. Do not read it until the server accepts input.
+func (d *publicDesktop) previewInput(session, bid, data string) (*prefetchedPane, error) {
+	size := d.sizes[bid]
+	if len(data) == 0 || len(data) >= backgroundOutputLimit || d.previews[bid] != nil ||
+		d.background[bid].session != session || size.cols < 2 || size.rows < 2 {
+		return nil, nil
+	}
+	if err := d.openPreview(session, bid); err != nil {
+		return nil, err
+	}
+	p := d.previews[bid]
+	p.inputSize, p.waitingInput = size, true
+	return p, nil
+}
+
+// A selection racing the snapshot takes the preview through watch instead.
+// Only the desktop loop may promote a stream or write to the JSON encoder.
+func (d *publicDesktop) showInputPreview(p *prefetchedPane) error {
+	if d.previews[p.bid] != p || !d.background[p.bid].paused {
+		return nil
+	}
+	delete(d.previews, p.bid)
+	stream, replay, _ := p.activate(p.inputSize)
+	if stream == nil {
+		p.close()
+		return nil
+	}
+	stream.size, stream.clientID = p.inputSize, d.clientID
+	d.streams[p.bid] = stream
+	d.background[p.bid] = backgroundPane{session: p.sid}
+	if err := d.encoder.Encode(M{"type": "saurus.background_output", "block_id": p.bid}); err != nil {
+		return err
+	}
+	return d.encoder.Encode(M{"type": "replay", "block_id": p.bid, "data": replay})
+}
+
+func (d *publicDesktop) startPreview(p *prefetchedPane) {
+	if p.history == "" && p.request == "" && !p.waitingInput && p.ticket != "" {
+		go d.readAhead(p, p.ticket)
+		p.ticket = ""
+	}
 }
 
 func (d *publicDesktop) prefetchReply(id string, response M) bool {
@@ -274,10 +336,7 @@ func (d *publicDesktop) prefetchReply(id string, response M) bool {
 		default:
 			continue
 		}
-		if p.history == "" && p.request == "" {
-			go d.readAhead(p, p.ticket)
-			p.ticket = ""
-		}
+		d.startPreview(p)
 		break
 	}
 	return true
@@ -323,7 +382,13 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	}
 	err = s.readTerminal(maxReplayFrame, func(frame []byte) error {
 		release()
-		return p.capture(frame)
+		if err := p.capture(frame); err != nil {
+			return err
+		}
+		if p.inputSize.cols != 0 {
+			return d.queuePacket(streamPacket{preview: p})
+		}
+		return nil
 	}, func(data []byte, metadata bool) error {
 		return p.feed(data, metadata, emit)
 	})
