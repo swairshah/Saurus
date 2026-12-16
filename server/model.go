@@ -181,6 +181,7 @@ type Layer struct {
 }
 type Window struct {
 	focusCounter uint64
+	tiledID      string
 	ID           string   `json:"window_id"`
 	Label        string   `json:"label"`
 	Focus        string   `json:"focused_block_id"`
@@ -362,6 +363,13 @@ func (d *Server) tidy() {
 		for _, w := range s.Windows {
 			if w.Label == "" {
 				w.Label = defaultLabel("Window", w.ID)
+			}
+			// Empty tiles do not participate in focus, close or undo. Keep
+			// the public layer identity when its last block floats or moves.
+			if len(w.Layers) > 0 && w.Layers[0].Kind == "tiled" {
+				w.tiledID = w.Layers[0].ID
+			} else if w.tiledID == "" {
+				w.tiledID = id("layer")
 			}
 			for _, l := range w.Layers {
 				l.Blocks = nil

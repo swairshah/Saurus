@@ -1137,11 +1137,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(l.Root.leaves()) == 1 {
-			return nil, fmt.Errorf("split the pane before floating it")
+		if l.Kind == "floating" {
+			return nil, badRequest(fmt.Sprintf("block %s is already in floating layer %s", key, l.ID))
 		}
 		n := l.Root.find(key)
 		l.Root = l.Root.cut(key)
+		if l.Root == nil {
+			w.Layers = remove(w.Layers, l)
+		}
 		f := layer(n, true)
 		f.Bounds = bounds
 		w.Layers = append(w.Layers, f)
@@ -1180,7 +1183,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			l.Bounds = bounds
 		case "session.raise_layer", "session.lower_layer":
 			raising := method == "session.raise_layer"
-			idx := 1
+			idx := 0
+			if w.Layers[0].Kind == "tiled" {
+				idx = 1
+			}
 			if raising {
 				idx = len(w.Layers)
 			}

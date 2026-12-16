@@ -103,6 +103,10 @@ func (d *Server) view(s *Session) M {
 	windows := []M{}
 	for _, w := range s.Windows {
 		layers := []M{}
+		if len(w.Layers) != 0 && w.Layers[0].Kind == "floating" {
+			layers = append(layers, M{"layer_id": w.tiledID, "kind": "tiled",
+				"bounds": Rect{0, 0, 1, 1}, "layout": nil, "blocks": []M{}})
+		}
 		for _, l := range w.Layers {
 			layer := M{"layer_id": l.ID, "kind": l.Kind, "bounds": l.Bounds, "layout": publicLayout(l.Root), "blocks": publicBlocks(l.Blocks, false)}
 			if l.Minimized {

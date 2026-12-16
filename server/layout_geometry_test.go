@@ -4,6 +4,40 @@ import "testing"
 
 func layoutLeaf() M { return M{"block": M{"flavor": onboarding + ".onboarding"}} }
 
+func TestFloatLastTile(t *testing.T) {
+	f := setup(t)
+	a := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")
+	s := f.d.Sessions[0]
+	w := s.Windows[0]
+	tile := w.Layers[0].ID
+	args := M{"block_id": a, "bounds": []any{.2, .15, .45, .5}}
+	floating := str(f.call("session.float_block", args), "layer_id")
+	check := func() {
+		t.Helper()
+		layers := asMaps(asMaps(f.call("session.view", M{}), "windows")[0], "layers")
+		if len(layers) != 2 || layers[0]["layer_id"] != tile || layers[0]["kind"] != "tiled" ||
+			layers[0]["layout"] != nil || len(asMaps(layers[0], "blocks")) != 0 || layers[1]["layer_id"] != floating {
+			t.Fatal("lost public tiled layer or floating identity", layers)
+		}
+		rev := s.Revision
+		_, err := f.d.call(f.p, "session.float_block", args)
+		if e, ok := err.(*requestError); !ok || e.code != "bad_request" || e.status != 400 ||
+			e.message != "block "+a+" is already in floating layer "+floating || s.Revision != rev {
+			t.Fatal("a floating block must not be floated twice", err)
+		}
+	}
+	check()
+	if w.Focus != a || len(w.keys()) != 1 {
+		t.Fatal("floating the only pane must keep its focus")
+	}
+	f.call("session.new_split", M{"anchor_id": a, "layout": layoutLeaf()})
+	check()
+	f.call("session.close_layer", M{"layer_id": floating, "keep_last": true})
+	if len(s.Windows) != 0 {
+		t.Fatal("an empty tile must not keep the window open")
+	}
+}
+
 func TestBoundsAndSplitGeometry(t *testing.T) {
 	f := setup(t)
 	created := f.call("session.create", M{"layout": layoutLeaf()})
