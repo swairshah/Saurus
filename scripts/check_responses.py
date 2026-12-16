@@ -159,7 +159,124 @@ def inspect(executable, schemas, advertised):
     for key, value in values.items():
         assert structure(advertised[key]) == structure(schemas[key]), key
         failures.update(issues(value, schemas[key], key, extra))
-    return failures, extra, len(values)
+    return failures, extra, set(values)
+
+
+def session_mutations(executable, schemas, advertised):
+    """Check replies and the resulting workspace with a second read after every edit."""
+    seen = set()
+    leaf = {"block": {"flavor": "com.superlogical.onboarding.onboarding"}}
+    nested = {"split": {"direction": "vertical", "ratio": 0.4, "before": leaf, "after": leaf}}
+    with endpoint(executable) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+    ) as (send, _):
+
+        def request(method, **args):
+            name = "session." + method
+            value = send(name, **args)
+            if name not in seen:
+                assert structure(advertised[name]) == structure(schemas[name]), name
+                seen.add(name)
+            extras = set()
+            failures = list(issues(value, schemas[name], name, extras))
+            assert not failures and not extras, (name, failures, extras)
+            return value
+
+        initial = request("create", label="source", initial_windows=[{"layout": leaf}] * 2)
+        sid = initial["session_id"]
+        first, second = initial["initial_windows"]
+        assert [first["revision"], second["revision"]] == [1, 2]
+        wid = first["window_id"]
+        a = first["block_ids"][0]
+        dst = request("create", label="destination", initial_windows=[{"layout": leaf}])["session_id"]
+        request("attach", session_id=sid)
+        request("attach", session_id=dst)
+        assert request("move", session_id=sid) == {}
+        assert [s["session_id"] for s in request("list")["sessions"]] == [dst, sid]
+        assert request("move", session_id=sid, before_session_id=dst) == {}
+        assert [s["session_id"] for s in request("list")["sessions"]] == [sid, dst]
+        view = request("view", session_id=sid)
+        revision = 2
+        assert view["revision"] == revision and view["active_window_id"] == second["window_id"]
+
+        def change(method, *, delta=1, **args):
+            nonlocal revision, view
+            result = request(method, session_id=sid, **args)
+            view = request("view", session_id=sid)
+            revision += delta
+            assert result["revision"] == view["revision"] == revision, (method, result, revision)
+            return result
+
+        def layers(focus):
+            assert view["active_window_id"] == wid
+            w = next(w for w in view["windows"] if w["window_id"] == wid)
+            assert w["focused_block_id"] == focus, (revision, focus, w["focused_block_id"])
+            return w["layers"]
+
+        change("focus_window", window_id=wid)
+        change("focus_window", window_id=wid, delta=0)
+        change("focus_direction", direction="left", delta=0)
+        result = change("new_split", anchor_id=a, direction="horizontal", side="after",
+                        ratio=0.61, layout=nested, focus=False)
+        b, c = result["block_ids"]
+        root = layers(a)[0]["layout"]["split"]
+        branch = root["after"]["split"]
+        assert result["anchor_id"] == root["before"]["block_id"] == a
+        assert [branch["before"]["block_id"], branch["after"]["block_id"]] == [b, c]
+        assert result["split_ids"] == [root["split_id"], branch["split_id"]]
+        change("focus_next_pane")
+        layers(b)
+        change("focus_previous_pane")
+        layers(a)
+        change("focus_direction", direction="right")
+        border = dict(direction="horizontal", before_block_id=a, after_block_id=b, ratio=0.54)
+        change("resize_pane", **border)
+        change("resize_pane", delta=0, **border)
+        assert layers(b)[0]["layout"]["split"]["ratio"] == 0.54
+        for zoom in (True, False):
+            result = change("zoom_block", block_id=b)
+            assert result["block_id"] == b and result["zoomed"] is zoom
+        change("swap_blocks", block_id=a, other_block_id=c)
+        assert layers(b)[0]["layout"]["split"]["before"]["block_id"] == c
+        move = dict(block_id=b, anchor_block_id=c, side="before", direction="vertical")
+        result = change("move_block", ratio=0.5, **move)
+        assert result["removed_split_id"] == branch["split_id"]
+        assert result["created_split_id"] == layers(b)[0]["layout"]["split"]["before"]["split"]["split_id"]
+        change("detach_block", block_id=b)
+        layers(a)
+        result = change("move_block", ratio=0.47, **move)
+        assert "removed_split_id" not in result
+        assert result["created_split_id"] == layers(a)[0]["layout"]["split"]["before"]["split"]["split_id"]
+        bounds = dict(x=0.24, y=0.3, w=0.6, h=0.5)
+        floated = change("float_block", block_id=b, bounds=bounds)["layer_id"]
+        assert layers(a)[-1]["bounds"] == list(bounds.values())
+        result = change("new_layer", window_id=wid, layout=leaf, bounds=[0.2, 0.1, 0.4, 0.6], focus=True)
+        front = result["block_ids"][0]
+        key = result["layer_id"]
+        assert layers(front)[-1]["layer_id"] == key
+        size = dict(x=0.13, y=0.21, w=0.05, h=0.07)
+        change("resize_layer", layer_id=key, bounds=size)
+        assert layers(front)[-1]["bounds"] == list(size.values())
+        change("lower_layer", layer_id=key, relative_layer_id=floated)
+        assert [l["layer_id"] for l in layers(front)[1:]] == [key, floated]
+        change("raise_layer", layer_id=key)
+        assert layers(front)[-1]["layer_id"] == key
+        change("set_layer_state", layer_id=key, state="minimized")
+        assert layers(a)[-1]["state"] == "minimized"
+        change("close_layer", layer_id=key)
+        assert layers(a)[-1]["layer_id"] == floated
+        new = change("new_window", layout=leaf, focus=False)["window_id"]
+        layers(a)
+        change("move_window", window_id=new, before_window_id=wid)
+        assert view["windows"][0]["window_id"] == new
+        result = change("transfer_window", window_id=new, to_session_id=dst)
+        dest = request("view", session_id=dst)
+        assert result["to_revision"] == dest["revision"] == 2
+        assert [w["window_id"] for w in view["windows"]] == [wid, second["window_id"]]
+        assert dest["windows"][-1]["window_id"] == new
+        assert request("destroy", session_id=sid) == {}
+        assert [s["session_id"] for s in request("list")["sessions"]] == [dst]
+    return seen
 
 
 def osc_metadata(executable, schemas):
@@ -207,11 +324,12 @@ if __name__ == "__main__":
     schemas = output_schemas(REX)
     advertised = output_schemas(SAURUS)
     for executable in (REX, SAURUS):
-        missing, extra, n = inspect(executable, schemas, advertised)
+        missing, extra, checked = inspect(executable, schemas, advertised)
         assert not missing and not extra, (sorted(missing), sorted(extra))
+        checked.update(session_mutations(executable, schemas, advertised))
         osc_metadata(executable, schemas)
         print(
             Path(executable).name,
-            n,
+            len(checked),
             "response schemas matched and live samples passed, including OSC metadata.",
         )

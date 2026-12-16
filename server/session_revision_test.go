@@ -47,3 +47,25 @@ func TestSessionViewRevision(t *testing.T) {
 		t.Fatal("moving the last window destroyed the source session")
 	}
 }
+
+func TestPublicCreationRetryDoesNotExposeDesktopIDs(t *testing.T) {
+	f := setup(t)
+	args := M{"initial_windows": []M{{"layout": layoutLeaf()}}, "idempotency_key": "same"}
+	desktop := f.call("session.create", args)
+	f.p.revision = 41
+	public := f.call("session.create", args)
+	if public["window_id"] != nil || public["block_id"] != nil || public["session_id"] != desktop["session_id"] || len(f.d.Sessions) != 1 {
+		t.Fatalf("unexpected public retry %v", public)
+	}
+	creationIDs("session.create", public)
+	if public["window_id"] != desktop["window_id"] || public["block_id"] != desktop["block_id"] {
+		t.Fatal("CLI shortcuts were lost")
+	}
+	args["idempotency_key"] = "second"
+	second := f.call("session.create", args)
+	f.p.gui = true
+	private := f.call("session.create", args)
+	if private["session_id"] != second["session_id"] || private["block_id"] == nil || second["block_id"] != nil || len(f.d.Sessions) != 2 {
+		t.Fatal("retry did not restore desktop view of the receipt")
+	}
+}

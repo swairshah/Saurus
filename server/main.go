@@ -959,6 +959,9 @@ func run(argv []string) error {
 	if e != nil {
 		return e
 	}
+	if !public && verb != "api" {
+		creationIDs(method, result)
+	}
 	if (verb == "run" || verb == "split" || verb == "new") && options["--wait"] == "true" {
 		fmt.Println(string(encoded(result)))
 		if ext != nil {

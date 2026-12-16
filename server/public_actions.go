@@ -35,6 +35,20 @@ func firstBlock(v M) string {
 	}
 	return str(v, "block_id")
 }
+
+func creationIDs(method string, v M) {
+	switch method {
+	case "session.create":
+		if rows := asMaps(v, "initial_windows"); len(rows) > 0 {
+			v["window_id"] = rows[0]["window_id"]
+			v["block_id"] = firstBlock(rows[0])
+		}
+	case "session.new_window", "session.new_layer", "session.new_split":
+		if key := firstBlock(v); key != "" {
+			v["block_id"] = key
+		}
+	}
+}
 func windowFor(view M, key string) M {
 	for _, w := range asMaps(view, "windows") {
 		if key == str(w, "window_id") {
@@ -276,10 +290,7 @@ func (r *publicClient) request(method string, params M) (M, error) {
 		v, e := r.call(method, fields(p, "label initial_windows idempotency_key"))
 		if e == nil {
 			r.active = str(v, "session_id")
-			if rows := asMaps(v, "initial_windows"); len(rows) > 0 {
-				v["window_id"] = rows[0]["window_id"]
-				v["block_id"] = firstBlock(rows[0])
-			}
+			creationIDs(method, v)
 		}
 		return v, e
 	}
@@ -449,9 +460,7 @@ func (r *publicClient) request(method string, params M) (M, error) {
 	if method == "session.describe_block" {
 		v["session_id"] = sid
 	}
-	if key := firstBlock(v); key != "" {
-		v["block_id"] = key
-	}
+	creationIDs(method, v)
 	if strings.HasPrefix(method, "session.focus") || strings.HasPrefix(method, "session.new_") && flag(p, "focus", true) {
 		r.active = sid
 	}

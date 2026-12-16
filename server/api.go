@@ -110,7 +110,7 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 		return nil, err
 	}
 	if prev != nil {
-		return json.RawMessage(prev), nil
+		return peer.sessionReply(method, prev)
 	}
 	v, e := d.request(peer, method, p)
 	if e != nil {
@@ -126,7 +126,28 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 		}
 		d.receipts = append(d.receipts, receipt{key, time.Now().Add(5 * time.Minute), data})
 	}
-	return json.RawMessage(data), nil
+	return peer.sessionReply(method, data)
+}
+
+// Desktop actions and Lua use the focused ID shortcuts. The public API
+// returns IDs in layout order. Project after lookup so a retried creation
+// keeps the same IDs even when the two clients use different interfaces.
+func (p *Peer) sessionReply(method string, data json.RawMessage) (any, error) {
+	if p != nil && !p.gui && p.revision > 0 {
+		switch method {
+		case "session.create", "session.new_window", "session.new_layer", "session.new_split":
+			var result M
+			if err := json.Unmarshal(data, &result); err != nil {
+				return nil, err
+			}
+			delete(result, "block_id")
+			if method == "session.create" {
+				delete(result, "window_id")
+			}
+			return result, nil
+		}
+	}
+	return data, nil
 }
 func (d *Server) client(peer *Peer, key string) *Peer {
 	if key != "" {
