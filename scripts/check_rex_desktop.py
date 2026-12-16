@@ -129,6 +129,47 @@ def check_catalog(reference, actual):
     print(f"Matched the names, order, terms, schemas and help coverage of {len(reference)} Mac actions.")
 
 
+def check_last_tab(server, reference):
+    """The next key must resume this window's previous split, even with an empty group."""
+    with endpoint(server) as lab:
+        def create(label):
+            result = json.loads(lab("new", label, "--json", "--shell=none", "--", "/bin/cat"))
+            window = result["initial_windows"][0]
+            return result["session_id"], window["window_id"], window["block_ids"][0]
+
+        _, _, other = create("First")
+        closing, wid, last = create("Closing")
+        previous, _, left = create("Previous")
+        lab("split", "-b", left, "--shell=none", "--", "/bin/cat")
+        split = json.loads(lab("session", "inspect", previous, "--json"))["windows"][0]
+        right = split["focused_block_id"]
+        assert left != right
+        _, _, newest = create("Newest")
+        with desktop(lab, reference) as client:
+            def action(name, *args):
+                lab("-C", client, "do", name, *args)
+
+            def typed(key, pane):
+                time.sleep(.3)
+                action("pane.send_key", "key=" + key)
+                wait_for("missing key " + key, lambda: lab("capture", "-b", pane, "--trim").strip().endswith(key))
+
+            action("session.select", "session_id=" + previous)
+            typed("a", right)
+            action("session.select", "session_id=" + closing)
+            typed("b", last)
+            lab("api", "call", "session.close_window", json.dumps(
+                dict(session_id=closing, window_id=wid, keep_session=True)))
+            # Rex.app may destroy the empty group under its default close preference.
+            live = {row["session_id"] for row in json.loads(lab("ls", "--json"))["sessions"]}
+            if closing in live:
+                assert not json.loads(lab("session", "inspect", closing, "--json")).get("windows")
+            typed("c", right)
+            for untouched in (left, other, newest):
+                assert not lab("capture", "-b", untouched, "--trim").strip()
+        print(f"{'Rex' if reference else 'Saurus'}.app resumed the previous split on {Path(server).name}.")
+
+
 def check(server, reference):
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(server))
@@ -278,9 +319,12 @@ if __name__ == "__main__":
     parser.add_argument("--reference", action="store_true", help="also test the installed Rex.app")
     options = parser.parse_args()
     if options.reference:
+        check_last_tab(REX, True)
+        check_last_tab(SAURUS, True)
         baseline = check(REX, True)
         on_saurus = check(SAURUS, True)
         assert baseline == on_saurus
+    check_last_tab(SAURUS, False)
     current = check(SAURUS, False)
     on_rex = check(REX, False)
     assert current == on_rex
