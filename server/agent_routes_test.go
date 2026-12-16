@@ -4,8 +4,49 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestAgentDirectoryFallback(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "agent-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	long := filepath.Join(root, strings.Repeat("a", 80))
+	if err := os.Mkdir(long, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var agent agentDirectory
+	if err := agent.prepare(filepath.Join(root, "missing"), long, root); err != nil {
+		t.Fatal(err)
+	}
+	defer agent.cleanup()
+	if filepath.Dir(agent.dir) != root {
+		t.Fatalf("expected a short socket path, got %s", agent.dir)
+	}
+	if files, err := os.ReadDir(long); err != nil || len(files) != 0 {
+		t.Fatal("long socket directory was left behind", files, err)
+	}
+	sock, err := listenForward("unix", agent.path("f", "one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock.Close()
+}
+
+func TestAgentLinkFailureAllowsTerminalStartup(t *testing.T) {
+	f := setup(t)
+	f.d.agents.dir = filepath.Join(t.TempDir(), "missing")
+	result := f.call("session.create", M{"layout": leaf("/bin/cat")})
+	f.d.Lock()
+	defer f.d.Unlock()
+	block := f.d.blocks[str(result, "block_id")]
+	if block == nil || block.PID == 0 || block.agentPath != "" {
+		t.Fatal("expected a running terminal without a managed agent path")
+	}
+}
 
 func TestSessionAgentLinks(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "agent-test-")

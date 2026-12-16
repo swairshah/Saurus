@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"os"
@@ -506,9 +507,10 @@ func (d *Server) spawn(b *Block, o M) error {
 	// Explicit environment overrides and removals belong to the caller.
 	if _, specified := obj(o, "env")["SSH_AUTH_SOCK"]; !specified {
 		if err := d.agents.terminal(b, b.Session); err != nil {
-			return fmt.Errorf("prepare SSH agent socket: %w", err)
+			slog.Warn("terminal starting without session agent forwarding", "error", err)
+		} else {
+			env = append(env, "SSH_AUTH_SOCK="+b.agentPath)
 		}
-		env = append(env, "SSH_AUTH_SOCK="+b.agentPath)
 	}
 	command.Env = env
 	started := time.Now()

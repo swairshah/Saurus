@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
 
 // All mutations run under the server lock. Each shell keeps one path for
@@ -28,16 +30,37 @@ func (a *agentDirectory) path(kind, key string) string {
 	return filepath.Join(a.dir, fmt.Sprintf("%s-%x", kind, hash[:8]))
 }
 
-func (a *agentDirectory) session(sid string) (string, error) {
-	if a.dir == "" {
-		// A long TMPDIR (common on macOS) can exceed sockaddr_un.sun_path.
-		dir, err := os.MkdirTemp("/tmp", "saurus-agent-")
+func (a *agentDirectory) prepare(roots ...string) error {
+	// Restricted Linux accounts may lack write access to /tmp. A long
+	// runtime or state path can also exceed sockaddr_un.sun_path.
+	var last error
+	for _, root := range roots {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		dir, err := os.MkdirTemp(root, "saurus-agent-")
 		if err != nil {
-			return "", err
+			last = err
+			continue
 		}
 		a.dir = dir
+		if len(a.path("f", "")) >= len(unix.RawSockaddrUnix{}.Path) {
+			a.cleanup()
+			last = fmt.Errorf("SSH agent socket path too long under %s", root)
+			continue
+		}
 		if path := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(path) {
 			a.fallback = path
+		}
+		return nil
+	}
+	return fmt.Errorf("no usable SSH agent directory: %w", last)
+}
+
+func (a *agentDirectory) session(sid string) (string, error) {
+	if a.dir == "" {
+		if err := a.prepare("/tmp", os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), stateDir()); err != nil {
+			return "", err
 		}
 	}
 	link := a.path("s", sid)
