@@ -330,6 +330,8 @@ Lua can declare a host with `rex.host{label="Studio", endpoints={"unix:///tmp/st
 
 Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in the row menu or sidebar. **Disconnect** pauses automatic retries on this Mac, including after relaunch, and closes its app-managed forwards to that host. Remote jobs keep running. **Reconnect** starts with the first address. The CLI's `hosts check` asks only the selected saved hosts for server status, or all saved hosts when no names are given. It remembers a successful address for subsequent commands until the address list changes.
 
+When you select a terminal running a full-screen app such as Vim, Saurus asks the server to size that app for the focused pane. Another viewer can see the size change. An ordinary shell keeps its existing owner and Saurus reflows the history locally. Saurus waits for the measured grid and ownership before it displays the snapshot. On Rex servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
+
 ### Home server
 
 Each Mac uses its own server for saved hosts by default. To share the list, expand **Settings → Remote Hosts → Home Server** and supply the address of a trusted server. You can also use the CLI.
