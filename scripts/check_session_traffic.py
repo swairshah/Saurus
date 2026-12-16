@@ -54,26 +54,31 @@ class Meter:
                 self.data_bytes += size
 
 
+def metered_profile(stack, lab, reference, address):
+    if reference:
+        # Isolate Rex discovery from the test's own unmetered CLI calls.
+        def local(*args):
+            return lab(*args)
+        root = lab.home / "client"
+        root.mkdir()
+        (root / "server.sock").symlink_to(address.removeprefix("unix://"))
+        (root / "init.lua").touch()
+        local.home, local.address = root, address
+        local.env = {k: v.replace(str(lab.home), str(root)) for k, v in lab.env.items()}
+    else:
+        local = stack.enter_context(endpoint(SAURUS))
+        local("new", "Local", "--shell=none", "--", "/bin/cat")
+        local("api", "call", "hosts.put",
+              json.dumps({"host": {"label": "Metered", "endpoints": [address]}}))
+    return local
+
+
 def measured(server, reference):
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(server))
         meter = Meter()
         address = stack.enter_context(delayed(lab, 0, meter=meter))
-        if reference:
-            # Isolate Rex discovery from the test's own unmetered CLI calls.
-            def local(*args):
-                return lab(*args)
-            root = lab.home / "client"
-            root.mkdir()
-            (root / "server.sock").symlink_to(address.removeprefix("unix://"))
-            (root / "init.lua").touch()
-            local.home, local.address = root, address
-            local.env = {k: v.replace(str(lab.home), str(root)) for k, v in lab.env.items()}
-        else:
-            local = stack.enter_context(endpoint(SAURUS))
-            local("new", "Local", "--shell=none", "--", "/bin/cat")
-            local("api", "call", "hosts.put",
-                  json.dumps({"host": {"label": "Metered", "endpoints": [address]}}))
+        local = metered_profile(stack, lab, reference, address)
 
         def create(name):
             # The unmetered CLI checks the marker even while the client is idle.
