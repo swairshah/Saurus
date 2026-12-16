@@ -68,17 +68,20 @@ struct ForwardDestination: Equatable {
     let task: Process
     weak var owner: Workspace?
     var local: Int
+    weak var peer: Host?
+    let signIn: Bool
     var ready = false
     var waiting = [URL]()
     var remote: Int { target.port }
-    var link: URL? { ready ? ForwardDestination.localURL(target.url, port: local) : nil }
+    var link: URL? { ready && !signIn ? ForwardDestination.localURL(target.url, port: local) : nil }
     var mapping: String {
+      if signIn { return "Sign-in · \(target.address) → \(host):\(remote)" }
       let source = local == 0 ? "localhost" : "localhost:\(local)"
       let destination = target.loopback ? "\(host):\(remote)" : "\(target.address) via \(host)"
       return "\(source) → \(destination)"
     }
     func serves(_ destination: ForwardDestination, on peer: Host) -> Bool {
-      guard hostID == peer.id, remote == destination.port, task.isRunning else { return false }
+      guard !signIn, hostID == peer.id, remote == destination.port, task.isRunning else { return false }
       if destination.local != 0 && destination.local != local { return false }
       if target.host == destination.host { return true }
       return target.loopback && destination.loopback
@@ -87,6 +90,15 @@ struct ForwardDestination: Equatable {
   }
 
   @Published private(set) var items = [Entry]()
+  // Keep authorization URLs out of the published entries, helper arguments,
+  // diagnostics and links. Drop them as soon as the listener is ready.
+  private struct SignIn {
+    let page: URL
+    let generation: UInt64
+    let endpoint: String
+    let completion: (Bool) -> Void
+  }
+  private var pendingSignIns = [UUID: SignIn]()
   private let visit: (URL) -> Bool
   init(visit: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
     self.visit = visit
@@ -123,11 +135,31 @@ struct ForwardDestination: Equatable {
   }
 
   func start(_ host: Host, target: ForwardDestination, ws: Workspace, open: Bool = false) {
+    start(host, target: target, ws: ws, open: open, signIn: nil)
+  }
+
+  func signIn(
+    _ page: URL, target: ForwardDestination, host: Host, ws: Workspace,
+    completion: @escaping (Bool) -> Void
+  ) {
+    guard host !== ws.local, !host.activeAddress.isEmpty, target.loopback,
+      target.port >= 1024, target.local == target.port
+    else { return completion(false) }
+    let request = SignIn(
+      page: page, generation: host.connectionGeneration, endpoint: host.activeAddress,
+      completion: completion)
+    start(host, target: target, ws: ws, open: false, signIn: request)
+  }
+
+  private func start(
+    _ host: Host, target: ForwardDestination, ws: Workspace, open: Bool, signIn: SignIn?
+  ) {
     guard let sid = host.session?.id, host.connected else {
       ws.show("Select a connected session first.")
+      signIn?.completion(false)
       return
     }
-    if let i = items.firstIndex(where: { $0.serves(target, on: host) }) {
+    if signIn == nil, let i = items.firstIndex(where: { $0.serves(target, on: host) }) {
       if items[i].ready {
         if open {
           openURL(items[i], original: target.url, ws: ws)
@@ -142,12 +174,13 @@ struct ForwardDestination: Equatable {
     }
     guard target.local == 0 || !items.contains(where: { $0.local == target.local }) else {
       ws.show("Port \(target.local) is already forwarded.")
+      signIn?.completion(false)
       return
     }
     let task = Process()
     let entry = Entry(
       host: host.label, hostID: host.id, target: target, task: task, owner: ws, local: target.local,
-      waiting: open ? [target.url] : [])
+      peer: host, signIn: signIn != nil, waiting: open ? [target.url] : [])
     task.executableURL =
       ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     var args = [String]()
@@ -156,11 +189,14 @@ struct ForwardDestination: Equatable {
     }
     // Keep paths and queries inside the app. The helper only needs the
     // destination socket, and reports readiness without a probe request.
-    task.arguments =
-      args + [
-        "forward", "open", "--url-only", "-s", sid, "--port", String(target.local), target.address,
-      ]
-    task.standardInput = FileHandle.nullDevice
+    args += ["forward", "open", "--url-only"]
+    if signIn != nil {
+      args.append("--sign-in")
+      task.standardInput = Pipe()
+    } else {
+      task.standardInput = FileHandle.nullDevice
+    }
+    task.arguments = args + ["-s", sid, "--port", String(target.local), target.address]
     let output = Pipe()
     task.standardOutput = output
     let errors = Pipe()
@@ -171,6 +207,15 @@ struct ForwardDestination: Equatable {
       diagnostics.onFinish { [weak self, weak ws] error in
         guard let self, let i = self.items.firstIndex(where: { $0.id == entryID }) else { return }
         let entry = self.items.remove(at: i)
+        if entry.signIn {
+          if let request = self.pendingSignIns.removeValue(forKey: entryID) {
+            ws?.show("Couldn’t forward \(entry.target.address) for sign-in.")
+            request.completion(false)
+          } else {
+            ws?.show("Closed the sign-in forward on port \(entry.local).")
+          }
+          return
+        }
         ws?.show(
           error.trimmingCharacters(in: .whitespacesAndNewlines).nonempty
             ?? "Closed \(entry.mapping)")
@@ -180,9 +225,20 @@ struct ForwardDestination: Equatable {
       task.environment = try SSHAgent(ws.prefs).environment(
         for: host.address, base: ProcessInfo.processInfo.environment)
       try task.run()
+      if let signIn {
+        pendingSignIns[entryID] = signIn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak ws] in
+          guard let self, self.pendingSignIns[entryID] != nil,
+            let current = self.items.first(where: { $0.id == entryID })
+          else { return }
+          self.stop(current)
+          ws?.show("Timed out forwarding \(target.address) for sign-in.")
+        }
+      }
       items.append(entry)
     } catch {
       ws.show(error.localizedDescription)
+      signIn?.completion(false)
       return
     }
     let handle = output.fileHandleForReading
@@ -192,9 +248,14 @@ struct ForwardDestination: Equatable {
           continuation.resume(returning: Self.readPort(handle))
         }
       }
-      guard let self, let i = items.firstIndex(where: { $0.id == entryID }),
-        items[i].task.isRunning, let port
-      else { return }
+      guard let self, let i = items.firstIndex(where: { $0.id == entryID }) else { return }
+      guard items[i].task.isRunning, let port else {
+        if items[i].signIn {
+          stop(items[i])
+          ws?.show("Couldn’t forward \(target.address) for sign-in.")
+        }
+        return
+      }
       guard target.local == 0 || port == target.local else {
         stop(items[i])
         ws?.show("The forward opened on an unexpected port.")
@@ -204,8 +265,20 @@ struct ForwardDestination: Equatable {
       items[i].local = port
       items[i].waiting.removeAll()
       items[i].ready = true
-      guard let ws else { return }
       let current = items[i]
+      if let request = pendingSignIns.removeValue(forKey: entryID) {
+        guard let ws, let peer = current.peer, peer.connected,
+          peer.connectionGeneration == request.generation, peer.activeAddress == request.endpoint,
+          visit(request.page)
+        else {
+          stop(current)
+          ws?.show("Couldn’t open the sign-in page.")
+          return request.completion(false)
+        }
+        ws.show("Forwarding \(target.address) to \(current.host) for sign-in.")
+        return request.completion(true)
+      }
+      guard let ws else { return }
       if pending.isEmpty { ws.show(current.mapping, copyLink: current.link) }
       for url in pending { openURL(current, original: url, ws: ws) }
     }
@@ -223,7 +296,8 @@ struct ForwardDestination: Equatable {
       if let end = data.firstIndex(of: 10) {
         let line = String(decoding: data.prefix(upTo: end), as: UTF8.self)
         guard let raw = line.split(separator: ":").last, let port = Int(raw),
-          line == "http://localhost:\(port)", (1...65535).contains(port)
+          line == "http://localhost:\(port)" || line == "http://[::1]:\(port)",
+          (1...65535).contains(port)
         else { return nil }
         return port
       }
@@ -233,7 +307,7 @@ struct ForwardDestination: Equatable {
 
   func openURL(_ entry: Entry, original: URL? = nil, ws: Workspace) {
     guard let current = items.first(where: { $0.id == entry.id }),
-      current.ready, current.task.isRunning,
+      !current.signIn, current.ready, current.task.isRunning,
       let link = ForwardDestination.localURL(original ?? current.target.url, port: current.local)
     else {
       ws.show("This forward isn’t ready.")
@@ -248,6 +322,10 @@ struct ForwardDestination: Equatable {
     let current = items.remove(at: index)
     if let ws = current.owner, ws.noticeLink?.port == current.local { ws.notice = "" }
     if current.task.isRunning { current.task.terminate() }
+    pendingSignIns.removeValue(forKey: current.id)?.completion(false)
+  }
+  func stopSignIns(for peer: Host) {
+    for item in items where item.signIn && item.peer === peer { stop(item) }
   }
   func stop(hostID: String) {
     for item in items where item.hostID == hostID { stop(item) }

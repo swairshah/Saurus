@@ -55,7 +55,9 @@ extension PreviewSource {
     case .web(let url):
       switch OpenDestination.parse(url.absoluteString, remote: !local, policy: "never") {
       case .forward(let target, let port):
-        PortForwards.shared.open(target, host: h, port: port, ws: workspace)
+        workspace.openForwards.open(target, host: h, port: port, ws: workspace)
+      case .signIn:
+        workspace.receiveOpen(url.absoluteString, from: h, fromNetwork: false)
       case .web: workspace.activateLink(url.absoluteString)
       default: workspace.show("Link blocked")
       }

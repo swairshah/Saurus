@@ -235,7 +235,7 @@ final class TerminalPreview: NSObject, NSWindowDelegate, WKNavigationDelegate {
     guard let source, source.connected, let h = source.host, links.indices.contains(index) else {
       return
     }
-    _ = source.workspace?.receiveOpen(links[index].value, from: h, fromNetwork: false)
+    source.workspace?.receiveOpen(links[index].value, from: h, fromNetwork: false)
   }
   private func failure(_ error: Error) {
     _ = message(error.localizedDescription, button: "Try Again", action: #selector(render))

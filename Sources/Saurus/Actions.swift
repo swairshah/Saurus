@@ -507,10 +507,17 @@ extension Workspace {
     }
     if action == "client.url.open" {
       let network = payload.object("requester").object("principal").text("transport") == "https"
-      guard receiveOpen(args.text("url"), from: source, fromNetwork: network) else {
-        return decline("refused", "The URL was not opened.")
+      let generation = source.connectionGeneration
+      receiveOpen(args.text("url"), from: source, fromNetwork: network) { [weak source] opened in
+        guard let source, source.connectionGeneration == generation else { return }
+        if opened {
+          source.call("client.reply", ["call_id": id, "result": NSNull()])
+        } else {
+          source.call("client.reply", [
+            "call_id": id, "error": ["code": "refused", "message": "The URL was not opened."],
+          ])
+        }
       }
-      source.call("client.reply", ["call_id": id, "result": NSNull()])
       return
     }
     if action.hasPrefix("client.update.") {

@@ -62,6 +62,7 @@ extension Host {
     uploads.removeAll()
     endConnection(unexpected: unexpected)
     connectionGeneration &+= 1
+    (workspace?.openForwards ?? PortForwards.shared).stopSignIns(for: self)
     let activeBridge = bridge
     bridge = nil
     connected = false
@@ -360,7 +361,7 @@ extension Workspace {
 
     let manager = PortForwards.shared
     for entry in manager.items
-    where entry.hostID == id && entry.target.loopback && oldPorts.contains(entry.remote)
+    where !entry.signIn && entry.hostID == id && entry.target.loopback && oldPorts.contains(entry.remote)
       && entry.local == entry.remote && !ports.contains(entry.remote)
     {
       manager.stop(entry)

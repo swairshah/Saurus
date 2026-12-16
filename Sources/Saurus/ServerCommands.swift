@@ -10,10 +10,10 @@ struct ForwardControls: View {
         HStack {
           Text(item.mapping).monospacedDigit()
           Spacer()
-          if item.ready {
-            Button("Open") { manager.openURL(item, ws: ws) }
-          } else {
+          if !item.ready {
             ProgressView().controlSize(.small)
+          } else if !item.signIn {
+            Button("Open") { manager.openURL(item, ws: ws) }
           }
           Button("Close") { manager.stop(item) }
         }
@@ -36,7 +36,7 @@ extension Workspace {
       show("Select a connected session first.")
       return
     }
-    let active = manager.items.filter { $0.hostID == h.id }
+    let active = manager.items.filter { $0.hostID == h.id && !$0.signIn }
     palette = Palette(
       title: "Forward Port on \(h.label)",
       choices: active.map { item in

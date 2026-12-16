@@ -82,6 +82,8 @@ final class Workspace: ObservableObject {
   @Published var unread = Set<String>()
   @Published var unreadPanes = [PaneAddress: UnreadReason]()
   var playActivitySound: (String, Float) -> Void = { ActivitySound.play($0, volume: $1) }
+  var openForwards = PortForwards.shared
+  var confirmOpen: (NSAlert) -> Bool = { $0.runModal() == .alertSecondButtonReturn }
   var notifications = DesktopNotifications()
   var completedPanes = Set<PaneAddress>()
   @Published var activityPriority = true {
