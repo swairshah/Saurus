@@ -510,6 +510,10 @@ Use `saurus server start` to detach the daemon. The same local profile, capacity
 
 Use `saurus whoami --json` to inspect the current account, client credentials, server instance, API revision and endpoint. Inside a pane the command resolves its block, window and session. An explicit `-S` ignores local pane context. The private socket checks the connecting process's user ID against the server's effective user ID.
 
+On the development branch, `saurus client ls -s work` lists the apps and agents attached to the `work` session. Add `--all` to see command line clients, `-q` for full IDs, or `--json` for the complete reply. Use `saurus client inspect Studio` to see the sessions and actions of a client named Studio. If two clients share a label, pass the six-character ID from the table to `client inspect`.
+
+Set a custom client label in **Settings → General → Client Info**. Saurus uses the Mac’s display name by default. The label sent to servers fits in 64 UTF-8 bytes, including any spaces and emoji.
+
 Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `--state-dir DIR` for another profile and `--all` for the full file. On launch, `--log-format json`, `--log-level warn` and `--log-max-size 50MiB` control structured logging. The detached logger clears its old contents before writing past the byte limit. Zero disables this limit. SIGHUP reopens the detached log after rotation. A foreground daemon reloads its configuration on SIGHUP.
 
 - For a running Rex server on a tailnet, open **Settings → Remote Hosts → Add Remote Host**. Paste the full HTTPS URL or a bare machine name ending in `.ts.net`. Both use the HTTPS control endpoint. The same address works with `./dist/saurus -S machine.example.ts.net ls`. For SSH to that machine, specify `ssh://` or `user@machine`.
