@@ -436,6 +436,7 @@ final class Host: Identifiable {
   var visibleRemoteTab: TabAddress?
   var previousRemoteTab: TabAddress?
   private var deferredRelease: DispatchWorkItem?
+  private var splitMountDeadline: DispatchWorkItem?
   var placement = [String: PanePlacement]()
   var closingBlocks = Set<String>()
   var surfaces = [String: Surface]() {
@@ -515,6 +516,8 @@ final class Host: Identifiable {
       }
     }
     guard changed || watching != ids || placement != next else { return }
+    splitMountDeadline?.cancel()
+    splitMountDeadline = nil
     let returningToSession = visible?.session != visibleRemoteTab?.session && visible != nil
     let previouslyReady = Set(surfaces.compactMap { $1.ready ? $0 : nil })
     visibleRemoteTab = visible
@@ -600,7 +603,7 @@ final class Host: Identifiable {
   }
   // SwiftUI mounts a split tab one view at a time. Include all the measured
   // siblings in this frame, leaving any unmeasured views for their callbacks.
-  private func mountReadyPanes() {
+  private func mountReadyPanes(allowPartial: Bool = false) {
     var mounts = [(String, SurfaceOutput, [String: Int])]()
     for (id, surface) in surfaces {
       guard surface.awaiting != nil, !surface.ready, !closingBlocks.contains(id),
@@ -611,7 +614,12 @@ final class Host: Identifiable {
       else { continue }
       mounts.append((id, surface.output, args))
     }
-    SurfaceOutput.mount(mounts, retry: { [weak self] in self?.mountReadyPanes() }) { sizes in
+    SurfaceOutput.mount(
+      mounts, waitForSiblings: supportsTabPreparation && !allowPartial ? waitForSplitPanes : nil,
+      retry: { [weak self] in self?.mountReadyPanes() }
+    ) { sizes in
+      splitMountDeadline?.cancel()
+      splitMountDeadline = nil
       for id in sizes.keys {
         surfaces[id]?.awaiting?.cancel()
         surfaces[id]?.awaiting = nil
@@ -620,6 +628,18 @@ final class Host: Identifiable {
       let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
       subscribeReadyPanes(activating: active, sizes: sizes)
     }
+  }
+  // Ghostty's IO threads can finish a few milliseconds apart. Let the
+  // final callback open the whole group in one trip. A stalled sibling
+  // cannot hold up the other panes for more than one additional frame.
+  private func waitForSplitPanes() {
+    guard splitMountDeadline == nil else { return }
+    let deadline = DispatchWorkItem { [weak self] in
+      self?.splitMountDeadline = nil
+      self?.mountReadyPanes(allowPartial: true)
+    }
+    splitMountDeadline = deadline
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: deadline)
   }
 }
 
@@ -757,6 +777,7 @@ final class SurfaceOutput: @unchecked Sendable {
   // off screen. Subscribe only after both sides agree on the cell grid.
   @MainActor static func mount(
     _ mounts: [(String, SurfaceOutput, [String: Int])],
+    waitForSiblings: (@MainActor () -> Void)? = nil,
     retry: @escaping @MainActor @Sendable () -> Void,
     subscribe: ([String: [String: Int]]) -> Void
   ) {
@@ -771,11 +792,16 @@ final class SurfaceOutput: @unchecked Sendable {
         continue
       }
       output.onResize = nil
-      output.lastSize = args
       sizes[id] = args
     }
     defer { for (_, output, _) in mounts { output.lock.unlock() } }
-    if !sizes.isEmpty { subscribe(sizes) }
+    guard !sizes.isEmpty else { return }
+    if sizes.count < mounts.count, let waitForSiblings {
+      waitForSiblings()
+      return
+    }
+    for (id, output, args) in mounts where sizes[id] != nil { output.lastSize = args }
+    subscribe(sizes)
   }
   static func needsResize(from previous: [String: Int], to next: [String: Int]) -> Bool {
     // IO can report the grid again without the measured cell pixels.

@@ -27,6 +27,33 @@ import Testing
   #expect(mounted == [["b": size], ["a": size]])
 }
 
+@Test @MainActor func splitMountCombinesStaggeredParserGrids() async {
+  let a = SurfaceOutput()
+  let b = SurfaceOutput()
+  let size = ["cols": 50, "rows": 12]
+  let grid = InMemoryTerminalViewport(columns: 50, rows: 12)
+  let panes = [("a", a, size), ("b", b, size)]
+  var waits = 0
+  var retries = 0
+  var mounted = [[String: [String: Int]]]()
+  func mount() {
+    SurfaceOutput.mount(panes, waitForSiblings: { waits += 1 }, retry: { retries += 1 }) {
+      mounted.append($0)
+    }
+  }
+  a.resize(nil, "a", grid)
+  mount()
+  #expect(waits == 1 && mounted.isEmpty)
+  b.resize(nil, "b", grid)
+  await withCheckedContinuation { done in
+    DispatchQueue.main.async { done.resume() }
+  }
+  #expect(retries == 1)
+  mount()
+  #expect(waits == 1)
+  #expect(mounted == [["a": size, "b": size]])
+}
+
 @Test func terminalResizeWaitsForBothCellMeasurements() throws {
   var size = InMemoryTerminalViewport(columns: 80, rows: 24)
   for width: UInt32 in [0, 9] {
