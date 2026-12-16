@@ -402,41 +402,72 @@ extension Workspace {
 struct CopyOverlay: View {
   @ObservedObject var ws: Workspace
   let buffer: CopyBuffer
-  func row(_ index: Int) -> AttributedString {
+  var slack: CGFloat = 0
+  @Environment(\.displayScale) private var scale
+
+  private var modeTitle: String {
+    guard buffer.anchor != nil else { return "Copy Mode" }
+    switch buffer.mode {
+    case "line": return "Visual Line"
+    case "block": return "Visual Block"
+    default: return "Visual"
+    }
+  }
+
+  func row(_ index: Int, _ colors: TerminalSelectionColors) -> AttributedString {
     var result = AttributedString(buffer.lines[index] + " ")
     let start = result.startIndex
     if let selection = buffer.selection(index) {
       let a = result.characters.index(start, offsetBy: selection.lowerBound)
       let b = result.characters.index(start, offsetBy: selection.upperBound)
-      result[a..<b].backgroundColor = Color.accentColor.opacity(0.55)
+      result[a..<b].foregroundColor = colors.text
+      result[a..<b].backgroundColor = colors.fill
     }
     if index == buffer.cursor.row {
       let i = result.characters.index(start, offsetBy: buffer.cursor.col)
       let range = i..<result.characters.index(after: i)
-      result[range].backgroundColor = ws.ink
-      result[range].foregroundColor = ws.background
+      result[range].backgroundColor = colors.cursor
+      result[range].foregroundColor = colors.cursorText
     }
     return result
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
+    let colors = TerminalSelectionColors(ws)
+    let grid = ws.surface?.surfaceSize
+    let size = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
+    let font =
+      NSFont(name: ws.previewFace, size: size)
+      ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+    let tracking =
+      grid.map { CGFloat($0.cellWidthPixels) / scale - advance } ?? ws.previewCharacterSpacing
+    let height = grid.map { CGFloat($0.cellHeightPixels) / scale }
+    let vertical = ws.metric("interface.pane_padding.vertical")
+    let anchor = ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0
+    return VStack(alignment: .leading, spacing: 0) {
       ForEach(buffer.top..<min(buffer.lines.count, buffer.top + buffer.page), id: \.self) { i in
-        Text(row(i)).font(.custom(ws.font, size: ws.size)).lineLimit(1).fixedSize()
+        Text(row(i, colors)).font(Font(font)).tracking(tracking).lineLimit(1).fixedSize()
+          .frame(height: height)
       }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 10).padding(.top, 4)
+    .padding(.horizontal, ws.metric("interface.pane_padding.horizontal"))
+    .padding(.top, (ws.headers ? 4 : vertical) + anchor).padding(.bottom, vertical)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
-    .foregroundStyle(ws.ink).background(ws.background)
-    .overlay(alignment: .topTrailing) {
+    .foregroundStyle(colors.foreground).background(colors.background)
+    .overlay(
+      alignment: buffer.cursor.row - buffer.top < 2 && buffer.page > 4
+        ? .bottomTrailing : .topTrailing
+    ) {
       HStack(spacing: 8) {
         Image(systemName: "doc.on.doc")
-        Text(buffer.anchor != nil ? "Visual " + buffer.mode : "Copy mode")
-        Text("\(buffer.cursor.row+1)/\(buffer.lines.count)").monospacedDigit().opacity(0.7)
+        Text(modeTitle)
+        Text("Ln \(buffer.cursor.row + 1), Col \(buffer.column(buffer.cursor) + 1)")
+          .monospacedDigit().opacity(0.75)
         if buffer.count > 0 { Text("\(buffer.count)") }
-        Text(buffer.pending)
+        if !buffer.pending.isEmpty { Text(pretty(buffer.pending)) }
         IconButton("xmark", "Exit Copy Mode") { ws.copyCommand("exit") }
-      }.font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 2).background(
+      }.font(.caption.bold()).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2).background(
         .regularMaterial, in: Capsule()
       ).padding(8)
     }

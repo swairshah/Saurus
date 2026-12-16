@@ -232,6 +232,11 @@ struct Pane: View {
             if size.columns > 1 && size.rows > 1 {
               let extra = Int(size.heightPixels) - Int(size.rows) * Int(size.cellHeightPixels)
               slack = CGFloat(max(0, min(extra, Int(size.cellHeightPixels)))) / displayScale
+              if focused, var copy = ws.copyBuffer, copy.page != Int(size.rows) {
+                copy.page = Int(size.rows)
+                copy.clamp()
+                ws.copyBuffer = copy
+              }
               ws.host.attached(block.id, surface)
             }
           }
@@ -239,7 +244,9 @@ struct Pane: View {
           .onAppear { if focused { ws.focus() } }
           .accessibilityLabel("Terminal")
           .overlay {
-            if focused, let buffer = ws.copyBuffer { CopyOverlay(ws: ws, buffer: buffer) }
+            if focused, let buffer = ws.copyBuffer {
+              CopyOverlay(ws: ws, buffer: buffer, slack: slack)
+            }
           }
           .overlay(alignment: .topTrailing) {
             if focused && ws.search { FindBar(ws: ws, state: surface.state) }

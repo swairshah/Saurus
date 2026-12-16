@@ -281,41 +281,45 @@ private struct StartFolder: View {
   }
 }
 
-private struct SelectionSample: View {
-  @ObservedObject var ws: Workspace
-  private func color(_ hex: String?, fallback: Color) -> Color {
-    guard let hex,
-      let n = Int(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16)
-    else { return fallback }
-    return Color(
-      ws.enabled("terminal.colors.display_p3") ? .displayP3 : .sRGB,
-      red: Double(n >> 16) / 255, green: Double((n >> 8) & 255) / 255,
-      blue: Double(n & 255) / 255)
-  }
-  var body: some View {
-    let theme = ws.definition(dark: ws.dark)
-    let fg = color(theme.foreground, fallback: ws.ink)
-    let bg = color(theme.background, fallback: ws.background)
+struct TerminalSelectionColors {
+  let foreground, background, text, fill, cursor, cursorText: Color
+
+  @MainActor init(_ ws: Workspace) {
+    let item = ws.definition(dark: ws.dark)
+    let wide = ws.wideGamut
+    let fg = Color(terminalHex: item.foreground, wide: wide)
+    let bg = Color(terminalHex: item.background, wide: wide)
     func role(_ key: String, themeColor: String?, fallback: Color) -> Color {
       switch ws.option("terminal.selection." + key) {
       case "cell_foreground": return fg
       case "cell_background": return bg
-      default: return color(themeColor, fallback: fallback)
+      default: return themeColor.map { Color(terminalHex: $0, wide: wide) } ?? fallback
       }
     }
-    let text = role("foreground", themeColor: theme.selectionForeground, fallback: fg)
-    let fill = role("background", themeColor: theme.selectionBackground, fallback: .accentColor)
+    foreground = fg
+    background = bg
+    text = role("foreground", themeColor: item.selectionForeground, fallback: fg)
+    fill = role("background", themeColor: item.selectionBackground, fallback: .accentColor)
+    cursor = item.cursorColor.map { Color(terminalHex: $0, wide: wide) } ?? fg
+    cursorText = item.cursorText.map { Color(terminalHex: $0, wide: wide) } ?? bg
+  }
+}
+
+private struct SelectionSample: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    let colors = TerminalSelectionColors(ws)
     return HStack(spacing: 0) {
       Text("$ git log ")
-      Text("--oneline").foregroundStyle(text)
+      Text("--oneline").foregroundStyle(colors.text)
         .padding(.vertical, 2).background(
-          fill,
+          colors.fill,
           in: RoundedRectangle(
             cornerRadius: ws.enabled("terminal.selection.corners") ? 4 : 0))
       Text(" -5")
     }.font(.custom(ws.previewFace, size: ws.size)).tracking(ws.previewCharacterSpacing).lineLimit(1)
-      .foregroundStyle(fg).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-      .background(bg, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, -4)
+      .foregroundStyle(colors.foreground).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+      .background(colors.background, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, -4)
       .accessibilityElement(children: .ignore).accessibilityLabel("Selection preview")
   }
 }
