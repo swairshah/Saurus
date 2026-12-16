@@ -1,25 +1,111 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
+	"strconv"
 	"strings"
 )
+
+// Rex accepts named actions and their zero-based wire values. Only an
+// omitted action defaults to the first one. Unknown actions produce no
+// input, so a new client action can never turn into a stray key press.
+func inputAction(p M, names ...string) (string, error) {
+	raw, present := p["action"]
+	if !present {
+		return names[0], nil
+	}
+	var index int
+	switch v := raw.(type) {
+	case string:
+		for _, name := range names {
+			if v == name {
+				return name, nil
+			}
+		}
+		if v == "" || (v[0] != '-' && (v[0] < '0' || v[0] > '9')) || !json.Valid([]byte(v)) {
+			return "", nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return "", badRequest("expected an integer action")
+		}
+		index = n
+	case float64:
+		if float64(int(v)) != v {
+			return "", badRequest("expected an integer action")
+		}
+		index = int(v)
+	case int:
+		index = v
+	default:
+		return "", badRequest("expected an action name or integer")
+	}
+	if index < 0 || index >= len(names) {
+		return "", nil
+	}
+	return names[index], nil
+}
+
+// Decode before Lua shortcut dispatch as well as PTY encoding. Some input
+// methods provide text or an unshifted codepoint without a physical key.
+func decodeKeyEvent(input M) (M, error) {
+	if input == nil {
+		return nil, badRequest("key is required")
+	}
+	for _, field := range []string{"key", "text", "mods", "consumed_mods"} {
+		if _, ok := input[field].(string); !ok && input[field] != nil {
+			return nil, badRequest("expected a string for " + field)
+		}
+	}
+	if _, ok := input["composing"].(bool); !ok && input["composing"] != nil {
+		return nil, badRequest("expected a boolean for composing")
+	}
+	if raw := input["unshifted_codepoint"]; raw != nil {
+		n, ok := raw.(float64)
+		if !ok || n < math.MinInt32 || n > math.MaxInt32 || n != math.Trunc(n) {
+			return nil, badRequest("expected an int32 for unshifted_codepoint")
+		}
+	}
+	action, err := inputAction(input, "press", "release", "repeat")
+	if err != nil || action == "" {
+		return nil, err
+	}
+	if input["action"] != action || input["key"] == nil {
+		input = maps.Clone(input)
+		input["action"] = action
+		input["key"] = str(input, "key")
+	}
+	return input, nil
+}
 
 // block.event acknowledges delivery without the byte count of terminal.write.
 // Focus starts inside the terminal and only transitions are reported to the PTY.
 func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 	payload := obj(event, "payload")
+	if _, ok := event["payload"].(M); !ok && event["payload"] != nil {
+		return badRequest("expected an event payload object")
+	}
 	var data []byte
 	var err error
 	switch kind := str(event, "type"); kind {
 	case "key":
-		data, err = b.ghost.encodeClientKey(payload)
+		key, e := decodeKeyEvent(payload)
+		if e != nil || key == nil {
+			return e
+		}
+		data, err = b.ghost.encodeClientKey(key)
 	case "paste":
+		if _, ok := payload["text"].(string); !ok && payload["text"] != nil {
+			return badRequest("expected paste text")
+		}
 		data, err = b.ghost.paste(str(payload, "text"))
 	case "focus":
-		action := str(payload, "action")
-		if action != "out" && action != "in" || b.focusOut == (action == "out") {
-			return nil
+		action, e := inputAction(payload, "in", "out")
+		if e != nil || action == "" || b.focusOut == (action == "out") {
+			return e
 		}
 		if enabled, _ := b.ghost.mode(1004); enabled {
 			seq := "\x1b[I"
@@ -33,9 +119,6 @@ func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 		b.focusOut = action == "out"
 		return nil
 	case "mouse", "wheel":
-		if _, ok := event["payload"].(M); event["payload"] != nil && !ok {
-			return badRequest("expected a pointer event object")
-		}
 		return b.pointerEvent(kind, payload, &peer.pointer, d.terminalEvents(b))
 	default:
 		return badRequest(fmt.Sprintf("event type %q is not supported by this server", kind))

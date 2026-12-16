@@ -167,6 +167,7 @@ def forwarded_keys(server):
         ("arrow_up", "alt", "", 0, "alt"),
         ("key_b", "shift+alt", "B", 98, "shift"),
         ("key_a", "alt", "å", 97, "alt", "release"),
+        *(("key_x", "", "x", 120, "", action) for action in (0, 1, 2, "0", "1", "2", 3, "down")),
     ]
     recorded = []
     with endpoint(server) as lab:
@@ -234,6 +235,68 @@ def forwarded_keys(server):
     return recorded
 
 
+def input_actions(server):
+    """Exercise the same raw key through the shortcut and direct terminal APIs."""
+    with endpoint(server) as lab:
+        out = lab.home / "keys"
+        created = json.loads(lab("new", "keys", "--json", "--shell=none", "--",
+                                 sys.executable, "-c", COLLECT, str(out), "normal"))
+        sid = created["session_id"]
+        pane = dict(session_id=sid, block_id=created["initial_windows"][0]["block_ids"][0])
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+            for _ in range(250):
+                modes = send("block.method", **pane, method="modes", args={})["modes"]
+                if out.exists() and any(m["number"] == 1004 and m["set"] for m in modes):
+                    break
+                time.sleep(.01)
+            else:
+                raise AssertionError("missing raw terminal")
+
+            def event(kind, payload):
+                return send.start("block.event", **pane, event=dict(type=kind, payload=payload))
+
+            for payload in ({"action": 1}, {"action": "1"}, {}, {"action": "out"}, {"action": "0"}):
+                send.finish(event("focus", payload))
+            actions = [0, 1, 2, "0", "1", "2", "unknown", 3, -1]
+            for action in actions:
+                send.finish(event("key", dict(key="key_y", text="y", action=action)))
+            assert not send("client.key", **pane, key={"text": "z"})["handled"]
+            send("client.set_script", scripts=[dict(name="actions", source="""
+                local n = 0
+                rex.bind("x", function(ctx, ev)
+                    n = n + 1
+                    local expected = n % 2 == 1 and "press" or "repeat"
+                    assert(ev.action == expected and ev.payload.action == expected)
+                    return true
+                end)
+            """)])
+            for action in actions:
+                key = dict(key="key_x", text="x", action=action)
+                assert send("client.key", **pane, key=key)["handled"] == (action in (0, 2, "0", "2"))
+            assert send("client.key", **pane, key=dict(text="x", unshifted_codepoint=120))["handled"]
+            for bad in [None, False, [], {"action": "press"}, .25, "1.5"]:
+                key = dict(key="key_x", text="x", action=bad)
+                send.finish(send.start("client.key", **pane, key=key), "bad_request")
+                for kind in ("focus", "key", "mouse"):
+                    send.finish(event(kind, key), "bad_request")
+            for kind in ("key", "focus", "paste", "mouse", "wheel"):
+                send.finish(event(kind, []), "bad_request")
+            for invalid in [dict(text=1), dict(key=5), dict(mods=[]), dict(composing=1),
+                            dict(consumed_mods=False), dict(unshifted_codepoint=2**31)]:
+                send.finish(event("key", invalid), "bad_request")
+                send.finish(send.start("client.key", **pane, key=invalid), "bad_request")
+            send.finish(event("paste", dict(text=True)), "bad_request")
+            send("block.method", **pane, method="write", args=dict(data="END"))
+            for _ in range(200):
+                data = out.read_bytes()
+                if data.endswith(b"END"):
+                    break
+                time.sleep(.01)
+            assert data == b"\x1b[O\x1b[I\x1b[O\x1b[IyyyyzEND", data
+            print(Path(server).name, "delivered typed input and dispatched Lua presses and repeats once.")
+
+
 def block_events(executable):
     results = {}
     for mode in ("normal", "drag", "motion", "pixels"):
@@ -293,6 +356,8 @@ def block_events(executable):
 
 
 if __name__ == "__main__":
+    input_actions(REX)
+    input_actions(SAURUS)
     expected, actual = block_events(REX), block_events(SAURUS)
     assert expected == actual, (expected, actual)
     print("Focus, paste, key, mouse and wheel bytes matched across four terminal modes.")

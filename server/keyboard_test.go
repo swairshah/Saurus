@@ -185,3 +185,35 @@ func TestSendKeyActions(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyActionDispatch(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	f.call("client.set_script", M{"scripts": []M{{"source": `
+		local actions = {}
+		rex.bind("x", function(_, e)
+			assert(e.payload.action == e.action)
+			table.insert(actions, e.action)
+			return true
+		end)
+		rex.action{name="seen", title="Seen", run=function() return table.concat(actions,",") end}
+	`}}})
+	for _, tc := range []struct {
+		action  any
+		handled bool
+	}{{0, true}, {1, false}, {2, true}, {"0", true}, {"1", false}, {"2", true}, {"3", false}, {"down", false}, {"release", false}} {
+		got := f.call("client.key", M{"block_id": bid, "key": M{"key": "key_x", "text": "x", "action": tc.action}})
+		if got["handled"] != tc.handled {
+			t.Errorf("action %#v: %v", tc.action, got)
+		}
+	}
+	f.call("client.key", M{"block_id": bid, "key": M{"text": "x", "unshifted_codepoint": 120}})
+	if got := f.call("client.action", M{"action": "seen"})["result"]; got != "press,repeat,press,repeat,press" {
+		t.Fatalf("unexpected Lua callbacks %v", got)
+	}
+	for _, bad := range []any{false, nil, 0.5, "0.5", []any{}, M{}} {
+		if _, err := f.d.call(f.p, "client.key", M{"block_id": bid, "key": M{"key": "key_x", "action": bad}}); err == nil {
+			t.Errorf("accepted action %#v", bad)
+		}
+	}
+}

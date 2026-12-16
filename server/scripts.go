@@ -216,11 +216,15 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 }
 
 func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
-	input := obj(p, "key")
-	name := str(input, "key")
-	if name == "" {
-		return nil, true, badRequest("key is required")
+	raw, _ := p["key"].(M)
+	input, err := decodeKeyEvent(raw)
+	if err != nil {
+		return nil, true, err
 	}
+	if input == nil {
+		return M{"handled": false}, true, nil
+	}
+	p["key"] = input
 	d.Lock()
 	block, e := d.actionScope(peer, p, true)
 	script, config, gui := peer.script, d.config, peer.gui
@@ -282,7 +286,7 @@ func (d *Server) boundKey(peer *Peer, p M) (any, bool, error) {
 // event to Lua. Only the public endpoint writes unhandled input to the PTY.
 func keyEvent(input, scope M, rawPrefix []any) (M, error) {
 	name := str(input, "key")
-	if name == "" {
+	if input["key"] == nil {
 		return nil, badRequest("key is required")
 	}
 	prefix := make([]any, 0, len(rawPrefix))

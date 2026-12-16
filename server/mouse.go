@@ -50,7 +50,14 @@ func (b *Block) pointerEvent(kind string, p M, pointer *mouseSelection, emit fun
 		return badRequest("expected a mouse button name")
 	}
 	x, y := int(num(p, "x", 0)), int(num(p, "y", 0))
-	action := str(p, "action")
+	action := "press"
+	if kind == "mouse" {
+		var err error
+		action, err = inputAction(p, "press", "release", "motion")
+		if err != nil || action == "" {
+			return err
+		}
+	}
 	mode := func(n int) bool { on, _ := b.ghost.mode(n); return on }
 	anyMotion, drag, x10 := mode(1003), mode(1002), mode(9)
 	tracking := anyMotion || drag || x10 || mode(1000)
@@ -70,7 +77,7 @@ func (b *Block) pointerEvent(kind string, p M, pointer *mouseSelection, emit fun
 			}
 			return nil
 		}
-		action, button = "press", wheelButton(dx, dy)
+		button = wheelButton(dx, dy)
 	}
 	motion, release := action == "motion", action == "release"
 	if !motion && (button == ansi.MouseNone || (!release && action != "press")) {
