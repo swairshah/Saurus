@@ -21,17 +21,45 @@ func openStream(host, ticket string) (*byteSocket, error) {
 	return &byteSocket{conn: c}, nil
 }
 func openDataStream(host, ticket, protocol string) (*websocket.Conn, []byte, error) {
+	c, e := dialDataStream(context.Background(), host, protocol)
+	if e != nil {
+		return nil, nil, e
+	}
+	welcome, e := greetDataStream(c, ticket, protocol)
+	if e != nil {
+		return nil, nil, e
+	}
+	return c, welcome, nil
+}
+func greetDataStream(c *websocket.Conn, ticket, protocol string) ([]byte, error) {
 	data, e := base64.RawURLEncoding.DecodeString(ticket)
 	if e != nil || len(data) != 16 {
-		return nil, nil, fmt.Errorf("invalid data ticket")
+		c.Close()
+		return nil, fmt.Errorf("invalid data ticket")
 	}
+	c.SetReadLimit(4 << 20)
+	c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if e = c.WriteMessage(websocket.BinaryMessage, append([]byte{1}, data...)); e != nil {
+		c.Close()
+		return nil, e
+	}
+	c.SetWriteDeadline(time.Time{})
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	typ, welcome, e := c.ReadMessage()
+	if e != nil || typ != websocket.BinaryMessage || len(welcome) < 1 || welcome[0] != 0x81 || c.Subprotocol() != protocol {
+		c.Close()
+		return nil, fmt.Errorf("%s handshake failed", protocol)
+	}
+	return welcome, nil
+}
+func dialDataStream(ctx context.Context, host, protocol string) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{Subprotocols: []string{protocol}, HandshakeTimeout: 10 * time.Second}
 	address := "ws://localhost/api/data"
 	if strings.HasPrefix(host, "https://") {
 		dialer.NetDialContext = dialHost
 		endpoint, e := validateEndpoint(host)
 		if e != nil {
-			return nil, nil, e
+			return nil, e
 		}
 		address = "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/data"
 	} else {
@@ -39,22 +67,8 @@ func openDataStream(host, ticket, protocol string) (*websocket.Conn, []byte, err
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())
 		}
 	}
-	c, _, e := dialer.Dial(address, nil)
-	if e != nil {
-		return nil, nil, e
-	}
-	c.SetReadLimit(4 << 20)
-	if e = c.WriteMessage(websocket.BinaryMessage, append([]byte{1}, data...)); e != nil {
-		c.Close()
-		return nil, nil, e
-	}
-	c.SetReadDeadline(time.Now().Add(10 * time.Second))
-	typ, welcome, e := c.ReadMessage()
-	if e != nil || typ != websocket.BinaryMessage || len(welcome) < 1 || welcome[0] != 0x81 || c.Subprotocol() != protocol {
-		c.Close()
-		return nil, nil, fmt.Errorf("%s handshake failed", protocol)
-	}
-	return c, welcome, nil
+	c, _, e := dialer.DialContext(ctx, address, nil)
+	return c, e
 }
 func (s *byteSocket) ack() error {
 	s.conn.SetReadDeadline(time.Now().Add(30 * time.Second))

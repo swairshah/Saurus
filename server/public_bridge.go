@@ -21,6 +21,9 @@ type publicDesktop struct {
 	*publicClient
 	config       M
 	clientID     string
+	prepared     string
+	alternate    bool
+	preparedAt   time.Time
 	sessions     []string
 	details      map[string]M
 	startingDirs map[string]string
@@ -113,7 +116,7 @@ func flattened(n M) M {
 	}
 	return n
 }
-func (d *publicDesktop) snapshot(force bool) (M, error) {
+func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
 	d.revisions = map[string]bool{}
@@ -121,9 +124,13 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 	d.refreshList = false
 	d.mu.Unlock()
 	if force || update {
-		m, e := d.call("session.list", M{})
-		if e != nil {
-			return nil, e
+		m := initial
+		if m["sessions"] == nil || update {
+			var e error
+			m, e = d.call("session.list", M{})
+			if e != nil {
+				return nil, e
+			}
 		}
 		d.sessions = nil
 		live := map[string]bool{}
@@ -243,7 +250,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 			delete(d.sizes, bid)
 		}
 	}
-	return M{"type": "state", "live_programs": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
+	return M{"type": "state", "live_programs": true, "sizes_on_watch": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
 }
 func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 	if method == "session.create" {
@@ -265,15 +272,35 @@ func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 	}
 }
 
-func (d *publicDesktop) readActions(offered []any) {
+func (d *publicDesktop) subscribe(p M) (M, error) {
+	var batch controlBatch
+	var label *controlQuery
+	if name := str(p, "label"); name != "" {
+		label = batch.add("client.set_label", M{"label": name})
+	}
+	attached := batch.add("session.attach_all", M{"event_scope": "all"})
 	params := M{"server_actions": "configured"}
-	if offered != nil {
-		params["actions"] = offered
+	if actions := list(p, "actions"); actions != nil {
+		params["actions"] = actions
 	}
-	v, e := d.call("client.keymap", params)
-	if e != nil {
-		return
+	keys := batch.add("client.keymap", params)
+	if err := d.exchange(batch, 12*time.Second); err != nil {
+		return nil, err
 	}
+	if label != nil && label.err != nil {
+		return nil, label.err
+	}
+	if attached.err != nil {
+		return nil, attached.err
+	}
+	if keys.err == nil {
+		d.readActions(keys.result)
+	}
+	// attach_all already returns the session directory on the control socket.
+	return d.snapshot(true, attached.result)
+}
+
+func (d *publicDesktop) readActions(v M) {
 	actions := M{}
 	for _, a := range asMaps(v, "actions") {
 		if str(a, "kind") == "lua" && str(a, "name") != "" {
@@ -294,6 +321,35 @@ func (d *publicDesktop) release(sid, bid string) {
 	// already exited can no longer be disowned.
 	_, _ = d.call("session.disown_block", M{"session_id": sid, "block_ids": []string{bid}})
 }
+
+// Selecting a new tab already sends focus before AppKit mounts its view.
+// Use that round trip to check which screen will need a size handoff.
+func (d *publicDesktop) focus(p M) (M, error) {
+	d.prepared = ""
+	sid, _, bid, err := d.scope(p)
+	if err != nil {
+		return nil, err
+	}
+	var batch controlBatch
+	focus := batch.add("session.focus_block", M{"session_id": sid, "block_id": bid})
+	var screen *controlQuery
+	if bid != "" && d.streams[bid] == nil && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil {
+		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
+	}
+	if err := d.exchange(batch, 12*time.Second); err != nil {
+		return nil, err
+	}
+	if focus.err != nil {
+		return nil, focus.err
+	}
+	d.active = sid
+	if screen != nil && screen.err == nil {
+		d.prepared, d.preparedAt = bid, time.Now()
+		d.alternate = str(screen.result, "screen") == "alternate"
+	}
+	d.signal()
+	return focus.result, nil
+}
 func (d *publicDesktop) watch(p M) error {
 	desired := map[string]bool{}
 	for _, k := range list(p, "blocks") {
@@ -309,6 +365,14 @@ func (d *publicDesktop) watch(p M) error {
 		}
 	}
 	for bid := range desired {
+		var resize M
+		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
+			var err error
+			resize, err = d.inputParameters(M{"block_id": bid, "method": "resize", "args": args}, nil)
+			if err != nil {
+				return err
+			}
+		}
 		size := d.sizes[bid]
 		interactive := bid == str(p, "interactive") && size.cols > 0 && size.rows > 0
 		prior := d.streams[bid]
@@ -320,34 +384,40 @@ func (d *publicDesktop) watch(p M) error {
 			return e
 		}
 		mode := "request"
-		if interactive {
+		if prior != nil {
 			// Shell scrollback reflows. A TUI sends sparse patches, scroll
 			// margins and mouse coordinates relative to one exact grid.
-			screen, err := d.terminal(sid, bid, "modes", M{})
-			if err == nil && str(screen, "screen") == "alternate" {
-				mode = "take"
+			var batch controlBatch
+			screen := batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
+			current := batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "size", "args": M{}})
+			if err := d.exchange(batch, 12*time.Second); err != nil {
+				return err
 			}
-		}
-		if prior != nil {
-			if mode != "take" {
+			if str(screen.result, "screen") != "alternate" || current.err != nil || str(current.result, "owner") == d.clientID {
 				continue
 			}
-			current, err := d.terminal(sid, bid, "size", M{})
-			if err != nil || str(current, "owner") == d.clientID {
-				continue
+			mode = "take"
+		} else if interactive {
+			mode = "interactive"
+			if d.prepared == bid && time.Since(d.preparedAt) < time.Second {
+				mode = "request"
+				if d.alternate {
+					mode = "take"
+				}
 			}
 		}
-		if _, e = d.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode}); e != nil {
-			return e
+		if d.prepared == bid {
+			d.prepared = ""
 		}
-		if prior != nil {
-			delete(d.streams, bid)
-			prior.c.Close()
-		}
-		stream, e := d.openTerminal(sid, bid)
+		stream, e := d.connectTerminal(sid, bid, mode, resize)
 		if e != nil {
-			d.release(sid, bid)
+			if prior == nil {
+				d.release(sid, bid)
+			}
 			return e
+		}
+		if prior != nil {
+			prior.c.Close()
 		}
 		stream.size = size
 		d.streams[bid] = stream
@@ -456,7 +526,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if len(deferred) != 0 {
 			requests = deferred
 		}
-		if inputID != "" {
+		if inputID != "" || len(pending) >= 96 {
 			requests = nil
 		}
 		changes := d.changed
@@ -499,7 +569,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			due = nil
 			refreshed = make(chan struct{})
 			go func(done chan struct{}) {
-				state, refreshErr = d.snapshot(false)
+				state, refreshErr = d.snapshot(false, nil)
 				close(done)
 			}(refreshed)
 		case <-refreshed:
@@ -575,22 +645,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					return sendErr
 				}
 				pending[id] = msg["id"]
-				if input {
+				// A pre-mount theme can travel alongside the handshake. Keep
+				// writes and individual resizes ordered on all bridge versions.
+				if input && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
 					inputID = id
 					stalled = time.After(12 * time.Second)
 				}
 				continue
+			case "session.focus_block":
+				answer, err = d.focus(p)
 			case "saurus.subscribe":
-				if label := str(p, "label"); label != "" {
-					if _, err = d.call("client.set_label", M{"label": label}); err != nil {
-						return err
-					}
-				}
-				if _, err = d.call("session.attach_all", M{"event_scope": "all"}); err != nil {
-					return err
-				}
-				d.readActions(list(p, "actions"))
-				state, e := d.snapshot(true)
+				state, e := d.subscribe(p)
 				if e != nil {
 					return e
 				}
@@ -600,13 +665,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			case "server.config_reload":
 				answer, err = d.call(method, M{})
 				if err == nil {
-					d.readActions(nil)
+					if keys, e := d.call("client.keymap", M{"server_actions": "configured"}); e == nil {
+						d.readActions(keys)
+					}
 					d.refreshSoon()
 				}
 			case "saurus.watch":
 				err = d.watch(p)
 			case "saurus.state":
-				answer, err = d.snapshot(true)
+				answer, err = d.snapshot(true, nil)
 			default:
 				answer, err = d.request(method, p)
 				if err == nil && (strings.HasPrefix(method, "session.") || method == "block.close" || method == "client.undo_close") {

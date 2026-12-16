@@ -9,12 +9,16 @@ import Testing
   for width: UInt32 in [0, 9] {
     size.cellWidthPixels = width
     let args = try #require(SurfaceOutput.resizeArguments(size))
-    #expect(args as? [String: Int] == ["cols": 80, "rows": 24])
+    #expect(args == ["cols": 80, "rows": 24])
   }
   size.cellHeightPixels = 19
   let args = try #require(SurfaceOutput.resizeArguments(size))
-  #expect(args["cell_width_px"] as? Int == 9)
-  #expect(args["cell_height_px"] as? Int == 19)
+  #expect(args["cell_width_px"] == 9)
+  #expect(args["cell_height_px"] == 19)
+  let grid = ["cols": 80, "rows": 24]
+  #expect(!SurfaceOutput.needsResize(from: args, to: grid))
+  #expect(SurfaceOutput.needsResize(from: grid, to: args))
+  #expect(SurfaceOutput.needsResize(from: args, to: ["cols": 81, "rows": 24]))
   size.rows = 1
   #expect(SurfaceOutput.resizeArguments(size) == nil)
 }

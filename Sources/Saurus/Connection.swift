@@ -286,6 +286,7 @@ final class Host: Identifiable {
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
+  var sizesOnWatch = false
   weak var workspace: Workspace?
   var pendingTabFocus: String?
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
@@ -339,6 +340,7 @@ final class Host: Identifiable {
       for b in l.blocks where ids.contains(b.id) { next[b.id] = l.id }
     }
     guard let bridge, watching != ids || placement != next else { return }
+    let previouslyReady = surfaces.contains { $0.value.ready }
     watching = ids
     surfaces = surfaces.filter { ids.contains($0.key) && next[$0.key] == placement[$0.key] }
     placement = next
@@ -362,14 +364,21 @@ final class Host: Identifiable {
         }
       }
     }
-    subscribeReadyPanes()
+    if previouslyReady { subscribeReadyPanes() }
   }
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
-  func subscribeReadyPanes(activating id: String? = nil) {
+  func subscribeReadyPanes(activating id: String? = nil, mounting: String? = nil, size: Object? = nil) {
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
     var request: Object = ["blocks": ready]
+    if let mounting, let size, ready.contains(mounting) {
+      if sizesOnWatch {
+        request["sizes"] = [mounting: size]
+      } else {
+        terminal("resize", size, block: mounting)
+      }
+    }
     if let id, ready.contains(id), workspace?.host === self, workspace?.window?.isKeyWindow != false {
       request["interactive"] = id
     }
@@ -380,13 +389,18 @@ final class Host: Identifiable {
     surface.awaiting?.cancel()
     let task = DispatchWorkItem { [weak self, weak surface] in
       guard let self, let surface, self.surfaces[id] === surface,
-        surface.state.attachedPlatformView != nil
+        surface.state.attachedPlatformView != nil, let grid = surface.state.surfaceSize,
+        let args = SurfaceOutput.resizeArguments(InMemoryTerminalViewport(
+          columns: grid.columns, rows: grid.rows,
+          cellWidthPixels: grid.cellWidthPixels, cellHeightPixels: grid.cellHeightPixels))
       else { return }
       surface.ready = true
-      self.subscribeReadyPanes(activating: self.block?.id == id ? id : nil)
+      surface.output.mount(args) {
+        self.subscribeReadyPanes(activating: self.block?.id == id ? id : nil, mounting: id, size: args)
+      }
     }
     surface.awaiting = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.07, execute: task)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
   }
 }
 
@@ -484,13 +498,14 @@ final class AccessibleTerminal: AppTerminalView {
 final class SurfaceOutput: @unchecked Sendable {
   private let lock = NSLock()
   private var active = true
+  private var lastSize: [String: Int]?
   var enabled: Bool {
     get { lock.withLock { active } }
     set { lock.withLock { active = newValue } }
   }
-  static func resizeArguments(_ size: InMemoryTerminalViewport) -> Object? {
+  static func resizeArguments(_ size: InMemoryTerminalViewport) -> [String: Int]? {
     guard size.columns > 1 && size.rows > 1 else { return nil }
-    var args: Object = ["cols": Int(size.columns), "rows": Int(size.rows)]
+    var args = ["cols": Int(size.columns), "rows": Int(size.rows)]
     // Ghostty reports the grid before the first drawable has measured its cells.
     if size.cellWidthPixels > 0 && size.cellHeightPixels > 0 {
       args["cell_width_px"] = Int(size.cellWidthPixels)
@@ -500,6 +515,27 @@ final class SurfaceOutput: @unchecked Sendable {
   }
   func send(_ bridge: Bridge?, _ payload: Object) {
     lock.withLock { if active { bridge?.send("block.method", payload) } }
+  }
+  // Ignore provisional IO-thread sizes until AppKit measures the pane.
+  // Keep the first subscription and later resize callbacks in order.
+  func mount(_ args: [String: Int], subscribe: () -> Void) {
+    lock.withLock {
+      lastSize = args
+      subscribe()
+    }
+  }
+  static func needsResize(from previous: [String: Int], to next: [String: Int]) -> Bool {
+    // IO can report the grid again without the measured cell pixels.
+    // Omitted metrics preserve the previous values on both servers.
+    next.contains { previous[$0.key] != $0.value }
+  }
+  func resize(_ bridge: Bridge?, _ id: String, _ size: InMemoryTerminalViewport) {
+    guard let args = Self.resizeArguments(size) else { return }
+    lock.withLock {
+      guard active, let previous = lastSize, Self.needsResize(from: previous, to: args) else { return }
+      lastSize = previous.merging(args) { _, new in new }
+      bridge?.send("block.method", ["block_id": id, "method": "resize", "args": args])
+    }
   }
 }
 
@@ -524,8 +560,7 @@ final class Surface {
           ["block_id": id, "method": "write", "args": ["base64": bytes.base64EncodedString()]])
       },
       resize: { [weak bridge] size in
-        guard let args = SurfaceOutput.resizeArguments(size) else { return }
-        gate.send(bridge, ["block_id": id, "method": "resize", "args": args])
+        gate.resize(bridge, id, size)
       }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
     state.makePlatformView = { [weak self, weak session, weak state] in

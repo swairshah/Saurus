@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"github.com/gorilla/websocket"
@@ -95,12 +96,63 @@ type terminalStream struct {
 	size   terminalSizeRequest
 }
 
-func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
-	result, err := r.call("data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+// The WebSocket upgrade needs only the endpoint. Start it alongside control
+// requests, then present the single-use ticket once ownership has settled.
+// The data socket never sees any terminal bytes before that point.
+func (r *publicClient) connectTerminal(sid, bid, mode string, resize M) (*terminalStream, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var c *websocket.Conn
+	var dialErr error
+	done := make(chan struct{})
+	go func() {
+		c, dialErr = dialDataStream(ctx, r.endpoint, dataProtocol)
+		close(done)
+	}()
+	var batch controlBatch
+	ticket := batch.add("data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
+	var screen, claim, grid *controlQuery
+	if resize != nil {
+		// Before ownership this records the desired size. After ownership
+		// it resizes directly. Either way, await both before snapshotting.
+		grid = batch.add("block.method", resize)
+	}
+	if mode == "interactive" {
+		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
+	} else if mode != "" {
+		claim = batch.add("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode})
+	}
+	err := r.exchange(batch, 12*time.Second)
+	if err == nil {
+		err = ticket.err
+	}
+	if err == nil && claim != nil {
+		err = claim.err
+	}
+	if err == nil && grid != nil {
+		err = grid.err
+	}
+	if err == nil && screen != nil {
+		mode = "request"
+		if str(screen.result, "screen") == "alternate" {
+			mode = "take"
+		}
+		_, err = r.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode})
+	}
 	if err != nil {
+		cancel()
+	}
+	<-done
+	if err != nil {
+		if c != nil {
+			c.Close()
+		}
 		return nil, err
 	}
-	c, welcome, err := openDataStream(r.endpoint, str(result, "ticket"), dataProtocol)
+	if dialErr != nil {
+		return nil, dialErr
+	}
+	welcome, err := greetDataStream(c, str(ticket.result, "ticket"), dataProtocol)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +162,9 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 	}
 	nonce := binary.LittleEndian.Uint64(welcome[24:])
 	return &terminalStream{sid: sid, c: c, filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
+}
+func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
+	return r.connectTerminal(sid, bid, "", nil)
 }
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	defer s.c.Close()

@@ -399,6 +399,7 @@ final class Workspace: ObservableObject {
       default: break
       }
     case "state":
+      h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
       let s = msg.object("state")
       let previous = h.sessions
       let priorTabs = Dictionary(previous.flatMap(\.tabs).map { ($0.id, $0) },
