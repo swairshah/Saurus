@@ -79,6 +79,11 @@ import os
     }
     try #require(ws.theme == scheme.name)
     #expect((scheme.dark ? ws.dayTheme : ws.nightTheme) == inactive)
+    // An attached view can publish a stale system appearance after a
+    // manual change. That must not replace the workspace's chosen colors.
+    if extended {
+      state.adopt(terminalColorScheme: scheme.dark ? .light : .dark)
+    }
     // Ghostty applies changes asynchronously. The first read can still
     // contain the previous palette. Poll without applying the settings again.
     for attempt in 0...3 {

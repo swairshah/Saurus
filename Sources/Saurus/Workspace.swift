@@ -227,14 +227,14 @@ final class Workspace: ObservableObject {
   private var lastAppearance: (dark: Bool, definition: GhosttyThemeDefinition)?
   func updateAppearance() {
     controller.setColorScheme(dark ? .dark : .light)
-    let light = definition(dark: false)
-    let night = definition(dark: true)
-    let current = dark ? night : light
+    let current = definition(dark: dark)
     let publishTheme = lastAppearance?.dark != dark || lastAppearance?.definition != current
     lastAppearance = (dark, current)
-    let selected = TerminalTheme(
-      light: light.toTerminalConfiguration(), dark: night.toTerminalConfiguration())
-    _ = controller.setTheme(selected)
+    // AppKit and SwiftUI can deliver an earlier system appearance after a
+    // manual switch. The workspace owns the selection and already observes
+    // system changes. Keep the renderer and set_theme on the same palette.
+    let palette = current.toTerminalConfiguration()
+    _ = controller.setTheme(TerminalTheme(light: palette, dark: palette))
     var config = TerminalConfiguration().fontFamily(font).fontSize(Float(size))
       .cursorStyle(TerminalCursorStyle(rawValue: style) ?? .block).cursorStyleBlink(false)
       .windowPaddingX(0).windowPaddingY(0).custom("window-padding-balance", "false")
