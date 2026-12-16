@@ -169,11 +169,11 @@ func closeForwardBlocks(c *websocket.Conn, sid string, blocks map[string]forward
 	}
 }
 
-func forwardCLI(c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool, shortcut *forwardTarget) error {
+func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, specs []forwardSpec, agent string, watchStdin bool, shortcut *forwardTarget) error {
 	if len(specs) == 0 && agent == "" {
 		return fmt.Errorf("specify -L or -R and a port mapping")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	attach, e := rpc(c, "session.attach", M{"session_id": sid})
 	if e != nil {

@@ -16,6 +16,7 @@ import time
 
 import asyncssh
 from check_agent_forward import shell
+from check_forward_targets import exercise as forward_targets
 from compare import endpoint, SAURUS, REX, ROOT
 from reverse import bridge
 
@@ -121,6 +122,10 @@ def exercise(remote, port, key, known, reference):
         print("OpenSSH scp round trip passed using a temporary SFTP root.")
         subprocess.run([sys.executable, str(ROOT / "scripts/check_forwards.py"), "--test-ssh", address, SAURUS],
                        env=env, check=True, timeout=24)
+
+        remote("new", "site", "--shell=none", "--", "/bin/cat")
+        forward_targets(cmd, remote, env)
+        print("OpenSSH passed session-backed open and share with dynamic ports and URL rewriting.")
 
         # Authentication uses the disposable login key. The relay must use
         # a different fixture, even if its path contains spaces.
@@ -236,7 +241,7 @@ async def main(remote, reference):
             return dest_host == "127.0.0.1"
 
         def unix_connection_requested(self, dest_path):
-            return reference is not None and dest_path == str(reference.home / "server.sock")
+            return any(lab and dest_path == str(lab.home / "server.sock") for lab in (remote, reference))
 
         def server_requested(self, listen_host, listen_port):
             return listen_host in ("127.0.0.1", "localhost")
@@ -250,7 +255,9 @@ async def main(remote, reference):
         args = shlex.split(proc.command or "")
         if args == ["tic","-x","-o","$HOME/.terminfo","-"]:
             command = ["/usr/bin/tic", "-x", "-o", str(remote.home/".terminfo"), "-"]
-        elif len(args) < 2 or args[0] != "saurus" or args[1] not in {"bridge", "new", "ls", "send", "capture", "run", "insert-stream", "preview-stream", "forward"}:
+        elif args == ["cat"]:
+            command = ["/bin/cat"]
+        elif len(args) < 2 or args[0] != "saurus" or args[1] not in {"bridge", "new", "ls", "send", "capture", "run", "insert-stream", "preview-stream", "forward", "whoami"}:
             proc.exit(127)
             return
         else:

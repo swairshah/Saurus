@@ -402,11 +402,20 @@ func run(argv []string) error {
 			}
 		}
 	}
+	forwardContext := context.Background()
 	if host != "" && !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "unix://") {
 		if agentPath != "" {
 			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
 		}
-		return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
+		if shortcut == nil {
+			return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
+		}
+		ctx, endpoint, closeSocket, err := sshForwardSocket(host, options["--autostart"] != "false", shortcut)
+		if err != nil {
+			return err
+		}
+		defer closeSocket()
+		forwardContext, host = ctx, endpoint
 	}
 	var invocation *doInvocation
 	if verb == "do" {
@@ -526,7 +535,7 @@ func run(argv []string) error {
 				}
 				forwards = []forwardSpec{{reverse: shortcut.share, spec: shortcut.bind + ":" + shortcut.address}}
 			}
-			return forwardCLI(c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true", shortcut)
+			return forwardCLI(forwardContext, c, host, sid, forwards, agentPath, options["--watch-stdin"] == "true", shortcut)
 		}
 		if sub == "" {
 			return fmt.Errorf("expected forward new, open, share, ssh-agent, ls or close")
