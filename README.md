@@ -512,7 +512,9 @@ Drag remote hosts in Settings or use **Move Host Up** and **Move Host Down** in 
 
 When you select a terminal running a full-screen app such as Vim, Saurus asks the server to size the app for the focused pane. This also happens if you start the app after connecting or select an existing split with the keyboard. Other viewers can see the size change. An ordinary shell keeps its existing owner and Saurus reflows the history locally.
 
-When you switch tabs on a remote host, Saurus keeps the previous tab live if it has at most four panes. Its terminals keep receiving output and can retain control of their size. Switching back reuses the same Ghostty views and scrollback. Switching to a third tab releases the oldest tab’s views and size control. Leaving the host or disconnecting releases both sets of views.
+When you switch between tabs or sessions on the same host, Saurus keeps recently visited terminals live. Return to a tab to see its latest output and scrollback immediately. A background pane can retain control of its terminal size. Only visible panes can send keystrokes or new size requests from their views.
+
+Each window keeps up to 48 background panes on its selected host. Saurus releases older views as it reaches the limit and clears background views when macOS reports memory pressure. Switching hosts or disconnecting releases the previous host’s views and size requests. The processes continue running on the server.
 
 On Rex Server, Saurus also reads up to 16 other terminals in the selected session in the background. It opens up to eight streams at once and leaves their sizes and ownership alone. Each terminal can buffer a 4 MiB snapshot and 1 MiB of later output. When you visit a tab, Saurus waits for Ghostty to apply the pane’s size before showing the prompt. If a stream breaks, a buffer fills, the remote grid changes or a full-screen app needs a different size, Saurus requests a fresh screen.
 
