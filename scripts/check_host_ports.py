@@ -9,7 +9,8 @@ from compare import ROOT, REX, SAURUS, endpoint
 
 def check(server, binary):
     with endpoint(server) as lab:
-        lab("new", "TLS", "--shell=none", "--", "/bin/cat")
+        lab("new", "TLS", "--shell=none", "--", "/bin/sh", "-c",
+            "stty raw -echo; printf 'TLS>'; exec /bin/cat")
         session = json.loads(lab("session", "inspect", "TLS", "--json"))
         env = dict(lab.env, SAURUS_TEST_TLS_SOCKET=lab.address.removeprefix("unix://"),
                    SAURUS_TEST_TLS_SESSION=session["session_id"],
@@ -19,6 +20,14 @@ def check(server, binary):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
         assert not probe.returncode and "--- PASS: TestHostPortAttachment" in probe.stdout, probe.stdout[-800:]
         print(f"{Path(server).name} attached control and terminal data over TLS on 7297 with another service on 443.")
+        # SetFallbackRoots is process-wide. Confine trust in the fixture's
+        # certificate to this single test process, never the Mac keychain.
+        env["GODEBUG"] = "x509usefallbackroots=1"
+        probe = subprocess.run([binary, "-test.run=^TestFirstInputOverTLS$",
+                                "-test.timeout=15s", "-test.v"], env=env, cwd=lab.home,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
+        assert not probe.returncode and "--- PASS: TestFirstInputOverTLS" in probe.stdout, probe.stdout[-1500:]
+        print(f"The desktop bridge typed on {Path(server).name} before the HTTPS data upgrade and replayed the echo once.")
 
 
 if __name__ == "__main__":

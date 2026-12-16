@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -13,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,9 +183,8 @@ func TestControlValidationAndCancellation(t *testing.T) {
 	}
 }
 
-// check_host_ports.py supplies only sockets and block IDs from its own
-// temporary servers. Exercise both channels through a real TLS reverse proxy.
-func TestHostPortAttachment(t *testing.T) {
+func privateSocketProxy(t *testing.T) http.Handler {
+	t.Helper()
 	socket := os.Getenv("SAURUS_TEST_TLS_SOCKET")
 	if socket == "" {
 		t.Skip("requires a private endpoint")
@@ -191,7 +194,13 @@ func TestHostPortAttachment(t *testing.T) {
 	proxy.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
-	root := httptest.NewTLSServer(proxy)
+	return proxy
+}
+
+// check_host_ports.py supplies only sockets and block IDs from its own
+// temporary servers. Exercise both channels through a real TLS reverse proxy.
+func TestHostPortAttachment(t *testing.T) {
+	root := httptest.NewTLSServer(privateSocketProxy(t))
 	defer root.Close()
 	web := httptest.NewTLSServer(http.NotFoundHandler())
 	defer web.Close()
@@ -226,5 +235,130 @@ func TestHostPortAttachment(t *testing.T) {
 	stream.SetReadDeadline(time.Now().Add(4 * time.Second))
 	if _, msg, err := stream.ReadMessage(); err != nil || !strings.HasPrefix(string(msg), "GHOSTSNP") {
 		t.Fatalf("no terminal snapshot: %v (%d bytes)", err, len(msg))
+	}
+}
+
+// Run alone in the subprocess created by check_host_ports.py. The app
+// and server both use the real public protocol, including TLS verification.
+func TestFirstInputOverTLS(t *testing.T) {
+	proxy := privateSocketProxy(t)
+	if os.Getenv("GODEBUG") != "x509usefallbackroots=1" {
+		t.Skip("requires the isolated TLS fixture")
+	}
+	gate := make(chan struct{})
+	waiting := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	var connections atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/data" {
+			if connections.Add(1) == 1 {
+				close(waiting)
+			}
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	defer release()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	x509.SetFallbackRoots(roots)
+	hello := M{"kind": "app"}
+	control, endpoint, err := dialControl(t.Context(), server.URL, websocket.Dialer{}, &hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	app, helper := net.Pipe()
+	defer app.Close()
+	app.SetDeadline(time.Now().Add(6 * time.Second))
+	go func() {
+		defer helper.Close()
+		_ = publicBridge(control, endpoint, helper, helper, false)
+	}()
+	sid, bid := os.Getenv("SAURUS_TEST_TLS_SESSION"), os.Getenv("SAURUS_TEST_TLS_BLOCK")
+	enc, dec := json.NewEncoder(app), json.NewDecoder(app)
+	send := func(id, method string, payload M) {
+		t.Helper()
+		if err := enc.Encode(M{"type": "request", "id": id, "method": method, "payload": payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() M {
+		t.Helper()
+		var msg M
+		if err := dec.Decode(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg["error"] != nil {
+			t.Fatalf("desktop error: %v", msg["error"])
+		}
+		return msg
+	}
+	send("start", "saurus.subscribe", M{})
+	for read()["id"] != "start" {
+	}
+	send("prepare", "saurus.prepare_tab", M{"block_id": bid})
+	select {
+	case <-waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no data upgrade during layout")
+	}
+	send("mount", "saurus.watch", M{"blocks": []string{bid}, "interactive": bid, "prefetch_session_id": sid,
+		"sizes": M{bid: M{"cols": 87, "rows": 31, "cell_width_px": 9, "cell_height_px": 18}}})
+	send("type", "block.method", M{"session_id": sid, "block_id": bid, "method": "write", "args": M{"data": "abc"}})
+	for {
+		msg := read()
+		if msg["id"] == "mount" || msg["type"] == "replay" {
+			t.Fatal("display bypassed the stalled TLS connection")
+		}
+		if msg["id"] == "type" {
+			if num(obj(msg, "payload"), "bytes_written", 0) != 3 {
+				t.Fatal("missing input acknowledgement")
+			}
+			break
+		}
+	}
+	// An input acknowledgement confirms the PTY write. Its echo can land
+	// on either side of the snapshot boundary. Send a final byte after
+	// replay so a duplicate or missing byte in the live stream is visible.
+	release()
+	var echoed []byte
+	replayed := false
+	for {
+		msg := read()
+		if msg["block_id"] != bid {
+			continue
+		}
+		data, err := base64.StdEncoding.DecodeString(str(msg, "data"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch msg["type"] {
+		case "replay":
+			_, line, ok := bytes.Cut(data, []byte("TLS>"))
+			if !ok || replayed {
+				t.Fatalf("unexpected replay %q", data)
+			}
+			replayed = true
+			// The snapshot includes blank rows and a final cursor restore.
+			if end := bytes.IndexAny(line, "\r\n\x1b"); end >= 0 {
+				line = line[:end]
+			}
+			echoed = line
+			send("end", "block.method", M{"session_id": sid, "block_id": bid, "method": "write", "args": M{"data": "!"}})
+		case "output":
+			echoed = append(echoed, data...)
+			if bytes.Contains(echoed, []byte("!")) {
+				if !replayed || string(echoed) != "abc!" || connections.Load() != 1 {
+					t.Fatalf("unexpected echo %q, connections %d", echoed, connections.Load())
+				}
+				return
+			}
+		}
 	}
 }
