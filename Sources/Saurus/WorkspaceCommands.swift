@@ -112,17 +112,21 @@ extension Workspace {
     case "client.visibility.toggle": if NSApp.isActive { NSApp.hide(nil) } else { NSApp.activate() }
     case "client.quick_terminal.toggle": QuickTerminal.toggle(self)
     case "client.version.copy", "client.debug.copy":
-      h.call("server.version") { v in
-        var value =
-          "Saurus " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-          + "\nServer " + (v.text("rex_version").nonempty ?? v.text("version"))
+      func copyReport(_ remote: ServerBuild?) {
+        var value = serverVersion.report
+        if let remote { value += "\nRemote server \(remote.details)" }
         if name == "client.debug.copy" {
           value +=
             "\n" + ProcessInfo.processInfo.operatingSystemVersionString
-            + "\nHosts \(self.hosts.count) • Sessions \(h.sessions.count) • API \(v["api_revision"] ?? "")"
+            + "\nHosts \(hosts.count) • Sessions \(h.sessions.count)"
         }
         copy(value)
-        self.show("Copied to clipboard")
+        show("Copied to clipboard")
+      }
+      if h !== local && h.connected {
+        h.call("server.version") { copyReport(ServerBuild($0)) }
+      } else {
+        copyReport(nil)
       }
     case "client.notice.dismiss": notice = ""
     case "client.shortcuts.edit": SettingsPanel.show(self, section: "Shortcuts")

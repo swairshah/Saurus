@@ -485,6 +485,7 @@ final class Workspace: ObservableObject {
       h.configError = msg.text("config_error")
       let justConnected = !h.connected
       h.connected = true
+      if justConnected && h === local { readServerVersion() }
       if justConnected && msg["live_programs"] as? Bool != true { followLegacyPrograms(h) }
       h.status = ""
       retries[h.id] = 0

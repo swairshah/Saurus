@@ -62,6 +62,7 @@ extension Host {
     let activeBridge = bridge
     bridge = nil
     connected = false
+    serverBuild = nil
     legacyProbe?.cancel()
     legacyProbe = nil
     legacyIcons.removeAll()

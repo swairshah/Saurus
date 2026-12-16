@@ -56,11 +56,11 @@ struct ServerPanel: View {
       Section("This Mac") {
         LabeledContent("Server", value: ws.local.connected ? "Running" : "Offline")
         LabeledContent("Sessions", value: "\(ws.local.sessions.count)")
-        LabeledContent("API revision", value: "\(status["api_revision"] ?? "—")")
         Button("Copy Server Address") { copy(settings.policy.endpoint) }
           .disabled(!ws.local.connected || settings.policy.endpoint.isEmpty)
         Button("Restart Server…") { ws.restartLocal() }
       }
+      ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))
       Section("Built-in Tailscale") {
         let state = tail.text("state")
         LabeledContent("Status", value: state.replacingOccurrences(of: "_", with: " ").capitalized)

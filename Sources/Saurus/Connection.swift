@@ -285,6 +285,7 @@ final class Host: Identifiable {
   }
   var configError = ""
   var statusMethod = "server.status"
+  var serverBuild: ServerBuild?
   var status = "Connecting…"
   var connected = false
   var connectionGeneration: UInt64 = 0

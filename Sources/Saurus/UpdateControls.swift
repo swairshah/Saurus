@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct UpdateControls: View {
+  @ObservedObject var ws: Workspace
   @ObservedObject private var model = Updates.shared
   @State private var preferences = false
   var body: some View {
@@ -71,7 +72,7 @@ struct UpdateControls: View {
       Button("Copy Version Info") {
         let p = NSPasteboard.general
         p.clearContents()
-        p.setString("Saurus \(model.installed) (\(model.installedBuild))", forType: .string)
+        p.setString(ws.serverVersion.report, forType: .string)
       }
     }.sheet(isPresented: $preferences) { UpdatePreferences(model: model) }
   }

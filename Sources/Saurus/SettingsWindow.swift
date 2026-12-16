@@ -276,7 +276,7 @@ struct Preferences: View {
           if showOrigins { link("Web Client Origins", "Developer") }
         }
       }
-      if showUpdates { Section("App Version") { UpdateControls() } }
+      if showUpdates { Section("App Version") { UpdateControls(ws: ws) } }
       if !hits.isEmpty {
         Section("Preferences") {
           ForEach(hits) { p in

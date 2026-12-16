@@ -201,7 +201,8 @@ struct DesktopCommands: Commands {
     }
   }
   var body: some Commands {
-    CommandGroup(after: .appInfo) {
+    CommandGroup(replacing: .appInfo) {
+      Button("About Saurus") { AppPresence.shared.about() }
       Button("Check for Updates...") {
         if let ws { SettingsPanel.show(ws, section: "General") }
         updates.check()

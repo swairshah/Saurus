@@ -12,7 +12,7 @@ extension Workspace {
 }
 
 @MainActor
-final class AppPresence: NSObject {
+final class AppPresence: NSObject, NSMenuDelegate {
   static let shared = AppPresence()
   private var item: NSStatusItem?
   private var firstLaunch = true
@@ -62,6 +62,7 @@ final class AppPresence: NSObject {
   }
   func updateNotice(_ text: String) { current?.show(text) }
   func start() {
+    _ = ServerBuild.included
     Updates.shared.launch()
     GlobalShortcuts.shared.load(
       UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:])
@@ -141,13 +142,7 @@ final class AppPresence: NSObject {
         status.button?.image = NSImage(
           systemSymbolName: "terminal", accessibilityDescription: "Saurus")
         let menu = NSMenu()
-        for (label, action) in [
-          ("Open Saurus", #selector(reveal)), ("Toggle Quick Terminal", #selector(quick)),
-          ("Settings…", #selector(settings)), ("Quit Saurus", #selector(quit)),
-        ] {
-          if label == "Quit Saurus" { menu.addItem(.separator()) }
-          menu.addItem(withTitle: label, action: action, keyEquivalent: "").target = self
-        }
+        menu.delegate = self
         status.menu = menu
         item = status
       }
@@ -156,6 +151,45 @@ final class AppPresence: NSObject {
       self.item = nil
     }
     policy()
+  }
+  func about() {
+    guard let version = current?.serverVersion else {
+      NSApp.orderFrontStandardAboutPanel(nil)
+      return
+    }
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    let text = NSAttributedString(
+      string: version.headline + "\n" + version.summary,
+      attributes: [
+        .paragraphStyle: style, .font: NSFont.systemFont(ofSize: 11),
+        .foregroundColor: NSColor.labelColor,
+      ])
+    NSApp.orderFrontStandardAboutPanel(options: [.credits: text])
+  }
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    populate(menu, version: current?.serverVersion)
+  }
+  func populate(_ menu: NSMenu, version: ServerVersion?) {
+    menu.removeAllItems()
+    func item(_ title: String, _ action: Selector) {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+    }
+    item("Open Saurus", #selector(reveal))
+    item("Toggle Quick Terminal", #selector(quick))
+    menu.addItem(.separator())
+    if let version {
+      item(version.headline, #selector(serverSettings))
+      menu.addItem(withTitle: version.summary, action: nil, keyEquivalent: "").isEnabled = false
+      menu.addItem(.separator())
+    }
+    item("Settings…", #selector(settings))
+    menu.addItem(.separator())
+    item("Quit Saurus", #selector(quit))
+  }
+  @objc func serverSettings() {
+    reveal()
+    if let ws = current { SettingsPanel.show(ws, section: "Server") }
   }
   func toggle() {
     if NSApp.isActive && current?.window?.isVisible == true { NSApp.hide(nil) } else { reveal() }

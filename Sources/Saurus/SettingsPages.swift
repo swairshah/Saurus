@@ -115,7 +115,7 @@ extension Preferences {
   }
   var general: some View {
     scroll {
-      card { UpdateControls() }
+      card { UpdateControls(ws: ws) }
       card("Startup") {
         HStack {
           Text("Open Saurus at login")
