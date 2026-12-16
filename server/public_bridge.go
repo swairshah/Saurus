@@ -34,6 +34,7 @@ type publicDesktop struct {
 	sizes          map[string]terminalSizeRequest
 	streams        map[string]*terminalStream
 	background     backgroundPanes
+	notifyPaused   bool
 	previews       map[string]*prefetchedPane
 	previewSession string
 	openSlots      chan struct{}
@@ -529,6 +530,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 	}
 	d.background = background
+	d.notifyPaused = flag(p, "notify_paused", false)
 	var opens, promoted []*terminalOpen
 	for _, o := range planned {
 		preview := d.previews[o.bid]
@@ -935,11 +937,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			// Detach only the data socket. State, completion events and
 			// size ownership belong to the control connection. Removing
 			// the source first fences both late output and the close error.
-			if !chunk.replay && (handoff == nil || handoff.old != chunk.source) &&
-				d.background.pause(chunk.id, len(chunk.data)) {
-				delete(d.streams, chunk.id)
-				chunk.source.c.Close()
-				continue
+			if !chunk.replay && (handoff == nil || handoff.old != chunk.source) {
+				if paused, first := d.background.pause(chunk.id, len(chunk.data)); paused {
+					delete(d.streams, chunk.id)
+					chunk.source.c.Close()
+					if first && d.notifyPaused {
+						if err := enc.Encode(M{"type": "saurus.background_output", "block_id": chunk.id}); err != nil {
+							return err
+						}
+					}
+					continue
+				}
 			}
 			kind := "output"
 			if chunk.replay {

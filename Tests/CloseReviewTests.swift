@@ -65,7 +65,9 @@ import Testing
   let ws = activityFixture()
   let h = ws.local
   let tools = h.sessions[0].tabs[1]
-  h.unseenOutput.insert("quiet")
+  ws.receive(["type": "saurus.background_output", "block_id": "quiet"], h)
+  ws.receive(["type": "saurus.background_output", "block_id": "removed"], h)
+  #expect(h.unseenOutput == ["quiet"])
   ws.closeItem(h, tab: tools.id)
   #expect(ws.pendingClose?.programs.map(\.reason) == ["New output"])
   ws.visitClosingProgram("quiet")

@@ -385,6 +385,9 @@ final class Workspace: ObservableObject {
     switch msg.text("type") {
     case "saurus.recovery":
       h.rememberConnection(msg)
+    case "saurus.background_output":
+      let id = msg.text("block_id")
+      if !h.watching.contains(id) && h.hasPane(id) { h.unseenOutput.insert(id) }
     case "output", "replay":
       let id = msg.text("block_id")
       guard let surface = h.surfaces[id],

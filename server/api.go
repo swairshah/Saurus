@@ -253,6 +253,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 		}
 		peer.watch, peer.background = desired, background
+		peer.notifyPaused = flag(p, "notify_paused", false)
 		peer.updateResponders(list(p, "visible_blocks"))
 		changes.publish(d)
 		return ok, nil

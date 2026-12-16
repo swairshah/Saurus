@@ -55,6 +55,7 @@ type Peer struct {
 	done           chan struct{}
 	watch          map[string]*Block
 	background     backgroundPanes
+	notifyPaused   bool
 	responders     map[string]*Block
 	gui            bool
 	notices        bool
@@ -194,12 +195,19 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 func (d *Server) output(b *Block, data []byte) {
 	var packet []byte
 	for _, p := range d.peers {
-		if p.watch[b.ID] != nil && !p.background.pause(b.ID, len(data)) {
-			if packet == nil {
-				packet = encoded(M{"type": "output", "block_id": b.ID, "data": data})
-			}
-			p.send(packet)
+		if p.watch[b.ID] == nil {
+			continue
 		}
+		if paused, first := p.background.pause(b.ID, len(data)); paused {
+			if first && p.notifyPaused {
+				p.send(encoded(M{"type": "saurus.background_output", "block_id": b.ID}))
+			}
+			continue
+		}
+		if packet == nil {
+			packet = encoded(M{"type": "output", "block_id": b.ID, "data": data})
+		}
+		p.send(packet)
 	}
 }
 

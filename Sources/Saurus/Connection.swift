@@ -618,7 +618,7 @@ final class Host: Identifiable {
     deferredRelease?.cancel()
     deferredRelease = nil
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
-    var request: Object = ["blocks": ready]
+    var request: Object = ["blocks": ready, "notify_paused": true]
     if !supportsTabPreparation {
       request["visible_blocks"] = ready.filter { watching.contains($0) }
     }

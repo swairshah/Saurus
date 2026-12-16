@@ -28,16 +28,19 @@ func (next backgroundPanes) retain(previous backgroundPanes, selected, sid, bid 
 	next[bid] = p
 }
 
-func (panes backgroundPanes) pause(bid string, n int) bool {
+// The first write can already exceed the limit. In that case the desktop
+// needs a single marker to tell an untouched tab from one with unseen output.
+func (panes backgroundPanes) pause(bid string, n int) (paused, firstWrite bool) {
 	p, ok := panes[bid]
 	if !ok {
-		return false
+		return false, false
 	}
+	firstWrite = p.bytes == 0
 	if !p.paused() {
 		p.bytes += n
 		panes[bid] = p
 	}
-	return p.paused()
+	return p.paused(), firstWrite
 }
 
 // A watched pane can keep its grid and receive output without being
