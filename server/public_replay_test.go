@@ -117,3 +117,71 @@ func TestReplayCacheFallbacks(t *testing.T) {
 		}
 	}
 }
+
+// A full-screen TUI can change color, scroll a small region and continue
+// a UTF-8 scalar while different viewers control the same PTY. Compare each
+// recovered screen to a Ghostty parser that has been live the whole time.
+func TestRepeatedGridReplay(t *testing.T) {
+	src := newScreen(80, 24)
+	defer src.free()
+	src.write([]byte("\x1b[32mprompt>\x1b[0m\x1b[?1049h\x1b[?1006h\x1b[Htable\x1b[5;12r"))
+	frame := src.render(3)
+	if frame == nil {
+		t.Skip("requires libghostty")
+	}
+	size := terminalSizeRequest{cols: 80, rows: 24}
+	s := &terminalStream{clientID: "desk", size: size}
+	c := replayCache{stream: s, shared: true}
+	c.start(frame)
+	redraws := 0
+	marker := func(who string, cols, rows int) {
+		t.Helper()
+		msg := encoded(M{"type": "resize", "owner": who, "cols": cols, "rows": rows})
+		err := c.metadata(msg, func(reset bool, data []byte) error {
+			if !reset || who != "desk" {
+				t.Fatalf("unexpected display reset for %q", who)
+			}
+			if want := replaySnapshot(src.render(3), size); !bytes.Equal(data, want) {
+				t.Fatalf("recovered grid %d diverged from continuous output\ngot %q\nwant %q", redraws, data, want)
+			}
+			redraws++
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(data string) {
+		src.write([]byte(data))
+		c.appendOutput([]byte(data))
+	}
+	marker("desk", 80, 24)
+	for round := 1; round <= 5; round++ {
+		write("\x1b[12;1H\n\x1b[38;2;17;")
+		src.resize(61, 20)
+		marker("peer", 61, 20)
+		claim := s.candidate.Load()
+		if claim == nil || s.aligned.Load() {
+			t.Fatal("lost foreign resize")
+		}
+		write("23;69m\x1b[12;60HABCD\x1b[0m\x1b[8;4H\xe7")
+		src.resize(70, 21)
+		marker("peer", 70, 21)
+		write("\x95\x8c\x1b[12;1H\n\x1b[5;")
+		src.resize(80, 24)
+		marker("desk", 80, 24)
+		if redraws != round || !s.aligned.Load() || s.candidate.Load() != nil ||
+			len(claim.applied) != 1 || !<-claim.applied {
+			t.Fatalf("handoff %d was not applied exactly once", round)
+		}
+		write("12r")
+	}
+	c.appendOutput(make([]byte, maxSharedOutput))
+	if c.frame != nil || c.output != nil || c.changes != nil || !s.aligned.Load() {
+		t.Fatal("an aligned display needs no retained history above the limit")
+	}
+	marker("peer", 61, 20)
+	if s.aligned.Load() || s.candidate.Load() != nil {
+		t.Fatal("used evicted history")
+	}
+}

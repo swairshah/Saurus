@@ -11,7 +11,7 @@ type ghostScreen struct {
 
 func replaySnapshot([]byte, terminalSizeRequest) []byte         { return nil }
 func replayAtResize([]byte, []byte, terminalSizeRequest) []byte { return nil }
-func decodeReplay([]byte, []byte, terminalSizeRequest, bool) ([]byte, bool) {
+func decodeReplay([]byte, []byte, terminalSizeRequest, bool, ...replayResize) ([]byte, bool) {
 	return nil, false
 }
 

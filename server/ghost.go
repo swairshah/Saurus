@@ -304,7 +304,7 @@ func replayAtResize(frame, output []byte, size terminalSizeRequest) []byte {
 // A speculative stream has never requested a size. Sparse full-screen
 // updates require an exact grid, so fall back to a negotiated snapshot
 // when the application was drawing for a different viewer.
-func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bool) ([]byte, bool) {
+func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bool, changes ...replayResize) ([]byte, bool) {
 	if len(frame) == 0 {
 		return nil, false
 	}
@@ -313,7 +313,13 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 		return nil, false
 	}
 	defer screen.free()
-	screen.write(output)
+	start := 0
+	for _, step := range changes {
+		screen.write(output[start:step.offset])
+		screen.resize(step.cols, step.rows)
+		start = step.offset
+	}
+	screen.write(output[start:])
 	alternate := bool(C.alternate_screen(screen.ptr))
 	// A second viewer may have a different grid from the PTY owner. Reflow
 	// text and cursor together before the formatter emits an absolute CUP.

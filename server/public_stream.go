@@ -278,10 +278,11 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	cache := replayCache{stream: s}
 	defer cache.discard(false)
 	return s.readTerminal(maxSnapshot, func(frame []byte) error {
-		replay := replaySnapshot(frame, s.size)
+		replay, alternate := decodeReplay(frame, nil, s.size, false)
 		if replay == nil {
 			return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
 		}
+		cache.shared = alternate
 		cache.start(frame)
 		return emit(true, replay)
 	}, func(part []byte, metadata bool) error {

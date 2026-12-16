@@ -2,11 +2,18 @@ package main
 
 import "encoding/json"
 
-// A differently sized spectator may become the foreground viewer. Preserve
-// the original Ghostty snapshot and a bounded suffix of output, just until
-// the first resize. This avoids a second live parser or a network reconnect.
+// Preserve one snapshot and a bounded suffix of PTY bytes. For small
+// full-screen apps, remember where the grid changed within that suffix.
+// This avoids keeping a second parser running for every parked tab.
 const maxReplayFrame = 4 << 20
 const maxReplayOutput = 1 << 20
+const maxSharedFrame = 256 << 10
+const maxSharedOutput = 256 << 10
+const maxGridChanges = 32
+
+type replayResize struct {
+	offset, cols, rows int
+}
 
 type gridCandidate struct {
 	owner   string
@@ -18,17 +25,26 @@ type gridCandidate struct {
 type replayCache struct {
 	stream        *terminalStream
 	frame, output []byte
+	cols, rows    int
+	changes       []replayResize
+	shared        bool
 }
 
 func (c *replayCache) start(frame []byte) {
 	s := c.stream
+	c.cols, c.rows = 0, 0
 	if s.clientID != "" && s.size.cols > 0 && s.size.rows > 0 && cap(frame) <= maxReplayFrame {
 		c.frame = frame
+		c.shared = c.shared && cap(frame) <= maxSharedFrame
 	}
 }
 
 func (c *replayCache) discard(applied bool) {
-	c.frame, c.output = nil, nil
+	c.frame, c.output, c.changes = nil, nil, nil
+	c.resolve(applied)
+}
+
+func (c *replayCache) resolve(applied bool) {
 	if candidate := c.stream.candidate.Swap(nil); candidate != nil {
 		candidate.applied <- applied
 	}
@@ -40,7 +56,8 @@ func (c *replayCache) appendOutput(data []byte) {
 	}
 	// A peer without an initial size marker cannot provide a resize
 	// boundary. Keep the standard fresh-snapshot path available for it.
-	if c.stream.candidate.Load() == nil || len(data) > maxReplayOutput-len(c.output) {
+	if c.cols == 0 || len(data) > maxReplayOutput-len(c.output) ||
+		c.stream.candidate.Load() == nil && len(data) > maxSharedOutput-len(c.output) {
 		c.discard(false)
 		return
 	}
@@ -76,28 +93,52 @@ func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error
 	if c.frame == nil {
 		return nil
 	}
-	if s.candidate.Load() == nil {
+	if c.cols == 0 {
+		c.cols, c.rows = event.Cols, event.Rows
 		if event.Owner == s.clientID || matches {
 			s.aligned.Store(matches)
-			c.discard(false)
+			if !matches || !c.shared {
+				c.discard(false)
+			}
 		} else {
 			s.candidate.Store(&gridCandidate{owner: event.Owner, applied: make(chan bool, 1)})
 		}
 		return nil
 	}
-	if event.Owner != s.clientID {
-		c.discard(false)
+	previous := s.candidate.Load()
+	if c.cols != event.Cols || c.rows != event.Rows {
+		if len(c.changes) >= maxGridChanges {
+			c.discard(false)
+			return nil
+		}
+		c.changes = append(c.changes, replayResize{len(c.output), event.Cols, event.Rows})
+		c.cols, c.rows = event.Cols, event.Rows
+	}
+	if event.Owner != s.clientID && !matches {
+		if !c.shared {
+			c.discard(false)
+		} else if previous == nil || previous.owner != event.Owner {
+			c.resolve(false)
+			s.candidate.Store(&gridCandidate{owner: event.Owner, applied: make(chan bool, 1)})
+		}
 		return nil
 	}
-	// Input before the server marker belongs to the old dimensions. Apply
-	// it there, resize once, then resume the live stream at the very next byte.
-	replay := replayAtResize(c.frame, c.output, terminalSizeRequest{cols: event.Cols, rows: event.Rows})
+	if previous == nil {
+		return nil
+	}
+	// Replay each output range on the grid it was drawn for, down to the
+	// byte before the marker. The next byte goes to the live display.
+	replay, _ := decodeReplay(c.frame, c.output, terminalSizeRequest{}, false, c.changes...)
 	if len(replay) == 0 {
 		c.discard(false)
 		return nil
 	}
 	err := emit(true, replay)
 	s.aligned.Store(matches && err == nil)
-	c.discard(err == nil)
+	if err == nil && c.shared && len(c.output) <= maxSharedOutput {
+		c.resolve(true)
+	} else {
+		c.discard(err == nil)
+	}
 	return err
 }
