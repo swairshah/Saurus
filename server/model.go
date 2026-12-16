@@ -524,7 +524,9 @@ func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep ...bool
 	}
 	idx := slices.Index(s.Windows, w)
 	s.Windows = remove(s.Windows, w)
-	if s.Active == w.ID && len(s.Windows) > 0 {
+	if len(s.Windows) == 0 {
+		s.Active = ""
+	} else if s.Active == w.ID {
 		s.Active = s.Windows[min(idx, len(s.Windows)-1)].ID
 	}
 	if len(s.Windows) == 0 && len(s.Detached) == 0 && !(len(keep) > 0 && keep[0]) {

@@ -705,18 +705,15 @@ func (d *Server) spawn(b *Block, o M) error {
 		event("child_exited", exit)
 		if b.autoClose && (b.ExitCode == 0 || elapsed >= quick) {
 			if s := d.session(b.Session); s != nil {
+				closed := closedEvent(s.ID, b, "exit")
 				if s.detached(b.ID) != nil {
 					s.Detached = remove(s.Detached, b)
 					d.discard([]string{b.ID})
-					d.event("block_closed", closedEvent(s.ID, b, "exit"))
-					d.event("session_view_changed", M{"session_id": s.ID})
+					d.event("block_closed", closed)
 				} else if w := s.window(b.ID); w != nil {
-					d.closeBlock(s, w, b.ID, nil)
-					d.tidy()
-					d.event("block_closed", closedEvent(s.ID, b, "exit"))
-					if d.session(s.ID) != nil {
-						d.event("session_view_changed", M{"session_id": s.ID})
-					}
+					previous := s.Active
+					d.closeBlock(s, w, b.ID, nil, true)
+					d.afterClose(s, w, previous, []M{closed})
 				}
 			}
 		}

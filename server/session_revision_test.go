@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestSessionViewRevision(t *testing.T) {
 	f := setup(t)
@@ -67,5 +70,43 @@ func TestPublicCreationRetryDoesNotExposeDesktopIDs(t *testing.T) {
 	private := f.call("session.create", args)
 	if private["session_id"] != second["session_id"] || private["block_id"] == nil || second["block_id"] != nil || len(f.d.Sessions) != 2 {
 		t.Fatal("retry did not restore desktop view of the receipt")
+	}
+}
+
+func TestDesktopReceivesOneSnapshotPerLayoutEdit(t *testing.T) {
+	f := setup(t)
+	f.p.gui = true
+	sid := str(f.call("session.create", M{"label": "changes"}), "session_id")
+	check := func(label string) {
+		t.Helper()
+		states := 0
+		for len(f.p.out) > 0 {
+			var message M
+			if err := json.Unmarshal(<-f.p.out, &message); err != nil {
+				t.Fatal(err)
+			}
+			if str(message, "type") == "state" {
+				states++
+			}
+		}
+		if states != 1 {
+			t.Fatalf("%s sent %d desktop snapshots", label, states)
+		}
+	}
+	check("session")
+	leaf := M{"block": M{"flavor": onboarding + ".onboarding"}}
+	layout := M{"split": M{"direction": "vertical", "ratio": .5, "before": leaf, "after": leaf}}
+	w := f.call("session.new_window", M{"session_id": sid, "layout": layout})
+	check("new tab with two panes")
+	wid := str(w, "window_id")
+	f.call("session.close_window", M{"session_id": sid, "window_id": wid, "undoable_for_secs": 30, "keep_session": false})
+	check("close last tab")
+	if f.d.session(sid) != nil {
+		t.Fatal("desktop close retained the session despite the closing preference")
+	}
+	f.call("client.undo_close", M{})
+	check("reopen")
+	if s := f.d.session(sid); s == nil || s.Active != wid || len(s.allBlocks()) != 2 {
+		t.Fatal("undo lost the original window or a pane")
 	}
 }

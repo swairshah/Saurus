@@ -517,17 +517,24 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		cwd = d.blocks[key].Cwd
 	}
 	ev := M{"session_id": sid, "window_id": wid, "block_id": key}
+	previousActive := s.Active
 	done := func(name string) (any, error) {
 		d.tidy()
-		if name == "block_created" {
-			if block := d.blocks[str(ev, "block_id")]; block != nil {
-				ev["creator_name"], ev["flavor"], ev["label"] = block.Creator, block.Flavor, block.Label
+		if name == "block_created" || name == "window_created" {
+			ids, placed := ok["block_ids"].([]string)
+			if !placed {
+				ids = []string{str(ok, "block_id")}
+			}
+			d.createdBlocks(s, peer, ids, !placed)
+			if !placed {
+				ok["revision"] = s.Revision
+				return ok, nil
 			}
 		}
-		d.event(name, ev)
-		if name != "session_view_changed" && d.session(sid) != nil {
-			d.event("session_view_changed", M{"session_id": sid})
+		if name != "session_view_changed" && name != "block_created" && name != "active_window_changed" {
+			d.publish(name, ev, true)
 		}
+		d.layoutChanged(s, previousActive)
 		ok["revision"] = s.Revision
 		return ok, nil
 	}
@@ -535,7 +542,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	if undoErr != nil {
 		return nil, undoErr
 	}
-	keep := flag(p, "keep_session", !peer.gui && peer.revision > 0)
+	keep := (!peer.gui && peer.revision > 0) || flag(p, "keep_session", false)
 	// Only the native desktop uses this extra response field. Capture the shell
 	// directory before removal even when its prompt did not emit OSC 7.
 	if peer.gui && undo != nil && (method == "block.close" || method == "session.close_window") {
@@ -688,10 +695,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		d.Sessions = remove(d.Sessions, s)
 		d.tidy()
-		d.event("session_destroyed", ev)
-		for _, p := range d.peers {
-			delete(p.attached, sid)
+		for _, client := range d.peers {
+			if client.attached[sid] {
+				d.event("client_disconnected", M{"session_id": sid, "client_id": client.ID, "principal": client.identity()})
+				delete(client.attached, sid)
+			}
 		}
+		d.event("session_destroyed", M{"session_id": sid})
 		return ok, nil
 	}
 	b := d.blocks[key]
@@ -810,7 +820,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			ev["creator_name"], ev["flavor"], ev["label"], ev["reason"] = b.Creator, b.Flavor, b.Label, "request"
 			s.Detached = remove(s.Detached, b)
 			d.discard([]string{key})
-			return done("block_closed")
+			d.event("block_closed", ev)
+			ok["revision"] = s.Revision
+			return ok, nil
 		case "session.move_block":
 			anchor := str(p, "anchor_block_id")
 			w = s.window(anchor)
@@ -883,32 +895,21 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return done("window_label_changed")
 
 	case "session.close_window":
-		keys := w.keys()
+		closed := d.closingBlocks(s, w.keys(), undo)
 		d.closeWindow(s, w, undo, keep)
-		d.tidy()
-		if undo == nil {
-			for _, id := range keys {
-				d.event("block_closed", M{"session_id": sid, "window_id": w.ID, "block_id": id, "reason": "request"})
-			}
-		}
-		return done("window_closed")
+		d.afterClose(s, w, previousActive, closed)
+		ok["revision"] = s.Revision
+		return ok, nil
 	case "block.close":
-		ev = closedEvent(s.ID, b, "request")
-		ev["window_id"] = w.ID
-		last := len(w.keys()) == 1
-		if last && flag(p, "keep_last", false) {
+		if len(w.keys()) == 1 && flag(p, "keep_last", false) {
 			return nil, badRequest("the window must keep a block")
 		}
 		ok["block_id"] = key
+		closed := d.closingBlocks(s, []string{key}, undo)
 		d.closeBlock(s, w, key, undo, keep)
-		if last {
-			d.tidy()
-			d.event("window_closed", M{"session_id": sid, "window_id": w.ID})
-		}
-		if undo != nil {
-			return done("session_view_changed")
-		}
-		return done("block_closed")
+		d.afterClose(s, w, previousActive, closed)
+		ok["revision"] = s.Revision
+		return ok, nil
 	case "session.focus_next_window", "session.focus_previous_window":
 		n := len(s.Windows)
 		delta := 1
@@ -1208,12 +1209,17 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 			w.Layers = move(w.Layers, l, idx)
 		case "session.close_layer":
+			ids := l.Root.leaves()
+			closed := d.closingBlocks(s, ids, nil)
 			if len(w.Layers) == 1 {
-				d.closeWindow(s, w, nil)
+				d.closeWindow(s, w, nil, keep)
 			} else {
-				d.discard(l.Root.leaves())
+				d.discard(ids)
 				w.Layers = remove(w.Layers, l)
 			}
+			d.afterClose(s, w, previousActive, closed)
+			ok["revision"] = s.Revision
+			return ok, nil
 		}
 		return done("session_view_changed")
 	default:

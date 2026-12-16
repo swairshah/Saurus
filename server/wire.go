@@ -104,6 +104,9 @@ func closedEvent(sid string, b *Block, reason string) M {
 	return M{"session_id": sid, "block_id": b.ID, "reason": reason, "creator_name": b.Creator, "label": b.Label, "flavor": b.Flavor}
 }
 func (d *Server) event(name string, data M) {
+	d.publish(name, data, false)
+}
+func (d *Server) publish(name string, data M, intermediate bool) {
 	if d.wake != nil {
 		close(d.wake)
 		d.wake = nil
@@ -121,8 +124,8 @@ func (d *Server) event(name string, data M) {
 		}
 	}
 	d.pluginEvent(name, data)
-	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report" || name == "terminal.ports_changed"
-	if name == "block_owner_changed" {
+	transient := intermediate || strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report" || name == "terminal.ports_changed"
+	if !intermediate && name == "block_owner_changed" {
 		// A placed owner change is followed by one complete view per session.
 		b := d.blocks[str(data, "block_id")]
 		transient = b != nil && b.Placement == "placed"

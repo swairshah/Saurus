@@ -12,10 +12,10 @@ LEAF = {"block": {"flavor": SHELL, "options": {"shell": "none", "command": ["/bi
 
 
 class Trace:
-    def __init__(self, lab, send, until):
+    def __init__(self, lab, send, until, command):
         self.lab, self.send, self.until = lab, send, until
         send("session.attach_all", event_scope="all")
-        result = json.loads(lab("new", "events", "--json", "--shell=none", "--", "/bin/cat"))
+        result = json.loads(lab("new", "events", "--json", "--shell=none", "--", *command))
         self.sid = result["session_id"]
         first = result["initial_windows"][0]
         self.wid, self.bid, self.revision = first["window_id"], first["block_ids"][0], first["revision"]
@@ -42,10 +42,15 @@ class Trace:
                 continue
             assert outer["payload"]["session_id"] == self.sid
             event = outer["payload"]["event"]
-            if event["type"] != "block_event":
+            if event["type"] == "block_event":
+                data = event["payload"]
+                if data["name"] == "child_exited":
+                    assert data["creator_name"] == "com.superlogical.terminal"
+                    found.append(("child_exited", data["block_id"], data["payload"]))
+            else:
                 found.append((event["type"], event.get("payload", {})))
-                if event["type"] == through:
-                    return found
+            if event["type"] == through:
+                return found
 
     def view(self):
         self.revision += 1
@@ -101,10 +106,77 @@ def ownership(t):
     assert t.call("view")["revision"] == t.revision
 
 
+def block(bid, label="shell", reason=None):
+    data = dict(block_id=bid, flavor=SHELL, creator_name="com.superlogical.terminal", label=label)
+    if reason:
+        return "block_closed", dict(data, reason=reason)
+    return "block_created", data
+
+
+def layout(t):
+    cid, bid, wid = t.connect(), t.bid, t.wid
+    t.call("set_window_label", window_id=wid, label="first")
+    t.expect(("window_label_changed", dict(window_id=wid, label="first")), t.view())
+    t.call("set_block_label", block_id=bid, label="main")
+    t.expect(t.view())
+    t.call("set_label", label="rename")
+    t.expect(("session_label_changed", {"label": "rename"}), t.view())
+
+    nested = {"split": dict(direction="vertical", ratio=.55, before=LEAF, after=LEAF)}
+    result = t.call("new_split", anchor_id=bid, direction="horizontal", side="after",
+                    ratio=.5, layout=nested, focus=True)
+    a, b = result["block_ids"]
+    t.expect(block(a), owner(a, "create", owner=cid), block(b), owner(b, "create", owner=cid), t.view())
+    t.call("focus_block", block_id=bid)
+    t.expect(t.view())
+    t.call("disown_block", block_ids=[a, b])
+    t.expect(owner(a, "disown", previous=cid), owner(b, "disown", previous=cid), t.view())
+    t.call("own_block", block_ids=[a, b], mode="request")
+    t.expect(owner(a, "request", owner=cid), owner(b, "request", owner=cid), t.view())
+    t.call("block.close", block_id=b)
+    t.expect(t.view(), block(b, reason="request"))
+
+    detached = t.call("new_block", **LEAF["block"])
+    d = detached["block_id"]
+    t.expect(block(d), owner(d, "create", owner=cid))
+    assert t.call("block.close", block_id=d)["revision"] == detached["revision"] == t.revision
+    t.expect(block(d, reason="request"))
+
+    for focus in (False, True):
+        tab = t.call("new_window", layout=LEAF, focus=focus, window_label="extra")
+        w, k = tab["window_id"], tab["block_ids"][0]
+        def active(key):
+            return [("active_window_changed", {"window_id": key})] if focus else []
+        t.expect(block(k), owner(k, "create", owner=cid), ("window_created", dict(window_id=w, label="extra")),
+                 *active(w), t.view())
+        t.call("close_window", window_id=w)
+        t.expect(("window_closed", {"window_id": w}), *active(wid), t.view(), block(k, reason="request"))
+
+    t.call("close_window", window_id=wid, keep_session=True)
+    t.expect(("window_closed", {"window_id": wid}), ("active_window_changed", {}), t.view(),
+             block(bid, "main", "request"), block(a, reason="request"))
+    assert not t.call("view").get("windows")
+
+
+def exit_last(t):
+    t.connect()
+    t.call("block.method", block_id=t.bid, method="write", args={"data": "exit\r"})
+    events = t.events(through="block_closed")
+    assert events == [
+        ("child_exited", t.bid, {"exit_code": 5, "error": "exit status 5"}),
+        ("window_closed", {"window_id": t.wid}), ("active_window_changed", {}),
+        t.view(), block(t.bid, reason="exit"),
+    ], events
+    view = t.call("view")
+    assert not view.get("windows") and view["revision"] == t.revision
+
+
 if __name__ == "__main__":
     for server in (REX, SAURUS):
-        with endpoint(server) as lab, bridge(
-            [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
-        ) as (send, until):
-            ownership(Trace(lab, send, until))
-            print(f"{Path(server).name} matched requests, takeovers, detach, loss and handoff revisions.")
+        for case in (ownership, layout, exit_last):
+            command = ("/bin/sh", "-c", "read line; sleep .4; exit 5") if case is exit_last else ("/bin/cat",)
+            with endpoint(server) as lab, bridge(
+                [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+            ) as (send, until):
+                case(Trace(lab, send, until, command))
+                print(f"{Path(server).name} matched {case.__name__} events and revisions.")
