@@ -166,7 +166,8 @@ def exercise(lab, stack, rexd):
             existing = panes()
             result = json.loads(cli("do", "-b", block, action))
             split, = result["block_ids"]
-            assert split not in existing and panes() == existing | {split}, (action, result)
+            after = panes()
+            assert split not in existing and after == existing | {split}, (action, result, existing, after)
             return split
 
         for action in ("rexstack_files", "rexstack_monitor", "rexstack_github"):
@@ -218,7 +219,7 @@ def exercise(lab, stack, rexd):
         daemon.wait(timeout=10)
     manager("remove", PLUGIN)
     assert ACTIONS.isdisjoint(json.loads(cli("keymap", "--json"))["actions"])
-    print("Both scripts stayed up without restarts. Removal cleared all plugin actions.")
+    print("Both scripts were running after configuration changes. Removal cleared all plugin actions.")
 
 
 if __name__ == "__main__":
