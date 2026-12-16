@@ -174,3 +174,50 @@ func TestRecoveryRespectsTakeover(t *testing.T) {
 		d.Unlock()
 	}
 }
+
+func TestTerminalClaimOrderAcrossReconnect(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	sid := str(f.call("session.view", M{}), "session_id")
+	f.call("session.attach", M{"session_id": sid})
+	d := f.d
+	d.Lock()
+	defer d.Unlock()
+	b := d.blocks[bid]
+	next := &Peer{ID: "next", attached: map[string]bool{sid: true}}
+	last := &Peer{ID: "last", attached: map[string]bool{sid: true}}
+	d.peers[next.ID], d.peers[last.ID] = next, last
+	claim := func(p *Peer, mode, want string) {
+		t.Helper()
+		d.setOwnership(p, b, mode != "release", mode == "request", ownershipChanges{})
+		if b.Owner != want {
+			t.Fatalf("%s %s: got owner %q, want %q", p.ID, mode, b.Owner, want)
+		}
+	}
+	claim(f.p, "take", f.p.ID)
+	claim(next, "request", f.p.ID)
+	claim(last, "request", f.p.ID)
+	token := next.issueReconnectToken()
+	now := time.Now()
+	d.disconnect(next, true, now)
+	resumed := &Peer{}
+	old := d.resume(resumed, token, now)
+	d.peers[resumed.ID] = resumed
+	d.restorePeer(resumed, old)
+	// A reconnect alone must not promote an older passive request.
+	claim(f.p, "release", last.ID)
+	claim(resumed, "take", resumed.ID)
+	claim(f.p, "take", f.p.ID)
+	claim(last, "request", f.p.ID)
+	claim(resumed, "request", f.p.ID)
+	claim(f.p, "release", resumed.ID)
+	d.disconnect(resumed, true, now)
+	if b.Owner != last.ID {
+		t.Fatal("unavailable viewer retained control")
+	}
+	d.expireClients(now.Add(reconnectWindow))
+	if b.hasClaim(resumed.ID) {
+		t.Fatal("expired viewer retained its claim")
+	}
+	claim(last, "release", "")
+}

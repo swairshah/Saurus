@@ -55,6 +55,7 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 		b.endAudio()
 		b.Owner = ""
 		b.waiters = nil
+		b.takers = nil
 		for _, peer := range d.peers {
 			if peer.watch[id] != nil {
 				delete(peer.watch, id)
@@ -127,6 +128,9 @@ func (d *Server) takeUndo(peer *Peer) (undoItem, error) {
 				b.held = false
 				if u.window != nil {
 					b.Owner = peer.ID
+					if b.Creator == terminal {
+						b.terminalClaim(peer.ID, false)
+					}
 				}
 			}
 		}

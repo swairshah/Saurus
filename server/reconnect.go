@@ -63,22 +63,19 @@ func (d *Server) restorePeer(p *Peer, old *lostClient) {
 	changes := ownershipChanges{}
 	for id, epoch := range old.owners {
 		b := d.blocks[id]
-		if b == nil || b.held {
+		if b == nil || b.held || (b.Creator == terminal && !b.hasClaim(p.ID)) {
 			continue
 		}
 		if b.forward != nil && (b.forward.lastOwner != p.ID || b.forward.principal != p.principal()) {
 			continue
 		}
 		if b.Owner != "" && b.claimEpoch != epoch {
-			// Another viewer deliberately took control during this outage.
-			// Rejoin its queue without changing its terminal grid.
-			if b.Creator == terminal {
-				b.waiters = append(b.waiters, p.ID)
-			}
+			// A deliberate takeover during the outage wins. The returning
+			// terminal viewer already has its original place in the queue.
 			continue
 		}
 		previous := b.Owner
-		if previous != "" {
+		if previous != "" && b.Creator != terminal {
 			b.waiters = append([]string{previous}, remove(b.waiters, previous)...)
 		}
 		b.Owner = p.ID
@@ -86,7 +83,6 @@ func (d *Server) restorePeer(p *Peer, old *lostClient) {
 	}
 	for id := range old.waiting {
 		if b := d.blocks[id]; b != nil && !b.held && b.Creator == terminal {
-			b.waiters = append(b.waiters, p.ID)
 			d.reassign(b, b.Owner, "restore", changes)
 		}
 	}
@@ -132,7 +128,7 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 		for id, b := range d.blocks {
 			if b.Owner == p.ID {
 				old.owners[id] = b.claimEpoch
-			} else if slices.Contains(b.waiters, p.ID) {
+			} else if b.hasClaim(p.ID) {
 				old.waiting[id] = true
 			}
 		}
@@ -169,6 +165,7 @@ func (d *Server) forgetClient(id string) {
 	delete(d.lost, id)
 	d.clearUndo(func(u undoItem) bool { return u.owner == id })
 	for _, b := range d.blocks {
+		b.clearClaim(id)
 		delete(b.desired, id)
 		delete(b.themes, id)
 	}

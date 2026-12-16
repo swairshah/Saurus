@@ -10,6 +10,9 @@ func (d *Server) createdBlocks(s *Session, peer *Peer, ids []string, detached bo
 		claim := (b.Creator == terminal || b.Creator == onboarding) && peer.attached[s.ID]
 		if claim {
 			b.Owner = peer.ID
+			if b.Creator == terminal {
+				b.takers = []string{peer.ID}
+			}
 		}
 		d.publish("block_created", M{"session_id": s.ID, "block_id": id, "creator_name": b.Creator, "flavor": b.Flavor, "label": b.Label}, !detached)
 		if claim {

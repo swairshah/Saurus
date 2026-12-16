@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,26 +108,59 @@ func (changes ownershipChanges) publish(d *Server) {
 	}
 }
 
+// Terminal viewers keep their claim while another desktop controls the PTY.
+// An explicit take outranks every passive request. Within each group, prefer
+// the newest claim, including renewed requests from an existing viewer.
+func (b *Block) terminalClaim(id string, request bool) {
+	if request && slices.Contains(b.takers, id) {
+		return
+	}
+	b.clearClaim(id)
+	if request {
+		b.waiters = append(b.waiters, id)
+	} else {
+		b.takers = append(b.takers, id)
+	}
+}
+
+func (b *Block) clearClaim(id string) {
+	b.waiters = remove(b.waiters, id)
+	b.takers = remove(b.takers, id)
+}
+
+func (b *Block) hasClaim(id string) bool {
+	return slices.Contains(b.waiters, id) || slices.Contains(b.takers, id)
+}
+
+func (d *Server) nextViewer(b *Block) string {
+	for _, group := range [][]string{b.takers, b.waiters} {
+		for _, id := range slices.Backward(group) {
+			if d.lost[id] == nil {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
 func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes ownershipChanges) {
 	old := b.Owner
 	reason := "disown"
-	b.waiters = remove(b.waiters, p.ID)
+	if own && b.Creator == terminal {
+		b.terminalClaim(p.ID, request)
+	} else {
+		b.clearClaim(p.ID)
+	}
 	if own {
 		if request {
 			reason = "request"
 			if old == "" {
 				b.Owner = p.ID
-			} else if old != p.ID {
+			} else if b.Creator != terminal && old != p.ID {
 				b.waiters = append(b.waiters, p.ID)
 			}
 		} else {
 			reason = "take"
-			// A temporarily displaced terminal viewer should get its grid
-			// back when the new foreground client leaves.
-			if previous := d.peers[old]; b.Creator == terminal && old != p.ID && previous != nil &&
-				(previous.attached[b.Session] || previous.watch[b.ID] != nil) {
-				b.waiters = append([]string{old}, remove(b.waiters, old)...)
-			}
 			b.Owner = p.ID
 		}
 	} else if old == p.ID {
@@ -139,7 +173,9 @@ func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes owne
 }
 
 func (d *Server) reassign(b *Block, old, reason string, changes ownershipChanges) {
-	if b.Owner == "" && len(b.waiters) > 0 {
+	if b.Owner == "" && b.Creator == terminal {
+		b.Owner = d.nextViewer(b)
+	} else if b.Owner == "" && len(b.waiters) > 0 {
 		b.Owner = b.waiters[0]
 		b.waiters = b.waiters[1:]
 	}
@@ -184,7 +220,9 @@ func (d *Server) releaseOwnership(p *Peer, b *Block, reason string, changes owne
 		delete(b.desired, p.ID)
 		delete(b.themes, p.ID)
 	}
-	b.waiters = remove(b.waiters, p.ID)
+	if reason != "lost" || b.Creator != terminal {
+		b.clearClaim(p.ID)
+	}
 	if b.Owner != p.ID {
 		return
 	}
