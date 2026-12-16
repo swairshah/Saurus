@@ -49,6 +49,7 @@ var completionFlags = map[string]string{
 	"split":                 "--split --ratio --cwd --env --shell --interactive",
 	"capture":               "--format --trim --unwrap --active --vt",
 	"send":                  "--submit --enter",
+	"send-key":              "--action",
 	"session move":          "--before --after --index",
 	"window move":           "--before --after --index --to --focus",
 	"window focus":          "--wrap",
@@ -93,6 +94,9 @@ func suggestions(previous []string) []string {
 				continue
 			}
 			values, known := completionValues[word]
+			if word == "--action" && (path == "send-key" || path == "block send-key") {
+				values = "press repeat release"
+			}
 			if path == "forward ssh-agent" && word == "--agent" {
 				values = ""
 			}

@@ -149,3 +149,39 @@ func TestSyntheticKeyEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestSendKeyActions(t *testing.T) {
+	actions := []string{"press", "repeat", "release"}
+	for _, command := range [][]string{{"send-key"}, {"block", "send-key"}} {
+		if !slices.Contains(suggestions(command), "--action") || !slices.Equal(suggestions(append(command, "--action")), actions) {
+			t.Errorf("missing completion for %v", command)
+		}
+	}
+	if slices.Contains(suggestions([]string{"do", "--action"}), "release") {
+		t.Fatal("leaked key actions into do")
+	}
+	for _, action := range actions {
+		batch, err := parseSendKeys([]string{"alt+[KeyY]", "q"}, map[string]string{"--action": action})
+		if err != nil || len(batch.keys) != 2 || !slices.Equal(batch.actions, []string{action}) {
+			t.Errorf("%s: %+v, %v", action, batch, err)
+		}
+	}
+	batch, err := parseSendKeys([]string{"shift+1"}, nil)
+	if err != nil || !slices.Equal(batch.actions, []string{"press", "release"}) {
+		t.Errorf("default: %+v, %v", batch, err)
+	}
+	for _, tc := range []struct {
+		args []string
+		opts map[string]string
+	}{
+		{nil, nil},
+		{[]string{"a", "ctrl+[Unknown]"}, nil},
+		{[]string{"a"}, map[string]string{"--action": ""}},
+		{[]string{"a"}, map[string]string{"--action": "PRESS"}},
+		{[]string{"a"}, map[string]string{"-a": "press"}},
+	} {
+		if batch, err := parseSendKeys(tc.args, tc.opts); err == nil || len(batch.keys) != 0 {
+			t.Fatalf("partial batch accepted for %v", tc)
+		}
+	}
+}

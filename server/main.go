@@ -31,7 +31,7 @@ const usage = `Saurus • persistent terminals
   saurus wait TARGET [--for 30s] | swap BLOCK OTHER | move [BLOCK] DIRECTION ANCHOR
   saurus run [--wait] [--keep-open] [-s session] [--split right] [-- command ...]
   saurus split [-b block] [--split left|right|above|below] [--ratio 30]
-  saurus send [-b block] [--submit] [text] | send-key [-b block] key ...
+  saurus send [-b block] [--submit] [text] | send-key [-b block] [--action press|repeat|release] key ...
   saurus open [-C CLIENT] URL|FILE ...
   saurus insert -s SESSION -b BLOCK -- FILE ...
   saurus capture [--trim] [--unwrap] [--active] [--format text|vt|html] | attach [-b block]
@@ -225,6 +225,8 @@ func run(argv []string) error {
 				return nil
 			}
 			fmt.Println(forwardHelp)
+		case "send-key":
+			fmt.Println(sendKeyHelp)
 		case "do":
 			fmt.Println(doHelp)
 		case "actions":
@@ -342,6 +344,15 @@ func run(argv []string) error {
 		paths, host, upload, err = transferArgs(args, host)
 		if err != nil {
 			return err
+		}
+	}
+	var keys keyBatch
+	if verb == "send-key" {
+		var err error
+		keys, err = parseSendKeys(append(args[1:], cmd...), options)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return exitStatus(2)
 		}
 	}
 	var shortcut *forwardTarget
@@ -902,7 +913,9 @@ func run(argv []string) error {
 				p["ratio"] = 1 - ratio
 			}
 		}
-	case "send", "send-key":
+	case "send-key":
+		return keys.send(c, sid, wid, bid)
+	case "send":
 		method = "block.method"
 		p["method"] = "write"
 		parts := args[1:]
@@ -910,18 +923,7 @@ func run(argv []string) error {
 			parts = cmd
 		}
 		text := strings.Join(parts, " ")
-		if verb == "send-key" {
-			if len(parts) == 0 {
-				return fmt.Errorf("send-key expects at least one key")
-			}
-			keys := make([]M, 0, len(parts))
-			for _, v := range parts {
-				keys = append(keys, M{"key": v})
-			}
-			p["method"] = "input"
-			p["args"] = M{"parts": keys}
-			break
-		} else if text == "-" || len(parts) == 0 {
+		if text == "-" || len(parts) == 0 {
 			data, _ := io.ReadAll(os.Stdin)
 			text = string(data)
 		}
