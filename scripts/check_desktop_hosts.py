@@ -86,7 +86,10 @@ def check():
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
         sessions = json.loads(studio("session", "list", "--json"))["sessions"]
-        env.update(SAURUS_TEST_PEER=studio.address, SAURUS_TEST_PORT=str(port),
+        alias = studio.home / "Studio One" / "rex.sock"
+        alias.parent.mkdir()
+        alias.symlink_to(studio.home / "server.sock")
+        env.update(SAURUS_TEST_PEER=str(alias), SAURUS_TEST_PORT=str(port),
                    SAURUS_TEST_SESSIONS=",".join(s["session_id"] for s in sessions))
         result = subprocess.run(
             ["swift", "test", "--skip-build", "--filter", "desktopRexHostURL"],
@@ -95,6 +98,10 @@ def check():
         )
         print(result.stdout)
         assert result.returncode == 0 and "desktopRexHostURL() passed" in result.stdout
+        records = json.loads(local("api", "call", "hosts.list", "{}"))["hosts"]
+        saved, = [r for r in records if r["label"] == "Rex Test"]
+        assert saved["endpoints"] == [str(alias)]
+        print("The Mac editor saved a literal socket path and forwarded a port on Rex Server.")
         for server in (lab, studio):
             check_forward_cleanup(server)
         print("Both servers released paired and partially initialized forwards and kept an independent forward.")

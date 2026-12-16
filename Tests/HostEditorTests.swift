@@ -74,6 +74,22 @@ import Testing
   #expect(shortcut.valid && shortcut.macOnly && shortcut.name == "Rex on This Mac")
 }
 
+@Test func absoluteSocketHost() throws {
+  let path = "/tmp/Studio One/literal%20name.sock"
+  let draft = HostDraft(["endpoints": ["  " + path + "  ", "ssh://fallback"]])
+  #expect(draft.valid && draft.name == "Studio One")
+  #expect(draft.record["endpoints"] as? [String] == [path, "ssh://fallback"])
+  #expect(HostEndpoint.target(path) == path)
+  #expect(HostEndpoint.target("build") == "ssh://build")
+  #expect(HostEndpoint.name("/rex.sock") == "rex.sock")
+  #expect(!HostEndpoint.valid("relative/rex.sock"))
+  #expect(!HostEndpoint.valid("/tmp/bad\nname"))
+  let shortcut = HostDraft(["endpoints": [HostEndpoint.localRexPath]])
+  #expect(shortcut.valid && shortcut.macOnly && shortcut.name == "Rex on This Mac")
+  let invalid = SSHAgent(["remote_hosts.ssh.agent": "custom"])
+  #expect(try invalid.environment(for: path, base: [:]) == nil)
+}
+
 @Test @MainActor func legacyHostBook() async throws {
   let suite = "saurus.host.lab." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
@@ -137,6 +153,7 @@ import Testing
   }
   try await waitFor("remote list") { ws.hosts.contains { $0.label == draft.name && $0.connected } }
   let h = try #require(ws.hosts.first { $0.label == draft.name })
+  #expect(h.address == draft.endpoints.first)
   #expect(h.sessions.map(\.id).sorted() == expected)
   #expect(h.watching.isEmpty && ws.host === ws.local)
   if let port = ports.first {

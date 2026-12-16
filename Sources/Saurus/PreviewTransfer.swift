@@ -31,14 +31,13 @@ import CoreServices
   }
   func command(path: String) throws -> Process {
     guard let ws = workspace, !local, connected, !address.isEmpty, VisibleLinks.safeFile(path),
-      !address.contains("://")
-        || ["unix://", "ssh://", "https://"].contains(where: address.hasPrefix)
+      HostEndpoint.valid(address)
     else { throw PreviewFailure.disconnected }
     let process = Process()
     process.executableURL =
       ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     process.arguments = [
-      "-S", address.contains("://") ? address : "ssh://" + address,
+      "-S", HostEndpoint.target(address),
       "preview-stream", "-s", session, "-b", block, "--", path,
     ]
     process.environment = try SSHAgent(ws.prefs).environment(

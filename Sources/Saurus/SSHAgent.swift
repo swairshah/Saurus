@@ -50,7 +50,7 @@ struct SSHAgent: Equatable, Sendable {
     var errorDescription: String? { "Choose an absolute SSH agent socket path in Remote Hosts." }
   }
   func environment(for address: String, base: [String: String]) throws -> [String: String]? {
-    guard !address.isEmpty, address.hasPrefix("ssh://") || !address.contains("://") else {
+    guard HostEndpoint.target(address).hasPrefix("ssh://") else {
       return nil
     }
     var env = base

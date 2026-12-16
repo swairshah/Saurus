@@ -1,27 +1,42 @@
 import Foundation
 
 enum HostEndpoint {
-  static var localRex: String {
-    "unix://" + NSHomeDirectory() + "/Library/Application Support/rex/server.sock"
-  }
+  static let localRexPath = NSHomeDirectory() + "/Library/Application Support/rex/server.sock"
+  static let localRex = "unix://" + localRexPath
 
   static func normalized(_ raw: String) -> String {
     let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !value.contains("://"), !value.contains("@"),
+    guard !value.hasPrefix("/"), !value.contains("://"), !value.contains("@"),
       let url = URLComponents(string: "https://" + value),
       url.host?.lowercased().hasSuffix(".ts.net") == true
     else { return value }
     return "https://" + (value.hasSuffix("/") ? String(value.dropLast()) : value)
   }
 
+  // Only a bare SSH alias needs a scheme. A literal socket path may contain
+  // spaces or percent signs and must reach the helper unchanged.
+  static func target(_ value: String) -> String {
+    value.isEmpty || value.hasPrefix("/") || value.contains("://") ? value : "ssh://" + value
+  }
+
+  private static func socketPath(_ value: String) -> String? {
+    if value.hasPrefix("/") { return value }
+    guard value.hasPrefix("unix:///") else { return nil }
+    return String(value.dropFirst("unix://".count))
+  }
+
+  static func isLocalRex(_ value: String) -> Bool {
+    value == localRexPath || value == localRex || value.removingPercentEncoding == localRex
+  }
+
   static func name(_ value: String) -> String {
-    if value.removingPercentEncoding == localRex { return "Rex on This Mac" }
-    if value.hasPrefix("unix:///") {
-      return (String(value.dropFirst(7)) as NSString).deletingLastPathComponent.components(
-        separatedBy: "/"
-      ).last ?? ""
+    if isLocalRex(value) { return "Rex on This Mac" }
+    if let socket = socketPath(value) {
+      let path = socket as NSString
+      let parent = (path.deletingLastPathComponent as NSString).lastPathComponent
+      return parent.isEmpty || parent == "/" ? path.lastPathComponent : parent
     }
-    let address = value.contains("://") ? value : "ssh://" + value
+    let address = target(value)
     guard let host = URLComponents(string: address)?.host, !host.isEmpty else { return "" }
     if host.allSatisfy({ $0 == "." || $0.isNumber }) { return host }
     return String(host.prefix(while: { $0 != "." }))
@@ -31,8 +46,8 @@ enum HostEndpoint {
     guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else {
       return false
     }
-    if value.hasPrefix("unix:///") { return value.count > 8 }
-    let address = value.contains("://") ? value : "ssh://" + value
+    if socketPath(value) != nil { return true }
+    let address = target(value)
     guard !address.contains(where: \.isWhitespace), let parts = URLComponents(string: address),
       let host = parts.host, !host.isEmpty, !host.hasPrefix("-"), parts.password == nil,
       parts.query == nil, parts.fragment == nil, !address.hasSuffix(":"),
@@ -59,7 +74,7 @@ struct HostDraft: Identifiable {
   var editing: Bool { !original.text("id").isEmpty }
   var macOnly: Bool {
     original.text("id").hasPrefix("mac:")
-      || (!editing && endpoints.contains { $0.removingPercentEncoding == HostEndpoint.localRex })
+      || (!editing && endpoints.contains(where: HostEndpoint.isLocalRex))
   }
   var endpoints: [String] { addresses.map { HostEndpoint.normalized($0.value) } }
   var suggestion: String { HostEndpoint.name(endpoints.first ?? "") }

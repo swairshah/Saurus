@@ -164,10 +164,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       ws.focus()
       return
     }
-    guard
-      !address.contains("://")
-        || ["ssh://", "https://", "unix://"].contains(where: address.hasPrefix)
-    else {
+    guard HostEndpoint.valid(address) else {
       removeExports()
       ws.show("Use SSH, HTTPS or a local socket for file uploads.")
       return
@@ -190,7 +187,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     task.arguments =
       [
-        "-S", address.contains("://") ? address : "ssh://" + address, "insert", "-s", session,
+        "-S", HostEndpoint.target(address), "insert", "-s", session,
         "-b", block, "--",
       ] + paths
     task.standardInput = FileHandle.nullDevice

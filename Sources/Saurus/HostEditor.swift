@@ -72,7 +72,7 @@ struct HostEditor: View {
       Text("Host Details").fontWeight(.semibold)
       Spacer()
       if !draft.editing
-        && FileManager.default.fileExists(atPath: String(HostEndpoint.localRex.dropFirst(7)))
+        && FileManager.default.fileExists(atPath: HostEndpoint.localRexPath)
       {
         Button("Use Rex on This Mac") {
           draft.addresses[0].value = HostEndpoint.localRex
@@ -96,7 +96,8 @@ struct HostEditor: View {
     let i = draft.addresses.firstIndex { $0.id == id } ?? 0
     return HStack(spacing: 0) {
       Text(i == 0 ? "URL" : "Fallback").frame(width: 72, alignment: .leading)
-      TextField("", text: address.value, prompt: Text(verbatim: "https://host or ssh://user@host"))
+      TextField(
+        "", text: address.value, prompt: Text(verbatim: "https://host, ssh://host or /path/to/socket"))
         .focused($focus, equals: id).padding(.horizontal, 6).frame(height: 22).background(
           entry(focus == id)
         ).accessibilityLabel(i == 0 ? "URL" : "Fallback URL")
@@ -285,7 +286,7 @@ struct HostEditor: View {
         } else if !port.isEmpty && newPort == nil {
           Text("Enter an unused port from 1 to 65535.").foregroundStyle(.red).padding(.top, 8)
         } else if draft.endpoints.contains(where: { !$0.isEmpty && !HostEndpoint.valid($0) }) {
-          Text("Use an HTTPS URL, SSH address or absolute Unix socket URL.").foregroundStyle(.red)
+          Text("Use an HTTPS URL, SSH address or absolute Unix socket path.").foregroundStyle(.red)
             .padding(.top, 8)
         }
       }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)

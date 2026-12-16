@@ -200,14 +200,14 @@ final class Bridge: @unchecked Sendable {
     ended: @escaping (String) -> Void
   ) throws {
     process.arguments =
-      (address.isEmpty ? [] : ["-S", address.contains("://") ? address : "ssh://" + address])
+      (address.isEmpty ? [] : ["-S", HostEndpoint.target(address)])
       + (raw ? ["bridge", "--raw", "--autostart=false"] : ["bridge"])
     let recovery = recoveryToken != nil && !raw
     if recovery { process.arguments?.append("--desktop-recovery") }
     process.standardInput = input
     process.standardOutput = output
     process.standardError = errors
-    if !address.isEmpty && (address.hasPrefix("ssh://") || !address.contains("://")) {
+    if HostEndpoint.target(address).hasPrefix("ssh://") {
       let options =
         UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
       process.environment = try (agent ?? SSHAgent(options)).environment(

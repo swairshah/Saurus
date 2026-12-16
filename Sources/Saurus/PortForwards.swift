@@ -152,7 +152,7 @@ struct ForwardDestination: Equatable {
       ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     var args = [String]()
     if !host.address.isEmpty {
-      args = ["-S", host.address.contains("://") ? host.address : "ssh://" + host.address]
+      args = ["-S", HostEndpoint.target(host.address)]
     }
     // Keep paths and queries inside the app. The helper only needs the
     // destination socket, and reports readiness without a probe request.
@@ -177,12 +177,8 @@ struct ForwardDestination: Equatable {
       }
     }
     do {
-      if !host.address.isEmpty
-        && (host.address.hasPrefix("ssh://") || !host.address.contains("://"))
-      {
-        task.environment = try SSHAgent(ws.prefs).environment(
-          for: host.address, base: ProcessInfo.processInfo.environment)
-      }
+      task.environment = try SSHAgent(ws.prefs).environment(
+        for: host.address, base: ProcessInfo.processInfo.environment)
       try task.run()
       items.append(entry)
     } catch {
