@@ -12,11 +12,7 @@ import (
 )
 
 // This process is launched in the test server's PTY, under a waiting shell.
-func TestPortFixture(t *testing.T) {
-	output := os.Getenv("SAURUS_PORT_FIXTURE")
-	if output == "" {
-		t.Skip("subprocess fixture")
-	}
+func runPortFixture(t *testing.T, output string) {
 	socket, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +27,11 @@ func TestPortFixture(t *testing.T) {
 }
 
 func TestForwardTerminalPortIsolation(t *testing.T) {
-	args := []string{"/bin/sh", "-c", `"$@" -test.run '^TestPortFixture$' < /dev/tty & wait`, "sh"}
+	if output := os.Getenv("SAURUS_PORT_FIXTURE"); output != "" {
+		runPortFixture(t, output)
+		return
+	}
+	args := []string{"/bin/sh", "-c", `"$@" -test.run '^TestForwardTerminalPortIsolation$' < /dev/tty & wait`, "sh"}
 	if emulator := os.Getenv("SAURUS_TEST_EMULATOR"); emulator != "" {
 		args = append(args, emulator)
 	}
