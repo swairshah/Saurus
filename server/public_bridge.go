@@ -40,6 +40,7 @@ type publicDesktop struct {
 	notifyPaused   bool
 	previews       map[string]*prefetchedPane
 	previewSession string
+	startupTabs    startupTickets
 	completedPane  string
 	completedAt    time.Time
 	openSlots      chan struct{}
@@ -252,11 +253,18 @@ func terminalTicketRequest() []M {
 	return []M{{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}}
 }
 
+func terminalTicketRow(row M, sid, bid string) *controlQuery {
+	if bid == "" || str(row, "session_id") != sid || str(row, "block_id") != bid ||
+		str(row, "data_ref_id") != "terminal" || str(row, "subprotocol") != dataProtocol || str(row, "ticket") == "" {
+		return nil
+	}
+	return &controlQuery{method: "data.connect", params: M{"session_id": sid, "block_id": bid}, result: row}
+}
+
 func bootstrapTicket(reply M, sid, bid string) *controlQuery {
 	for _, row := range asMaps(reply, "data_tickets") {
-		if str(row, "session_id") == sid && str(row, "block_id") == bid &&
-			str(row, "data_ref_id") == "terminal" && str(row, "subprotocol") == dataProtocol && str(row, "ticket") != "" {
-			return &controlQuery{method: "data.connect", params: M{"session_id": sid, "block_id": bid}, result: row}
+		if q := terminalTicketRow(row, sid, bid); q != nil {
+			return q
 		}
 	}
 	return nil
@@ -668,9 +676,12 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 			firstDial = nil
 			p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), dial: dial, startup: q}
 			d.keepPreview(p)
-			time.AfterFunc(3*time.Second, p.expireStartup)
+			time.AfterFunc(startupLifetime, p.expireStartup)
 			go d.readAhead(p, str(q.result, "ticket"))
 		}
+	}
+	if window != nil {
+		d.rememberStartupTabs(sid, reply)
 	}
 	if firstDial != nil {
 		firstDial.cancel()
@@ -678,6 +689,7 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 }
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
+	d.startupTabs = startupTickets{}
 	d.mu.Lock()
 	d.work = make(map[string]workReport)
 	d.notices = nil

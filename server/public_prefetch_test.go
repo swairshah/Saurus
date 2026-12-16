@@ -400,6 +400,43 @@ func TestStartupDisplayScope(t *testing.T) {
 	}
 }
 
+func TestStartupTicketsForSiblingTabs(t *testing.T) {
+	const sid = "selected"
+	d := &publicDesktop{previews: map[string]*prefetchedPane{"visible": {}}}
+	ticket := func(session, block string, lifetime float64) M {
+		return M{"session_id": session, "block_id": block, "ticket": "one-use", "data_ref_id": "terminal",
+			"subprotocol": dataProtocol, "expires_in_ms": lifetime}
+	}
+	entries := []any{ticket(sid, "visible", 60000), ticket("other", "wrong", 60000),
+		ticket(sid, "short", 1000), ticket(sid, "hidden", 60000)}
+	reply := M{"data_tickets": entries}
+	d.rememberStartupTabs(sid, reply)
+	got := d.takeStartupTabs(sid)
+	if len(got) != 1 || got["hidden"] == nil || d.takeStartupTabs(sid) != nil {
+		t.Fatal("expected only the hidden pane's ticket, exactly once")
+	}
+	d.rememberStartupTabs(sid, reply)
+	if d.takeStartupTabs("other") != nil || d.takeStartupTabs(sid) != nil {
+		t.Fatal("changed sessions without discarding startup tickets")
+	}
+	d.rememberStartupTabs(sid, reply)
+	d.startupTabs.expires = time.Now().Add(-time.Second)
+	if d.takeStartupTabs(sid) != nil {
+		t.Fatal("stale tickets survived the startup interval")
+	}
+	for range maxPrefetchedPanes + 1 {
+		entries = append(entries, ticket(sid, id("block"), 60000))
+	}
+	d.rememberStartupTabs(sid, M{"data_tickets": entries})
+	if len(d.takeStartupTabs(sid)) != maxPrefetchedPanes {
+		t.Fatal("startup exceeded the read-ahead limit")
+	}
+	queued := &prefetchedPane{startup: got["hidden"]}
+	if queued.takeOpening(&terminalOpen{}) != nil {
+		t.Fatal("tried to transfer a greeting before a dial slot was available")
+	}
+}
+
 func TestStartupExpiryLeavesClaimedDisplayAlive(t *testing.T) {
 	for _, live := range []bool{true, false} {
 		p := &prefetchedPane{live: live, stop: make(chan struct{})}

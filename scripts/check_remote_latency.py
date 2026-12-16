@@ -639,7 +639,7 @@ def handoff(server):
             print(f"{Path(server).name} preserved both screens through eight foreground handoffs.")
 
 
-def prefetch_input():
+def prefetch_input(*, startup=False):
     gate = threading.Event()
     gate.set()
     connections = []
@@ -658,13 +658,27 @@ def prefetch_input():
             return json.loads(lab("block", "call", "size", "-b", bid))
 
         with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
-            send("saurus.subscribe", label="Mac")
-            send("saurus.watch", blocks=[first], sizes={first: grid}, prefetch_session_id=sid)
-            until(lambda m: m["type"] == "replay" and m["block_id"] == first)
-            deadline = time.monotonic() + 3
-            while len(connections) < 4 and time.monotonic() < deadline:
-                time.sleep(.025)
-            assert len(connections) == 4, connections
+            send("saurus.subscribe", label="Mac", prepare_selected=startup,
+                 preferred_session_id=sid, startup_window_id=windows[0]["window_id"])
+            if startup:
+                # Only the selected tab should be open before measurement.
+                # Hold replies to prove that both sibling upgrades can start
+                # using their existing tickets, with no extra control round trip.
+                time.sleep(.12)
+                assert len(connections) == 2
+                gate.clear()
+            try:
+                mount = send.start("saurus.watch", blocks=[first], sizes={first: grid}, prefetch_session_id=sid)
+                until(lambda m: m["type"] == "replay" and m["block_id"] == first)
+                deadline = time.monotonic() + 3
+                while len(connections) < 4 and time.monotonic() < deadline:
+                    time.sleep(.025)
+                assert len(connections) == 4, connections
+            finally:
+                gate.set()
+            send.finish(mount)
+            if startup:
+                print("Sibling Rex tabs opened with startup tickets while control replies were held.")
             owner = size(first)["owner"]
             assert owner
             for bid in (second, third):
@@ -1080,6 +1094,7 @@ if __name__ == "__main__":
     input_during_handoff()
     recover_stream()
     prefetch_input()
+    prefetch_input(startup=True)
     input_during_first_mount()
     input_during_resume()
     completed_session()

@@ -12,8 +12,45 @@ import (
 // their grids or sending input. Keep the snapshot in its native format until
 // AppKit measures the destination. Limit both concurrent opens and memory.
 const maxPrefetchedPanes = 16
+const startupLifetime = 3 * time.Second
 const prefetchPrefix = "desktop:prefetch:"
 const maxCompletionRows = 4096
+
+// The bootstrap includes the other tabs, too. Keep one bounded batch until
+// the Mac actually asks to read ahead for this session. The live view at
+// that point determines which panes can use a ticket.
+type startupTickets struct {
+	sid     string
+	expires time.Time
+	panes   map[string]*controlQuery
+}
+
+func (d *publicDesktop) rememberStartupTabs(sid string, reply M) {
+	panes := make(map[string]*controlQuery)
+	for _, row := range asMaps(reply, "data_tickets") {
+		bid := str(row, "block_id")
+		if d.previews[bid] != nil || d.streams[bid] != nil ||
+			num(row, "expires_in_ms", 0) <= float64(startupLifetime.Milliseconds()) {
+			continue
+		}
+		if ticket := terminalTicketRow(row, sid, bid); ticket != nil {
+			panes[bid] = ticket
+			if len(panes) >= maxPrefetchedPanes {
+				break
+			}
+		}
+	}
+	d.startupTabs = startupTickets{sid: sid, expires: time.Now().Add(startupLifetime), panes: panes}
+}
+
+func (d *publicDesktop) takeStartupTabs(sid string) map[string]*controlQuery {
+	batch := d.startupTabs
+	d.startupTabs = startupTickets{}
+	if sid != batch.sid || !time.Now().Before(batch.expires) {
+		return nil
+	}
+	return batch.panes
+}
 
 type prefetchedPane struct {
 	sid, bid, request string
@@ -88,7 +125,9 @@ func (p *prefetchedPane) closeLocked() {
 func (p *prefetchedPane) takeOpening(o *terminalOpen) <-chan *terminalStream {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || p.stream != nil {
+	// A read-ahead pane may still be queued for a dial slot. There is
+	// no in-flight connection to transfer until its reader starts.
+	if p.closed || p.stream != nil || (p.startup != nil && p.dial == nil) {
 		return nil
 	}
 	if p.request != "" || p.history != "" {
@@ -231,7 +270,9 @@ func (d *publicDesktop) completedSession(selected string) string {
 func (d *publicDesktop) prefetch(sid string) error {
 	d.previewSession = sid
 	wanted := map[string]string{}
+	var startup map[string]*controlQuery
 	if sid != "" && d.attached[sid] {
+		startup = d.takeStartupTabs(sid)
 		for _, w := range asMaps(d.views[sid], "windows") {
 			for _, layer := range asMaps(w, "layers") {
 				for _, b := range asMaps(layer, "blocks") {
@@ -261,6 +302,12 @@ func (d *publicDesktop) prefetch(sid string) error {
 	}
 	for bid, session := range wanted {
 		if d.previews[bid] == nil {
+			if ticket := startup[bid]; ticket != nil && session == sid && d.restored[bid] == "" && !d.background[bid].paused {
+				p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), startup: ticket}
+				d.keepPreview(p)
+				go d.readAhead(p, str(ticket.result, "ticket"))
+				continue
+			}
 			if err := d.openPreview(session, bid); err != nil {
 				return err
 			}
