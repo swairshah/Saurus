@@ -76,6 +76,30 @@ static void scroll_viewport(GhosttyTerminal t, bool bottom, intptr_t rows) {
     };
     ghostty_terminal_scroll_viewport(t,change);
 }
+static bool cursor_at_prompt(GhosttyTerminal t) {
+    bool input=false;
+    return ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT,&input)==GHOSTTY_SUCCESS && input;
+}
+static size_t screen_rows(GhosttyTerminal t) {
+    size_t rows=0;
+    ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_TOTAL_ROWS,&rows);
+    return rows;
+}
+static bool read_prompts(GhosttyTerminal t, uint8_t *rows, size_t count) {
+    bool any=false;
+    for (size_t i=0; i<count; i++) {
+        GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=0,.y=i}}};
+        GhosttyGridRef ref;
+        GhosttyRow row;
+        GhosttyRowSemanticPrompt kind;
+        if (ghostty_terminal_grid_ref(t,p,&ref)!=GHOSTTY_SUCCESS ||
+            ghostty_grid_ref_row(&ref,&row)!=GHOSTTY_SUCCESS ||
+            ghostty_row_get(row,GHOSTTY_ROW_DATA_SEMANTIC_PROMPT,&kind)!=GHOSTTY_SUCCESS) return false;
+        rows[i]=kind;
+        any |= kind!=GHOSTTY_ROW_SEMANTIC_NONE;
+    }
+    return any;
+}
 static int link_at(GhosttyTerminal t, uint16_t x, uint32_t y, uint8_t *buf, size_t len, size_t *n) {
     GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=x,.y=y}}};
     GhosttyGridRef ref;
@@ -143,8 +167,9 @@ static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t 
         GhosttyFormatterExtras extras = mode == 4 ? GHOSTTY_FORMATTER_EXTRA_CURSOR :
             GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EXTRAS,&extras);
-        bool trim = false;
+        bool trim = false, unwrap = false;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_TRIM,&trim);
+        ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_UNWRAP,&unwrap);
     }
     int rc = ghostty_formatter_format_alloc(formatter,NULL,data,len);
     ghostty_formatter_free(formatter);
@@ -152,9 +177,28 @@ static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t 
 }
 */
 import "C"
-import "unsafe"
+import (
+	"bytes"
+	"unsafe"
+)
 
 type ghostScreen struct{ ptr C.GhosttyTerminal }
+
+func (g *ghostScreen) promptRows() []byte {
+	n := int(C.screen_rows(g.ptr))
+	if n <= 0 || n > 1<<20 {
+		return nil
+	}
+	rows := make([]byte, n)
+	if !C.read_prompts(g.ptr, (*C.uint8_t)(unsafe.Pointer(&rows[0])), C.size_t(n)) {
+		return nil
+	}
+	return rows
+}
+
+func (g *ghostScreen) cursorAtPrompt() bool {
+	return bool(C.cursor_at_prompt(g.ptr))
+}
 
 func (b *Block) alternateScreen() bool {
 	if b.ghost == nil || b.ghost.ptr == nil {
@@ -178,11 +222,64 @@ func (g *ghostScreen) theme(t *terminalTheme) {
 	}
 }
 
+// The snapshot stores semantic prompt rows but the VT formatter only
+// emits their text. Restore the row boundaries used by jump_to_prompt.
+// P marks the current row without moving the cursor to a fresh line.
+// End the prompt before writing output. Never synthesize a command exit.
+func (g *ghostScreen) replayRows(mode int) []byte {
+	data := g.render(mode)
+	if len(data) == 0 {
+		return data
+	}
+	rows := g.promptRows()
+	const input = "\x1b]133;B\x1b\\"
+	atPrompt := g.cursorAtPrompt()
+	if len(rows) == 0 {
+		if atPrompt {
+			return append(data, input...)
+		}
+		return data
+	}
+	const start = "\x1b]133;P\x1b\\"
+	const continuation = "\x1b]133;P;k=c\x1b\\"
+	const end = "\x1b]133;C\x1b\\"
+	// With trim and unwrap disabled, each physical row has exactly one
+	// CRLF separator except the last. Fall back on unfamiliar layouts.
+	if bytes.Count(data, []byte("\r\n")) != len(rows)-1 {
+		return data
+	}
+	size := len(data) + len(input) +
+		bytes.Count(rows, []byte{C.GHOSTTY_ROW_SEMANTIC_PROMPT})*len(start+end) +
+		bytes.Count(rows, []byte{C.GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION})*len(continuation+end)
+	out := make([]byte, 0, size)
+	for i, kind := range rows {
+		line, rest, _ := bytes.Cut(data, []byte("\r\n"))
+		data = rest
+		if i > 0 {
+			out = append(out, '\r', '\n')
+		}
+		switch kind {
+		case C.GHOSTTY_ROW_SEMANTIC_PROMPT:
+			out = append(out, start...)
+		case C.GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION:
+			out = append(out, continuation...)
+		}
+		out = append(out, line...)
+		if kind != C.GHOSTTY_ROW_SEMANTIC_NONE {
+			out = append(out, end...)
+		}
+	}
+	if atPrompt {
+		out = append(out, input...)
+	}
+	return out
+}
+
 // The formatter emits complete cells and modes. Include the beginning of
 // any unfinished scalar or control sequence so the first live bytes are
 // interpreted just as they were on the PTY, even on a same-size attach.
 func (g *ghostScreen) replay() []byte {
-	result := g.render(1)
+	result := g.replayRows(1)
 	if result == nil {
 		return nil
 	}
@@ -242,7 +339,7 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	if alternate {
 		screen.write([]byte("\x18\x1b[?1049l\x1b[?1047l\x1b[?47l"))
 		if !C.alternate_screen(screen.ptr) {
-			prefix = append(prefix, screen.render(4)...)
+			prefix = append(prefix, screen.replayRows(4)...)
 		}
 	}
 	return append(prefix, result...), alternate
