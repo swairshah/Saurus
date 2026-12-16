@@ -5,6 +5,14 @@ mkdir -p .build
 products="$PWD/.build/release"
 destination="$PWD/dist"
 running=0
+distribution=0
+sign=(--sign -)
+if [[ "${1:-}" == --distribution ]]; then
+    distribution=1
+    destination="$destination/macos"
+    sign=(--sign "${SAURUS_SIGN_IDENTITY:?Set a Developer ID Application identity}" --timestamp --options runtime)
+    : "${SAURUS_UPDATE_SEED_FILE:?Specify the release update signing key}"
+fi
 if [[ "${1:-}" == --swift-run ]]; then
     running=1
     products="$(dirname "$2")"
@@ -27,15 +35,33 @@ stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Saurus.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-if [[ "$running" == 0 ]]; then
+if [[ "$distribution" == 1 ]]; then
+    swift build -c release --arch arm64 --arch x86_64
+    for cpu in arm64 x86_64; do lipo -archs "$products/Saurus" | grep -qw "$cpu"; done
+elif [[ "$running" == 0 ]]; then
     swift build -c release
 fi
 ./scripts/ghostty-vt.sh
 audio="$app/Contents/Resources/SaurusAudio.driver"
-scripts/audio-driver.sh "$audio"
+# The helper pins the exact driver bytes, including its timestamped signature.
+if [[ "$distribution" == 1 ]]; then
+    scripts/audio-driver.sh "$audio" --distribution
+else
+    scripts/audio-driver.sh "$audio"
+fi
 digest="$(cd "$audio" && shasum -a 256 Contents/Info.plist Contents/MacOS/SaurusAudio Contents/_CodeSignature/CodeResources | awk '{print $1}' | shasum -a 256 | cut -d' ' -f1)"
 stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-(cd server && go build -tags ghostty -trimpath -ldflags "-X main.driverDigest=$digest -X main.buildTimestamp=$stamp" -o "$app/Contents/Helpers/saurus" .)
+helper="$app/Contents/Helpers/saurus"
+ldflags="-X main.driverDigest=$digest -X main.buildTimestamp=$stamp"
+if [[ "$distribution" == 1 ]]; then
+    for arch in arm64 amd64; do
+        (cd server && MACOSX_DEPLOYMENT_TARGET=15.0 CGO_ENABLED=1 GOARCH="$arch" \
+            go build -tags ghostty -trimpath -ldflags "-s -w $ldflags" -o "$stage/$arch" .)
+    done
+    lipo -create "$stage/arm64" "$stage/amd64" -output "$helper"
+else
+    (cd server && go build -tags ghostty -trimpath -ldflags "$ldflags" -o "$helper" .)
+fi
 cp "$products/Saurus" "$app/Contents/MacOS/Saurus"
 ditto "$products/GhosttyKit_GhosttyTerminal.bundle" "$app/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle"
 ditto "$products/Saurus_Saurus.bundle" "$app/Contents/Resources/Saurus_Saurus.bundle"
@@ -78,7 +104,13 @@ cp .build/Saurus.icns "$app/Contents/Resources/"
 install -m 0644 docs/Ghostty-LICENSE docs/QR-LICENSE "$app/Contents/Resources/"
 cp -f .build/checkouts/libghostty-spm/LICENSE "$app/Contents/Resources/GhosttyKit-LICENSE"
 cp -f .build/checkouts/libghostty-spm/Sources/GhosttyTheme/LICENSE "$app/Contents/Resources/Themes-LICENSE"
-codesign --force --sign - "$app/Contents/Helpers/saurus"
+if [[ "$distribution" == 1 ]]; then
+    sparkle="$app/Contents/Frameworks/Sparkle.framework"
+    for item in "$sparkle"/Versions/B/{XPCServices/*.xpc,Autoupdate,Updater.app} "$sparkle"; do
+        codesign --force "${sign[@]}" "$item"
+    done
+fi
+codesign --force "${sign[@]}" "$helper"
 manifest="$app/Contents/Resources/ServerVersion.json"
 # Capture through a pipe. On the first launch the helper can exit successfully
 # with zero bytes when its stdout points inside its own app bundle.
@@ -88,8 +120,15 @@ printf '%s\n' "$server_version" >"$manifest"
 test "$(plutil -extract built_at raw -o - "$manifest")" = "$stamp"
 plutil -extract api_revision raw -expect integer -o - "$manifest" >/dev/null
 ln -s saurus "$app/Contents/Helpers/saurus-open"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --force "${sign[@]}" "$app"
+codesign --verify --deep --strict "$app"
+if [[ "$distribution" == 1 ]]; then
+    scripts/server-bundle.sh "$app" "$stage/SaurusServer.app"
+    if [[ -e "$destination/SaurusServer.app" ]]; then
+        mv "$destination/SaurusServer.app" "$stage/previous-server.app"
+    fi
+    mv "$stage/SaurusServer.app" "$destination/"
+fi
 target="$destination/Saurus.app"
 if [ -e "$target" ]; then mv "$target" "$stage/previous.app"; fi
 if ! mv "$app" "$target"; then
@@ -102,6 +141,6 @@ if [[ "$running" == 1 ]]; then
     echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
     exec "$executable" "$@"
 fi
-ln -sfn Saurus.app/Contents/Helpers/saurus dist/saurus
-ln -sfn Saurus.app/Contents/Helpers/saurus-open dist/saurus-open
+ln -sfn Saurus.app/Contents/Helpers/saurus "$destination/saurus"
+ln -sfn Saurus.app/Contents/Helpers/saurus-open "$destination/saurus-open"
 echo "$target"
