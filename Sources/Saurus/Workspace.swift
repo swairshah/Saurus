@@ -329,13 +329,14 @@ final class Workspace: ObservableObject {
       return
     }
     h.connectionGeneration &+= 1
-    let pipe = Bridge(h.address, helperURL: helperURL, agent: SSHAgent(prefs))
+    let token = h.tokenForConnection()
+    let pipe = Bridge(token.isEmpty ? h.address : h.activeAddress, helperURL: helperURL, agent: SSHAgent(prefs))
     h.bridge = pipe
     h.status = "Connecting…"
     objectWillChange.send()
     do {
       try pipe.start(
-        recoveryToken: h.tokenForConnection(),
+        recoveryToken: token,
         receive: { [weak self, weak h, weak pipe] msg in
           if let self, let h, let pipe, h.bridge === pipe { self.receive(msg, h) }
         },

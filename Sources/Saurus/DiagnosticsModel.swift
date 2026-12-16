@@ -161,7 +161,7 @@ struct DiagnosticLog: Sendable {
     disconnect()
     guard let host, host.connected else { return }
     connection = "Connecting…"
-    let bridge = Bridge(host.address, raw: true)
+    let bridge = Bridge(host.activeAddress, raw: true)
     api = bridge
     do {
       try bridge.start(

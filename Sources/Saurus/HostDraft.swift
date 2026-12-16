@@ -16,7 +16,20 @@ enum HostEndpoint {
   // Only a bare SSH alias needs a scheme. A literal socket path may contain
   // spaces or percent signs and must reach the helper unchanged.
   static func target(_ value: String) -> String {
-    value.isEmpty || value.hasPrefix("/") || value.contains("://") ? value : "ssh://" + value
+    if value.isEmpty || value.hasPrefix("/") || value.contains("://") { return value }
+    let endpoint = normalized(value)
+    return endpoint.hasPrefix("https://") ? endpoint : "ssh://" + value
+  }
+
+  // The bridge reports a port, never an alternate destination. Preserve
+  // the user's scheme, hostname and any explicit port.
+  static func resolved(_ value: String, port: String) -> String {
+    guard port == "443" || port == "7297",
+      var parts = URLComponents(string: normalized(value)), parts.scheme == "https",
+      parts.host?.isEmpty == false, parts.port == nil
+    else { return value }
+    parts.port = Int(port)
+    return parts.string ?? value
   }
 
   private static func socketPath(_ value: String) -> String? {

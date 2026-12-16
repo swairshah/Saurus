@@ -16,14 +16,14 @@ import CoreServices
     block = pane.id
     session = pane.session.nonempty ?? h.session?.id ?? ""
     directory = pane.cwd
-    address = h.address
+    address = h.activeAddress
     label = h.label
     generation = h.connectionGeneration
     local = ws.local === h
   }
 
   var connected: Bool {
-    guard let h = host, h.connected, h.connectionGeneration == generation, h.address == address
+    guard let h = host, h.connected, h.connectionGeneration == generation, h.activeAddress == address
     else { return false }
     return h.sessions.contains { s in
       s.id == session && s.tabs.contains { t in t.blocks.contains { $0.id == block } }

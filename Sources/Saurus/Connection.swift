@@ -368,6 +368,12 @@ final class Host: Identifiable {
   private(set) var undoScope = UUID()
   private(set) var controlID = ""
   private var recoveryEndpoint = ""
+  private var resolvedEndpoint: String?
+  // New transfers and forwards belong to the server owning this session.
+  // Keep the saved address unmodified for editing and future discovery.
+  var activeAddress: String {
+    address == recoveryEndpoint ? resolvedEndpoint ?? address : address
+  }
   private var recoveryToken = ""
   private var recoveryDeadline: ContinuousClock.Instant?
 
@@ -396,18 +402,22 @@ final class Host: Identifiable {
     }
     controlID = id
     recoveryEndpoint = address
+    let resolved = HostEndpoint.resolved(address, port: message.text("endpoint_port"))
+    resolvedEndpoint = resolved == address ? nil : resolved
     recoveryToken = message.text("token")
     recoveryDeadline = nil
   }
 
   func endConnection(unexpected: Bool, now: ContinuousClock.Instant = .now) {
-    if unexpected && !recoveryToken.isEmpty {
+    let failedResume = recoveryDeadline != nil && resolvedEndpoint != nil && address == recoveryEndpoint
+    if unexpected && !recoveryToken.isEmpty && !failedResume {
       // Repeated failures cannot extend the original server deadline.
       if recoveryDeadline == nil { recoveryDeadline = now.advanced(by: .seconds(60)) }
     } else {
       controlID = ""
       recoveryToken = ""
       recoveryEndpoint = ""
+      resolvedEndpoint = nil
       recoveryDeadline = nil
       undoScope = UUID()
     }

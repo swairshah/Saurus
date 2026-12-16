@@ -34,7 +34,7 @@ extension Workspace {
     sidebar = false
     horizontal = false
     if !source.address.isEmpty {
-      host = Host(source.id, source.label, source.address)
+      host = Host(source.id, source.label, source.activeAddress)
       host.record = source.record
       host.homeToken = source.homeToken
       hosts = [local, host]
@@ -87,7 +87,7 @@ extension Workspace {
 
   static func forget(_ retired: Host) {
     guard let model = workspace, model.host.id == retired.id,
-      retired.endpoints.contains(model.host.address)
+      retired.endpoints.contains(model.host.address) || retired.activeAddress == model.host.address
     else { return }
     panel?.orderOut(nil)
     model.stop()
@@ -145,7 +145,7 @@ extension Workspace {
     guard let bounds = display(source)?.visibleFrame else { return }
     let rect = source.quickPosition.frame(in: bounds)
     owner = source
-    if workspace?.host.id != host.id || workspace?.host.address != host.address {
+    if workspace?.host.id != host.id || workspace?.host.address != host.activeAddress {
       workspace?.stop()
       panel?.contentView = nil
       panel = nil

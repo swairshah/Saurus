@@ -17,7 +17,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     workspace = ws
     host = h
     generation = h.connectionGeneration
-    address = h.address
+    address = h.activeAddress
     session = sid
     block = bid
   }
@@ -138,7 +138,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
   }
   func submit(_ urls: [URL], confirm: Bool = false) {
     guard let ws = workspace, let h = host, h.connected,
-      h.connectionGeneration == generation, h.address == address,
+      h.connectionGeneration == generation, h.activeAddress == address,
       h.sessions.contains(where: {
         $0.id == session
           && $0.tabs.contains(where: {

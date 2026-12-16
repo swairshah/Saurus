@@ -152,7 +152,7 @@ struct ForwardDestination: Equatable {
       ws.helperURL ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
     var args = [String]()
     if !host.address.isEmpty {
-      args = ["-S", HostEndpoint.target(host.address)]
+      args = ["-S", HostEndpoint.target(host.activeAddress)]
     }
     // Keep paths and queries inside the app. The helper only needs the
     // destination socket, and reports readiness without a probe request.

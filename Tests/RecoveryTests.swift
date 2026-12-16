@@ -3,6 +3,34 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func endpointSelectionIsScopedToTheSavedAddress() {
+  let address = "https://studio.tail.ts.net"
+  let host = Saurus.Host("test", "Test", address)
+  let now = ContinuousClock.now
+  let hello: Object = ["client_id": "client:test", "token": "test-only", "endpoint_port": "7297"]
+  host.rememberConnection(hello)
+  #expect(host.address == address)
+  #expect(host.activeAddress == address + ":7297")
+  host.endConnection(unexpected: true, now: now)
+  #expect(host.activeAddress == address + ":7297" && host.tokenForConnection(now: now) == "test-only")
+  host.address = "https://other.tail.ts.net"
+  #expect(host.activeAddress == host.address && host.tokenForConnection(now: now).isEmpty)
+  host.address = address
+  // A failed pinned reconnect can rediscover the service, without passing
+  // the previous server's recovery token to the other port.
+  host.endConnection(unexpected: true, now: now)
+  #expect(host.activeAddress == address && host.tokenForConnection(now: now).isEmpty)
+  host.rememberConnection(["endpoint_port": "443"])
+  #expect(host.activeAddress == address + ":443")
+  host.endConnection(unexpected: false)
+  #expect(host.activeAddress == address)
+  for endpoint in ["ssh://dev", "/tmp/test.sock", "https://build:8443", "unix:///tmp/x"] {
+    #expect(HostEndpoint.resolved(endpoint, port: "7297") == endpoint)
+  }
+  #expect(HostEndpoint.resolved(address, port: "invalid") == address)
+  #expect(HostEndpoint.target("studio.tail.ts.net") == address)
+}
+
 @Test @MainActor func clientRecoveryScopes() {
   let h = Saurus.Host("recovery", "Test", "https://example.test")
   let now = ContinuousClock.now
