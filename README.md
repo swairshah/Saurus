@@ -269,6 +269,10 @@ Pass a configured action name after `do`, or use `do file.lua -a NAME` to call a
 
 On Unix sockets and HTTPS connections, the CLI runs inline and file scripts in its own process. Configured actions run on the server. A script receives `rex.args` and any selected session, block or client IDs. It prints the return value before its timers and event handlers run. Use `--for` to limit the listener phase or `--fail-fast` to stop on a callback error. Press Control-C to stop a listener.
 
+In a `saurus do` script, callbacks run one at a time. Events that arrive during `rex.exec` or `rex.sleep` wait their turn. If you use `rex.wait` inside a callback, registered handlers still receive the matching event and any events the wait skipped, in order. A script can queue up to 32,768 events or 16 MiB of event data. At either limit Saurus drops incoming events and reports how many it dropped.
+
+A successful configuration reload cancels actions still running in the previous `init.lua`. If the replacement fails to load, those actions keep running. Separate `saurus do` listeners keep running in either case.
+
 For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
 
 The development build also reports [terminal mouse events](https://www.superlogical.com/rex/docs/reference/events). Run this inside Saurus to watch selection sizes in the current session for 30 seconds.
@@ -702,6 +706,7 @@ python3 scripts/check_diagnostics.py
 python3 scripts/compare.py
 python3 scripts/check_lua.py
 python3 scripts/check_do.py
+python3 scripts/check_lua_events.py
 python3 scripts/check_resume.py
 python3 scripts/check_config_reload.py
 python3 scripts/check_resources.py
