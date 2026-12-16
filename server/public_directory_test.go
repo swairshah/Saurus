@@ -91,6 +91,27 @@ func TestPublicDirectoryRefresh(t *testing.T) {
 	}
 	d.event(wireEvent("session_moved", M{"session_id": "d"}))
 	refresh(nil, map[string]M{"session.list:": directory})
+
+	// A rename can overtake the session event announcing it.
+	asMaps(directory, "sessions")[1]["label"] = "late"
+	d.event(wireEvent("session_moved", M{"session_id": "a"}))
+	refresh(nil, map[string]M{"session.list:": directory},
+		map[string]M{"session.view:a": layout("a", "late", 4)})
+	if str(d.views["a"], "label") != "late" || num(d.views["a"], "revision", 0) != 4 {
+		t.Fatal("published an outdated label or revision")
+	}
+
+	// Undo can restore the original ID between snapshots. A session.view
+	// call would return the layout without restoring event delivery.
+	d.event(wireEvent("session_destroyed", M{"session_id": "b"}))
+	d.event(wireEvent("session_created", M{"session_id": "b", "label": "b"}))
+	refresh(nil, map[string]M{"session.list:": directory}, map[string]M{
+		"session.attach:b": {"client_id": "client:1", "view": layout("b", "b", 5)},
+	})
+	if !d.attached["b"] || num(d.views["b"], "revision", 0) != 5 {
+		t.Fatal("reused a stale attachment after Undo")
+	}
+
 	// A recovery request, unlike a directory event, has no reliable
 	// change set. Revalidate the retained sessions as well.
 	d.refreshSoon()
