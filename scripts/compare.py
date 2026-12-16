@@ -23,7 +23,9 @@ def endpoint(exe):
         config = home / "init.lua"
         config.touch()
         (home / ".zprofile").write_text("export SAURUS_LAB_LOGIN=yes\n")
-        (home / ".zshrc").write_text("export SAURUS_LAB_INTERACTIVE=yes\n")
+        # A shell can outlive the server long enough to recreate .zsh_history
+        # while TemporaryDirectory is removing this disposable home.
+        (home / ".zshrc").write_text("unset HISTFILE\nSAVEHIST=0\nexport SAURUS_LAB_INTERACTIVE=yes\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("REX_", "SAURUS_", "XDG_"))}
         env.update(HOME=tmp, SHELL='/bin/zsh', ZDOTDIR=tmp, XDG_CONFIG_HOME=tmp, XDG_STATE_HOME=tmp, XDG_DATA_HOME=tmp,
                    SAURUS_HOME=tmp, SAURUS_CONFIG=str(config), SAURUS_SOCKET=str(sock), REX_CONFIG=str(config))
