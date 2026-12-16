@@ -18,7 +18,9 @@ for arch in arm64 amd64; do
     echo "Testing $arch"
     emulator=
     if [ "$arch" = amd64 ]; then emulator=/qemu; fi
-    SAURUS_TEST_OFFLINE=1 SAURUS_TEST_EMULATOR="$emulator" $emulator "/$arch.test" -test.v -test.timeout=75s
+    # Run the two TLS probes separately once the private server is listening.
+    SAURUS_TEST_OFFLINE=1 SAURUS_TEST_EMULATOR="$emulator" $emulator "/$arch.test" \
+        -test.v -test.timeout=75s -test.skip='^(TestHostPortAttachment|TestFirstInputOverTLS)$'
     export SAURUS_HOME="/tmp/$arch" SAURUS_SOCKET="/tmp/$arch/server.sock" SAURUS_CONFIG=/init.lua
     mkdir -m 700 "$SAURUS_HOME"
     cli() { $emulator "/saurus-$arch" "$@"; }
@@ -66,6 +68,19 @@ for arch in arm64 amd64; do
     cli capture -b "$block" --trim | grep "linux-$arch-界"
     cli do -e 'return rex.exec({"/bin/echo","ready"}).stdout' | grep ready
     cli keymap --json | grep -q work_pair
+    (
+        cli new TLS --shell=none --json -- /bin/sh -c 'stty raw -echo; printf "TLS>"; exec /bin/cat' >/tmp/tls
+        sid=$(sed -n 's/.*"session_id"[ ]*:[ ]*"\([^"]*\)".*/\1/p' /tmp/tls)
+        bid=$(sed -n 's/.*"block_id"[ ]*:[ ]*"\([^"]*\)".*/\1/p' /tmp/tls)
+        test -n "$sid" && test -n "$bid"
+        export SAURUS_TEST_TLS_SOCKET="$SAURUS_SOCKET" SAURUS_TEST_TLS_SESSION="$sid" SAURUS_TEST_TLS_BLOCK="$bid"
+        $emulator "/$arch.test" -test.v -test.timeout=15s -test.run='^TestHostPortAttachment$'
+        # Keep the temporary certificate roots private to each probe.
+        for launch in 0 1; do
+            GODEBUG=x509usefallbackroots=1 SAURUS_TEST_TLS_LAUNCH="$launch" \
+                $emulator "/$arch.test" -test.v -test.timeout=15s -test.run='^TestFirstInputOverTLS$'
+        done
+    )
     kill -TERM "$daemon"
     wait "$daemon"
     echo "Passed $arch"

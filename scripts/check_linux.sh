@@ -69,4 +69,6 @@ mv "$work.cpio" "$work/ramdisk"
 grep -qx 'ALL-PASS' run.log
 grep -qx 'PULSE-PASS' run.log
 grep -q '^--- PASS: TestOfflineProgramResume ' run.log
+test "$(grep -c '^--- PASS: TestHostPortAttachment ' run.log)" = 2
+test "$(grep -c '^--- PASS: TestFirstInputOverTLS ' run.log)" = 4
 if grep -qE '^--- (SKIP|FAIL)' run.log; then exit 1; fi
