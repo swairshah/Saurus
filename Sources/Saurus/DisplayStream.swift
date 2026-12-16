@@ -132,85 +132,91 @@ struct DisplayStream {
   // A bounded streaming scanner. Leave OSC, DCS, APC and unknown sequences alone.
   // Delay only incomplete CSI and ESC prefixes. A packet can end inside a scalar.
   mutating func render(_ input: Data) -> Data {
-    if mode == .normal && !input.contains(0x1b) {
-      if input.count > 4 { partialUTF8 = 0 }
-      for byte in input.suffix(4) { scalar(byte) }
-      return input
-    }
-    var out = Data()
-    out.reserveCapacity(input.count)
-    for byte in input {
-      if byte == 24 || byte == 26 {
-        out.append(contentsOf: sequence)
-        sequence.removeAll(keepingCapacity: true)
-        mode = .normal
-        partialUTF8 = 0
-        out.append(byte)
-        continue
-      }
-      if mode == .string || mode == .stringEscape {
-        out.append(byte)
-        if (mode == .stringEscape && byte == 92) || (osc && byte == 7) {
-          mode = .normal
-        } else {
-          mode = byte == 27 ? .stringEscape : .string
+    guard !input.isEmpty else { return input }
+    let prefix = sequence.count
+    let packet = prefix == 0 ? input : Data(sequence) + input
+    // The common case is an unmodified full-screen update. Scan the control
+    // sequences in place and allocate output only at the first replacement.
+    return packet.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Data in
+      guard let base = bytes.baseAddress else { return Data() }
+      var out = Data()
+      var start = 0
+      var i = prefix
+      while i < bytes.count {
+        if mode == .normal {
+          guard let esc = memchr(base + i, 27, bytes.count - i) else {
+            if bytes.count - i > 4 { partialUTF8 = 0 }
+            for byte in bytes[max(i, bytes.count - 4)...] { scalar(byte) }
+            break
+          }
+          i = base.distance(to: UnsafeRawPointer(esc))
         }
-        continue
-      }
-      if byte == 27 {
-        partialUTF8 = 0
-        out.append(contentsOf: sequence)
-        sequence = [byte]
-        mode = .escape
-        continue
-      }
-      switch mode {
-      case .normal:
-        scalar(byte)
-        out.append(byte)
-      case .escape:
-        if byte == 91 {
-          sequence.append(byte)
-          mode = .csi
+        let byte = bytes[i]
+        i += 1
+        if byte == 24 || byte == 26 {
+          sequence.removeAll(keepingCapacity: true)
+          mode = .normal
+          partialUTF8 = 0
           continue
         }
-        out.append(contentsOf: sequence)
-        sequence.removeAll(keepingCapacity: true)
-        out.append(byte)
-        if [93, 80, 88, 94, 95].contains(byte) {
-          mode = .string
-          osc = byte == 93
-        } else if (0x20...0x2f).contains(byte) {
-          mode = .passthrough
-        } else {
-          if byte == 99 {
-            visible = true
-            requestedStyle = 0
-          }
-          mode = .normal
-        }
-      case .csi:
-        sequence.append(byte)
-        if (0x40...0x7e).contains(byte) {
-          if let replacement = finish() {
-            out.append(replacement)
+        if mode == .string || mode == .stringEscape {
+          if (mode == .stringEscape && byte == 92) || (osc && byte == 7) {
+            mode = .normal
           } else {
-            out.append(contentsOf: sequence)
+            mode = byte == 27 ? .stringEscape : .string
+          }
+          continue
+        }
+        if byte == 27 {
+          partialUTF8 = 0
+          sequence.removeAll(keepingCapacity: true)
+          sequence.append(byte)
+          mode = .escape
+          continue
+        }
+        switch mode {
+        case .escape:
+          if byte == 91 {
+            sequence.append(byte)
+            mode = .csi
+            continue
           }
           sequence.removeAll(keepingCapacity: true)
-          mode = .normal
-        } else if sequence.count >= 512 {
-          out.append(contentsOf: sequence)
-          sequence.removeAll(keepingCapacity: true)
-          mode = .passthrough
+          if [93, 80, 88, 94, 95].contains(byte) {
+            mode = .string
+            osc = byte == 93
+          } else if (0x20...0x2f).contains(byte) {
+            mode = .passthrough
+          } else {
+            if byte == 99 {
+              visible = true
+              requestedStyle = 0
+            }
+            mode = .normal
+          }
+        case .csi:
+          sequence.append(byte)
+          if (0x40...0x7e).contains(byte) {
+            if let replacement = finish() {
+              out.append(contentsOf: bytes[start..<(i - sequence.count)])
+              out.append(replacement)
+              start = i
+            }
+            sequence.removeAll(keepingCapacity: true)
+            mode = .normal
+          } else if sequence.count >= 512 {
+            sequence.removeAll(keepingCapacity: true)
+            mode = .passthrough
+          }
+        case .passthrough:
+          if (0x40...0x7e).contains(byte) { mode = .normal }
+        case .normal, .string, .stringEscape: break
         }
-      case .passthrough:
-        out.append(byte)
-        if (0x40...0x7e).contains(byte) { mode = .normal }
-      case .string, .stringEscape: break
       }
+      if start == 0 { return sequence.isEmpty ? packet : packet.dropLast(sequence.count) }
+      out.append(contentsOf: bytes[start..<(bytes.count - sequence.count)])
+      return out
     }
-    return out
   }
   private mutating func scalar(_ byte: UInt8) {
     switch byte {

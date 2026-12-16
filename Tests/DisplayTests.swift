@@ -80,3 +80,17 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
   #expect(CursorTiming.delay("off", 500) == 0)
   #expect(CursorTiming.delay("fast", 500) < CursorTiming.delay("slow", 500))
 }
+
+@Test func redrawAcrossPacketBoundaries() {
+  let row = String(repeating: "界.", count: 42)
+  let draw = sgr + "?2026h" + sgr + "38;5;196m" + row + sgr + "0m" + sgr + "1 q"
+  let clear = sgr + "2K" + sgr + "?2026l" + esc + "]2;done\u{7}"
+  let want = sgr + "?2026h" + sgr + "31m" + row + sgr + "0m" + sgr + "2 q" + clear
+  for size in [1, 2, 7, 64, 127, 256, 8192] {
+    var stream = DisplayStream()
+    stream.palette = TextPalette([1: "#ff0000"])
+    stream.customBlink = true
+    #expect(fragments(draw + clear, into: &stream, size: size) == want)
+    #expect(stream.atBoundary)
+  }
+}
