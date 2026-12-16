@@ -222,6 +222,14 @@ On Unix sockets and HTTPS connections, the CLI runs inline and file scripts in i
 
 For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
 
+The development build also reports [terminal mouse events](https://www.superlogical.com/rex/docs/reference/events). Run this inside Saurus to watch selection sizes in the current session for 30 seconds.
+
+```sh
+./dist/saurus do -s "$SAURUS_BLOCK" --for 30s -e 'rex.on("terminal.selection_copied", function(ctx, e) print(ctx.block_id, e.bytes) end)'
+```
+
+A short selection includes `e.text`. When the encoded payload exceeds 48 KiB, use `e.id` with the terminal’s `blob_read` method. Clicking an OSC 8 hyperlink emits `terminal.url_clicked` with `e.url`. The Mac sends cell positions on the active grid. It skips scrollback and rectangular or clipped selections. These events require a rebuilt client and a server that supports them.
+
 Use `session_view_changed` to refresh the layout once after an edit, even when several panes changed owners. Closing a tab can leave the session empty. Check for an absent window ID on `active_window_changed` before looking up a pane.
 
 In scripts, `print` goes to stdout and `rex.log` goes to stderr. Add `-v` to show debug messages. Use `rex.exec` for processes. The Lua runtime rejects `io.popen` and `os.execute`.
