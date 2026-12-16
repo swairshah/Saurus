@@ -144,6 +144,75 @@ def measured(server, reference):
                      lambda: not owner(first) and not owner(second))
 
 
+def parked_input():
+    """A late paste may target a parked tab while the current one stays interactive."""
+    meter = Meter()
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(
+        lab, .04, meter=meter, reply_gate=lambda: None if gate.is_set() else gate
+    ) as address:
+        def create(name):
+            info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                  "stty raw -echo; printf 'prompt>'; exec /bin/cat"))
+            return info["session_id"], info["initial_windows"][0]["block_ids"][0]
+
+        first, paste = create("Paste")
+        second, current = create("Current")
+        grid = {"cols": 86, "rows": 25, "cell_width_px": 9, "cell_height_px": 18}
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            def watch(sid, visible, blocks, **extra):
+                return send.start("saurus.watch", blocks=blocks, visible_blocks=[visible],
+                                  prefetch_session_id=sid, notify_paused=True, **extra)
+
+            def read(bid, kind="replay"):
+                return b64decode(until(lambda m: m["type"] == kind and m["block_id"] == bid)["data"])
+
+            def write(bid, value):
+                result = send("block.method", block_id=bid, method="write", args={"data": value})
+                assert result["bytes_written"] == len(value)
+
+            both = [paste, current]
+            for sid, bid, blocks in [(first, paste, [paste]), (second, current, both)]:
+                send.finish(watch(sid, bid, blocks, sizes={bid: grid}))
+                assert b"prompt>" in read(bid)
+            wait_for("one active data socket", lambda: len(meter.data()[0]) == 1)
+            initial = meter.data()
+            lab("send", "-b", paste, "hidden")
+            wait_for("independent output", lambda: "hidden" in lab("capture", "-b", paste, "--trim"))
+            assert meter.data() == initial
+            gate.clear()
+            try:
+                write(paste, "/tmp/example.png")
+                wait_for("requested snapshot", lambda: len(meter.data()[0]) == 2)
+                write(current, "foreground")
+                assert read(current, "output") == b"foreground"
+            finally:
+                gate.set()
+            until(lambda m: m["type"] == "saurus.background_output" and m["block_id"] == paste)
+            assert read(paste).count(b"hidden/tmp/example.png") == 1
+            send.finish(watch(first, paste, both))
+            write(paste, "!")
+            assert read(paste, "output") == b"!"
+            send.finish(watch(second, current, both))
+            assert b"foreground" in read(current)
+
+            # Retire the target while its next upgrade is held. No late
+            # ticket or snapshot may replace the current view or its owner.
+            gate.clear()
+            try:
+                write(paste, "next")
+                wait_for("second requested snapshot", lambda: len(meter.data()[0]) == 2)
+                send.finish(watch(second, current, [current]))
+                assert not json.loads(lab("block", "call", "size", "-b", paste))["owner"]
+            finally:
+                gate.set()
+            wait_for("discard of retired snapshot", lambda: len(meter.data()[0]) == 1)
+            write(current, "?")
+            assert read(current, "output") == b"?"
+            print("A hidden paste refreshed only its target, preserved foreground input and cancelled on eviction.")
+
+
 def completed_history():
     """A long finished log must stay on the server until its tab is selected."""
     meter = Meter()
@@ -186,4 +255,5 @@ if __name__ == "__main__":
         measured(REX, True)
     for executable in (REX, SAURUS):
         measured(executable, False)
+    parked_input()
     completed_history()
