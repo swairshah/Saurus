@@ -271,7 +271,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	for bid, b := range blocks {
 		maps.Copy(b, d.details[bid])
 	}
-	result := M{"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}
+	result := M{
+		"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true,
+		"terminal_notifications": true,
+		"state":                  M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config,
+	}
 	if exits := d.prunePanes(blocks); len(exits) != 0 {
 		result["successful_exits"] = exits
 	}
@@ -316,6 +320,12 @@ func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 }
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
+	d.mu.Lock()
+	d.notices = nil
+	if flag(p, "terminal_notifications", false) {
+		d.notices = make(chan M, 32)
+	}
+	d.mu.Unlock()
 	var batch controlBatch
 	var label *controlQuery
 	if name := str(p, "label"); name != "" {
@@ -751,6 +761,10 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			awaitingMount = nil
 		case <-stalled:
 			return fmt.Errorf("terminal input timed out")
+		case notice := <-d.notices:
+			if err := enc.Encode(notice); err != nil {
+				return err
+			}
 		case m := <-d.desktop:
 			if str(m, "type") == "response" {
 				id := str(m, "id")

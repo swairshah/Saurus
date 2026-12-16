@@ -17,6 +17,7 @@ type publicClient struct {
 	endpoint  string
 	responses chan M
 	desktop   chan M
+	notices   chan M
 	closed    chan struct{}
 	changed   chan struct{}
 	writeMu   sync.Mutex
@@ -82,6 +83,7 @@ func (r *publicClient) signal() {
 	}
 }
 func (r *publicClient) event(e M) {
+	frame := e
 	name, p := str(e, "type"), obj(e, "payload")
 	sid := str(p, "session_id")
 	sessionEvent := name == "session_event"
@@ -104,6 +106,16 @@ func (r *publicClient) event(e M) {
 		}
 	case "block_event":
 		switch str(p, "name") {
+		case "desktop_notification":
+			// These are transient. Never queue a snapshot or block the
+			// control reader behind a slow notification consumer.
+			if sessionEvent && r.notices != nil && str(p, "creator_name") == terminal {
+				select {
+				case r.notices <- M{"type": "event", "payload": frame}:
+				default:
+				}
+			}
+			return
 		case "child_exited":
 			r.revisions[sid] = true
 			if _, ok := r.exits[bid]; !ok {

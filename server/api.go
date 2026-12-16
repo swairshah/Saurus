@@ -212,6 +212,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "saurus.subscribe":
 		peer.disableControl = !flag(p, "remote_control", true)
 		peer.gui = true
+		peer.notices = flag(p, "terminal_notifications", false)
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)
 		}

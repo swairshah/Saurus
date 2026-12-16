@@ -54,6 +54,7 @@ type Peer struct {
 	done           chan struct{}
 	watch          map[string]*Block
 	gui            bool
+	notices        bool
 	restoreSession string
 	restoreFrom    string
 	disableControl bool
@@ -104,7 +105,8 @@ func (d *Server) desktopState(active string) M {
 	maps.Copy(config, d.config.meta)
 	return M{
 		"type": "state", "extended_status": true, "selection_ranges": true, "live_programs": true,
-		"state": state, "config": config, "config_error": d.configError, "seq": d.seq,
+		"terminal_notifications": true,
+		"state":                  state, "config": config, "config_error": d.configError, "seq": d.seq,
 	}
 }
 func closedEvent(sid string, b *Block, reason string) M {
@@ -152,6 +154,15 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 				snapshots[active] = encoded(d.desktopState(active))
 			}
 			p.send(snapshots[active])
+		}
+		// A GUI watch includes only visible panes. Notify the desktop of
+		// background activity without watching, resizing or replaying a PTY.
+		if name == "terminal.desktop_notification" && p.gui && p.notices {
+			// Reserve the control queue for replies if a program floods OSC 9.
+			if len(p.out)*2 < cap(p.out) {
+				p.send(packet)
+			}
+			continue
 		}
 		// The local Lua extension block_label_changed has no public frame.
 		if name != "block_label_changed" && p.wants(name, data) {
