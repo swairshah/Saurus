@@ -251,7 +251,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		}
 		sessions = append(sessions, v)
 	}
-	if err := d.exchange(metadata, 12*time.Second); err != nil {
+	if err := d.exchangeBounded(metadata, 12*time.Second, maxInspectionBatch); err != nil {
 		return nil, err
 	}
 	for bid, info := range inspections {

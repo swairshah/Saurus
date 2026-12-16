@@ -6,9 +6,11 @@ import (
 	"time"
 )
 
-// Session views and per-pane metadata are independent reads. Keep one bounded
-// group on the control socket and match replies by ID, regardless of order.
+// Terminal inspection reads process, title and status independently for
+// each pane. Fit 32 panes in one round trip without increasing the number
+// of simultaneous state changes or unacknowledged keyboard events.
 const maxControlBatch = 32
+const maxInspectionBatch = 3 * maxControlBatch
 
 type controlQuery struct {
 	method string
@@ -44,8 +46,12 @@ func (r *publicClient) sendControl(prefix, method string, params M) (string, err
 }
 
 func (r *publicClient) exchange(batch controlBatch, timeout time.Duration) error {
+	return r.exchangeBounded(batch, timeout, maxControlBatch)
+}
+
+func (r *publicClient) exchangeBounded(batch controlBatch, timeout time.Duration, limit int) error {
 	for len(batch) > 0 {
-		count := min(len(batch), maxControlBatch)
+		count := min(len(batch), limit)
 		pending := make(map[string]*controlQuery, count)
 		for _, q := range batch[:count] {
 			id, err := r.sendControl("", q.method, q.params)

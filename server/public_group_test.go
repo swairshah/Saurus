@@ -154,3 +154,64 @@ func TestDesktopStartupRoundTrips(t *testing.T) {
 		})
 	}
 }
+
+// Withhold every response until a complete group of panes has been
+// requested. Return each group in reverse order, including the final pane
+// that crosses the group boundary.
+func TestDesktopInspectionRoundTrips(t *testing.T) {
+	conn, server := testSocketPair(t, "rex.control.v1")
+	d := &publicDesktop{publicClient: publicConnection(conn, ""), details: map[string]M{}}
+	sid := id("session")
+	var panes []any
+	for range 33 {
+		panes = append(panes, M{"block_id": id("block"), "creator_name": terminal})
+	}
+	layer := M{"layer_id": id("layer"), "blocks": panes}
+	window := M{"window_id": id("window"), "layers": []any{layer}}
+	d.sessions = []string{sid}
+	d.attached[sid] = true
+	d.views[sid] = M{"session_id": sid, "windows": []any{window}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.snapshot(false, nil)
+		done <- err
+	}()
+	for _, count := range []int{32, 1} {
+		var responses []M
+		for range 3 * count {
+			var req M
+			if err := server.ReadJSON(&req); err != nil {
+				t.Fatal(err)
+			}
+			p := obj(req, "payload")
+			bid := str(p, "block_id")
+			var value M
+			switch str(p, "method") {
+			case "process":
+				value = M{"child": M{"name": "cat", "cwd": "/" + bid}}
+			case "title":
+				value = M{"title": bid}
+			case "program_status":
+				value = M{"records": []any{M{"state": "working", "msg": "work " + bid}}}
+			default:
+				t.Fatal("unexpected inspection", req)
+			}
+			responses = append(responses, M{"id": req["id"], "type": "response", "payload": value})
+		}
+		for i := len(responses) - 1; i >= 0; i-- {
+			if err := server.WriteJSON(responses[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range panes {
+		bid := str(item.(M), "block_id")
+		got := d.details[bid]
+		if got["title"] != bid || got["cwd"] != "/"+bid || got["message"] != "work "+bid {
+			t.Fatalf("mismatched inspection for %q: %v", bid, got)
+		}
+	}
+}

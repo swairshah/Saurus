@@ -151,6 +151,45 @@ def check():
             assert median(samples) < rtt * 3, samples
 
 
+def many_sessions(helpers=(SAURUS,)):
+    # One server and the same terminal state for each helper. Preflight
+    # each executable so first-run macOS checks don't count as network time.
+    with endpoint(REX) as lab, delayed(lab, .12) as address:
+        for helper in set(helpers):
+            subprocess.run([helper, "--version"], env=lab.env, check=True, capture_output=True, timeout=10)
+        for i in range(24):
+            name = f"project-{i:02}"
+            (lab.home / name).mkdir()
+            lab("new", name, "--shell=none", "--", "/bin/sh", "-c",
+                r'''cd "$1" && stty raw -echo && printf '\033]2;%s\007ready' "$2"; exec /bin/cat''',
+                "pane", str(lab.home / name), name)
+        for i, helper in enumerate(helpers):
+            with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
+                start = time.monotonic()
+                send("saurus.subscribe", label="Desktop")
+                sessions = until(lambda m: m["type"] == "state")["state"]["sessions"]
+                connected = time.monotonic() - start
+                assert len(sessions) == 24
+                for s in sessions:
+                    pane = s["windows"][0]["layers"][0]["blocks"][0]
+                    assert pane["title"] == s["label"] == Path(pane["cwd"]).name, pane
+                    assert pane["program"] == "cat", pane
+                bid = sessions[0]["windows"][0]["focused_block_id"]
+                send.start("saurus.prepare_tab", block_id=bid)
+                grid = {"cols": 91, "rows": 31, "cell_width_px": 9, "cell_height_px": 17}
+                send("saurus.watch", blocks=[bid], interactive=bid, sizes={bid: grid})
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+                assert b"ready" in b64decode(replay["data"])
+                screen = time.monotonic() - start
+                key = str(i)
+                send("block.method", block_id=bid, method="write", args={"data": key})
+                result = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
+                assert b64decode(result["data"]) == key.encode()
+                echo = time.monotonic() - start
+                print(f"{Path(helper).name} at 120 ms RTT, 24 sessions | list {connected:.3f}s"
+                      f" | replay {screen:.3f}s | echo {echo:.3f}s", flush=True)
+
+
 def ordered_input():
     # Pace mouse motion, scrolling and typing as separate events, so the
     # result measures time in the bridge's input queue as well as wire RTT.
@@ -557,6 +596,7 @@ wait(b"x")
 
 if __name__ == "__main__":
     check()
+    many_sessions()
     ordered_input()
     input_during_handoff()
     recover_stream()
