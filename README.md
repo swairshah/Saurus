@@ -204,6 +204,19 @@ A function binding receives `ctx, ev`. The event includes `keybinding`, `physica
 
 For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
 
+#### Copy mode
+
+Press **⇧⌘C** in a terminal to navigate its local scrollback, including on a remote host. Use the arrows or **H J K L** to move. Hold Shift with an arrow to select text. The next plain movement clears that selection. Press **V** for a persistent character selection, **Shift-V** for lines or **Control-V** for a rectangle. Press **Y** to copy and exit or **Q** to exit. The live terminal keeps its scroll position while you navigate the snapshot.
+
+Search for **Copy Mode** in **Settings → Shortcuts** to assign single keys. An assignment in this group only applies during copy mode. You can also put bindings like these in `init.lua`.
+
+```lua
+rex.bind("copy/g>g", "pane.copy_mode.move", { to = "history_top" })
+rex.bind("copy/x", "pane.copy_mode.move", { to = "word_forward", select = true })
+```
+
+#### Jobs and links
+
 Use `rex.exec.start` to stream output and keep a process handle. `rex.exec.session` runs a command in a separate PTY using a session pane’s working directory. [examples/jobs.lua](examples/jobs.lua) demonstrates both. A stream handled by a callback has no corresponding result field. Call `job:close_stdin()` without testing a return value. With the demo session running, use `./dist/saurus do -s demo examples/jobs.lua`. You can also specify a window and a named pane with `-w` and `-b`.
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
