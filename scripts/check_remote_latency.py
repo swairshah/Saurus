@@ -256,6 +256,23 @@ def handoff(server):
             print(f"{Path(server).name} preserved both screens through eight foreground handoffs.")
 
 
+def split_switch(server):
+    with endpoint(server) as lab, delayed(lab, .12) as address:
+        for name in ("first", "second"):
+            for index in range(4):
+                args = ("new", name) if not index else ("split", "-s", name)
+                lab(*args, "--shell=none", "--", "/bin/sh", "-c",
+                    'stty raw -echo; printf "%s" "$1"; exec /bin/cat', "pane", f"{name}-pane-{index}")
+        env = dict(lab.env, SAURUS_SPLIT_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteSplitSwitch"],
+                              cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=65)
+        for line in proc.stdout.splitlines():
+            if line.startswith("Split "):
+                print(Path(server).name, line, flush=True)
+        assert proc.returncode == 0 and "remoteSplitSwitch() passed" in proc.stdout, proc.stdout[-2000:]
+
+
 def fullscreen(server):
     # Keep a larger client attached. A TUI emits full-width colored rows, then
     # scrolls only its table body. One wrapped cell corrupts all following rows.
@@ -320,3 +337,4 @@ if __name__ == "__main__":
         first_wheel(server)
         handoff(server)
         fullscreen(server)
+        split_switch(server)

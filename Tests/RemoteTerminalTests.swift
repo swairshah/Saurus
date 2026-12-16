@@ -5,6 +5,82 @@ import Testing
 
 @testable import Saurus
 
+// Mount each of four independent native views at the same time, as in a
+// split tab. A bridge-only test would miss serial per-surface subscriptions.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_SPLIT_ADDRESS"] != nil))
+@MainActor func remoteSplitSwitch() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Saurus.Host("splits", "Lab", try #require(env["SAURUS_SPLIT_ADDRESS"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  defer { ws.stop() }
+  func waitFor(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<700 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  defer { window.orderOut(nil) }
+  let start = ContinuousClock.now
+  ws.connect(h)
+  try await waitFor("connect") { h.connected && h.sessions.count == 2 }
+  print("Split host connected in \(start.duration(to: .now))")
+  for (turn, name) in ["first", "second", "first"].enumerated() {
+    let tab = try #require(h.sessions.first { $0.label == name }?.tab)
+    try #require(tab.blocks.count == 4)
+    let start = ContinuousClock.now
+    ws.select(h, tab)
+    let paneIDs = tab.blocks.map(\.id)
+    let surfaces = try paneIDs.map { id in try #require(h.surfaces[id]) }
+    let content = NSHostingView(
+      rootView: Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+        ForEach(0..<2) { y in
+          GridRow {
+            ForEach(0..<2) { x in
+              let i = 2 * y + x
+              let surface = surfaces[i]
+              TerminalSurfaceView(context: surface.state)
+                .frame(width: 480, height: 280)
+                .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
+                  if size.columns > 1 && size.rows > 1 { h.attached(paneIDs[i], surface) }
+                }
+            }
+          }
+        }
+      })
+    window.contentView = content
+    window.orderBack(nil)
+    content.layoutSubtreeIfNeeded()
+    func screens() -> [String] { surfaces.map { $0.session.readViewportText() ?? "" } }
+    try await waitFor("split replay \(name)") {
+      screens().allSatisfy { $0.contains("\(name)-pane-") }
+    }
+    print("Split switch \(turn) all four in \(start.duration(to: .now))")
+    for (i, surface) in surfaces.enumerated() {
+      #expect(surface.state.paste(text: "typed-\(turn)-\(i)"))
+    }
+    try await waitFor("echo \(name)") {
+      screens().enumerated().allSatisfy { $0.element.contains("typed-\(turn)-\($0.offset)") }
+    }
+    let text = screens().joined()
+    for i in 0..<4 {
+      #expect(text.components(separatedBy: "\(name)-pane-\(i)").count == 2)
+      #expect(text.components(separatedBy: "typed-\(turn)-\(i)").count == 2)
+    }
+    if turn == 2 { #expect(text.components(separatedBy: "typed-0-").count == 5) }
+    #expect(ws.notice.isEmpty)
+  }
+}
+
 // scripts/check_remote_latency.py keeps a narrower owner attached to this PTY.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REFLOW_ADDRESS"] != nil))
 @MainActor func remotePromptAfterReflow() async throws {
