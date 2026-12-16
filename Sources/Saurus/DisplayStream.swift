@@ -91,6 +91,7 @@ struct DisplayStream {
   private var sequence = [UInt8]()
   private var partialUTF8 = 0
   private(set) var visible = true
+  private(set) var alternateScreen = false
   private(set) var requestedStyle = 0
   var forcedStyle: Int?
   var palette: TextPalette?
@@ -127,10 +128,30 @@ struct DisplayStream {
       if effectiveStyle != requestedStyle { return styleSequence }
     }
     if last == 0x68 || last == 0x6c, sequence.count >= 6, sequence[2] == 63 {
-      let fields = sequence.dropFirst(3).dropLast().split(separator: 59)
-      if fields.contains(where: { $0.elementsEqual([50, 53]) }) { visible = last == 0x68 }
+      let enabled = last == 0x68
+      for mode in sequence.dropFirst(3).dropLast().split(separator: 59) {
+        switch mode.count {
+        case 2 where mode.elementsEqual("25".utf8): visible = enabled
+        case 2 where mode.elementsEqual("47".utf8),
+          4 where mode.elementsEqual("1047".utf8) || mode.elementsEqual("1049".utf8):
+          alternateScreen = enabled
+        default: break
+        }
+      }
     }
     return nil
+  }
+
+  // A replacement snapshot can arrive while the old reader has a partial
+  // control string or UTF-8 scalar. Never join it to the new stream.
+  mutating func beginReplay() {
+    mode = .normal
+    osc = false
+    sequence.removeAll(keepingCapacity: true)
+    partialUTF8 = 0
+    visible = true
+    alternateScreen = false
+    requestedStyle = 0
   }
 
   // A bounded streaming scanner. Leave OSC, DCS, APC and unknown sequences alone.
@@ -194,6 +215,7 @@ struct DisplayStream {
           } else {
             if byte == 99 {
               visible = true
+              alternateScreen = false
               requestedStyle = 0
             }
             mode = .normal

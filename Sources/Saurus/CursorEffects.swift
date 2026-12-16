@@ -17,6 +17,7 @@ enum CursorTiming {
 @MainActor
 final class TerminalDisplay {
   private var stream = DisplayStream()
+  var alternateScreen: Bool { stream.alternateScreen }
   private var hidden = false
   private var tick: DispatchWorkItem?
   private var delay = 0.0
@@ -77,6 +78,13 @@ final class TerminalDisplay {
   }
   func receive(_ data: Data, replay: Bool) {
     guard let session = surface?.session else { return }
+    if replay {
+      if !stream.atBoundary { session.receiveReplay(Data([0x18])) }
+      stream.beginReplay()
+      hidden = false
+      pendingStyle = true
+      previous = nil
+    }
     reveal()
     let output = stream.render(data)
     if replay { session.receiveReplay(output) } else if !output.isEmpty { session.receive(output) }

@@ -94,3 +94,40 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
     #expect(stream.atBoundary)
   }
 }
+
+@Test func screenTransitionAcrossPacketBoundaries() {
+  for flag in ["47", "1047", "1049"] {
+    let enter = sgr + "?25;" + flag + ";1006h"
+    let leave = sgr + "?" + flag + "l"
+    for chunk in 1...enter.utf8.count {
+      var stream = DisplayStream()
+      #expect(fragments(enter, into: &stream, size: chunk) == enter)
+      #expect(stream.alternateScreen && stream.visible)
+      #expect(fragments(leave, into: &stream, size: chunk) == leave)
+      #expect(!stream.alternateScreen)
+      _ = fragments(enter + esc + "c", into: &stream, size: chunk)
+      #expect(!stream.alternateScreen)
+    }
+  }
+  for prefix in [esc + "]0;", esc + "P", esc + "_"] {
+    var stream = DisplayStream()
+    let body = prefix + "a" + sgr + "?1049h" + esc + "\\"
+    #expect(fragments(body, into: &stream) == body)
+    #expect(!stream.alternateScreen)
+  }
+}
+
+@Test func replaceTerminalReplayClearsOldParserState() {
+  for partial in [esc, sgr + "?104", esc + "]0;old title", esc + "Punfinished"] {
+    var stream = DisplayStream()
+    stream.forcedStyle = 6
+    let start = sgr + "?1049h" + sgr + "?25l" + partial
+    _ = fragments(start, into: &stream)
+    #expect(!stream.atBoundary && stream.alternateScreen && !stream.visible)
+    stream.beginReplay()
+    #expect(stream.atBoundary && !stream.alternateScreen && stream.visible)
+    let redraw = esc + "cprimary>" + sgr + "?1049h" + sgr + "2 q"
+    #expect(fragments(redraw, into: &stream) == esc + "cprimary>" + sgr + "?1049h" + sgr + "6 q")
+    #expect(stream.alternateScreen && stream.visible)
+  }
+}

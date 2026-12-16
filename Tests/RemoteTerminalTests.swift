@@ -145,6 +145,10 @@ import Testing
   content.layoutSubtreeIfNeeded()
   func screen() -> String { surface.session.readViewportText() ?? "" }
   if fullScreen {
+    if env["SAURUS_LATE_TUI"] == "1" {
+      try await waitFor("shell") { screen().contains("ready") }
+      try #require(surface.state.paste(text: "g"))
+    }
     try await waitFor("table") { screen().contains("TABLE") }
     let replay = start.duration(to: .now)
     let grid = try #require(surface.state.surfaceSize)

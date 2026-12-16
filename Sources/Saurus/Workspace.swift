@@ -381,10 +381,21 @@ final class Workspace: ObservableObject {
   func receive(_ msg: Object, _ h: Host) {
     switch msg.text("type") {
     case "output", "replay":
-      guard let s = h.surfaces[msg.text("block_id")]?.display,
+      let id = msg.text("block_id")
+      guard let surface = h.surfaces[id],
         let bytes = Data(base64Encoded: msg.text("data"))
       else { return }
-      s.receive(bytes, replay: msg.text("type") == "replay")
+      let replay = msg.text("type") == "replay"
+      let wasAlternate = surface.display.alternateScreen
+      surface.display.receive(bytes, replay: replay)
+      // A shell was free to reflow on the owner's grid. A full-screen
+      // program started in that same pane now needs the foreground grid.
+      // The replacement replay must never cause a second handoff.
+      if !replay, !wasAlternate, surface.display.alternateScreen, h === host,
+        surface.ready, block?.id == id, window?.isKeyWindow != false
+      {
+        h.subscribeReadyPanes(activating: id)
+      }
     case "response":
       if let reply = h.routes.removeValue(forKey: msg.text("id")) {
         reply(msg)

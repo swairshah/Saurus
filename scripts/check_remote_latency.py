@@ -280,13 +280,13 @@ def split_switch(server):
         assert proc.returncode == 0 and "remoteSplitSwitch() passed" in proc.stdout, proc.stdout[-2000:]
 
 
-def fullscreen(server):
+def fullscreen(server, *, after_attach=False):
     # Keep a larger client attached. A TUI emits full-width colored rows, then
     # scrolls only its table body. One wrapped cell corrupts all following rows.
     with endpoint(server) as lab, delayed(lab, .17) as address:
         app = lab.home / "table.py"
         app.write_text(r"""
-import os, tty
+import os, time, tty
 tty.setraw(0)
 def emit(v):
     os.write(1, v.encode())
@@ -299,6 +299,11 @@ emit("ready")
 wait(b"g")
 emit("\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[?25l\033[HTABLE")
 wait(b"s")
+# A program launched after attaching can receive its first redraw key
+# before the foreground viewer has finished negotiating a different size.
+deadline = time.monotonic() + 2
+while os.get_terminal_size().columns == 143 and time.monotonic() < deadline:
+    time.sleep(.01)
 w, h = os.get_terminal_size()
 emit(f"\033[2J\033[HTABLE {w}x{h}\033[2;{h-1}r")
 for i in range(1, h-1):
@@ -324,15 +329,19 @@ wait(b"x")
                     data += b64decode(until(lambda m: m["type"] in ("replay", "output"))["data"])
 
             displayed(b"ready")
-            owner("block.method", block_id=bid, method="write", args={"data": "g"})
-            displayed(b"TABLE")
+            if not after_attach:
+                owner("block.method", block_id=bid, method="write", args={"data": "g"})
+                displayed(b"TABLE")
             env = dict(lab.env, SAURUS_REDRAW_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+            if after_attach:
+                env["SAURUS_LATE_TUI"] = "1"
             proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteFullScreenRedraw"],
                                   cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=45)
             for line in proc.stdout.splitlines():
                 if line.startswith("Full screen"):
-                    print(Path(server).name, line, flush=True)
+                    print(Path(server).name, "After attach" if after_attach else "Full screen",
+                          line.removeprefix("Full screen "), flush=True)
             assert proc.returncode == 0 and "remoteFullScreenRedraw() passed" in proc.stdout, proc.stdout[-1700:]
 
 
@@ -344,4 +353,5 @@ if __name__ == "__main__":
         first_wheel(server)
         handoff(server)
         fullscreen(server)
+        fullscreen(server, after_attach=True)
         split_switch(server)
