@@ -228,3 +228,66 @@ private struct ScrollTestTabs: View {
   #expect(ws.copyBuffer?.selected == selection)
   try press("q", 12)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PROMPTS_ADDRESS"] != nil))
+@MainActor func jumpAcrossReplayedAndLivePrompts() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  ws.prefs = [:]
+  ws.shortcutOverrides = [:]
+  ws.updateAppearance()
+  let host = Host("prompts", "Lab", try #require(env["SAURUS_PROMPTS_ADDRESS"]))
+  ws.hosts.append(host)
+  let window = ScrollTestWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 800, height: 540),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.contentView = NSHostingView(rootView: ScrollTestTabs(ws: ws).frame(width: 800, height: 540))
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.orderBack(nil)
+  ws.connect(host)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func text() -> String {
+    host.surfaces[ws.block?.id ?? ""]?.session.readViewportText() ?? ""
+  }
+  func wait(_ step: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    throw NSError(domain: "\(step) \(host.status) \(ws.notice) \(text().prefix(84))", code: 1)
+  }
+  func jump(_ previous: Bool) throws {
+    let key = previous ? "\u{f700}" : "\u{f701}"
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: key,
+      charactersIgnoringModifiers: key, isARepeat: false, keyCode: previous ? 126 : 125))
+    try #require(ws.handle(event))
+  }
+
+  try await wait("session") { host.connected && ws.tabOrder.count == 1 }
+  ws.select(host, ws.tabOrder[0].1)
+  for phase in ["saved", "live"] {
+    if phase == "live" {
+      ws.perform("client.scroll.bottom")
+      host.terminal("write", ["data": "next\r"])
+    }
+    try await wait("\(phase) shell output") { text().contains("end-\(phase)") }
+    try jump(true)
+    try await wait("\(phase) previous") { text().hasPrefix("\(phase)-prompt-") }
+    let first = String(text().prefix(16))
+    try jump(true)
+    try await wait("\(phase) older") {
+      text().hasPrefix("\(phase)-prompt-") && !text().hasPrefix(first)
+    }
+    try jump(false)
+    try await wait("\(phase) next") { text().hasPrefix(first) }
+  }
+}
