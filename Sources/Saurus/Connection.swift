@@ -446,6 +446,7 @@ final class Host: Identifiable {
   var pendingSelection: (session: String, tab: String?)?
   var terminalLaunch: TerminalLaunchInput?
   var pendingSplitRatios = [String: Double]()
+  var pendingDividerMoves = [String: (token: String, ratio: Double)]()
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   struct TabAddress: Hashable {
     let session, window: String

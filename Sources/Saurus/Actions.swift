@@ -532,7 +532,11 @@ extension Workspace {
       }
       return
     }
-    if let setting = preferences.first(where: { $0.action == action }) {
+    if action == "pane.resize" {
+      guard resizePane(args) else {
+        return decline("not_supported", #""Resize Pane" isn't available here right now."#)
+      }
+    } else if let setting = preferences.first(where: { $0.action == action }) {
       change(setting, args)
     } else {
       perform(action, args, origin: payload.text("origin").nonempty ?? "api", fromAPI: true)
@@ -693,13 +697,7 @@ extension Workspace {
       }
     case "pane.move", "pane.move.left", "pane.move.right", "pane.move.up", "pane.move.down":
       movePane(key, on: h, toward: dir)
-    case "pane.resize":
-      h.call(
-        "session.resize_pane",
-        [
-          "block_id": key, "direction": horizontalSplit ? "horizontal" : "vertical",
-          "delta": sign * ((a["amount"] as? Double) ?? 5) / 100,
-        ])
+    case "pane.resize": _ = resizePane(a)
     case "pane.balance":
       for layer in w?.layers ?? [] {
         h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.pendingSplitRatios).moves)

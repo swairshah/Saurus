@@ -77,6 +77,8 @@ final class Workspace: ObservableObject {
   var block: Block? { tab?.focused }
   var surface: TerminalViewState? { host.surfaces[block?.id ?? ""]?.state }
   weak var window: NSWindow?
+  // Measured content only, excluding sidebar, toolbar and window insets.
+  var paneAreaSize: CGSize = .zero
   @Published var prefs =
     UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
   @Published var shortcutOverrides =

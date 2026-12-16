@@ -1,31 +1,6 @@
 import GhosttyTerminal
 import SwiftUI
 
-struct LayoutPart: Identifiable {
-  let id: String
-  let rect: CGRect
-  let split: Bool
-  let horizontal: Bool
-  let ratio: Double
-  init(_ node: Object) {
-    let v = node["rect"] as? [Double] ?? [0, 0, 1, 1]
-    rect = CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
-    split = !node.text("split_id").isEmpty
-    id = split ? node.text("split_id") : node.text("block_id")
-    ratio = node["ratio"] as? Double ?? 0.5
-    horizontal = node.text("direction") == "horizontal"
-  }
-  static func collect(_ node: Object) -> [LayoutPart] {
-    let here = LayoutPart(node)
-    if !here.split { return [here] }
-    return collect(node.object("before")) + collect(node.object("after")) + [here]
-  }
-  func scaled(_ size: CGSize) -> CGRect {
-    CGRect(
-      x: rect.minX * size.width, y: rect.minY * size.height, width: rect.width * size.width,
-      height: rect.height * size.height)
-  }
-}
 struct LayoutView: View {
   @ObservedObject var ws: Workspace
   let tab: Tab
@@ -44,6 +19,9 @@ struct LayoutView: View {
           MinimizedPanes(ws: ws, layers: hidden, size: g.size)
         }
       }.coordinateSpace(name: "saurusPaneArea")
+        .onChange(of: g.size, initial: true) { _, size in
+          if size.width > 0, size.height > 0 { ws.paneAreaSize = size }
+        }
     }
   }
 }
@@ -81,11 +59,11 @@ struct LayerView: View {
   }
   var body: some View {
     let size = area.size
-    let parts =
-      tab.zoom.isEmpty ? LayoutPart.collect(layer.layout) : [LayoutPart(["block_id": tab.zoom])]
+    let tree: Object = tab.zoom.isEmpty ? layer.layout : ["block_id": tab.zoom]
+    let parts = LayoutPart.collect(tree, size: size, gap: ws.paneGap)
     ZStack(alignment: .topLeading) {
       ForEach(parts) { part in
-        let r = part.scaled(size)
+        let r = part.rect
         if part.split {
           Border(ws: ws, part: part, layer: layer, r: r)
         } else if let block = layer.blocks.first(where: { $0.id == part.id }), block.onboarding {
@@ -95,15 +73,13 @@ struct LayerView: View {
         } else if let block = layer.blocks.first(where: { $0.id == part.id }),
           block.plugin || ws.host.surfaces[part.id] != nil
         {
-          let gap: CGFloat =
-            parts.count > 1 ? (ws.option("interface.panes.density") == "compact" ? 1 : 3) : 0
           Pane(
             ws: ws, block: block, surface: ws.host.surfaces[part.id], focused: tab.focus == part.id,
             layer: layer,
             move: { delta = $0 }, finish: finishMove
           )
-          .frame(width: max(1, r.width - 2 * gap), height: max(1, r.height - 2 * gap))
-          .offset(x: r.minX + gap, y: r.minY + gap)
+          .frame(width: max(1, r.width), height: max(1, r.height))
+          .offset(x: r.minX, y: r.minY)
         }
       }
       if floating {
@@ -129,7 +105,9 @@ struct DividerDrag {
   private var snapped = false
   private var previous: Double?
 
-  mutating func update(ratio: Double, translation: Double, extent: Double)
+  mutating func update(
+    ratio: Double, translation: Double, extent: Double, limits: ClosedRange<Double> = 0.08...0.92
+  )
     -> (ratio: Double, alignment: Bool)?
   {
     guard extent > 0, extent.isFinite, translation.isFinite, ratio.isFinite else { return nil }
@@ -140,8 +118,8 @@ struct DividerDrag {
     }
     let proposed = (initial ?? ratio) + translation / extent
     let wasSnapped = snapped
-    snapped = abs(proposed - 0.5) * extent <= (wasSnapped ? 9 : 6)
-    let result = snapped ? 0.5 : min(0.92, max(0.08, proposed))
+    snapped = limits.contains(0.5) && abs(proposed - 0.5) * extent <= (wasSnapped ? 9 : 6)
+    let result = snapped ? 0.5 : min(limits.upperBound, max(limits.lowerBound, proposed))
     guard previous != result else { return nil }
     previous = result
     return (result, snapped && !wasSnapped)
@@ -172,7 +150,7 @@ struct Border: View {
         DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { v in
           guard let change = drag.update(
             ratio: ratio, translation: x ? v.translation.width : v.translation.height,
-            extent: x ? r.width : r.height
+            extent: part.extent, limits: part.limits
           ) else { return }
           if change.alignment {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -180,12 +158,13 @@ struct Border: View {
           adjust(change.ratio)
         }.onEnded { _ in drag = DividerDrag() }
       )
-      .onTapGesture(count: 2) { adjust(0.5) }
-      .offset(x: r.minX + (x ? ratio * r.width - 3 : 0), y: r.minY + (x ? 0 : ratio * r.height - 3))
+      .onTapGesture(count: 2) { adjust(min(part.limits.upperBound, max(part.limits.lowerBound, 0.5))) }
+      .offset(x: x ? part.center - 3 : r.minX, y: x ? r.minY : part.center - 3)
   }
   func adjust(_ n: Double) {
     guard let b = layer.blocks.first else { return }
     ws.host.pendingSplitRatios[part.id] = nil
+    ws.host.pendingDividerMoves[part.id] = nil
     ws.host.call("session.resize_pane", ["block_id": b.id, "split_id": part.id, "ratio": n])
   }
 }

@@ -1,0 +1,118 @@
+import Foundation
+
+// Resolve the split tree in window points. A split ratio divides the space
+// left after its divider, so nested panes cannot just scale the server rect.
+struct LayoutPart: Identifiable {
+  let id: String
+  let rect: CGRect
+  let horizontal: Bool
+  let ratio: Double
+  let extent: CGFloat
+  let limits: ClosedRange<Double>
+  var split: Bool { extent > 0 }
+  var center: CGFloat {
+    let length = horizontal ? rect.width : rect.height
+    return (horizontal ? rect.minX : rect.minY) + ratio * extent + (length - extent) / 2
+  }
+
+  static func collect(
+    _ root: Object, size: CGSize = .zero, gap: CGFloat = 0,
+    pending: [String: Double] = [:]
+  ) -> [LayoutPart] {
+    var parts = [LayoutPart]()
+    let measured = size.width > 0 && size.height > 0
+    let area = measured ? size : CGSize(width: 1, height: 1)
+    let gap = measured ? gap : 0
+    func visit(_ node: Object, _ frame: CGRect) -> CGSize {
+      guard let id = node.text("split_id").nonempty else {
+        if let block = node.text("block_id").nonempty {
+          parts.append(LayoutPart(id: block, rect: frame, horizontal: false, ratio: 0,
+                                  extent: 0, limits: 0...1))
+        }
+        return CGSize(width: 165, height: 120)
+      }
+      let x = node.text("direction") == "horizontal"
+      let length = x ? frame.width : frame.height
+      let extent = max(length - gap, length * 0.5, 0.000001)
+      let ratio = min(1, max(0, pending[id] ?? (node["ratio"] as? Double) ?? 0.5))
+      let (before, _) = frame.divided(atDistance: ratio * extent, from: x ? .minXEdge : .minYEdge)
+      let (after, _) = frame.divided(atDistance: (1 - ratio) * extent, from: x ? .maxXEdge : .maxYEdge)
+      let a = visit(node.object("before"), before)
+      let b = visit(node.object("after"), after)
+      let lo = x ? a.width : a.height
+      let hi = x ? b.width : b.height
+      // If the window is already too small, don't jump to an impossible
+      // minimum or reverse the direction the user requested.
+      let lower = Double(lo / extent), upper = 1 - Double(hi / extent)
+      let limits = measured ? (lower <= upper ? lower...upper : ratio...ratio) : 0.01...0.99
+      parts.append(LayoutPart(id: id, rect: frame, horizontal: x, ratio: ratio,
+                              extent: extent, limits: limits))
+      return x ? CGSize(width: lo + gap + hi, height: max(a.height, b.height))
+               : CGSize(width: max(a.width, b.width), height: lo + gap + hi)
+    }
+    _ = visit(root, CGRect(origin: .zero, size: area))
+    return parts
+  }
+
+  // Dividers are in postorder. Prefer the one touching the requested side
+  // of the pane. Only a resize can use the opposite edge at a window border.
+  static func divider(
+    in parts: [LayoutPart], block: String, toward direction: String, fallback: Bool
+  ) -> LayoutPart? {
+    guard let leaf = parts.first(where: { !$0.split && $0.id == block }) else { return nil }
+    let x = direction == "left" || direction == "right"
+    let increasing = direction == "right" || direction == "down"
+    let point = CGPoint(x: leaf.rect.midX, y: leaf.rect.midY)
+    var opposite: LayoutPart?
+    for part in parts where part.split && part.horizontal == x && part.rect.contains(point) {
+      if (part.center > (x ? point.x : point.y)) == increasing { return part }
+      if opposite == nil { opposite = part }
+    }
+    return fallback ? opposite : nil
+  }
+
+  func resized(by delta: Double) -> Double {
+    if delta > 0 { return max(ratio, min(ratio + delta, limits.upperBound)) }
+    return min(ratio, max(ratio + delta, limits.lowerBound))
+  }
+}
+
+extension Workspace {
+  var paneGap: CGFloat { compactPanes ? 2 : 8 }
+
+  func resizePane(_ args: Object) -> Bool {
+    let h = host
+    guard let bridge = h.bridge, h.connected,
+      let id = args.text("block_id").nonempty ?? block?.id,
+      !h.closingBlocks.contains(id), let tab = h.tabContaining(id), tab.zoom.isEmpty,
+      let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } }),
+      !layer.floating else { return false }
+    let direction = args.text("direction")
+    var pending = h.pendingSplitRatios
+    for (key, move) in h.pendingDividerMoves { pending[key] = move.ratio }
+    let parts = LayoutPart.collect(layer.layout, size: paneAreaSize, gap: paneGap, pending: pending)
+    guard let part = LayoutPart.divider(in: parts, block: id, toward: direction, fallback: true)
+    else { return false }
+    let amount = (ClientActions.number(args, "amount") ?? 5) / 100
+    let ratio = part.resized(by: direction == "left" || direction == "up" ? -amount : amount)
+    guard ratio != part.ratio else { return true }
+    // Key repeat can outrun the server's next layout snapshot.
+    let token = UUID().uuidString
+    h.pendingSplitRatios[part.id] = nil
+    h.pendingDividerMoves[part.id] = (token, ratio)
+    h.routes[token] = { [weak h] reply in
+      guard let h, h.pendingDividerMoves[part.id]?.token == token else { return }
+      h.pendingDividerMoves[part.id] = nil
+      if let message = reply.object("error").text("message").nonempty { h.workspace?.show(message) }
+    }
+    bridge.send("session.resize_pane", ["block_id": id, "split_id": part.id, "ratio": ratio], id: token)
+    return true
+  }
+}
+
+extension Host {
+  func tabContaining(_ id: String) -> Tab? {
+    if let tab, tab.blocks.contains(where: { $0.id == id }) { return tab }
+    return sessions.lazy.flatMap(\.tabs).first { $0.blocks.contains { $0.id == id } }
+  }
+}

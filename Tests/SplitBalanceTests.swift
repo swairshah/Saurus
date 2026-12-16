@@ -108,3 +108,34 @@ private func joint(
   #expect(centered.update(ratio: 0.5, translation: 4, extent: 1000) == nil)
   #expect(centered.update(ratio: 0.5, translation: 10, extent: 1000)?.alignment == false)
 }
+
+@Test func splitResizePicksTheRequestedEdgeAndProtectsNestedPanes() throws {
+  let layout = joint("outer", leaf("a"), joint("inner", leaf("b"), leaf("c")))
+  let parts = LayoutPart.collect(layout, size: CGSize(width: 1312, height: 866), gap: 8)
+  let left = try #require(LayoutPart.divider(in: parts, block: "b", toward: "left", fallback: true))
+  let right = try #require(LayoutPart.divider(in: parts, block: "b", toward: "right", fallback: true))
+  #expect(left.id == "outer" && right.id == "inner")
+  #expect(left.center == 656 && right.center == 986)
+  #expect(left.resized(by: -0.03) == 0.47)
+  #expect(abs(left.resized(by: 1) - (1 - 338.0 / 1304)) < 0.000001)
+  #expect(abs(right.resized(by: -1) - 165.0 / 644) < 0.000001)
+  #expect(LayoutPart.divider(in: parts, block: "c", toward: "right", fallback: true)?.id == "inner")
+  #expect(LayoutPart.divider(in: parts, block: "c", toward: "right", fallback: false) == nil)
+  #expect(LayoutPart.divider(in: parts, block: "a", toward: "up", fallback: true) == nil)
+  let after = LayoutPart.collect(layout, size: CGSize(width: 1312, height: 866), gap: 8,
+                                 pending: ["outer": 0.47, "inner": 0.54])
+  let updated = try #require(after.first { $0.id == "inner" })
+  #expect(abs(updated.resized(by: 1) - 0.758461178124) < 0.000001)
+  #expect(abs(updated.resized(by: 0.05) - 0.59) < 0.000001)
+}
+
+@Test func splitResizeLimitsApplyAlongTheDividerAxis() throws {
+  let layout = joint("row", leaf("a"), joint("column", leaf("b"), leaf("c")), vertical: true)
+  let parts = LayoutPart.collect(layout, size: CGSize(width: 1312, height: 866), gap: 8)
+  let row = try #require(LayoutPart.divider(in: parts, block: "b", toward: "up", fallback: true))
+  #expect(row.id == "row")
+  #expect(abs(row.resized(by: 1) - (1 - 120.0 / 858)) < 0.000001)
+  let tiny = LayoutPart.collect(layout, size: CGSize(width: 180, height: 100), gap: 8)
+  #expect(tiny.allSatisfy { !$0.split || $0.resized(by: 0.5) == $0.ratio })
+  #expect(LayoutPart.collect([:]).isEmpty)
+}

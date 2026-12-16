@@ -86,6 +86,7 @@ extension Host {
     cancelSelectionRequest()
     pendingLayerBounds.removeAll()
     pendingSplitRatios.removeAll()
+    pendingDividerMoves.removeAll()
     visibleTabAddress = nil
     parkedTabs.removeAll()
     placement.removeAll()
