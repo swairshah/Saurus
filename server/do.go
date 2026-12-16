@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,12 +36,13 @@ Use - as the script name to read Lua from stdin.
 type doFailure struct {
 	status  int
 	message string
+	usage   bool
 }
 
 func (f *doFailure) Error() string { return f.message }
 
 func doUsage(format string, args ...any) error {
-	return &doFailure{2, fmt.Sprintf(format, args...)}
+	return &doFailure{status: 2, message: fmt.Sprintf(format, args...), usage: true}
 }
 
 type doInvocation struct {
@@ -193,7 +195,7 @@ func doError(err error) error {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "Error:", strings.TrimSpace(message))
-	if status == 2 {
+	if failure != nil && failure.usage {
 		fmt.Fprintf(os.Stderr, "\nUsage:\n  %s\n\nRun \"saurus do --help\" for more information.\n", doSynopsis)
 	}
 	return exitStatus(status)
@@ -240,6 +242,33 @@ func (cmd *doInvocation) run(r *publicClient, p M, options map[string]string) er
 	return nil
 }
 
+var actionToken = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
+
+// Client rejections are not command line parsing errors, even when the
+// client reports bad_request. Keep the client's explanation and exit code.
+func clientActionError(err *requestError, target string) error {
+	message := strings.TrimPrefix(err.message, "client.perform: ")
+	status := 1
+	switch err.code {
+	case "bad_request":
+		status = 2
+	case "not_found":
+		status = 3
+	case "client_unavailable":
+		status = 4
+	case "not_supported":
+		message += fmt.Sprintf(` Run "saurus -C %s actions" to see what it offers.`, target)
+	case "timeout":
+		message += "; the action may still run."
+	case "refused", "internal", "conflict", "too_large":
+	default:
+		if actionToken.MatchString(err.code) {
+			message += " (" + err.code + ")"
+		}
+	}
+	return &doFailure{status: status, message: message}
+}
+
 // Server actions are advertised by the keymap. A desktop instead advertises
 // its own catalog via client.inspect and receives an explicit client.perform.
 func (cmd *doInvocation) named(r *publicClient, p M) error {
@@ -249,6 +278,7 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 	}
 	spec := findRow(catalog, "actions", "name", cmd.action)
 	method := "client.action"
+	var targetName string
 	if spec == nil {
 		id := str(p, "client_id")
 		if id == "" {
@@ -273,6 +303,10 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 			return fmt.Errorf(`no action named %q. Run "saurus actions" to list them.`, cmd.action)
 		}
 		p["client_id"] = id
+		targetName = str(obj(obj(info, "client"), "info"), "label")
+		if !actionToken.MatchString(targetName) || strings.HasPrefix(targetName, "-") {
+			targetName = id
+		}
 		method = "client.perform"
 	}
 	args, err := cmd.args.resolve(obj(spec, "args"))
@@ -299,6 +333,10 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 	}
 	out, err := r.call(method, params)
 	if err != nil {
+		var failure *requestError
+		if method == "client.perform" && errors.As(err, &failure) {
+			return clientActionError(failure, targetName)
+		}
 		return err
 	}
 	return cmd.printResult(out["result"])
@@ -327,7 +365,7 @@ func (cmd *doInvocation) scriptAction(vm *Runtime) (any, error) {
 		} else {
 			message += ": " + strings.Join(names, ", ") + "."
 		}
-		return nil, &doFailure{3, message}
+		return nil, &doFailure{status: 3, message: message}
 	}
 	args, err := cmd.args.resolve(obj(spec, "args"))
 	if err != nil {

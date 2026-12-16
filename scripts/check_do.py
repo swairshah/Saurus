@@ -182,20 +182,32 @@ def check_catalog(lab):
         assert compare("-C", "Sample") == offered
         for client in (SAURUS, REX):
             args = [client, *flags, "do", "-C", app, "client.sample", "word=123", "flag=yes"]
-            with subprocess.Popen(args, env=lab.env, cwd=lab.home, text=True,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-                try:
-                    request = wait(lambda m: m["type"] == "event" and
-                                   m["payload"]["type"] == "client_perform_requested")
-                    data = request["payload"]["payload"]
-                    assert data["action"] == "client.sample" and data["origin"] == "cli"
-                    assert data["args"] == {"word": "123", "flag": True}
-                    send("client.reply", call_id=data["call_id"], result={"ok": 7})
-                    out, err = proc.communicate(timeout=4)
-                    assert proc.returncode == 0 and json.loads(out) == {"ok": 7}, err
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
+
+            def perform(**reply):
+                with subprocess.Popen(args, env=lab.env, cwd=lab.home, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                    try:
+                        request = wait(lambda m: m["type"] == "event" and
+                                       m["payload"]["type"] == "client_perform_requested")
+                        data = request["payload"]["payload"]
+                        assert data["action"] == "client.sample" and data["origin"] == "cli"
+                        assert data["args"] == {"word": "123", "flag": True}
+                        send("client.reply", call_id=data["call_id"], **reply)
+                        out, err = proc.communicate(timeout=4)
+                        return proc.returncode, out, err
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+
+            status, out, err = perform(result={"ok": 7})
+            assert status == 0 and json.loads(out) == {"ok": 7}, err
+            for code, expected in (("invalid_value", 1), ("not_found", 3), ("bad_request", 2),
+                                   ("client_unavailable", 4), ("not_supported", 1), ("refused", 1)):
+                status, out, err = perform(error={"code": code, "message": "Try another theme."})
+                suffix = {"invalid_value": " (invalid_value)",
+                          "not_supported": f' Run "{Path(client).name} -C Sample actions" to see what it offers.'}
+                assert (status, out, err) == (expected, "", "Error: Try another theme." +
+                                               suffix.get(code, "") + "\n"), (client, code, status, out, err)
 
 
 def main():
