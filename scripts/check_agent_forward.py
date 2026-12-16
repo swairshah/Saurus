@@ -11,6 +11,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
+from check_remote_latency import delayed
 from compare import REX, SAURUS, endpoint
 
 
@@ -50,8 +51,10 @@ def shell(lab, label, *args):
 
 
 @contextmanager
-def forward(client, lab, name, explicit):
-    args = [client, "-S", lab.address, "--autostart=false", "forward", "ssh-agent", "-s", "one"]
+def forward(client, lab, name, explicit, address=None, session="one"):
+    args = [client, "-S", address or lab.address, "--autostart=false", "forward", "ssh-agent"]
+    if session:
+        args.extend(("-s", session))
     env = dict(lab.env)
     if explicit:
         args.extend(("--agent", name))
@@ -72,13 +75,22 @@ def forward(client, lab, name, explicit):
 
 
 def wait_for(lab, name, state, proc=None):
+    rows = []
     for _ in range(80):
         if proc is not None and proc.poll() is not None:
             raise AssertionError(proc.communicate()[1][:250])
-        rows = json.loads(lab("forward", "ls", "-s", "one", "--json"))["forwards"]
+        try:
+            rows = json.loads(lab("forward", "ls", "-s", "one", "--json"))["forwards"]
+        except ValueError as exc:
+            # The reference CLI lists IDs and then queries each block. A
+            # replacement may remove the previous ID between those calls.
+            if "asking tunnel block" not in str(exc) or "got 0" not in str(exc):
+                raise
+            time.sleep(.025)
+            continue
         if not state and not rows:
             return
-        if len(rows) == 1 and rows[0].get("connect") == name and rows[0]["state"] == state:
+        if len(rows) == 1 and (name is None or rows[0].get("connect") == name) and rows[0]["state"] == state:
             return rows[0]
         time.sleep(.025)
     raise AssertionError((name, state, rows))
@@ -148,6 +160,48 @@ def check(server, client):
               "window transfer, replacement, crash recovery, close and interrupt.", flush=True)
 
 
+def reconnect(server, successor):
+    with ExitStack() as stack:
+        tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp")))
+        alpha = stack.enter_context(fixture(tmp / "alpha"))
+        beta = stack.enter_context(fixture(tmp / "beta"))
+        stack.enter_context(patch.dict(os.environ, SSH_AUTH_SOCK=""))
+        lab = stack.enter_context(endpoint(server))
+        _, path = shell(lab, "first", "new", "one")
+        link = stack.enter_context(ExitStack())
+        addr = link.enter_context(delayed(lab, .002))
+        target = alpha.getsockname()
+        proc = stack.enter_context(forward(SAURUS, lab, target, True, addr, session=None))
+        before = wait_for(lab, target, "active", proc)
+        exchange(path, alpha)
+        link.close()
+        (lab.home / "delayed.sock").unlink()
+        wait_for(lab, target, "away", proc)
+        time.sleep(.35)
+        link = stack.enter_context(ExitStack())
+        assert link.enter_context(delayed(lab, .002)) == addr
+        after = wait_for(lab, target, "active", proc)
+        assert before["block_id"] == after["block_id"] and before["listen"] == after["listen"]
+        exchange(path, alpha)
+
+        # A second client taking over during an outage must prevent the
+        # first client from reclaiming the previous agent on reconnect.
+        link.close()
+        (lab.home / "delayed.sock").unlink()
+        wait_for(lab, target, "away", proc)
+        other = stack.enter_context(forward(successor, lab, beta.getsockname(), True))
+        replaced = wait_for(lab, None, "active", other)
+        assert replaced["block_id"] == before["block_id"] and replaced["client"] != after["client"]
+        # An idle block retains the initial client_target in its metadata.
+        # Actual traffic must use the socket chosen by the new invocation.
+        assert replaced["connect"] == target
+        assert stack.enter_context(delayed(lab, .002)) == addr
+        assert proc.wait(timeout=6) == 0
+        exchange(path, beta)
+        print(f"Saurus → {Path(server).name} reclaimed the same socket on a network drop "
+              f"and respected a replacement from {Path(successor).name}.", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/tmp") as home:
         for extra in ([], ["--agent", ""], ["--agent", "socket", "-L", "0:localhost:1"]):
@@ -158,3 +212,4 @@ if __name__ == "__main__":
     for server in (SAURUS, REX):
         for client in (SAURUS, REX):
             check(server, client)
+            reconnect(server, client)

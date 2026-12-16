@@ -94,7 +94,9 @@ func agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
 		if !flag(info, "ssh_agent", false) {
 			continue
 		}
-		if str(b, "owner") == "" && str(info, "client_target") == path {
+		// Agent forwards are unique per session. The reference keeps the
+		// initial client_target in the metadata even if the socket changes.
+		if str(b, "owner") == "" {
 			reply, err := rpc(c, "session.own_block", M{"session_id": sid, "block_ids": []string{key}, "mode": "request"})
 			if err != nil {
 				return "", err
