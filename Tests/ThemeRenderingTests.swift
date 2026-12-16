@@ -49,6 +49,8 @@ import Testing
 @Test @MainActor func terminalRenderControls() throws {
   _ = NSApplication.shared
   let ws = Workspace()
+  // This fixture requests an installed Bold face, which Monaco lacks.
+  ws.font = "Menlo"
   ws.prefs = [
     "terminal.selection.foreground": "cell_background",
     "terminal.selection.background": "cell_foreground",

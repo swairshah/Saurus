@@ -5,8 +5,20 @@ import Testing
 
 @testable import Saurus
 
+// These synchronous MainActor tests exercise actual settings persistence.
+// Restore the keys before another workspace can inherit a test family's styles.
+private func saveTypographyDefaults() -> () -> Void {
+  let defaults = UserDefaults.standard
+  let previous = ["font", "fontSize", "preferences"].map { ($0, defaults.object(forKey: $0)) }
+  return {
+    for (key, value) in previous { defaults.set(value, forKey: key) }
+  }
+}
+
 @Test @MainActor func variableTerminalWeight() throws {
   _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
   let ws = Workspace()
   ws.prefs = [:]
   ws.size = 18
@@ -52,6 +64,8 @@ import Testing
 
 @Test @MainActor func terminalFontPickerAndActions() throws {
   _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
   let fonts = TerminalFontList()
   #expect(fonts.matches("  mEnLo ", fixed: true).contains("Menlo"))
   #expect(!fonts.matches("Helvetica", fixed: true).contains("Helvetica"))
@@ -74,6 +88,8 @@ import Testing
 
 @Test @MainActor func mixedTerminalFaces() throws {
   _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
   let ws = Workspace()
   ws.prefs = [
     "terminal.advanced_fonts.bold_face": "Regular",
