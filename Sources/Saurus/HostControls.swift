@@ -71,6 +71,7 @@ extension Host {
     watching.removeAll()
     closingBlocks.removeAll()
     pendingTabFocus = nil
+    cancelSelectionRequest()
     pendingLayerBounds.removeAll()
     placement.removeAll()
     surfaces.removeAll()

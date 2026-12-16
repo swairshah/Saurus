@@ -421,7 +421,10 @@ final class Host: Identifiable {
   var watching = Set<String>()
   var sizesOnWatch = false
   weak var workspace: Workspace?
-  var pendingTabFocus: String?
+  var pendingTabFocus: (token: String, tab: String)?
+  var supportsTabPreparation = false
+  var selectionGeneration: UInt64 = 0
+  var pendingSelection: (session: String, tab: String?)?
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   var placement = [String: String]()
   var closingBlocks = Set<String>()

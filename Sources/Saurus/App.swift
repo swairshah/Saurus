@@ -265,7 +265,6 @@ struct RootView: View {
       MenuContext.shared.activate(ws)
       if let block = ws.block, ws.host.connected {
         ws.refreshAppearanceMode()
-        ws.host.call("session.focus_block", ["block_id": block.id])
         if ws.host.surfaces[block.id]?.ready == true {
           ws.host.subscribeReadyPanes(activating: block.id)
         }

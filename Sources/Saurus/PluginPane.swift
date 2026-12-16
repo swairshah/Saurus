@@ -47,7 +47,7 @@ extension Workspace {
               return
             }
             let spec: Object = ["flavor": item.id, "label": item.title, "options": options]
-            h?.call(
+            h?.openTab(
               "session.new_window",
               [
                 "session_id": sid, "focus": true, "layout": ["block": spec],

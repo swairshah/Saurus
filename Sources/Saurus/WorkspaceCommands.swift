@@ -158,13 +158,13 @@ extension Workspace {
       perform(
         a.text("direction") == "forward" ? "client.tab.move.forward" : "client.tab.move.backward", a
       )
-    case "pane.move_to_new_tab": h.call("saurus.move_to_tab", ["block_id": key])
+    case "pane.move_to_new_tab": h.openTab("saurus.move_to_tab", ["block_id": key])
     case "pane.move_to_tab":
       let choices = (h.session?.tabs ?? []).filter { $0.id != wid }.map { t in
         let title = displayTitle(t)
         return Choice(
           id: t.id, title: title.name, detail: title.path,
-          run: { h.call("saurus.move_to_tab", ["block_id": key, "destination": t.id]) })
+          run: { h.openTab("saurus.move_to_tab", ["block_id": key, "destination": t.id]) })
       }
       palette = Palette(title: "Move Pane to Tab", choices: choices)
     case "pane.close_others":

@@ -183,6 +183,17 @@ import Testing
   #expect(windowsRequested == 0)
   try press("N", 45, [.command, .shift])
   #expect(windowsRequested == 1)
+  let session = h.active
+  let original = try #require(ws.tab?.id)
+  try press("t", 17, .command)
+  try await waitFor("new tab in this session") {
+    h.active == session && h.session?.tabs.count == 2 && ws.tab?.id != original
+  }
+  let created = try #require(ws.tab?.id)
+  try press("w", 13, [.command, .option])
+  try await waitFor("back to original") { ws.tab?.id == original && h.session?.tabs.count == 1 }
+  try press("T", 17, [.command, .shift])
+  try await waitFor("selected reopened tab") { ws.tab?.id == created && h.session?.tabs.count == 2 }
 }
 
 private final class SidebarScroll: NSEvent {

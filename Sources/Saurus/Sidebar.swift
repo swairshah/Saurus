@@ -330,7 +330,7 @@ struct TabRow: View {
           return false
         }
         if id.hasPrefix("block:") {
-          h.call("saurus.move_to_tab", ["block_id": id, "destination": tab.id])
+          h.openTab("saurus.move_to_tab", ["block_id": id, "destination": tab.id])
           return true
         }
         guard id.hasPrefix("window:") else { return false }

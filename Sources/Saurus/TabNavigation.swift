@@ -129,7 +129,7 @@ extension Workspace {
   func reopen() {
     recentCloses.removeAll { $0.host == nil }
     guard let item = recentCloses.last(where: { !$0.requested }) else {
-      if recentCloses.isEmpty { host.call("client.undo_close") }
+      if recentCloses.isEmpty { host.openTab("client.undo_close") }
       return
     }
     item.requested = true
@@ -176,12 +176,7 @@ extension Workspace {
     collapsed.remove(h.id)
     let sid = payload.text("session_id").nonempty ?? item.sessionID
     collapsed.remove(sid)
-    h.active = sid
-    if let i = h.sessions.firstIndex(where: { $0.id == sid }),
-      let wid = payload.text("window_id").nonempty
-    {
-      h.sessions[i].active = wid
-    }
+    h.selectResult(payload, session: sid)
     refresh()
     focus()
   }

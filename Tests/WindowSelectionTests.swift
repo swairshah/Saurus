@@ -1,0 +1,61 @@
+import Testing
+
+@testable import Saurus
+
+private func sampleSession(_ id: String, _ active: String, _ tabs: [String]) -> Session {
+  Session([
+    "session_id": id, "label": id, "active_window_id": active,
+    "windows": tabs.map { ["window_id": $0] },
+  ])
+}
+
+@MainActor @Test func windowSelectionSurvivesOtherClientsAndTransfer() {
+  let host = Host("local", "Lab", "")
+  func receive(_ sessions: [Session], active: String) {
+    let prior = host.sessions
+    host.sessions = sessions
+    host.reconcileSelection(previous: prior, defaultSession: active, quick: false)
+  }
+  let one = sampleSession("one", "a", ["a", "b"])
+  let two = sampleSession("two", "c", ["c", "d"])
+  receive([one, two], active: "one")
+  #expect(host.tab?.id == "a")
+  // Another client opens a tab and switches sessions while we're attached.
+  receive([sampleSession("one", "new", ["b", "a", "new"]), two], active: "two")
+  #expect(host.tab?.id == "a")
+  host.detach("reconnect")
+  receive([one, sampleSession("two", "d", ["c", "d"])], active: "two")
+  #expect(host.tab?.id == "a")
+  #expect(host.sessions[1].active == "c")
+  // Keep the selected terminal when moved to another session.
+  receive([sampleSession("one", "b", ["b"]), sampleSession("two", "d", ["c", "a", "d"])],
+          active: "one")
+  #expect(host.active == "two" && host.tab?.id == "a")
+  receive([one, two], active: "two")
+  #expect(host.active == "one" && host.tab?.id == "a")
+  receive([sampleSession("one", "b", ["b"]), two], active: "two")
+  #expect(host.tab?.id == "b")
+  receive([two], active: "two")
+  #expect(host.tab?.id == "c")
+}
+
+@MainActor @Test func windowSelectionUsesLocalReplyInEitherOrder() {
+  let host = Host("local", "Lab", "")
+  let one = sampleSession("one", "a", ["a"])
+  host.sessions = [one]
+  host.active = one.id
+  host.selectResult(["window_id": "b"], session: "one")
+  #expect(host.tab?.id == "a")
+  host.sessions = [sampleSession("one", "a", ["a", "b"])]
+  host.reconcileSelection(previous: [one], defaultSession: "one", quick: false)
+  #expect(host.tab?.id == "b" && host.pendingSelection == nil)
+  host.selectResult(["window_id": "a"], session: "one")
+  #expect(host.tab?.id == "a")
+  host.selectResult(["session_id": "two", "initial_windows": [["window_id": "c"]]], session: "")
+  host.cancelSelectionRequest()
+  host.sessions.append(sampleSession("two", "c", ["c"]))
+  host.reconcileSelection(previous: [one], defaultSession: "two", quick: false)
+  #expect(host.tab?.id == "a")
+  host.selectResult(["session_id": "two"], session: "")
+  #expect(host.tab?.id == "c")
+}

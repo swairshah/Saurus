@@ -13,13 +13,9 @@ extension Workspace {
     }
     host = local
     let block = ["flavor": "com.superlogical.onboarding.onboarding", "label": "Welcome"]
-    local.call(
+    local.openTab(
       "session.create", ["label": "Welcome", "initial_windows": [["layout": ["block": block]]]]
-    ) { [weak self] data in
-      guard let self else { return }
-      local.active = data.text("session_id")
-      refresh()
-    }
+    )
   }
 }
 

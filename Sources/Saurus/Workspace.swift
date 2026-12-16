@@ -422,6 +422,7 @@ final class Workspace: ObservableObject {
       default: break
       }
     case "state":
+      h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
       h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
       let s = msg.object("state")
       let previous = h.sessions
@@ -431,8 +432,8 @@ final class Workspace: ObservableObject {
         var session = Session(row)
         for i in session.tabs.indices {
           let prior = priorTabs[session.tabs[i].id]
-          if h.pendingTabFocus != nil, let prior,
-            prior.id == h.tab?.id, session.tabs[i].blocks.contains(where: { $0.id == prior.focus })
+          if let prior, h.pendingTabFocus?.tab == prior.id,
+            session.tabs[i].blocks.contains(where: { $0.id == prior.focus })
           {
             session.tabs[i].focus = prior.focus
             session.tabs[i].zoom = prior.zoom
@@ -445,31 +446,7 @@ final class Workspace: ObservableObject {
         let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
         h.closingBlocks.formIntersection(live)
       }
-      let selected = s.text("active_session_id")
-      // Ordered focus replies can trail several key presses. Avoid briefly
-      // reviving an old selection and sending theme/resize calls to a closed tab.
-      let preserveSelection =
-        window?.isKeyWindow == false || h.pendingTabFocus != nil
-        || recentCloses.contains { $0.host === h && $0.pending }
-      if preserveSelection && h.connected {
-        for i in h.sessions.indices {
-          let prev = previous.first(where: { $0.id == h.sessions[i].id })
-          h.sessions[i].keepSelection(prev)
-        }
-      }
-      if !isQuick
-        && (!h.connected || !preserveSelection
-          || !h.sessions.contains(where: { $0.id == h.active }))
-      {
-        let selectedSession = h.sessions.first(where: { $0.id == selected })
-        if selectedSession?.label == "Quick Terminal",
-          let main = h.sessions.first(where: { $0.label != "Quick Terminal" }), h.active != selected
-        {
-          h.active = main.id
-        } else {
-          h.active = selected
-        }
-      }
+      h.reconcileSelection(previous: previous, defaultSession: s.text("active_session_id"), quick: isQuick)
       if let target = pendingTarget, target.host == h.id {
         pendingTarget = nil
         if let i = h.sessions.firstIndex(where: { $0.tabs.contains(where: { $0.id == target.tab }) }
@@ -477,9 +454,6 @@ final class Workspace: ObservableObject {
           host = h
           h.active = h.sessions[i].id
           h.sessions[i].active = target.tab
-          if let focus = h.sessions[i].tab?.focus {
-            h.call("session.focus_block", ["block_id": focus])
-          }
         } else {
           show("The tab is no longer available.")
         }
@@ -643,6 +617,9 @@ final class Workspace: ObservableObject {
       let i = h.sessions.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
       let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }),
       h.sessions[i].tabs[j].blocks.contains(where: { $0.id == target }) else { return }
+    let changedTab = host !== h || h.tab?.id != tab.id
+    let changedPane = h.sessions[i].tabs[j].focus != target
+    h.cancelSelectionRequest()
     tabSelection = nil
     host = h
     canvas = false
@@ -655,11 +632,11 @@ final class Workspace: ObservableObject {
     unreadPanes.removeValue(forKey: PaneAddress(host: h.id, block: target))
     unread.remove(tab.id)
     updateBadge()
-    if let bridge = h.bridge {
+    if let bridge = h.bridge, changedPane || zoomed != wasZoomed {
       let token = UUID().uuidString
-      h.pendingTabFocus = token
+      h.pendingTabFocus = (token, tab.id)
       h.routes[token] = { [weak self, weak h] message in
-        guard let h, h.pendingTabFocus == token else { return }
+        guard let h, h.pendingTabFocus?.token == token else { return }
         h.pendingTabFocus = nil
         if h.hasPane(target), let error = message.object("error").text("message").nonempty {
           self?.show(error)
@@ -673,6 +650,11 @@ final class Workspace: ObservableObject {
       } else {
         bridge.send("session.focus_block", ["block_id": target], id: token)
       }
+    } else if changedTab, h.supportsTabPreparation, let bridge = h.bridge {
+      // Speculative probes are optional. The watch handles a closed or stale pane.
+      let token = UUID().uuidString
+      h.routes[token] = { _ in }
+      bridge.send("saurus.prepare_tab", ["block_id": target], id: token)
     }
     refresh()
     focus()
@@ -690,9 +672,6 @@ final class Workspace: ObservableObject {
     let h = host
     if let quick = h.sessions.first(where: { $0.label == "Quick Terminal" }) {
       h.active = quick.id
-      if let id = quick.tab?.focus, window?.isKeyWindow == true {
-        h.call("session.focus_block", ["block_id": id])
-      }
     } else {
       newSession(h, "Quick Terminal")
     }
@@ -707,7 +686,7 @@ final class Workspace: ObservableObject {
     host = h
     revealHost(h)
     collapsed.remove(h.id)
-    h.call(
+    h.openTab(
       "session.create",
       [
         "label": label,
@@ -715,19 +694,15 @@ final class Workspace: ObservableObject {
           ["layout": layout]
         ],
       ]
-    ) { [weak self] data in
-      h.active = data.text("session_id")
-      self?.refresh()
-    }
+    )
   }
   func newTab(_ h: Host, _ s: Session, cwd: String? = nil, completion: (() -> Void)? = nil) {
     guard let layout = terminalLayout(on: h, directory: cwd?.nonempty ?? s.tab?.focused?.cwd)
     else { return }
     host = h
     collapsed.remove(s.id)
-    h.call("session.new_window", ["session_id": s.id, "focus": true, "layout": layout]) { _ in
-      completion?()
-    }
+    h.openTab("session.new_window", ["session_id": s.id, "focus": true, "layout": layout],
+              completion: completion)
   }
   func input(
     _ title: String, value: String = "", confirm: String = "Continue",
