@@ -200,3 +200,33 @@ func TestResumeEventPublishesOnlyPublicFields(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeRelativeLaunchUsesRunningExecutable(t *testing.T) {
+	dir := t.TempDir()
+	tool := filepath.Join(dir, "viewer")
+	other := filepath.Join(dir, "other")
+	for _, path := range []string{tool, other} {
+		if err := os.WriteFile(path, []byte("fixture"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := M{"command": []any{"viewer", M{"match": "name"}}, "dir": dir, "detect": true}
+	book := resumeBook{active: []M{{"rule": rule, "name": "read"}}}
+	live := liveCommand{pid: 8, owner: M{"path": tool}, argv: []string{"./viewer", "notes"}, env: map[string]string{"PATH": dir}, cwd: dir}
+	_, saved := live.choose(&book)
+	if saved == nil || !slices.Equal(saved.Command, []string{"viewer", "notes"}) || saved.ProgramPath != tool || live.argv[0] != "./viewer" {
+		t.Fatalf("failed to resolve relative launch: %+v", saved)
+	}
+	live.owner["path"] = other
+	if _, bad := live.choose(&book); bad != nil {
+		t.Fatal("accepted argv naming a different program")
+	}
+	live.owner["path"] = tool
+	live.env["PATH"] = "."
+	if _, bad := live.choose(&book); bad != nil {
+		t.Fatal("trusted a relative PATH entry")
+	}
+	if resumeArgvOK([]string{"./viewer", "notes"}) {
+		t.Fatal("allowed a relative stored executable")
+	}
+}

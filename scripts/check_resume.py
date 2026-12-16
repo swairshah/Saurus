@@ -263,6 +263,23 @@ def resume_events(exe, worker):
                 return {k: row[k] for k in ("owner", "program", "cwd", "reported_at", "source",
                                             "chosen", "trusted", "rule") if k in row}
 
+            shell = json.loads(lab(
+                "new", "parent", "--cwd", str(home), "--json", "--shell=none", "--",
+                "/bin/zsh", "-f", "-i"))
+            parent = shell["initial_windows"][0]["block_ids"][0]
+            for name, args, why in (("writer", "--model private-option", "report"),
+                                    ("viewer", "project", "detected")):
+                lab("send", "-b", parent, "--submit",
+                    f"LAB_REPORT_CONTROL=1 LAB_COLOR=blue ./bin/{name} {args}")
+                wait_for("relative shell launch", lambda: record(lab, parent))
+                row = description(parent, name)
+                assert row["trusted"] and row["chosen"]
+                change(parent, why, row)
+                lab("send-key", "-b", parent, "ctrl+c")
+                change(parent, "owner_exited", None)
+                assert not record(lab, parent)
+                assert json.loads(lab("block", "call", "process", "-b", parent))["foreground"]["name"] == "zsh"
+
             created = json.loads(lab(
                 "new", "writer", "--cwd", str(home), "--json", "--shell=none", "--",
                 "/usr/bin/env", "LAB_REPORT_CONTROL=1", "LAB_COLOR=blue", str(home / "bin/writer"),

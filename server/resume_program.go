@@ -167,8 +167,19 @@ func (b *Block) liveProgram(book *resumeBook) *liveCommand {
 }
 
 func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {
-	started := live.argv
 	executable := str(live.owner, "path")
+	started := live.argv
+	// A shell can supply ./bin/tool as argv[0]. Resolve that spelling only
+	// for inspecting this running process, and only if it is the OS-reported
+	// executable. Saved commands and reported paths keep their own checks.
+	if arg := started[0]; !filepath.IsAbs(arg) && strings.Contains(arg, "/") &&
+		validResumeText(arg) && !strings.HasPrefix(arg, "-") {
+		path := filepath.Join(live.cwd, arg)
+		if sameProgram(path, executable) {
+			started = slices.Clone(started)
+			started[0] = path
+		}
+	}
 	detected := live.report == nil
 	target := started[0]
 	timestamp := time.Now().UTC().Truncate(time.Second)
