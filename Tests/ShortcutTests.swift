@@ -411,6 +411,23 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   ws.select(remote, try #require(remote.tab))
   try press()
   try await waitFor("return to remote") { ws.block?.label == "Remote key 3" }
+  let folder = URL(fileURLWithPath: try #require(env["SAURUS_REMOTE_PROJECT"]))
+  for (text, keyCode, flags) in [("e", UInt16(14), NSEvent.ModifierFlags.control), ("j", 38, [])] {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 3, windowNumber: 0,
+      context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+      keyCode: keyCode))
+    try #require(ws.handle(event))
+  }
+  try await waitFor("start detached job on remote host") {
+    FileManager.default.fileExists(atPath: folder.appendingPathComponent("started").path)
+  }
+  ws.select(ws.local, try #require(ws.local.tab))
+  try Data().write(to: folder.appendingPathComponent("finish"))
+  try await waitFor("finish on the original host") {
+    remote.tab?.blocks.first?.label == "Local to Remote complete"
+  }
+  #expect(ws.host === ws.local && ws.block?.label == "Local key 1")
 }
 
 @Test func shortcutsSharedSearchKey() {

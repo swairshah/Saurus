@@ -112,17 +112,43 @@ rex.action{name="mark_host", title="Mark Host", run=function(ctx)
 end}
 rex.bind("ctrl+j","mark_host")
 """ % name
+            if lab is local:
+                script += r"""
+rex.action{name="job_here",title="Run in the active session",run=function(ctx)
+  assert(ctx.origin=="key" and ctx.server=="Studio")
+  local here=assert(rex.exec({"/bin/sh","-c",'cat "$HOME/identity"'}))
+  local there=assert(rex.exec.session({"/bin/sh","-c",[[
+    test -t 0 && test -f identity || exit 7
+    touch started
+    while [ ! -f finish ]; do sleep .02; done
+    printf '%s %s' "$(cat identity)" "$DEMO"
+  ]]},{block=ctx.block_id,env={DEMO="complete"},timeout=5}))
+  assert(here.ok and there.ok)
+  assert(rex.session.set_block_label{block_id=ctx.block_id,
+    label=here.stdout.." to "..there.output})
+end}
+rex.bind("ctrl+e>j","job_here")
+"""
+            folder = lab.home / "project folder"
+            folder.mkdir()
+            (lab.home / "identity").write_text(name)
+            (folder / "identity").write_text(name)
             (lab.home / "init.lua").write_text(script)
             lab("config", "reload")
-            lab("new", "keys", "--shell=none", "--", "/bin/cat")
+            lab("new", "keys", "-c", str(folder), "--shell=none", "--", "/bin/cat")
         local("api", "call", "hosts.put",
               json.dumps({"host": {"label": "Studio", "endpoints": [remote.address]}}))
-        env = dict(local.env, SAURUS_HOST_KEYS="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        project = remote.home / "project folder"
+        env = dict(local.env, SAURUS_HOST_KEYS="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_REMOTE_PROJECT=str(project))
         run = subprocess.run(
             ["swift", "test", "--skip-build", "--filter", "desktopHostShortcuts"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
         assert run.returncode == 0 and "desktopHostShortcuts() passed" in run.stdout, run.stdout[-1400:]
-        print(f"Recorded shortcuts and palette actions stayed on the selected host with {Path(server).name}.")
+        assert not (local.home / "project folder" / "started").exists()
+        for lab in (local, remote):
+            assert len(json.loads(lab("block", "ls", "--json"))["blocks"]) == 1
+        print(f"Shortcuts, palette actions and a session job across tab switches passed with {Path(server).name}.")
 
 
 if __name__ == "__main__":
