@@ -1176,9 +1176,11 @@ def divider_drag(server):
                 print(Path(server).name, line, flush=True)
         assert run.returncode == 0 and "remoteDividerDrag() passed" in run.stdout, run.stdout[-1800:]
         assert lab("capture", "-b", first, "--trim").strip() == "ready>echo-testac"
-        assert lab("capture", "-b", second, "--trim").strip() == "ready>b"
+        assert lab("capture", "-b", second, "--trim").strip() == "ready>bd"
         session = json.loads(lab("session", "inspect", "drag", "--json"))
-        assert session["windows"][0]["focused_block_id"] == first
+        assert session["windows"][0]["focused_block_id"] == second
+        assert not session["windows"][0].get("zoomed_block_id")
+        assert not session["windows"][0].get("tiled_zoomed_block_id")
         assert session["windows"][0]["layers"][0]["layout"]["split"]["ratio"] == .5
 
 

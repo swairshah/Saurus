@@ -1,7 +1,7 @@
 import AppKit
 
 // The old view can remain first responder for several network round trips.
-// Keep keystrokes attached to the create request until its own view mounts.
+// Hold keystrokes for a new or previously hidden pane until its own view mounts.
 @MainActor final class TerminalLaunchInput {
   enum Input {
     case native(NSEvent)
@@ -69,8 +69,7 @@ extension Host {
       return
     }
     cancelSelectionRequest()
-    let launch = TerminalLaunchInput()
-    terminalLaunch = launch
+    let launch = holdTerminalInput()
     let token = UUID().uuidString
     routes[token] = { [weak self, weak launch] message in
       guard let self else { return }
@@ -89,13 +88,21 @@ extension Host {
       workspace?.refresh()
     }
     bridge.send(method, args, id: token)
+  }
+
+  @discardableResult
+  func holdTerminalInput(for pane: String? = nil) -> TerminalLaunchInput {
+    let launch = TerminalLaunchInput()
+    launch.pane = pane
+    terminalLaunch = launch
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak launch] in
       guard let self, let launch, terminalLaunch === launch else { return }
       cancelSelectionRequest()
       if !launch.events.isEmpty || launch.overflow {
-        workspace?.show("The new terminal took too long to open. Pending input was discarded.")
+        workspace?.show("The terminal took too long to open. Pending input was discarded.")
       }
     }
+    return launch
   }
 
   func deliverLaunchInput() {

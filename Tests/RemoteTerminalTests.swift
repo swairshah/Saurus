@@ -674,5 +674,18 @@ struct TestPaneWindow: View {
   #expect(elapsed < .milliseconds(480))
   try await waitFor("shared pane focus") { h.pendingTabFocus == nil }
   #expect(ws.block?.id == panes[0].0)
+  ws.perform("pane.zoom")
+  try await waitFor("zoom hiding right split") {
+    h.tab?.zoom == panes[0].0 && h.surfaces[panes[1].0] == nil
+  }
+  try #require(ws.handle(press("]", 30, .command)))
+  try #require(ws.block?.id == panes[1].0 && h.tab?.zoom.isEmpty == true)
+  try #require(ws.handle(press("d", 2)))
+  try await waitFor("typing immediately after leaving zoom") {
+    h.pendingTabFocus == nil && h.terminalLaunch == nil &&
+      h.surfaces[panes[1].0]?.session.readViewportText()?.contains("ready>bd") == true
+  }
+  #expect(h.tab?.zoom.isEmpty == true && h.tab?.tiledZoom.isEmpty == true)
+  #expect(left.session.readViewportText()?.contains("echo-testacd") == false)
   #expect(ws.notice.isEmpty)
 }

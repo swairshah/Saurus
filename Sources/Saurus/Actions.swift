@@ -693,6 +693,10 @@ extension Workspace {
         guard target != key else { return }
         let previous = surface?.attachedPlatformView
         select(h, w, block: target)
+        // Leaving a zoom can reveal a split with no native view yet.
+        if h.block?.id == target, h.surfaces[target]?.ready == false {
+          h.holdTerminalInput(for: target)
+        }
         // The next event can already be in AppKit's queue. Move the first
         // responder now if both terminals are mounted in this same window.
         if let window, let previous, window.firstResponder === previous,
