@@ -170,6 +170,8 @@ The [light](docs/screenshots/workspace-light.png) and [dark](docs/screenshots/wo
 
 Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 30 seconds, the maximum is 600 and zero disables undo. Disconnecting releases those processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
 
+If another client on Rex Server closes and immediately restores a pane, tab or session you’re viewing, Saurus reconnects the display to the original shell. A hidden session keeps its saved terminal size and resumes output when you return.
+
 In **Settings → Interface → Quick Terminal**, record a global shortcut and choose This Mac or a configured host. **Customize quick terminal** selects a display, pin edge, width, height and toolbar behavior. Choose Custom to adjust pane style and transparency independently. Escape hides the panel. The server keeps its **Quick Terminal** session. The screen sharing switch requests that macOS exclude the panel. Some capture apps may still record it.
 
 Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
