@@ -457,7 +457,7 @@ final class Workspace: ObservableObject {
       let replay = msg.text("type") == "replay"
       if !replay && !bytes.isEmpty && !h.watching.contains(id) { h.unseenOutput.insert(id) }
       let wasAlternate = surface.display.alternateScreen
-      surface.display.receive(bytes, replay: replay)
+      surface.display.receive(bytes, replay: replay, serverReplies: h.usesPublicBridge)
       // A shell was free to reflow on the owner's grid. A full-screen
       // program started in that same pane now needs the foreground grid.
       // The replacement replay must never cause a second handoff.

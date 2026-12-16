@@ -128,7 +128,7 @@ final class TerminalDisplay {
     surface?.session.receiveReplay(Data("\u{1b}[?25l".utf8))
     hidden = true
   }
-  func receive(_ data: Data, replay: Bool) {
+  func receive(_ data: Data, replay: Bool, serverReplies: Bool = false) {
     guard let session = surface?.session else { return }
     let priorColor = stream.cursorColor
     if replay {
@@ -141,7 +141,13 @@ final class TerminalDisplay {
     reveal()
     let output = stream.render(data)
     if stream.cursorColor != priorColor { updateColor() }
-    if replay { session.receiveReplay(output) } else if !output.isEmpty { session.receive(output) }
+    // Public servers already answer terminal queries. Use Ghostty's
+    // reply-suppressed write without resetting live cursor or stream state.
+    if replay || serverReplies {
+      session.receiveReplay(output)
+    } else if !output.isEmpty {
+      session.receive(output)
+    }
     applyStyle()
     // The final PTY bytes and a replacement snapshot can arrive after the
     // process exit notification and can themselves contain a show-cursor.
