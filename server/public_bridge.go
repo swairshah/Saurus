@@ -22,6 +22,7 @@ type publicDesktop struct {
 	*publicClient
 	config         M
 	orderedWrites  bool
+	orderedResizes bool
 	clientID       string
 	prepared       string
 	preparedAt     time.Time
@@ -783,11 +784,16 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 
 func (d *publicDesktop) readActions(v M) {
 	actions := M{}
-	d.orderedWrites = false
+	d.orderedWrites, d.orderedResizes = false, false
 	rows := asMaps(v, "actions")
 	for _, a := range rows {
-		if str(a, "kind") == "block" && str(a, "name") == terminal+".write" {
-			d.orderedWrites = true
+		if str(a, "kind") == "block" {
+			switch str(a, "name") {
+			case terminal + ".write":
+				d.orderedWrites = true
+			case terminal + ".resize":
+				d.orderedResizes = true
+			}
 		}
 		if str(a, "kind") == "lua" && str(a, "name") != "" {
 			actions[str(a, "name")] = a
@@ -1531,8 +1537,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if s := d.streams[bid]; s != nil {
 				watchedSID = s.sid
 			}
-			ordered := d.orderedWrites && method == "block.method" && str(p, "method") == "write" &&
-				(watchedSID != "" || d.background[bid].paused || str(p, "creator_name") == terminal)
+			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
 			if len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
 				deferred <- msg
 				barrier = true
@@ -1583,11 +1588,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					receipts = collectWrites(msg, args, incoming, deferred)
 				}
 				if ordered {
-					// Rex serializes client.action in arrival order. Direct
-					// block.method calls may run out of order on the server.
+					// Rex serializes client.action in arrival order. Queue
+					// measured grid changes alongside the keys that follow them.
 					method = "client.action"
+					args["action"] = terminal + "." + str(args, "method")
 					delete(args, "method")
-					args["action"] = terminal + ".write"
 				}
 				id, sendErr := d.sendControl("desktop:", method, args)
 				if sendErr != nil {
@@ -1601,8 +1606,8 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 						return err
 					}
 				}
-				// A pre-mount theme can travel alongside the handshake. Keep
-				// writes and individual resizes ordered on all bridge versions.
+				// A pre-mount theme can travel alongside the handshake.
+				// Older hosts still need a reply before each subsequent resize.
 				if input && !readOnly && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
 					write := pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
 					if str(p, "method") == "resize" && d.launchTicket != nil && d.preparing(d.prepared) &&

@@ -18,6 +18,24 @@ type pendingWrite struct {
 	launch   string
 }
 
+// Only a live terminal can use the terminal resize action. In particular,
+// a plugin block may provide its own method named resize. The initial
+// measurement still travels with the watch and the ownership request.
+func (d *publicDesktop) orderedInput(p M, watchedSID string) bool {
+	if !d.orderedWrites {
+		return false
+	}
+	bid := str(p, "block_id")
+	switch str(p, "method") {
+	case "write":
+		return watchedSID != "" || d.background[bid].paused || str(p, "creator_name") == terminal
+	case "resize":
+		return d.orderedResizes && d.streams[bid] != nil &&
+			first(str(p, "session_id"), watchedSID) == watchedSID
+	}
+	return false
+}
+
 // AppKit measures the original half of a split before the new view is
 // ready. Its outstanding resize must not block the new pane's measurement.
 // Preserve every other write barrier, including a second resize.

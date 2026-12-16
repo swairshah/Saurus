@@ -351,6 +351,53 @@ def ordered_input():
             assert latency < 1.5 * rtt, latency
 
 
+def ordered_resizes():
+    # A split drag changes two Ghostty grids on every tick. The final
+    # character must see the last size, even if no reply has arrived yet.
+    rtt = .120
+    command = ("import os, tty; tty.setraw(0); os.write(1, b'ready>'); "
+               "key = os.read(0, 1); os.write(1, key + str(os.get_terminal_size().columns).encode()); "
+               "os.read(0, 1)")
+    shell = ["--json", "--shell=none", "--", sys.executable, "-c", command]
+
+    def grid(width):
+        return dict(cols=width, rows=25, cell_width_px=9, cell_height_px=18)
+
+    with endpoint(REX) as lab, delayed(lab, rtt) as address:
+        first = json.loads(lab("new", "drag", *shell))["initial_windows"][0]["block_ids"][0]
+        second = json.loads(lab("split", "--split", "right", "-b", first, *shell))["block_ids"][0]
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            send("saurus.watch", blocks=[first, second], sizes={first: grid(55), second: grid(55)})
+            for bid in (first, second):
+                replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+                assert b"ready>" in b64decode(replay["data"])
+            requests = []
+            for i in range(1, 19):
+                time.sleep(.016)
+                for bid, width in ((first, 55 + i), (second, 55 - i)):
+                    requests.append(send.start("block.method", block_id=bid, method="resize", args=grid(width)))
+            start = time.monotonic()
+            keys = [send.start("block.method", block_id=bid, method="write", args={"data": key})
+                    for bid, key in ((first, "a"), (second, "b"))]
+            for bid, expected in ((first, b"a73"), (second, b"b37")):
+                result = b""
+                while len(result) < len(expected):
+                    result += b64decode(until(lambda m: m["type"] == "output" and m["block_id"] == bid)["data"])
+                assert result == expected, result
+            elapsed = time.monotonic() - start
+            for token in requests:
+                assert send.finish(token) == {}
+            for token in keys:
+                assert send.finish(token)["bytes_written"] == 1
+            for bid, expected in ((first, 73), (second, 37)):
+                size = send("block.method", block_id=bid, method="size", args={})
+                assert (size["columns"], size["rows"], size["cell_width_px"], size["cell_height_px"]) == (
+                    expected, 25, 9, 18), size
+            print(f"120 ms RTT, both terminals echoed on their final grids in {1000 * elapsed:.0f} ms")
+            assert elapsed < 3 * rtt, elapsed
+
+
 def forwarded_input(server):
     # Interleave a direct write, a forwarded shortcut and a local Lua
     # fallback. A release must never pass its press or run a second callback.
@@ -1098,6 +1145,7 @@ if __name__ == "__main__":
     many_sessions()
     many_sessions(restore=True)
     ordered_input()
+    ordered_resizes()
     input_during_handoff()
     recover_stream()
     prefetch_input()

@@ -88,3 +88,37 @@ func TestLaunchSiblingOrdering(t *testing.T) {
 		t.Fatal("watch bypassed an outstanding keystroke")
 	}
 }
+
+func TestOrderedTerminalResizes(t *testing.T) {
+	d := &publicDesktop{streams: map[string]*terminalStream{"pane": {sid: "s"}}}
+	resize := M{"block_id": "pane", "method": "resize"}
+	write := M{"block_id": "pane", "method": "write"}
+	var actions []any
+	for _, name := range []string{"write", "resize"} {
+		actions = append(actions, M{"kind": "block", "name": terminal + "." + name})
+	}
+	for _, tc := range []struct {
+		catalog         []any
+		writes, resizes bool
+	}{
+		{actions, true, true},
+		{actions[:1], true, false},
+		{actions[1:], false, false},
+		{append(actions[:1:1], M{"kind": "lua", "name": terminal + ".resize"}), true, false},
+		{nil, false, false},
+	} {
+		d.readActions(M{"actions": tc.catalog})
+		if d.orderedInput(write, "s") != tc.writes || d.orderedInput(resize, "s") != tc.resizes {
+			t.Fatalf("wrong queue after catalog update: %v", tc.catalog)
+		}
+		for _, p := range []M{
+			{"block_id": "plugin", "method": "resize"},
+			{"block_id": "pane", "method": "resize", "session_id": "other"},
+			{"block_id": "pane", "method": "input"},
+		} {
+			if d.orderedInput(p, "s") {
+				t.Fatal("ordered action for wrong target or method", p)
+			}
+		}
+	}
+}
