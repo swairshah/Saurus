@@ -259,7 +259,7 @@ struct Preferences: View {
     {
       pages.append("Remote Hosts")
     }
-    let themes = ws.themeNames.filter(matches)
+    let themes = ws.themeNames.filter { matches($0) || matches(ThemeLookup.identifier($0)) }
     let bindings = ws.shortcuts
     let query = ShortcutFilter(filter)
     let shortcuts = ws.shortcutChoices().filter {

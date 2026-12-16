@@ -241,7 +241,7 @@ extension ClientActions.Arguments {
     case "name":
       return action == "client.mode.enter"
         ? "Name of a shortcut mode from the Lua configuration."
-        : "Theme name or ID. Omit to choose a theme interactively."
+        : "Theme name, ID or partial match. Omit to open the theme picker."
     case "once": return "Leave the mode after the next matching shortcut."
     case "url": return "Complete URL including its scheme."
     case "path": return "Local path to a Ghostty theme or iTerm color file."

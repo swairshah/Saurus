@@ -59,7 +59,6 @@ import os
   // cannot tell us whether existing panes have dropped the previous palette.
   func check(_ scheme: TerminalSchemes, wide: Bool, extended: Bool) async throws {
     ws.dark = scheme.dark
-    ws.theme = scheme.name
     ws.prefs["terminal.colors.display_p3"] = String(wide)
     ws.prefs[scheme.dark ? "themes.dark.extended_palette" : "themes.light.extended_palette"] =
       String(extended)
@@ -71,7 +70,15 @@ import os
     expected.append(response("10", item.foreground))
     expected.append(response("11", item.background))
     expected.append(response("12", try #require(item.cursorColor)))
-    ws.updateAppearance()
+    let inactive = scheme.dark ? ws.dayTheme : ws.nightTheme
+    if extended {
+      ws.perform("client.theme.change", ["name": scheme.identifier], fromAPI: true)
+    } else {
+      let mode = scheme.dark ? "dark" : "light"
+      ws.perform("client.setting.themes.\(mode).palette", ["value": scheme.identifier], fromAPI: true)
+    }
+    try #require(ws.theme == scheme.name)
+    #expect((scheme.dark ? ws.dayTheme : ws.nightTheme) == inactive)
     // Ghostty applies changes asynchronously. The first read can still
     // contain the previous palette. Poll without applying the settings again.
     for attempt in 0...3 {

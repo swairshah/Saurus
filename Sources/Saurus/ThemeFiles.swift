@@ -73,6 +73,47 @@ enum ThemeFile {
   }
 }
 
+enum ThemeLookup {
+  static func identifier(_ name: String) -> String {
+    name.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+      .lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+  }
+
+  // Direct setting assignments accept a name or ID. The Change Theme action
+  // also accepts fragments. Preserve the catalog order for equally good hits.
+  static func resolve(
+    _ text: String, among names: [String], fuzzy: Bool,
+    preferred: (String) -> Bool = { _ in true }
+  ) -> String? {
+    if names.contains(text) { return text }
+    let query = identifier(text)
+    guard !query.isEmpty else { return nil }
+    let needle = query.filter { $0 != "-" }
+    var best: (name: String, rank: (Int, Int, Int))?
+    for name in names {
+      let id = identifier(name)
+      if id == query { return name }
+      guard fuzzy else { continue }
+      let flat = id.filter { $0 != "-" }
+      let score: Int
+      if flat == needle { score = 0 }
+      else if flat.hasPrefix(needle) { score = 1 }
+      else if flat.contains(needle) { score = 2 }
+      else {
+        guard needle.count >= 3 else { continue }
+        var rest = needle[...]
+        for letter in flat where rest.first == letter { rest.removeFirst() }
+        guard rest.isEmpty else { continue }
+        score = 3
+      }
+      let rank = (score, preferred(name) ? 0 : 1, flat.count)
+      if let best, best.rank <= rank { continue }
+      best = (name, rank)
+    }
+    return best?.name
+  }
+}
+
 extension Workspace {
   var theme: String {
     get { dark ? nightTheme : dayTheme }
@@ -148,7 +189,7 @@ extension Workspace {
         ], block: id)
     }
   }
-  func chooseTheme(dark: Bool, requested: String) {
+  func chooseTheme(dark: Bool, requested: String, fuzzy: Bool = false) {
     let selected = dark ? nightTheme : dayTheme
     func apply(_ name: String) {
       guard themeNames.contains(name) else {
@@ -159,7 +200,15 @@ extension Workspace {
       commitAppearance()
     }
     if !requested.isEmpty {
-      apply(requested)
+      if let scheme = TerminalSchemes.byIdentifier[requested], customThemes[requested] == nil {
+        apply(scheme.name)
+      } else if let match = ThemeLookup.resolve(
+        requested, among: themeNames, fuzzy: fuzzy, preferred: { self.colors($0).isDark == dark })
+      {
+        apply(match)
+      } else {
+        show("Unknown theme \(requested)")
+      }
       return
     }
     palette = Palette(
@@ -167,7 +216,7 @@ extension Workspace {
       choices: themeNames.filter { colors($0).isDark == dark || $0 == selected }.map { name in
         Choice(
           id: name, title: name, icon: selected == name ? "checkmark" : "swatchpalette",
-          run: { apply(name) })
+          keywords: ThemeLookup.identifier(name), run: { apply(name) })
       })
   }
 }

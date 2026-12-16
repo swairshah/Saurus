@@ -43,6 +43,8 @@ struct TerminalSchemes {
     }
   }()
   static let byName = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+  var identifier: String { ThemeLookup.identifier(name) }
+  static let byIdentifier = Dictionary(uniqueKeysWithValues: all.map { ($0.identifier, $0) })
   func definition(_ p3: Bool) -> GhosttyThemeDefinition { p3 ? wide : standard }
 }
 

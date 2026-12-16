@@ -205,7 +205,7 @@ extension Workspace {
       }
     case "client.theme.import": importTheme(path: a.text("path"))
     case "client.theme.change":
-      chooseTheme(dark: dark, requested: a.text("name").nonempty ?? a.text("value"))
+      chooseTheme(dark: dark, requested: a.text("name").nonempty ?? a.text("value"), fuzzy: true)
     case "client.setting.themes.light.palette", "client.setting.themes.dark.palette":
       chooseTheme(dark: name.contains(".dark."), requested: a.text("value"))
     case "client.appearance.switch_mode":
