@@ -154,6 +154,38 @@ def fullscreen(server):
             print(f"{Path(server).name} handed off a new full-screen tab at 87x31 with one replay and one echo.")
 
 
+def packaged_restore():
+    """Open the Mac app directly on a saved session, with other sessions available."""
+    connections = []
+    with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120, connections=connections) as address:
+        local("new", "Local", "--shell=none", "--", "/bin/cat")
+        spec = json.dumps({"host": {"label": "Delay", "endpoints": [address]}})
+        host = json.loads(local("api", "call", "hosts.put", spec))["host"]["id"]
+
+        def shell(label):
+            result = json.loads(lab("new", label, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                    "stty raw -echo; printf 'ready>'; exec /bin/cat"))
+            return result["session_id"], result["initial_windows"][0]["block_ids"][0]
+
+        others = [shell(f"other-{i}")[1] for i in range(3)]
+        sid, bid = shell("saved")
+        wid = json.loads(lab("session", "inspect", sid, "--json"))["windows"][0]["window_id"]
+
+        def owner(pane):
+            return json.loads(lab("block", "call", "size", "-b", pane)).get("owner")
+
+        def screen(pane):
+            return lab("capture", "-b", pane, "--trim").strip()
+
+        with desktop(local, False, last_window=(host, sid, wid)) as client:
+            wait_for("saved window grid", lambda: owner(bid))
+            local("-C", client, "do", "pane.send_key", "key=x")
+            wait_for("input on the saved tab", lambda: screen(bid) == "ready>x")
+            assert all(not owner(pane) and screen(pane) == "ready>" for pane in others)
+            assert len(connections) == 2, "expected one control and one terminal connection"
+            print("Packaged Saurus restored the saved remote tab and typed only in that pane.")
+
+
 def packaged():
     """Drive the actions behind the Mac shortcuts, using only disposable profiles."""
     with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120) as address:
@@ -232,6 +264,7 @@ if __name__ == "__main__":
     for server in (REX, SAURUS):
         fullscreen(server)
     if args.packaged:
+        packaged_restore()
         packaged()
     if args.native:
         for server in (REX, SAURUS):

@@ -51,7 +51,7 @@ def desktop_copy(home, env, reference):
 
 
 @contextmanager
-def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None):
+def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -114,6 +114,11 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None):
     options = []
     if not reference and not fresh:
         options = ["-preferences", '{ "general.client.remote_control" = "true"; }']
+    if not reference and last_window:
+        # Supply the saved selection as a launch argument for the disposable
+        # profile. Leave the installed application's preferences untouched.
+        saved = "(" + ",".join(json.dumps(part) for part in last_window) + ")"
+        options.extend(["-lastWorkspace." + env["SAURUS_SOCKET"], saved])
     try:
         target = ["-a", app, launch_url] if launch_url else [app]
         output(*args, *target, "--args", marker, root, "-ApplePersistenceIgnoreState", "YES",
