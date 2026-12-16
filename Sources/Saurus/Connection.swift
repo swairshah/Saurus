@@ -802,9 +802,27 @@ final class AccessibleTerminal: AppTerminalView {
     super.layout()
     linkSurface?.display.sampleAfterOutput()
   }
+  override func becomeFirstResponder() -> Bool {
+    let accepted = super.becomeFirstResponder()
+    if accepted { linkSurface?.display.focusChanged() }
+    return accepted
+  }
+  override func resignFirstResponder() -> Bool {
+    let accepted = super.resignFirstResponder()
+    if accepted { linkSurface?.display.focusChanged() }
+    return accepted
+  }
+  override func viewDidHide() {
+    super.viewDidHide()
+    linkSurface?.display.focusChanged()
+  }
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    linkSurface?.display.focusChanged()
+  }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    linkSurface?.display.sampleAfterOutput()
+    linkSurface?.display.moved(to: window)
     selectionCorners.update(self)
   }
   var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?

@@ -113,11 +113,10 @@ private struct PreviewCaret: NSViewRepresentable {
       old?.origin != cell.origin && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let frame = TerminalDisplay.cursorFrame(
       cell, shape: shape, width: thickness, flipped: layer.isGeometryFlipped)
-    view.cursor.backgroundColor = color
     TerminalDisplay.place(
       view.cursor, on: layer, frame: frame,
       rounded: rounded, glide: movement && old != nil && smooth,
-      opacity: shape <= 2 && (smooth || rounded) ? 0.65 : 1, visible: visible)
+      opacity: shape <= 2 && (smooth || rounded) ? 0.65 : 1, visible: visible, color: color)
     if movement, let old, !trail.isEmpty {
       TerminalDisplay.trail(from: old, to: cell, on: layer, style: trail)
     }

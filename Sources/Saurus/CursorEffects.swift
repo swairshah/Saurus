@@ -30,7 +30,9 @@ final class TerminalDisplay {
   private var smooth = false
   private var thickness: CGFloat = 1
   private var defaultShape = 2
-  private let cursor = CALayer()
+  let cursor = CALayer()
+  private var color = NSColor.textColor.cgColor
+  var blinking: Bool { tick != nil }
   private var custom: Bool { rounded || smooth }
   private var active: AppTerminalView? {
     guard let view = surface?.state.attachedPlatformView,
@@ -38,6 +40,30 @@ final class TerminalDisplay {
       !view.isHiddenOrHasHiddenAncestor
     else { return nil }
     return view
+  }
+
+  func moved(to window: NSWindow?) {
+    let center = NotificationCenter.default
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      center.removeObserver(self, name: name, object: nil)
+      if let window {
+        center.addObserver(self, selector: #selector(focusChanged), name: name, object: window)
+      }
+    }
+    focusChanged()
+  }
+
+  @objc func focusChanged(_ notification: Notification? = nil) {
+    tick?.cancel()
+    tick = nil
+    reveal()
+    previous = nil
+    cursor.removeAnimation(forKey: "cursorGlide")
+    // AppKit updates firstResponder only after the responder callbacks.
+    DispatchQueue.main.async { [weak self] in
+      self?.scheduleBlink()
+      self?.sampleAfterOutput()
+    }
   }
 
   func configure(_ ws: Workspace, _ target: Surface) {
@@ -51,8 +77,7 @@ final class TerminalDisplay {
       pendingStyle = true
     }
     let colors = ws.colors(ws.theme)
-    cursor.backgroundColor =
-      NSColor(Color(terminalHex: colors.cursorColor ?? colors.foreground, wide: ws.wideGamut))
+    color = NSColor(Color(terminalHex: colors.cursorColor ?? colors.foreground, wide: ws.wideGamut))
       .cgColor
     if !custom { cursor.removeFromSuperlayer() }
     stream.palette =
@@ -113,7 +138,7 @@ final class TerminalDisplay {
       tick?.cancel()
       tick = nil
     }
-    guard delay > 0, tick == nil, stream.visible, stream.atBoundary else { return }
+    guard delay > 0, tick == nil, stream.visible, stream.atBoundary, active != nil else { return }
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.tick = nil
@@ -164,28 +189,28 @@ final class TerminalDisplay {
         return
       }
       let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      let focused = self.active != nil
       if self.custom {
         let shape = self.stream.effectiveStyle == 0 ? self.defaultShape : self.stream.effectiveStyle
         let width = self.thickness / window.backingScaleFactor
-        let frame = Self.cursorFrame(
-          cell, shape: shape, width: width, flipped: layer.isGeometryFlipped)
-        let cursor = self.cursor
-        let glide =
-          motion && self.smooth && self.previous != nil && !cursor.isHidden && self.active != nil
+        let frame = focused ? Self.cursorFrame(
+          cell, shape: shape, width: width, flipped: layer.isGeometryFlipped) : cell
+        let glide = focused && motion && self.smooth && self.previous != nil && !self.cursor.isHidden
         Self.place(
-          cursor, on: layer, frame: frame, rounded: self.rounded,
+          self.cursor, on: layer, frame: frame, rounded: self.rounded,
           glide: glide && self.previous?.origin != cell.origin,
-          opacity: shape <= 2 ? 0.65 : 1, visible: true)
+          opacity: focused && shape <= 2 ? 0.65 : 1, visible: true,
+          color: self.color, outline: !focused)
       }
-      defer { self.previous = cell }
-      guard motion, self.active != nil, !self.style.isEmpty else { return }
+      defer { self.previous = focused ? cell : nil }
+      guard motion, focused, !self.style.isEmpty else { return }
       guard let start = self.previous, start.origin != cell.origin else { return }
       Self.trail(from: start, to: cell, on: layer, style: self.style)
     }
   }
   static func place(
     _ cursor: CALayer, on layer: CALayer, frame: CGRect, rounded: Bool, glide: Bool,
-    opacity: Float, visible: Bool
+    opacity: Float, visible: Bool, color: CGColor? = nil, outline: Bool = false
   ) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -194,6 +219,9 @@ final class TerminalDisplay {
       layer.addSublayer(cursor)
     }
     cursor.isHidden = !visible
+    cursor.borderWidth = outline ? 1 : 0
+    cursor.borderColor = outline ? color : nil
+    cursor.backgroundColor = outline ? nil : color
     cursor.zPosition = 5
     cursor.opacity = opacity
     cursor.cornerRadius = rounded ? min(frame.width / 2, frame.height / 2, 3) : 0
