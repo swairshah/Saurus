@@ -215,7 +215,12 @@ extension Workspace {
         ["value": mode == "light" || mode == "dark" ? mode : dark ? "light" : "dark"])
     case "client.setting.terminal.typography.font":
       if let font = a.text("value").nonempty {
+        guard self.font != font else { return true }
         self.font = font
+        // A family-specific face like Book may not exist in the new family.
+        // The picker and Lua action must choose the same default in every window.
+        prefs["terminal.typography.style"] = nil
+        UserDefaults.standard.set(prefs, forKey: "preferences")
         commitAppearance()
       } else {
         SettingsPanel.show(self, section: "Terminal")

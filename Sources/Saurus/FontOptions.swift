@@ -123,3 +123,59 @@ extension Preferences {
     }
   }
 }
+
+struct TerminalFontList {
+  let families: [String]
+  let monospaced: Set<String>
+
+  @MainActor init() {
+    let manager = NSFontManager.shared
+    families = manager.availableFontFamilies.sorted()
+    let fixed = manager.availableFontNames(with: .fixedPitchFontMask) ?? []
+    monospaced = Set(fixed.compactMap { NSFont(name: $0, size: 14)?.familyName })
+  }
+
+  func matches(_ query: String, fixed: Bool) -> [String] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return families.filter {
+      (!fixed || monospaced.contains($0)) && (term.isEmpty || $0.localizedCaseInsensitiveContains(term))
+    }
+  }
+}
+
+struct TerminalFontPicker: View {
+  let selected: String
+  let choose: (String) -> Void
+  @State private var fonts: TerminalFontList?
+  @State private var fixed = true
+  @State private var filter = ""
+
+  var body: some View {
+    VStack(spacing: 10) {
+      Picker("Font families", selection: $fixed) {
+        Text("Monospaced").tag(true)
+        Text("All Fonts").tag(false)
+      }.pickerStyle(.segmented).labelsHidden()
+      TextField("Filter Fonts", text: $filter)
+      let matches = fonts?.matches(filter, fixed: fixed) ?? []
+      List(matches, id: \.self) { family in
+        Button {
+          choose(family)
+        } label: {
+          HStack {
+            Text(family).font(.custom(family, size: 14))
+            Spacer()
+            if family == selected { Image(systemName: "checkmark") }
+          }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }.overlay {
+        if fonts != nil && matches.isEmpty { Text("No matching fonts").foregroundStyle(.secondary) }
+      }
+    }.padding(12).frame(width: 310, height: 360)
+      .onAppear {
+        let installed = TerminalFontList()
+        fonts = installed
+        fixed = installed.monospaced.contains(selected)
+      }
+  }
+}

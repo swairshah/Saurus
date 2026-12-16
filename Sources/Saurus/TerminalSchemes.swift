@@ -126,7 +126,10 @@ extension Workspace {
     dark = source.dark
     dayTheme = source.dayTheme
     nightTheme = source.nightTheme
-    font = source.font
+    if font != source.font {
+      prefs["terminal.typography.style"] = source.prefs["terminal.typography.style"]
+      font = source.font
+    }
     size = source.size
     style = source.style
     customThemes = source.customThemes

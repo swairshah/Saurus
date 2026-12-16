@@ -48,3 +48,25 @@ import Testing
   #expect(!ws.controller.renderedConfig.contains("font-variation ="))
   #expect(ws.typeface.weightOverride == nil)
 }
+
+@Test @MainActor func terminalFontPickerAndActions() throws {
+  _ = NSApplication.shared
+  let fonts = TerminalFontList()
+  #expect(fonts.matches("  mEnLo ", fixed: true).contains("Menlo"))
+  #expect(!fonts.matches("Helvetica", fixed: true).contains("Helvetica"))
+  #expect(fonts.matches("Helvetica", fixed: false).contains("Helvetica"))
+  #expect(fonts.matches("MissingFamilyForTest", fixed: false).isEmpty)
+  let ws = Workspace()
+  ws.prefs = ["terminal.typography.style": "Bold"]
+  ws.font = "Helvetica"
+  let other = Workspace()
+  other.prefs = ws.prefs
+  other.font = ws.font
+  ws.perform("client.setting.terminal.typography.font", ["value": "Helvetica"])
+  #expect(ws.typeface.style == "Bold")
+  ws.perform("client.setting.terminal.typography.font", ["value": "Menlo"])
+  other.copyAppearance(from: ws)
+  #expect(ws.typeface.face.fontName == "Menlo-Regular")
+  #expect(other.typeface.face.fontName == ws.typeface.face.fontName)
+  #expect(Workspace().typeface.face.fontName == ws.typeface.face.fontName)
+}

@@ -341,7 +341,6 @@ private struct SelectionSample: View {
 private struct FontSettings: View {
   @ObservedObject var ws: Workspace
   @State private var showing = false
-  @State private var filter = ""
   private var style: Binding<String> {
     Binding(
       get: { ws.typeface.style },
@@ -399,27 +398,10 @@ private struct FontSettings: View {
           .buttonStyle(.plain).padding(.vertical, 4).padding(.horizontal, 10)
           .background(.primary.opacity(0.07), in: Capsule())
           .popover(isPresented: $showing) {
-            VStack {
-              TextField("Filter Fonts", text: $filter).textFieldStyle(.roundedBorder)
-              List(
-                NSFontManager.shared.availableFontFamilies.sorted().filter {
-                  filter.isEmpty || $0.localizedCaseInsensitiveContains(filter)
-                }, id: \.self
-              ) { family in
-                Button {
-                  ws.font = family
-                  style.wrappedValue = family.hasPrefix("Iosevka") ? "Medium" : ""
-                  filter = ""
-                  showing = false
-                } label: {
-                  HStack {
-                    Text(family).font(.custom(family, size: 14))
-                    Spacer()
-                    if family == ws.font { Image(systemName: "checkmark") }
-                  }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-              }
-            }.padding(12).frame(width: 310, height: 330)
+            TerminalFontPicker(selected: ws.font) { family in
+              ws.perform("client.setting.terminal.typography.font", ["value": family])
+              showing = false
+            }
           }
       }.frame(height: 38)
       Divider()
