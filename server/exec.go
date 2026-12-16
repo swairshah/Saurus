@@ -110,6 +110,38 @@ func (p *luaProcess) stop() {
 		}
 	}()
 }
+
+// Only one Lua stack may run at once. A command can wait for I/O without
+// owning that stack, but the connection keeps its ordered request slot.
+// Capture all mutable runtime fields before parking and resume before
+// invoking any output callbacks.
+func (r *Runtime) processEvent(L *lua.LState, done <-chan struct{}, written <-chan error, deadline <-chan time.Time) (outputChunk, error) {
+	chunks := r.scope().chunks
+	var disconnected <-chan struct{}
+	if r.peer != nil {
+		disconnected = r.peer.done
+	}
+	if r.frame != nil && r.L == L {
+		defer r.park(L)()
+	}
+	select {
+	case chunk := <-chunks:
+		return chunk, nil
+	case <-done:
+		return outputChunk{}, nil
+	case err := <-written:
+		return outputChunk{}, err
+	case <-deadline:
+		return outputChunk{}, fmt.Errorf("timeout")
+	case <-disconnected:
+		return outputChunk{}, fmt.Errorf("client disconnected")
+	case <-r.stop:
+		return outputChunk{}, fmt.Errorf("configuration reloaded")
+	case <-r.d.stop:
+		return outputChunk{}, fmt.Errorf("server stopped")
+	}
+}
+
 func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int {
 	var deadline <-chan time.Time
 	if timeout >= 0 {
@@ -118,10 +150,6 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 		deadline = timer.C
 	}
 	scope := r.scope()
-	var peerDone chan struct{}
-	if r.peer != nil {
-		peerDone = r.peer.done
-	}
 	for {
 		if !p.running() {
 			n := len(scope.chunks)
@@ -134,16 +162,12 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 			}
 			return push(L, p.result, nil)
 		}
-		select {
-		case out := <-scope.chunks:
+		out, err := r.processEvent(L, p.done, nil, deadline)
+		if err != nil {
+			return push(L, nil, err)
+		}
+		if out.fn != nil {
 			r.callback(out)
-		case <-p.done:
-		case <-deadline:
-			return push(L, nil, fmt.Errorf("timeout"))
-		case <-peerDone:
-			return push(L, nil, fmt.Errorf("client disconnected"))
-		case <-r.d.stop:
-			return push(L, nil, fmt.Errorf("server stopped"))
 		}
 	}
 }
@@ -161,14 +185,11 @@ func (r *Runtime) handle(L *lua.LState, p *luaProcess) int {
 		result := make(chan error, 1)
 		go func(w io.Writer) { _, e := io.WriteString(w, data); result <- e }(p.stdin)
 		for {
-			select {
-			case e := <-result:
+			out, e := r.processEvent(L, nil, result, nil)
+			if out.fn == nil {
 				return push(L, true, e)
-			case out := <-r.scope().chunks:
-				r.callback(out)
-			case <-r.d.stop:
-				return push(L, nil, fmt.Errorf("server stopped"))
 			}
+			r.callback(out)
 		}
 	})
 	method("close_stdin", func(L *lua.LState) int {

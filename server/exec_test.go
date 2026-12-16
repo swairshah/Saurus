@@ -106,3 +106,80 @@ end}`
 		t.Fatalf("session command lost the CLI action context: %v", got)
 	}
 }
+
+func TestLuaProcessSuspension(t *testing.T) {
+	f := setup(t)
+	other := &Peer{ID: "client:other", Info: M{"kind": "app"}, done: make(chan struct{})}
+	code := `
+ local marker = 0
+ rex.action{name="bump",title="Bump",run=function() marker=marker+1;return marker end}
+ rex.action{name="run",title="Sleep",run=function(ctx,a)
+  local before=marker
+  local argv={"/bin/sh","-c",'touch "$1"; while [ ! -f "$2" ]; do sleep .02; done; printf complete',"gate",a.ready,a.finish}
+  local result
+  rex.client.queue("first",{name=a.kind})
+  if a.kind=="stream" then
+    local text=""
+    local h=assert(rex.exec.start(argv,{timeout=5,stdout=function(s)
+     assert(rex.client_id==ctx.client_id and rex.args.kind==a.kind)
+     text=text..s
+    end}))
+    result=assert(h:wait())
+    assert(text=="complete")
+  else
+    result=assert(rex.exec(argv,{timeout=5}))
+    assert(result.stdout=="complete")
+  end
+  assert(result.ok and rex.client_id==ctx.client_id and rex.args.kind==a.kind)
+  rex.client.queue("last",{name=a.kind})
+  return marker-before
+ end}`
+	if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	for _, kind := range []string{"sync", "stream", "reload"} {
+		dir := t.TempDir()
+		ready, finish := dir+"/ready", dir+"/finish"
+		out := make(chan routeResult, 1)
+		go func() {
+			data, err := f.d.action(f.p, "client.action", M{"action": "run", "args": M{"kind": kind, "ready": ready, "finish": finish}})
+			out <- routeResult{data, err}
+		}()
+		for end := time.Now().Add(3 * time.Second); ; {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("process did not start")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if kind == "reload" {
+			f.call("server.config_reload", M{})
+		} else {
+			if _, err := f.d.action(other, "client.action", M{"action": "bump"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(finish, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case result := <-out:
+			if kind == "reload" {
+				var failure *requestError
+				if !errors.As(result.err, &failure) || failure.code != "conflict" {
+					t.Fatal(result)
+				}
+				continue
+			}
+			data, _ := result.value.(M)
+			if result.err != nil || num(data, "result", 0) != 1 || len(list(data, "client_actions")) != 2 {
+				t.Fatalf("%s: %v %v", kind, data, result.err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("action remained suspended")
+		}
+	}
+}
