@@ -159,12 +159,21 @@ type terminalOpen struct {
 }
 
 func (r *publicClient) openGroup(group []*terminalOpen) error {
+	if err := r.prepareGroup(group); err != nil {
+		return err
+	}
+	r.greetGroup(group)
+	return nil
+}
+
+// Once the control replies are in, the addressed panes can accept input.
+// Completing the data upgrade and greeting needs no further control reads.
+func (r *publicClient) prepareGroup(group []*terminalOpen) error {
 	var batch controlBatch
 	for _, o := range group {
 		if o.dial == nil {
 			o.dial = r.startTerminalDial()
 		}
-		defer o.dial.cancel()
 		o.ticket = batch.add("data.connect", M{"session_id": o.sid, "block_id": o.bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
 		// Ownership and resize must both finish before the greeting
 		// starts the snapshot, regardless of their server-side order.
@@ -178,6 +187,7 @@ func (r *publicClient) openGroup(group []*terminalOpen) error {
 		}
 	}
 	if err := r.exchange(batch, 12*time.Second); err != nil {
+		cancelGroup(group)
 		return err
 	}
 	// Only a pane without a recent focus probe needs another round trip.
@@ -193,9 +203,9 @@ func (r *publicClient) openGroup(group []*terminalOpen) error {
 		o.claim = o.own(&claims, mode)
 	}
 	if err := r.exchange(claims, 12*time.Second); err != nil {
+		cancelGroup(group)
 		return err
 	}
-	var greetings sync.WaitGroup
 	for _, o := range group {
 		for _, q := range []*controlQuery{o.ticket, o.grid, o.claim} {
 			if q != nil && q.err != nil {
@@ -203,6 +213,20 @@ func (r *publicClient) openGroup(group []*terminalOpen) error {
 				break
 			}
 		}
+	}
+	return nil
+}
+
+func cancelGroup(group []*terminalOpen) {
+	for _, o := range group {
+		o.dial.cancel()
+	}
+}
+
+func (r *publicClient) greetGroup(group []*terminalOpen) {
+	defer cancelGroup(group)
+	var greetings sync.WaitGroup
+	for _, o := range group {
 		if o.err == nil {
 			greetings.Go(func() {
 				o.stream, o.err = r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
@@ -210,7 +234,6 @@ func (r *publicClient) openGroup(group []*terminalOpen) error {
 		}
 	}
 	greetings.Wait()
-	return nil
 }
 
 func (o *terminalOpen) own(batch *controlBatch, mode string) *controlQuery {

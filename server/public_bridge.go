@@ -706,9 +706,17 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 				d.prepared = ""
 			}
 		}
-		if err := d.openGroup(group); err != nil {
+		if err := d.prepareGroup(group); err != nil {
 			return nil, nil, err
 		}
+		// A first visit can spend several round trips on the data socket.
+		// Keep the ordered input path available once the whole visible
+		// group has valid tickets, ownership replies and grid dimensions.
+		if handoff == nil && firstErr == nil && len(group) == len(opens) &&
+			!slices.ContainsFunc(group, func(o *terminalOpen) bool { return o.err != nil }) {
+			return nil, &mountBatch{restoring: group, session: selected, greeting: true}, nil
+		}
+		d.greetGroup(group)
 		if err := d.finishOpens(group); firstErr == nil {
 			firstErr = err
 		}
@@ -734,6 +742,7 @@ func (d *publicDesktop) finishOpens(group []*terminalOpen) error {
 type mountBatch struct {
 	pending   *pendingBatch
 	opening   <-chan *terminalStream
+	greeting  bool
 	panes     []*terminalOpen
 	restoring []*terminalOpen
 	session   string
@@ -741,6 +750,10 @@ type mountBatch struct {
 }
 
 func (m *mountBatch) run(r *publicClient) error {
+	if m.greeting {
+		r.greetGroup(m.restoring)
+		return nil
+	}
 	if m.pending != nil {
 		return r.receiveBatch(m.pending, 12*time.Second)
 	}
@@ -1226,13 +1239,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				awaitingMount = nil
 				var h *gridHandoff
 				h, mounting, err = d.watch(p)
-				if err == nil {
-					sid := str(p, "prefetch_session_id")
-					if mounting != nil && len(mounting.restoring) > 0 {
-						// Cancel old previews now. Open the new set once restored
-						// streams are registered so they get only one ticket.
-						sid = ""
+				sid := str(p, "prefetch_session_id")
+				if err == nil && mounting != nil && len(mounting.restoring) > 0 {
+					// Keep this session's other previews warm. Cancel the old
+					// session now, then add new previews after the mount so
+					// visible panes don't receive a second ticket.
+					if sid != d.previewSession {
+						if e := d.prefetch(""); e != nil {
+							return e
+						}
 					}
+				} else if err == nil {
 					if e := d.prefetch(sid); e != nil {
 						return e
 					}
