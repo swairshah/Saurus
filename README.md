@@ -108,7 +108,13 @@ Right-click a tab to rename it, move it one position or send it to another sessi
 
 macOS opens `saurus://` links in Saurus. Saurus leaves the system handler for `rex://` alone. Inside a Saurus terminal, ⌘-click either kind of session link or right-click to open or copy it. **Settings → Terminal → Links that open apps** controls whether opening it requires confirmation.
 
-To open the active tab in another Mac window, choose **Move Tab to New Window** from the command palette. For a floating pane, use ⌥⇧⌘ plus an arrow key to move its window, or drag its title. **Move Pane to Tab…** and **Move Pane to New Tab** preserve the floating pane’s size, position and running process.
+To open the active tab in another Mac window, choose **Move Tab to New Window** from the command palette. **Move Pane to Tab…** and **Move Pane to New Tab** preserve a floating pane’s size, position and running process.
+
+**Floating panes in the development build**
+
+In a split tab, press ⌥⌘Return to float the focused pane. Drag its title or press ⌥⇧⌘ with an arrow key to move it by 10% of the workspace. Position it over the edge of a tile and press ⌥⌘Return again to dock it there. To start another shell while keeping the last tile in place, choose **Pane → New Floating Pane**.
+
+Press ⌥⌘M to minimize the focused floating window. Press it again to restore that window. Use ⌥⇧⌘Return to hide the group or bring all the floating windows back.
 
 Press ⌘Y for Quick Look. It starts at the file or web link under the pointer and includes other visible links in the pane. Use ← and → to step through them. Space or Escape closes the window. For a single link, ⇧⌘-click it or choose **Quick Look** from its context menu. That menu also offers **Open Link** and **Copy Link**.
 
