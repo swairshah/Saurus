@@ -151,6 +151,24 @@ func TestQuickFailurePolicy(t *testing.T) {
 		}
 	}
 }
+func TestPaneUpdatesPreserveLayoutEvents(t *testing.T) {
+	c := &publicClient{changed: make(chan struct{}, 1), metadata: map[string]bool{}, revisions: map[string]bool{}}
+	pane := M{"session_id": "s", "block_id": "b"}
+	for _, event := range []string{"title_changed", "process_changed", "pwd_changed", "program_status_changed", "program_status_removed"} {
+		c.event(wireEvent("terminal."+event, pane))
+		if !c.metadata["b"] || len(c.revisions) != 0 || c.refreshList || len(c.changed) != 1 {
+			t.Fatalf("unexpected refresh for %s", event)
+		}
+		delete(c.metadata, "b")
+		<-c.changed
+	}
+	c.event(wireEvent("session_view_changed", pane))
+	c.event(wireEvent("terminal.process_changed", pane))
+	if !c.revisions["s"] || !c.metadata["b"] {
+		t.Fatal("coalescing a process event lost the concurrent layout change")
+	}
+}
+
 func TestPublicEventDelivery(t *testing.T) {
 	c := &publicClient{changed: make(chan struct{}, 1), exits: map[string]M{}, metadata: map[string]bool{}, revisions: map[string]bool{}}
 	c.event(wireEvent("terminal.child_exited", M{"session_id": "s", "block_id": "b", "exit_code": float64(7)}))

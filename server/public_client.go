@@ -105,6 +105,7 @@ func (r *publicClient) event(e M) {
 	case "block_event":
 		switch str(p, "name") {
 		case "child_exited":
+			r.revisions[sid] = true
 			if _, ok := r.exits[bid]; !ok {
 				r.exitOrder = append(r.exitOrder, bid)
 			}
@@ -113,12 +114,16 @@ func (r *publicClient) event(e M) {
 				r.exitOrder = r.exitOrder[1:]
 			}
 			r.exits[bid] = obj(p, "payload")
-		case "title_changed", "pwd_changed", "process_changed", "program_status_changed", "program_status_removed", "step_changed":
+		case "step_changed":
+			r.revisions[sid] = true
+		case "title_changed", "pwd_changed", "process_changed", "program_status_changed", "program_status_removed":
+			// These fields come from the block itself. Re-reading the
+			// window tree first would stall a foreground handoff for an
+			// extra round trip. Layout events still invalidate that tree.
 		default:
 			return
 		}
 		r.metadata[bid] = true
-		r.revisions[sid] = true
 	default:
 		return
 	}
