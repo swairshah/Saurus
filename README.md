@@ -9,7 +9,7 @@ Saurus is a macOS terminal modeled on Rex. It works with Rex Server and supports
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.png">
-  <img width="100%" src="docs/screenshots/workspace-light.png" alt="Saurus with Neovim editing a Lua plugin configuration beside two shells showing Git changes and running sessions. The sidebar shows program icons and a blue completion dot on Claude under Landing page.">
+  <img width="100%" src="docs/screenshots/workspace-light.png" alt="Saurus with Neovim editing a Lua plugin configuration beside two shells showing Git changes and running sessions. The sidebar shows program icons and a blue completion dot on the Claude icon for the Landing page tab.">
 </picture>
 
 <p align="center">
@@ -31,7 +31,7 @@ The Mac app renders each pane with libghostty. A separate Go server manages the 
 
 If Homebrew asks for trust, run `brew trust --cask swairshah/tap/saurus` for the app or `brew trust --formula swairshah/tap/saurus-server` for the server, then retry the install.
 
-With the CLI installed, run `saurus version` to check the build and `saurus ls` to list sessions.
+Open Saurus from Applications or run `open -a Saurus`. With the CLI installed, run `saurus version` to check the build and `saurus ls` to list sessions.
 
 The app and CLI share your local server by default. To run the server as a user service, use `brew services start swairshah/tap/saurus-server` before opening the app or starting sessions. If a server is already running, leave it in place until you can end its sessions. Use `brew upgrade --cask swairshah/tap/saurus` and `brew upgrade swairshah/tap/saurus-server` for updates.
 
@@ -86,9 +86,9 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
 | ⌘, · ⇧⌘, | Settings · diagnostics |
 
-In the development build, closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
+Closing the last tab in a session returns you to the most recently used pane that is still open. This works across connected hosts and when **Closing last tab** is set to keep the empty session. Press ⇧⌘T to reopen the tab you closed.
 
-In the development build, **Autobalance splits** gives adjacent panes equal widths or heights as you open and close them. Drag a divider or move it with the keyboard to keep a custom size. Drag near the middle to snap to 50%. Run **Balance Splits** in the command palette to reset the tab. To keep exact ratios from commands such as `saurus split --ratio 35`, turn off **Settings → Interface → Splits & Focus → Autobalance splits**.
+**Autobalance splits** gives adjacent panes equal widths or heights as you open and close them. Drag a divider or move it with the keyboard to keep a custom size. Drag near the middle to snap to 50%. Run **Balance Splits** in the command palette to reset the tab. To keep exact ratios from commands such as `saurus split --ratio 35`, turn off **Settings → Interface → Splits & Focus → Autobalance splits**.
 
 Double-click the blank area by the red, yellow and green window buttons to fit the window to the screen. Double-click it again to restore the previous size. Drag the same area to move the window.
 
@@ -130,7 +130,7 @@ Use **Settings → Interface** to place the toolbar above, below, left or right.
 
 Swipe left with two fingers to hide the left sidebar and right to show it. A right-hand sidebar mirrors those directions. Settings supports Option-swipe and disabling gestures. Vertical scrolling still goes to the terminal. The canvas handles its own panning.
 
-Choose **System Settings → Appearance → Show scroll bars → Always** to keep a scroll bar beside each terminal and the sidebar in the development build. In overlay mode the terminal scroll bar appears as you scroll or resize the window. Incoming output leaves it hidden. Drag the thumb to move through terminal history or a frozen copy of the screen in Copy Mode.
+Choose **System Settings → Appearance → Show scroll bars → Always** to keep a scroll bar beside each terminal and the sidebar. In overlay mode the terminal scroll bar appears as you scroll or resize the window. Incoming output leaves it hidden. Drag the thumb to move through terminal history or a frozen copy of the screen in Copy Mode.
 
 The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
 
@@ -164,7 +164,7 @@ In **Settings → Interface → Quick Terminal**, record a global shortcut and c
 
 Enable **Settings → Developer → New quick switcher** to search sessions, panes and reporting processes together with ⌘K or ⌘P. Status rows include the app, report ID, message and progress when available. Choosing one focuses its pane.
 
-⌘N creates a session on the current host. ⌘T opens a tab in the current session. In the development build, ⇧⌘N opens a new Mac window on the same host, session and tab. You can switch tabs independently in each window. If no window has a current tab, Saurus tries your last session. Quick Terminal stays separate.
+⌘N creates a session on the current host. ⌘T opens a tab in the current session. ⇧⌘N opens a new Mac window on the same host, session and tab. You can switch tabs independently in each window. If no window has a current tab, Saurus tries your last session. Quick Terminal stays separate.
 
 Each Mac window remembers its own tab. You can keep typing there while another client switches tabs or opens a new one. If someone closes your tab, Saurus selects a surviving tab. When you move the selected tab to another session, the window follows it.
 
@@ -275,7 +275,7 @@ A successful configuration reload cancels actions still running in the previous 
 
 For listeners that also work in Rex, use a `do` script. Saurus additionally runs handlers registered in `init.lua`. A terminal event carries its session, block and creator on the event itself. For example, `e.block_id` identifies the pane and `e.payload.ports` lists its current TCP listeners. The server samples active jobs, so a listener that opens and closes between samples can be missed. `terminal.program_resume_changed` reports a reason and public program summaries. It omits launch commands, arguments and retained environment values.
 
-The development build also reports [terminal mouse events](https://www.superlogical.com/rex/docs/reference/events). Run this inside Saurus to watch selection sizes in the current session for 30 seconds.
+Saurus also reports [terminal mouse events](https://www.superlogical.com/rex/docs/reference/events). Run this inside Saurus to watch selection sizes in the current session for 30 seconds.
 
 ```sh
 ./dist/saurus do -s "$SAURUS_BLOCK" --for 30s -e 'rex.on("terminal.selection_copied", function(ctx, e) print(ctx.block_id, e.bytes) end)'
