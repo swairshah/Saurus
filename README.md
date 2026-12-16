@@ -213,7 +213,9 @@ Programs can request a steady cursor or change its color. **Force style** locks 
 
 To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
-The theme picker and Lua actions accept display names and IDs. For example, `Buttercream Diner` and `buttercream-diner` refer to the same theme. Use `client.theme.change` with a `name` argument to match a fragment. For predictable light and dark selections use `client.setting.themes.light.palette` or `client.setting.themes.dark.palette` with a full name or ID in `value`.
+New profiles follow macOS with **Merino Light** and **Merino Dark**. Existing profiles keep their saved choices. **Change Theme** searches light and dark themes together. Picking a dark theme while using a light one switches to dark mode and remembers your light theme. Select **System** to follow macOS again.
+
+The `name` argument of `client.theme.change` accepts a display name, an ID or a fragment. For example, `Buttercream Diner`, `buttercream-diner` and `btrcrm` select the same theme. To change one palette without switching modes, use `client.setting.themes.light.palette` or `client.setting.themes.dark.palette` with a full name or ID in `value`. A theme for the wrong mode returns `invalid_value` and keeps the current selection.
 
 **Settings → Themes** has independent light and dark selections. The built-in rows contain 14 light and 27 dark themes. Click a swatch to apply it. Right-click to duplicate a theme or edit a custom one. Each row has its own extended palette switch for colors 16–255. Use **Import** for a Ghostty or iTerm color preset. Imports are assigned to light or dark mode by background luminance. The separate Ghostty menus offer additional schemes. **Settings → Interface → Tint with theme** controls the surrounding interface independently of the terminal. The interface and terminal preferences are separate from the server configuration.
 
@@ -781,6 +783,8 @@ python3 scripts/reverse.py
 ```
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
+
+With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to compare all 41 built-in themes across both Mac apps and both servers. This launches temporary copies with separate preferences. A program inside each terminal queries all 256 palette entries plus the foreground, background and cursor colors.
 
 The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. By default, local builds use ad hoc signing and are unnotarized.
 
