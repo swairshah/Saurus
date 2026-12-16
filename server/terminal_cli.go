@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
+	"golang.org/x/term"
 )
 
 const captureHelp = `Usage: saurus capture [-s SESSION] [-w WINDOW] [-b BLOCK] [flags]
@@ -51,8 +53,10 @@ func validateCapture(args, cmd []string, opts map[string]string) error {
 
 // Resolve all selectors together before reading or writing the terminal.
 // Pin the resulting ID through the last key event or page of scrollback.
-func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []string, keys keyBatch, in io.Reader, out io.Writer) error {
-	sid, wid, bid := first(opts["-s"], opts["--session"]), first(opts["-w"], opts["--window"]), first(opts["-b"], opts["--block"])
+func (r *publicClient) attachPane(opts map[string]string, selector string) (M, error) {
+	sid := first(opts["-s"], opts["--session"])
+	wid := first(opts["-w"], opts["--window"])
+	bid := first(selector, opts["-b"], opts["--block"])
 	var ctx M
 	if r.endpoint == "" {
 		caller := first(os.Getenv("SAURUS_BLOCK"), os.Getenv("REX_BLOCK"))
@@ -62,15 +66,95 @@ func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []
 	}
 	t, err := r.targetWithContext(bid, "block", sid, wid, ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sid, bid = str(t, "session_id"), str(t, "block_id")
 	if sid == "" || bid == "" {
-		return fmt.Errorf("incomplete terminal target")
+		return nil, fmt.Errorf("incomplete terminal target")
 	}
 	if _, err = r.attach(sid); err != nil {
+		return nil, err
+	}
+	return M{"session_id": sid, "block_id": bid}, nil
+}
+
+func (r *publicClient) blockCLI(sub string, args []string, opts map[string]string, publicAPI bool) error {
+	var selector, method string
+	var params M
+	switch sub {
+	case "call":
+		if len(args) < 1 || len(args) > 2 || args[0] == "" {
+			return fmt.Errorf("use block call METHOD [JSON|@file|-]")
+		}
+		method = "block.method"
+		params = M{"method": args[0]}
+		if len(args) == 2 {
+			value, err := readObjectArg(args[1])
+			if err != nil {
+				return err
+			}
+			if value != nil {
+				params["args"] = value
+			}
+		}
+	case "focus", "inspect":
+		if len(args) > 1 {
+			return fmt.Errorf("expected a single block")
+		}
+		if len(args) > 0 {
+			selector = args[0]
+		}
+		method = "session.focus_block"
+		if sub == "inspect" {
+			method = "session.describe_block"
+		}
+	case "rename":
+		if len(args) < 1 || len(args) > 2 {
+			return fmt.Errorf("use block rename [TARGET] LABEL")
+		}
+		if len(args) == 2 {
+			selector = args[0]
+		}
+		method = "session.set_block_label"
+		params = M{"label": args[len(args)-1]}
+	default:
+		return fmt.Errorf("unknown block command %q", sub)
+	}
+	request, err := r.attachPane(opts, selector)
+	if err != nil {
 		return err
 	}
+	if sub == "call" && publicAPI {
+		request, err = blockParameters(str(request, "session_id"), str(request, "block_id"), params)
+		if err != nil {
+			return err
+		}
+	} else {
+		maps.Copy(request, params)
+	}
+	result, err := r.call(method, request)
+	if err != nil {
+		return err
+	}
+	if sub == "inspect" {
+		result["session_id"] = request["session_id"]
+	}
+	if sub != "inspect" && sub != "call" && opts["--json"] != "true" {
+		return nil
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	if opts["--json"] != "true" && (sub != "call" || term.IsTerminal(int(os.Stdout.Fd()))) {
+		encoder.SetIndent("", "  ")
+	}
+	return encoder.Encode(result)
+}
+
+func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []string, keys keyBatch, in io.Reader, out io.Writer) error {
+	t, err := r.attachPane(opts, "")
+	if err != nil {
+		return err
+	}
+	sid, bid := str(t, "session_id"), str(t, "block_id")
 	switch verb {
 	case "send-key":
 		return keys.send(r, sid, bid)

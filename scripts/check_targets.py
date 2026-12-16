@@ -135,6 +135,25 @@ def cli_checks(lab, ids):
         result = run(SAURUS, "capture", *selection, local=True)
         assert result.returncode == 0 and result.stdout == want + "\n", result
 
+    for cli in (REX, SAURUS):
+        def block(command, *options):
+            return run(cli, "block", command, "-s", "alpha", "-w", "1", *options)
+
+        wrong = ids["p2"]
+        for command, options in (("focus", [wrong]), ("inspect", [wrong, "--json"]),
+                                 ("rename", [wrong, "unexpected"]), ("call", ["format", "-b", wrong])):
+            bad = block(command, *options)
+            assert bad.returncode == 3 and not bad.stdout, bad
+        assert run(cli, "capture", "-s", "alpha").stdout == "two\n"
+        assert block("focus", "shared").returncode == 0
+        assert run(cli, "capture", "-s", "alpha").stdout == "one\n"
+        assert block("rename", "shared", "changed").returncode == 0
+        data = json.loads(block("inspect", "changed", "--json").stdout)
+        assert data["session_id"] == ids["a"] and data["block"]["block_id"] == ids["p1"]
+        assert json.loads(block("call", "format", "-b", "changed").stdout)["content"] == "one"
+        assert block("rename", "changed", "shared").returncode == 0
+        assert run(cli, "block", "focus", "-s", "alpha", "-w", "2", "shared").returncode == 0
+
     # A successful return from send alone cannot tell us which pane got the bytes.
     for cli in (REX, SAURUS):
         for cmd, text in (("send", "hello"), ("send-key", "a")):

@@ -539,6 +539,9 @@ func run(argv []string) error {
 		}
 		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery)
 	}
+	if verb == "block" && slices.Contains([]string{"call", "focus", "inspect", "rename"}, sub) {
+		return doError(publicConnection(c, host).blockCLI(sub, append(args[2:], cmd...), options, public))
+	}
 	if verb == "send" || verb == "send-key" || verb == "capture" {
 		parts := args[1:]
 		if len(cmd) > 0 {
@@ -718,21 +721,6 @@ func run(argv []string) error {
 			outKey = "creators"
 			break
 		}
-		if verb == "block" && sub == "call" {
-			if arg(2) == "" || len(args) > 4 {
-				return fmt.Errorf("use block call METHOD [JSON|@file|-]")
-			}
-			method = "block.method"
-			p["method"] = arg(2)
-			a, err := readObjectArg(arg(3))
-			if err != nil {
-				return err
-			}
-			if a != nil {
-				p["args"] = a
-			}
-			break
-		}
 		if sub == "move" && (verb == "window" || verb == "session") {
 			if len(args) > 3 {
 				return fmt.Errorf("expected one %s to move", verb)
@@ -764,11 +752,11 @@ func run(argv []string) error {
 			}
 			return closeResources(c, verb, selectors, sid, wid)
 		}
-		if sub == "focus" && (verb == "window" || verb == "block") {
+		if sub == "focus" && verb == "window" {
 			if len(args) > 3 {
 				return fmt.Errorf("expected a single target")
 			}
-			if verb == "window" && (arg(2) == "next" || arg(2) == "prev") {
+			if arg(2) == "next" || arg(2) == "prev" {
 				method = "session.focus_next_window"
 				if arg(2) == "prev" {
 					method = "session.focus_previous_window"
@@ -777,7 +765,7 @@ func run(argv []string) error {
 				break
 			}
 			q := first(arg(2), str(p, verb+"_id"))
-			if q == "" && bid != "" && verb == "window" {
+			if q == "" && bid != "" {
 				method = "session.focus_block"
 				break
 			}
@@ -797,14 +785,12 @@ func run(argv []string) error {
 			break
 		}
 		if sub == "rename" {
-			method = map[string]string{"session": "session.set_label", "block": "session.set_block_label", "window": "session.set_window_label"}[verb]
+			method = map[string]string{"session": "session.set_label", "window": "session.set_window_label"}[verb]
 			if len(args) < 3 || len(args) > 4 {
 				return fmt.Errorf("use %s rename [TARGET] LABEL", verb)
 			}
 			if len(args) == 4 {
-				if verb != "block" {
-					delete(p, "block_id")
-				}
+				delete(p, "block_id")
 				p[verb+"_id"] = arg(2)
 			}
 			p["label"] = args[len(args)-1]
@@ -833,10 +819,6 @@ func run(argv []string) error {
 			}
 			method = "session.view"
 			outKey = "view"
-			if verb == "block" {
-				method = "session.describe_block"
-				outKey = ""
-			}
 		case "ls", "list", "":
 			method = map[string]string{"session": "session.list", "block": "session.list_blocks", "window": "session.view"}[verb]
 			outKey = verb + "s"
@@ -1093,10 +1075,6 @@ func run(argv []string) error {
 		}
 		row["session_id"] = p["session_id"]
 		result = row
-	}
-	if verb == "block" && sub == "call" && !term.IsTerminal(int(os.Stdout.Fd())) {
-		fmt.Println(string(encoded(result)))
-		return nil
 	}
 	if options["--json"] != "" {
 		fmt.Println(string(encoded(result)))
