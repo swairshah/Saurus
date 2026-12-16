@@ -46,10 +46,11 @@ func (d *Server) prepare(peer *Peer, b *Block, method string, a M) (M, error) {
 	}
 	switch {
 	case tr.archive && tr.upload:
-		if tr.roots <= 0 || tr.entries < tr.roots || str(a, "path") == "" {
-			return nil, fmt.Errorf("expected upload path and entry counts")
+		if tr.roots <= 0 || tr.entries < tr.roots {
+			return nil, fmt.Errorf("expected positive root and entry counts")
 		}
 		tr.path = pathAt(b.Cwd, str(a, "path"))
+		result["path"] = tr.path
 	case tr.archive:
 		paths := []string{}
 		for _, v := range list(a, "paths") {

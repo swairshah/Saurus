@@ -246,6 +246,9 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 						m["block_id"] = b.ID
 						m["session_id"] = key
 						m["data_ref_id"] = "terminal"
+						if protocol := str(req, "subprotocol"); protocol != "" {
+							m["subprotocol"] = protocol
+						}
 						tickets = append(tickets, m)
 						break
 					}

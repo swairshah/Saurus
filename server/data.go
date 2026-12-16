@@ -70,21 +70,9 @@ func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, er
 	if len(refs) > 0 {
 		ref = refs[0]
 	}
-	lifetime := 30 * time.Second
-	if x != nil && !x.archive {
-		lifetime = time.Minute
-	}
+	const lifetime = time.Minute
 	d.tickets[string(key)] = ticket{ref: ref, block: b, audio: b.audio, expires: now.Add(lifetime), owner: peer, transfer: x}
-	if x != nil && !x.archive {
-		return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}, nil
-	}
-	protocol := dataProtocol
-	if b.Creator == audio {
-		protocol = b.audioProtocol(ref)
-	} else if x != nil || ref != "" {
-		protocol = byteProtocol
-	}
-	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "subprotocol": protocol, "expires_in_ms": lifetime.Milliseconds()}, nil
+	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}, nil
 }
 
 type dataChannel struct {

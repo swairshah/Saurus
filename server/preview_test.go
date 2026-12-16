@@ -64,3 +64,21 @@ func TestPreviewBody(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveUploadTicket(t *testing.T) {
+	d := &Server{}
+	b := &Block{Cwd: t.TempDir(), Creator: files}
+	for _, name := range []string{"", "incoming"} {
+		args := M{"roots": 1.0, "entries": 1.0, "size": 7.0, "ref": id("upload")}
+		if name != "" {
+			args["path"] = name
+		}
+		result, err := d.prepare(&Peer{}, b, "upload_begin", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result) != 3 || result["path"] != filepath.Join(b.Cwd, name) || result["expires_in_ms"] != int64(60000) || str(result, "ticket") == "" {
+			t.Fatalf("incorrect archive ticket for %q", name)
+		}
+	}
+}
