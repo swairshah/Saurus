@@ -87,6 +87,9 @@ def exercise(remote, port, key, known, reference):
             directory("home", "unset")
             assert not json.loads(directory("hosts", "list", "--json"))["hosts"]
             print("Saved hosts and home server synchronization passed over loopback OpenSSH.")
+        if os.environ.get("SAURUS_TEST_DESKTOP_PASTE") == "1":
+            from check_reconnect import exercise as recover
+            recover(remote, address, "OpenSSH", context=env)
         result = json.loads(run("new", "ssh-test", "--shell=none", "--json", "--", "/bin/cat"))
         block = result["block_id"]
         assert json.loads(run("ls", "--json"))["sessions"][0]["label"] == "ssh-test"

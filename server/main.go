@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -427,21 +428,21 @@ func run(argv []string) error {
 	}
 	var c *websocket.Conn
 	var hello M
+	var input io.Reader = os.Stdin
 	desktopRecovery := verb == "bridge" && options["--raw"] != "true" && options["--desktop-recovery"] == "true"
 	if verb == "bridge" && options["--raw"] != "true" {
 		hello = M{"kind": "app"}
 		if desktopRecovery {
-			// Private app/helper handshake. Never put a token in argv or the
-			// environment. Read exactly the prefix, leaving queued RPCs intact.
-			var size [1]byte
-			if _, err := io.ReadFull(os.Stdin, size[:]); err != nil {
+			// A fresh connection starts with a blank line, which older SSH
+			// bridges also accept as whitespace before the first JSON request.
+			// Keep the token off argv and pass any read-ahead on to the bridge.
+			reader := bufio.NewReaderSize(os.Stdin, 256)
+			token, err := reader.ReadSlice('\n')
+			if err != nil {
 				return err
 			}
-			token := make([]byte, int(size[0]))
-			if _, err := io.ReadFull(os.Stdin, token); err != nil {
-				return err
-			}
-			hello["reconnect_token"] = string(token)
+			hello["reconnect_token"] = string(token[:len(token)-1])
+			input = reader
 		}
 	}
 	var e error
@@ -473,7 +474,7 @@ func run(argv []string) error {
 		}
 		return e
 	}
-	if verb == "bridge" && !desktopRecovery {
+	if verb == "bridge" {
 		defer c.Close()
 	} else {
 		defer gracefulClose(c)
@@ -481,7 +482,7 @@ func run(argv []string) error {
 	if desktopRecovery {
 		client := obj(hello, "client")
 		state := M{"type": "saurus.recovery", "client_id": str(client, "id"), "resumed": flag(client, "resumed", false)}
-		if token := str(client, "reconnect_token"); len(token) <= 255 {
+		if token := str(client, "reconnect_token"); len(token) <= 255 && !strings.ContainsAny(token, "\r\n") {
 			state["token"] = token
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(state); err != nil {
@@ -494,9 +495,9 @@ func run(argv []string) error {
 	public := str(obj(hello, "server"), "name") != "saurus"
 	if verb == "bridge" {
 		if public && options["--raw"] != "true" {
-			return publicBridge(c, host, os.Stdin, os.Stdout)
+			return publicBridge(c, host, input, os.Stdout, desktopRecovery)
 		}
-		return bridge(c, host == "" && options["--raw"] != "true")
+		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery)
 	}
 	sid := first(options["-s"], options["--session"])
 	if verb == "actions" {

@@ -75,7 +75,7 @@ extension Host {
     placement.removeAll()
     surfaces.removeAll()
     replies.removeAll()
-    activeBridge?.close()
+    activeBridge?.close(unexpected: unexpected)
     cancelRoutes()
   }
 }

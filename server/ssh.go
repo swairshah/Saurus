@@ -143,6 +143,8 @@ func sshRun(host, verb, sub string, argv, paths []string, recursive, upload bool
 		command := "saurus bridge"
 		if slices.Contains(argv, "--raw") {
 			command += " --raw --autostart=false"
+		} else if slices.Contains(argv, "--desktop-recovery") {
+			command += " --desktop-recovery"
 		}
 		return external("ssh", append(opts, "-T", "--", dest, command)...)
 	case "attach":

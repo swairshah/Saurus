@@ -175,6 +175,7 @@ final class Bridge: @unchecked Sendable {
   private let output = Pipe()
   private let errors = Pipe()
   private let address: String
+  private var closed = false
   private let raw: Bool
   private let agent: SSHAgent?
   private let traceID = UUID()
@@ -194,7 +195,7 @@ final class Bridge: @unchecked Sendable {
     process.arguments =
       (address.isEmpty ? [] : ["-S", address.contains("://") ? address : "ssh://" + address])
       + (raw ? ["bridge", "--raw", "--autostart=false"] : ["bridge"])
-    let recovery = recoveryToken != nil && !raw && Self.supportsRecovery(address)
+    let recovery = recoveryToken != nil && !raw
     if recovery { process.arguments?.append("--desktop-recovery") }
     process.standardInput = input
     process.standardOutput = output
@@ -213,15 +214,19 @@ final class Bridge: @unchecked Sendable {
       throw error
     }
     if recovery {
-      let token = Data((recoveryToken ?? "").utf8)
-      guard token.count <= 255 else { throw CocoaError(.fileWriteUnknown) }
-      try input.fileHandleForWriting.write(contentsOf: Data([UInt8(token.count)]) + token)
+      var line = Data((recoveryToken ?? "").utf8)
+      guard line.count <= 255, !line.contains(10), !line.contains(13) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      line.append(10)
+      try input.fileHandleForWriting.write(contentsOf: line)
     }
     let stdout = output.fileHandleForReading
     let diagnostics = HelperDiagnostics(errors)
     DispatchQueue.global(qos: .userInitiated).async {
       var buffer = Data()
       var first = true
+      var awaitingHandshake = recovery
       while true {
         let chunk = stdout.availableData
         if chunk.isEmpty { break }
@@ -231,11 +236,18 @@ final class Bridge: @unchecked Sendable {
           if let msg = try? JSONSerialization.jsonObject(with: line) as? Object {
             // Recovery belongs to this app and its helper. It is never a
             // traffic event or a server action, even when recording is on.
-            if !recovery || msg.text("type") != "saurus.recovery" {
+            if msg.text("type") == "saurus.recovery" {
+              if awaitingHandshake { DispatchQueue.main.async { receive(msg) } }
+            } else {
+              if awaitingHandshake {
+                // A legacy SSH helper went straight to regular messages.
+                DispatchQueue.main.async { receive(["type": "saurus.recovery"]) }
+              }
               trace.incoming(traceID, msg, bytes: line.count, first: first)
               first = false
+              DispatchQueue.main.async { receive(msg) }
             }
-            DispatchQueue.main.async { receive(msg) }
+            awaitingHandshake = false
           }
           buffer.removeSubrange(...i)
         }
@@ -274,20 +286,25 @@ final class Bridge: @unchecked Sendable {
       }
     }
   }
-  static func supportsRecovery(_ endpoint: String) -> Bool {
-    endpoint.isEmpty || endpoint.hasPrefix("unix://") || endpoint.hasPrefix("https://")
-  }
-
-  func close() {
-    try? input.fileHandleForWriting.close()
-    guard process.isRunning else { return }
-    // Let the helper send a normal WebSocket close on intentional disconnect.
-    if process.arguments?.contains("--desktop-recovery") == true {
-      DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [process] in
-        if process.isRunning { process.terminate() }
+  func close(unexpected: Bool = false) {
+    guard !closed else { return }
+    closed = true
+    let writer = input.fileHandleForWriting
+    guard process.isRunning, process.arguments?.contains("--desktop-recovery") == true else {
+      try? writer.close()
+      if process.isRunning { process.terminate() }
+      return
+    }
+    // SSH closes stdin on a lost connection, too. Queue an explicit marker
+    // after any pending requests only when the user meant to disconnect.
+    writeQueue.async {
+      if !unexpected {
+        try? writer.write(contentsOf: Data("{\"type\":\"saurus.disconnect\"}\n".utf8))
       }
-    } else {
-      process.terminate()
+      try? writer.close()
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [process] in
+      if process.isRunning { process.terminate() }
     }
   }
   deinit { close() }
@@ -346,8 +363,7 @@ final class Host: Identifiable {
   private var recoveryToken = ""
   private var recoveryDeadline: ContinuousClock.Instant?
 
-  func tokenForConnection(now: ContinuousClock.Instant = .now) -> String? {
-    guard Bridge.supportsRecovery(address) else { return nil }
+  func tokenForConnection(now: ContinuousClock.Instant = .now) -> String {
     guard address == recoveryEndpoint, let deadline = recoveryDeadline,
       now < deadline else { return "" }
     return recoveryToken

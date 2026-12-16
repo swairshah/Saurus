@@ -13,7 +13,7 @@ import Testing
   h.address = "https://another.example.test"
   #expect(h.tokenForConnection(now: now) == "")
   h.address = "ssh://example.test"
-  #expect(h.tokenForConnection(now: now) == nil)
+  #expect(h.tokenForConnection(now: now) == "")
   h.address = "https://example.test"
   h.endConnection(unexpected: true, now: now.advanced(by: .seconds(55)))
   #expect(h.tokenForConnection(now: now.advanced(by: .seconds(59))) == "fixture")
@@ -48,6 +48,10 @@ import Testing
     ws.host = h
   }
   ws.prefs = ["interface.undo_close.time_limit": "30"]
+  if let agent = env["SAURUS_SSH_AGENT_SOCKET"] {
+    ws.prefs["remote_hosts.ssh.agent"] = "custom"
+    ws.prefs["remote_hosts.ssh.custom_path"] = agent
+  }
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
     for _ in 0..<400 {
@@ -93,4 +97,7 @@ import Testing
   ws.connect(h)
   try await waitFor("fresh connection") { h.connected && h.session?.tabs.count == 2 }
   #expect(h.controlID != client && h.undoScope != scope)
+  let helperProcess = try #require(h.bridge?.process)
+  h.detach("Explicit disconnect")
+  try await waitFor("helper exit") { !helperProcess.isRunning }
 }

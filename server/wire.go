@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -651,14 +652,21 @@ func gracefulClose(c *websocket.Conn) {
 }
 
 // A stdio bridge lets a native app use the identical transport locally and over SSH.
-func bridge(c *websocket.Conn, localDesktop bool) error {
+func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecovery bool) error {
 	done := make(chan error, 2)
 	go func() {
-		dec := json.NewDecoder(os.Stdin)
+		dec := json.NewDecoder(input)
 		for {
 			var msg json.RawMessage
 			if e := dec.Decode(&msg); e != nil {
 				done <- e
+				return
+			}
+			// An SSH failure also closes stdin. Only an explicit disconnect
+			// from the desktop should relinquish the server's recovery window.
+			if desktopRecovery && bytes.Equal(msg, []byte(`{"type":"saurus.disconnect"}`)) {
+				gracefulClose(c)
+				done <- io.EOF
 				return
 			}
 			if e := c.WriteMessage(websocket.TextMessage, msg); e != nil {

@@ -1,6 +1,7 @@
 """Drop a real Mac helper twice, then undo a close on the original PTY."""
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -37,31 +38,46 @@ def run(lab, env, outage):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+        # Let the proxy flush the closing frames before taking the link down.
+        for _ in range(50):
+            rows = json.loads(lab("api", "call", "client.list", "{}")).get("clients", [])
+            clients = [row for row in rows if row["info"]["kind"] == "app"]
+            if not clients:
+                break
+            time.sleep(.04)
+        assert not clients, [(c["client_id"], c["connection_state"]) for c in clients]
+
+
+def exercise(lab, address, server, *, context=None, outage=False):
+    sid = json.loads(lab("new", "recovery", "--json", "--shell=none", "--", "/bin/cat"))["session_id"]
+    lab("window", "new", "other", "-s", "recovery", "--shell=none", "--", "/bin/cat")
+    bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+
+    def pid():
+        return json.loads(lab("block", "call", "process", "-b", bid))["child"]["pid"]
+
+    before = pid()
+    env = dict(lab.env, **(context or {}))
+    env.update(SAURUS_RECOVERY_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+    if context:
+        env["PATH"] += ":" + os.environ["PATH"]
+    run(lab, env, outage)
+    assert pid() == before
+    for _ in range(50):
+        screen = json.loads(lab("block", "call", "format", "-b", bid))["content"]
+        if "after-loss" in screen:
+            break
+        time.sleep(.04)
+    assert "after-loss" in screen
+    mode = "automatic retry after socket loss" if outage else "helper replacement"
+    lab("kill", sid)
+    print(f"Mac on {Path(server).name} ({mode}) recovered twice, reopened the same pane and PID, "
+          "received new input and started a fresh client after explicit disconnect.")
 
 
 def check(server, outage):
     with endpoint(server) as lab:
-        lab("new", "recovery", "--shell=none", "--", "/bin/cat")
-        lab("window", "new", "other", "-s", "recovery", "--shell=none", "--", "/bin/cat")
-        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
-
-        def pid():
-            return json.loads(lab("block", "call", "process", "-b", bid))["child"]["pid"]
-
-        before = pid()
-        env = dict(lab.env, SAURUS_RECOVERY_ADDRESS=lab.address,
-                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
-        run(lab, env, outage)
-        assert pid() == before
-        for _ in range(50):
-            screen = json.loads(lab("block", "call", "format", "-b", bid))["content"]
-            if "after-loss" in screen:
-                break
-            time.sleep(.04)
-        assert "after-loss" in screen
-        mode = "automatic retry after socket loss" if outage else "helper replacement"
-        print(f"Mac on {Path(server).name} ({mode}) recovered twice, reopened the same pane and PID, "
-              "received new input and started a fresh client after explicit disconnect.")
+        exercise(lab, lab.address, server, outage=outage)
 
 
 if __name__ == "__main__":
