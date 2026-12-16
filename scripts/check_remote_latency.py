@@ -320,13 +320,13 @@ def split_switch(server):
         assert proc.returncode == 0 and "remoteSplitSwitch() passed" in proc.stdout, proc.stdout[-2000:]
 
 
-def fullscreen(server, *, after_attach=False):
+def fullscreen(server, *, after_attach=False, split_focus=False):
     # Keep a larger client attached. A TUI emits full-width colored rows, then
     # scrolls only its table body. One wrapped cell corrupts all following rows.
     with endpoint(server) as lab, delayed(lab, .17) as address:
         app = lab.home / "table.py"
         app.write_text(r"""
-import os, time, tty
+import os, sys, time, tty
 tty.setraw(0)
 def emit(v):
     os.write(1, v.encode())
@@ -338,6 +338,9 @@ def row(i):
 emit("ready")
 wait(b"g")
 emit("\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[?25l\033[HTABLE")
+if sys.argv[1] == "split":
+    wait(b"b")
+    emit(f" BACKGROUND {os.get_terminal_size().columns}")
 wait(b"s")
 # A program launched after attaching can receive its first redraw key
 # before the foreground viewer has finished negotiating a different size.
@@ -355,8 +358,10 @@ wait(b"q")
 emit("\033[?1003l\033[?1006l\033[?25h\033[?1049lexit")
 wait(b"x")
 """)
-        lab("new", "table", "--shell=none", "--", sys.executable, str(app))
+        lab("new", "table", "--shell=none", "--", sys.executable, str(app), "split" if split_focus else "single")
         bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        if split_focus:
+            lab("split", "-s", "table", "--shell=none", "--", "/bin/cat")
         cli = [SAURUS, "-S", lab.address, "--autostart=false"]
         with bridge(cli, lab.env) as (owner, until):
             owner("saurus.subscribe", label="First screen")
@@ -375,12 +380,15 @@ wait(b"x")
             env = dict(lab.env, SAURUS_REDRAW_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
             if after_attach:
                 env["SAURUS_LATE_TUI"] = "1"
+            if split_focus:
+                env["SAURUS_SPLIT_TUI"] = bid
             proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteFullScreenRedraw"],
                                   cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=45)
             for line in proc.stdout.splitlines():
                 if line.startswith("Full screen"):
-                    print(Path(server).name, "After attach" if after_attach else "Full screen",
+                    label = "Split focus" if split_focus else "After attach" if after_attach else "Full screen"
+                    print(Path(server).name, label,
                           line.removeprefix("Full screen "), flush=True)
             assert proc.returncode == 0 and "remoteFullScreenRedraw() passed" in proc.stdout, proc.stdout[-1700:]
 
@@ -395,4 +403,5 @@ if __name__ == "__main__":
         handoff(server)
         fullscreen(server)
         fullscreen(server, after_attach=True)
+        fullscreen(server, after_attach=True, split_focus=True)
         split_switch(server)

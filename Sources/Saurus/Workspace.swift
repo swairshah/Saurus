@@ -589,6 +589,14 @@ final class Workspace: ObservableObject {
     recordLocation()
     if selectedBefore != address {
       selectedBefore = address
+      // Focusing an existing split through the keyboard, palette or Lua
+      // does not remount the view. It may have entered full screen while
+      // another pane was focused and still be using a different grid.
+      if let pane = host.surfaces[key], pane.ready, pane.display.alternateScreen,
+        window?.isKeyWindow != false
+      {
+        host.subscribeReadyPanes(activating: key)
+      }
       unreadPanes.removeValue(forKey: address)
       if let id = active?.id {
         unread.remove(id)

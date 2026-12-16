@@ -124,8 +124,17 @@ import Testing
   }
   try await waitFor("connect") { h.connected && h.session?.tab != nil }
   let start = ContinuousClock.now
-  ws.select(h, try #require(h.session?.tab))
-  let block = try #require(ws.block)
+  let tab = try #require(h.session?.tab)
+  let split = env["SAURUS_SPLIT_TUI"]
+  let block: Block
+  if let split {
+    let other = try #require(tab.blocks.first { $0.id != split })
+    ws.select(h, tab, block: other.id)
+    block = try #require(tab.blocks.first { $0.id == split })
+  } else {
+    ws.select(h, tab)
+    block = try #require(ws.block)
+  }
   let surface = try #require(h.surfaces[block.id])
   let frame = fullScreen ? CGSize(width: 1016, height: 640) : CGSize(width: 1400, height: 850)
   let window = NSWindow(
@@ -150,6 +159,14 @@ import Testing
       try #require(surface.state.paste(text: "g"))
     }
     try await waitFor("table") { screen().contains("TABLE") }
+    if split != nil {
+      try #require(ws.block?.id != block.id)
+      try #require(surface.state.paste(text: "b"))
+      try await waitFor("still background") { screen().contains("BACKGROUND 143") }
+      // Same path as selecting an already visible pane via the palette.
+      ws.select(h, try #require(h.tab), block: block.id)
+      try #require(h.surfaces[block.id] === surface)
+    }
     let replay = start.duration(to: .now)
     let grid = try #require(surface.state.surfaceSize)
     let columns = Int(grid.columns)
