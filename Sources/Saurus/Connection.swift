@@ -577,8 +577,7 @@ final class Host: Identifiable {
   // SwiftUI mounts a split tab one view at a time. Include all the measured
   // siblings in this frame, leaving any unmeasured views for their callbacks.
   private func mountReadyPanes() {
-    var sizes = [String: [String: Int]]()
-    var mounts = [(SurfaceOutput, [String: Int])]()
+    var mounts = [(String, SurfaceOutput, [String: Int])]()
     for (id, surface) in surfaces {
       guard surface.awaiting != nil, !surface.ready, !closingBlocks.contains(id),
         surface.state.attachedPlatformView != nil, let grid = surface.state.surfaceSize,
@@ -586,15 +585,15 @@ final class Host: Identifiable {
           columns: grid.columns, rows: grid.rows,
           cellWidthPixels: grid.cellWidthPixels, cellHeightPixels: grid.cellHeightPixels))
       else { continue }
-      surface.awaiting?.cancel()
-      surface.awaiting = nil
-      surface.ready = true
-      sizes[id] = args
-      mounts.append((surface.output, args))
+      mounts.append((id, surface.output, args))
     }
-    guard !sizes.isEmpty else { return }
-    let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
-    SurfaceOutput.mount(mounts) {
+    SurfaceOutput.mount(mounts, retry: { [weak self] in self?.mountReadyPanes() }) { sizes in
+      for id in sizes.keys {
+        surfaces[id]?.awaiting?.cancel()
+        surfaces[id]?.awaiting = nil
+        surfaces[id]?.ready = true
+      }
+      let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
       subscribeReadyPanes(activating: active, sizes: sizes)
     }
   }
@@ -702,6 +701,8 @@ final class AccessibleTerminal: AppTerminalView {
 final class SurfaceOutput: @unchecked Sendable {
   private let lock = NSLock()
   private var active = true
+  private var parserGrid: (columns: Int, rows: Int)?
+  private var onResize: (@MainActor @Sendable () -> Void)?
   private var lastSize: [String: Int]?
   var enabled: Bool {
     get { lock.withLock { active } }
@@ -727,16 +728,30 @@ final class SurfaceOutput: @unchecked Sendable {
       bridge?.send("block.method", input, keyboard: true)
     }
   }
-  // Ignore provisional IO-thread sizes until AppKit measures the pane.
-  // Keep the first subscription and later resize callbacks in order.
-  @MainActor static func mount(_ mounts: [(SurfaceOutput, [String: Int])], subscribe: () -> Void) {
+  // AppKit can measure the new view before Ghostty's IO thread has applied
+  // that size. An immediate replay into the smaller grid scrolls the prompt
+  // off screen. Subscribe only after both sides agree on the cell grid.
+  @MainActor static func mount(
+    _ mounts: [(String, SurfaceOutput, [String: Int])],
+    retry: @escaping @MainActor @Sendable () -> Void,
+    subscribe: ([String: [String: Int]]) -> Void
+  ) {
     // Only the main actor locks multiple outputs. Each IO callback uses one.
-    for (output, args) in mounts {
+    var sizes = [String: [String: Int]]()
+    for (id, output, args) in mounts {
       output.lock.lock()
+      guard let grid = output.parserGrid,
+        args["cols"] == grid.columns, args["rows"] == grid.rows
+      else {
+        output.onResize = retry
+        continue
+      }
+      output.onResize = nil
       output.lastSize = args
+      sizes[id] = args
     }
-    defer { for (output, _) in mounts { output.lock.unlock() } }
-    subscribe()
+    defer { for (_, output, _) in mounts { output.lock.unlock() } }
+    if !sizes.isEmpty { subscribe(sizes) }
   }
   static func needsResize(from previous: [String: Int], to next: [String: Int]) -> Bool {
     // IO can report the grid again without the measured cell pixels.
@@ -744,8 +759,13 @@ final class SurfaceOutput: @unchecked Sendable {
     next.contains { previous[$0.key] != $0.value }
   }
   func resize(_ bridge: Bridge?, _ id: String, _ size: InMemoryTerminalViewport) {
-    guard let args = Self.resizeArguments(size) else { return }
     lock.withLock {
+      parserGrid = (Int(size.columns), Int(size.rows))
+      if let onResize {
+        self.onResize = nil
+        DispatchQueue.main.async(execute: onResize)
+      }
+      guard let args = Self.resizeArguments(size) else { return }
       guard active, let previous = lastSize, Self.needsResize(from: previous, to: args) else { return }
       lastSize = previous.merging(args) { _, new in new }
       bridge?.send("block.method", ["block_id": id, "method": "resize", "args": args])

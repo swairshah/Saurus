@@ -4,6 +4,29 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func replayWaitsForParserGrid() async {
+  let a = SurfaceOutput()
+  let b = SurfaceOutput()
+  let size = ["cols": 110, "rows": 31]
+  let ready = InMemoryTerminalViewport(columns: 110, rows: 31)
+  a.resize(nil, "a", InMemoryTerminalViewport(columns: 80, rows: 24))
+  b.resize(nil, "b", ready)
+  var retries = 0
+  var mounted = [[String: [String: Int]]]()
+  SurfaceOutput.mount([("a", a, size), ("b", b, size)], retry: { retries += 1 }) {
+    mounted.append($0)
+  }
+  #expect(mounted == [["b": size]])
+  a.resize(nil, "a", ready)
+  a.resize(nil, "a", ready)
+  await withCheckedContinuation { done in
+    DispatchQueue.main.async { done.resume() }
+  }
+  #expect(retries == 1)
+  SurfaceOutput.mount([("a", a, size)], retry: { retries += 1 }) { mounted.append($0) }
+  #expect(mounted == [["b": size], ["a": size]])
+}
+
 @Test func terminalResizeWaitsForBothCellMeasurements() throws {
   var size = InMemoryTerminalViewport(columns: 80, rows: 24)
   for width: UInt32 in [0, 9] {
