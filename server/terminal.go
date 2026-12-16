@@ -541,6 +541,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		},
 		Bell: func() { event("bell", M{}) },
 	})
+	registerTerminalReports(b.vt, event, d.progressReporter(b, event))
 	b.vt.RegisterOscHandler(52, func(data []byte) bool {
 		if m, ok := b.clipboard(string(data)); ok {
 			event("clipboard_written", m)

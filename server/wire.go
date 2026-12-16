@@ -89,7 +89,7 @@ func (d *Server) event(name string, data M) {
 	}
 	d.seq++
 	d.pluginEvent(name, data)
-	transient := strings.HasPrefix(name, "client_")
+	transient := strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" || name == "terminal.progress_report"
 	if s := d.session(str(data, "session_id")); s != nil {
 		s.Revision++
 		if name == "session_view_changed" {
@@ -656,8 +656,13 @@ func wireEvent(name string, data M) M {
 	}
 	if prefix, key, ok := strings.Cut(name, "."); ok {
 		payload := data
-		if name == "terminal.program_status_changed" || name == "terminal.program_status_removed" {
+		switch name {
+		case "terminal.program_status_changed", "terminal.program_status_removed":
 			payload = fields(data, "id ids record reason")
+		case "terminal.desktop_notification":
+			payload = fields(data, "title body")
+		case "terminal.progress_report":
+			payload = fields(data, "state progress")
 		}
 		event = M{"type": "block_event", "payload": M{"block_id": data["block_id"], "creator_name": "com.superlogical." + prefix, "name": key, "payload": payload}}
 	}

@@ -53,6 +53,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_terminfo.py
   python3 scripts/check_open.py
   python3 scripts/check_lua.py
+  python3 scripts/check_reports.py
   python3 scripts/check_lua_plugins.py
   python3 scripts/check_do.py
   python3 scripts/check_resume.py
