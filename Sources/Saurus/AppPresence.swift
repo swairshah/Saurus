@@ -137,9 +137,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
         other.sidebar = ws.sidebar
       }
       if key == "interface.panes.headers" { other.headers = ws.headers }
-      if key == "general.client.remote_control" {
-        other.local.call("saurus.control", ["enabled": ws.enabled(key)])
-      }
+      if key == "general.client.remote_control" { other.updateRemoteControl() }
       if key == "general.client.label" {
         for host in other.hosts where host.connected {
           host.call("client.set_label", ["label": ws.option(key).nonempty ?? Host.currentName])

@@ -454,9 +454,16 @@ extension Workspace {
       source.call("client.reply", ["call_id": id, "error": ["code": code, "message": message]])
     }
     let action = payload.text("action")
-    guard source === local || action == "client.url.open", enabled("general.client.remote_control")
-    else {
-      return decline("refused", "Remote control is disabled for this connection.")
+    guard source === local || action == "client.url.open" else {
+      return decline("refused", "This host cannot perform that action.")
+    }
+    // A Lua shortcut invoked by this window can perform an action on its
+    // own connection. An action's origin string alone is not proof of that.
+    let requester = payload.object("requester").text("client_id")
+    let ownRequest = source === local && !requester.isEmpty && requester == source.controlID
+    guard ownRequest || enabled("general.client.remote_control") else {
+      return decline(
+        "refused", "To allow actions from other clients, turn on Remote Control in Settings → General.")
     }
     guard Self.offeredNames.contains(action) else {
       return decline("not_supported", "This version of Saurus does not offer that action.")

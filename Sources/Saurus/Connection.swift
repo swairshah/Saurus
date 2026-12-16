@@ -424,6 +424,7 @@ final class Host: Identifiable {
   var supportsTerminalNotifications = false
   weak var workspace: Workspace?
   var pendingTabFocus: (token: String, tab: String)?
+  var usesPublicBridge = false
   var supportsTabPreparation = false
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?

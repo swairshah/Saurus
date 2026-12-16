@@ -3,6 +3,41 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func remoteControlIsOptIn() {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [:]
+  let key = "general.client.remote_control"
+  #expect(!ws.enabled(key))
+  let local = ws.local
+  let remote = Host("remote", "Lab", "unix:///tmp/unused")
+  func request(_ requester: String, from host: Saurus.Host) {
+    ws.performRequest([
+      "action": "client.list.next", "call_id": "step", "origin": "key",
+      "requester": ["client_id": requester],
+    ], host)
+  }
+  let start = ws.paletteStep
+  request("", from: local)
+  local.rememberConnection(["client_id": "this-window"])
+  request("other-client", from: local)
+  request("this-window", from: remote)
+  #expect(ws.paletteStep == start)
+  request("this-window", from: local)
+  #expect(ws.paletteStep == start + 1)
+  ws.prefs[key] = "true"
+  request("other-client", from: local)
+  request("other-client", from: remote)
+  #expect(ws.paletteStep == start + 2)
+  ws.prefs[key] = "false"
+  local.rememberConnection(["client_id": "after-reconnect"])
+  request("this-window", from: local)
+  request("other-client", from: local)
+  #expect(ws.paletteStep == start + 2)
+  request("after-reconnect", from: local)
+  #expect(ws.paletteStep == start + 3)
+}
+
 @Test @MainActor func contextualActionsAreDistinct() throws {
   let names = Workspace.offeredActions.map { $0.text("name") }
   #expect(Set(names).count == names.count)

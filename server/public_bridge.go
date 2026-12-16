@@ -273,7 +273,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		maps.Copy(b, d.details[bid])
 	}
 	result := M{
-		"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true,
+		"type": "state", "public_bridge": true, "live_programs": true, "sizes_on_watch": true, "prepare_tab": true,
 		"terminal_notifications": true,
 		"state":                  M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config,
 	}

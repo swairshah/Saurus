@@ -77,7 +77,7 @@ let preferences = [
     "interface.app_icon.show_app_icon", "Show app icon", "dock_only",
     ["dock_and_menu_bar", "dock_only", "menu_bar_only"]),
   Preference("general.client.label", "Client label", ""),
-  Preference("general.client.remote_control", "Remote Control", "true"),
+  Preference("general.client.remote_control", "Remote Control", "false"),
   Preference("interface.quick_terminal.host", "Quick terminal host", "local"),
   Preference("interface.quick_terminal.close_on_focus_loss", "Close when focus is lost", "true"),
   Preference(
@@ -277,6 +277,15 @@ extension Workspace {
     }
   }
 
+  // Native servers also use this setting to decide whether to offer a
+  // request. Public Rex connections enforce it here in the Mac client.
+  func updateRemoteControl() {
+    let control = enabled("general.client.remote_control")
+    for host in hosts where host.connected && !host.usesPublicBridge {
+      host.call("saurus.control", ["enabled": control])
+    }
+  }
+
   func setPreference(_ item: Preference, _ value: String) {
     let key = item.id
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
@@ -290,9 +299,7 @@ extension Workspace {
         host.call("client.set_label", ["label": value.nonempty ?? Host.currentName])
       }
     }
-    if key == "general.client.remote_control", local.connected {
-      local.call("saurus.control", ["enabled": value == "true"])
-    }
+    if key == "general.client.remote_control" { updateRemoteControl() }
     if key == "interface.toolbar.layout" {
       horizontal = ["above", "below"].contains(value)
       sidebar = !horizontal

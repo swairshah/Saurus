@@ -25,6 +25,9 @@ func (q *performance) wait() (any, error) {
 	}
 	return q.result, nil
 }
+
+const remoteControlDisabled = "To allow actions from other clients, turn on Remote Control in Saurus Settings → General."
+
 func (d *Server) beginPerform(caller *Peer, a M) *performance {
 	d.Lock()
 	defer d.Unlock()
@@ -68,7 +71,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 	}
 	q.payload["requester"] = fields(caller.summary(), "client_id info principal")
 	if target.disableControl && target != caller {
-		d.endPerform(target, q, nil, &requestError{"refused", "remote control disabled by client", 403})
+		d.endPerform(target, q, nil, &requestError{"refused", remoteControlDisabled, 403})
 		return q
 	}
 	// Legacy private clients have no reply frame for a performed command.
@@ -93,7 +96,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 			return fail("client_unavailable", "client or action changed during validation", 503)
 		}
 		if target.disableControl && target != caller {
-			return fail("refused", "remote control disabled by client", 403)
+			return fail("refused", remoteControlDisabled, 403)
 		}
 		if err != nil {
 			return fail("bad_request", fmt.Sprintf("arguments for %q: %v", name, err), 400)

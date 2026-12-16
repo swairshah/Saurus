@@ -427,6 +427,7 @@ final class Workspace: ObservableObject {
       default: break
       }
     case "state":
+      h.usesPublicBridge = msg["public_bridge"] as? Bool == true
       h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
       h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
       h.supportsTerminalNotifications = msg["terminal_notifications"] as? Bool == true

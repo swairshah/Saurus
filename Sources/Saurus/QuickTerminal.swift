@@ -99,6 +99,7 @@ extension Workspace {
   static func sync(_ source: Workspace, key: String) {
     guard let model = workspace, let panel else { return }
     model.prefs = source.prefs
+    if key == "general.client.remote_control" { model.updateRemoteControl() }
     if key == AppearanceMode.key { model.applyAppearanceMode() }
     if key == "interface.quick_terminal.host" && model.host.id != source.quick("host") {
       // Hide the old surface immediately so keystrokes can't go to the wrong host.
