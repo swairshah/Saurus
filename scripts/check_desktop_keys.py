@@ -11,7 +11,12 @@ from check_input import COLLECT
 
 from compare import ROOT, REX, SAURUS, endpoint
 
-CONFIG = """local function mark(ctx,label)
+LISTS = """rex.bind("switcher/j", "client.list.next")
+rex.bind("palette/j", "client.list.previous")
+rex.bind("activity/g>j", "client.list.next")
+"""
+
+CONFIG = LISTS + """local function mark(ctx,label)
   assert(rex.session.set_block_label{block_id=ctx.block_id,label=label})
 end
 local seen=""
@@ -56,6 +61,21 @@ rex.bind("copy/x", "pane.copy_mode.move", { to = "left" })
 rex.bind("copy/z", "pane.copy_mode.move", { select = true, to = "right" })
 rex.bind("copy/g>g", "pane.copy_mode.move", { to = "history_top" })
 rex.unbind("cmd+t","client.tab.new")"""
+
+
+def list_keys(server):
+    with endpoint(server) as lab:
+        (lab.home / "init.lua").write_text(LISTS)
+        lab("config", "reload")
+        actions = [{"name": "client.list." + name, "title": name} for name in ("next", "previous")]
+        config = json.loads(lab("api", "call", "client.keymap", json.dumps({"actions": actions})))
+        assert not config.get("diagnostics"), config["diagnostics"]
+        assert {(row["mode"], tuple(row["keys"]), row["action"]) for row in config["bindings"]} == {
+            ("switcher", ("j",), "client.list.next"),
+            ("palette", ("j",), "client.list.previous"),
+            ("activity", ("g", "j"), "client.list.next"),
+        }
+        print(f"{Path(server).name} reported the switcher, palette and Activity bindings.")
 
 
 def check():
@@ -226,6 +246,9 @@ rex.bind("cmd+/",intercept)
 
 
 if __name__ == "__main__":
+    list_keys(SAURUS)
+    if os.access(REX, os.X_OK):
+        list_keys(REX)
     check()
     callback_input(SAURUS)
     host_shortcuts(SAURUS)

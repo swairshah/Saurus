@@ -142,6 +142,14 @@ extension Workspace {
       return true
     }
     let physical = ForwardedKey.physical(event.keyCode, flags: event.modifierFlags)
+    if let listMode {
+      let match = shortcuts.resolve(
+        key, physical: physical, modes: [], sequence: sequence, list: listMode)
+      switch match {
+      case .pass: break
+      default: return handleShortcut(match, key: key, event: event, inList: true)
+      }
+    }
     if activityPopup != nil && palette == nil { return handleActivityKey(key, physical: physical) }
     if let picker = palette?.pathPicker {
       switch key {
@@ -244,6 +252,12 @@ extension Workspace {
     let resolved = shortcuts.resolve(
       key, physical: physical, modes: copyBuffer != nil ? modes + [("copy", false)] : modes,
       sequence: sequence, searching: search)
+    return handleShortcut(resolved, key: key, event: event, inList: false)
+  }
+
+  private func handleShortcut(
+    _ resolved: ShortcutBindings.Match, key: String, event: NSEvent, inList: Bool
+  ) -> Bool {
     switch resolved {
     case .leave:
       modes.removeLast()
@@ -283,7 +297,9 @@ extension Workspace {
         nonRepeatingPresses.insert(event.keyCode)
         if event.isARepeat { return true }
       }
-      if modes.last?.1 == true && action != "client.mode.exit" && action != "client.mode.exit_all" {
+      if !inList && modes.last?.1 == true && action != "client.mode.exit"
+        && action != "client.mode.exit_all"
+      {
         modes.removeLast()
       }
       let prefix = Array(path.keys.dropLast())
@@ -443,7 +459,7 @@ extension Workspace {
       title: unified
         ? "Go to Anything"
         : kind == "session" ? "Switch Session" : kind == "hosts" ? "Switch Host" : "Go to Pane",
-      choices: items)
+      choices: items, listMode: kind == "session" || unified ? .switcher : nil)
     if unified, let id = palette?.id { appendPrograms(to: id) }
   }
   static let offeredActions: [Object] = {
@@ -573,7 +589,8 @@ extension Workspace {
           default: return true
           }
         }
-        palette = Palette(title: "Search commands…", choices: available, editsShortcuts: true)
+        palette = Palette(
+          title: "Search commands…", choices: available, editsShortcuts: true, listMode: .palette)
       }
     case "session.new", "session.new.on_host": newSession(h, label ?? "")
     case "session.switch": navigation("session")
@@ -743,8 +760,15 @@ extension Workspace {
       size = dir == "reset" ? 22 : min(72, max(7, size + (dir == "increase" ? 1 : -1)))
       commitAppearance()
     case "client.sidebar.toggle": showSidebar(!sidebar)
-    case "client.list.next": paletteStep += 1
-    case "client.list.previous": paletteStep -= 1
+    case "client.list.next", "client.list.previous":
+      let delta = name == "client.list.next" ? 1 : -1
+      if let picker = palette?.pathPicker {
+        picker.step(delta)
+      } else if palette == nil && activityPopup != nil {
+        stepActivity(delta)
+      } else {
+        paletteStep += delta
+      }
     case "client.sidebar.activity.toggle": toggleActivity()
     case "client.sidebar.filter.focus": focusTabFilter()
     case "client.tab_style.toggle":

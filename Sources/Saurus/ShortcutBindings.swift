@@ -1,5 +1,9 @@
 import AppKit
 
+enum ListShortcutMode: String {
+  case switcher, palette, activity
+}
+
 struct ShortcutSequence: Hashable, Codable {
   var mode = ""
   var keys = [String]()
@@ -86,7 +90,8 @@ struct ShortcutBindings {
         var path = name
         var mode = ""
         if let split = name.firstIndex(of: "/"),
-          name[..<split] == "copy" || config.object("modes")[String(name[..<split])] != nil
+          name[..<split] == "copy" || ListShortcutMode(rawValue: String(name[..<split])) != nil
+            || config.object("modes")[String(name[..<split])] != nil
         {
           mode = String(name[..<split])
           path = String(name[name.index(after: split)...])
@@ -314,7 +319,7 @@ struct ShortcutBindings {
   }
   func resolve(
     _ key: String, physical: String, modes: [(String, Bool)], sequence: ShortcutSequence,
-    searching: Bool = false
+    searching: Bool = false, list: ListShortcutMode? = nil
   )
     -> Match
   {
@@ -323,6 +328,11 @@ struct ShortcutBindings {
     if !sequence.isEmpty {
       if logical == "esc" { return .cancel }
       return find(logical, physical, in: sequence) ?? .cancel
+    }
+    // Only explicit list bindings may intercept text in the filter. A
+    // global binding or a mode underneath the list must not take a letter.
+    if let list {
+      return find(logical, physical, in: ShortcutSequence(mode: list.rawValue)) ?? .pass
     }
     for (mode, _) in modes.reversed() {
       if let match = find(logical, physical, in: ShortcutSequence(mode: mode)) { return match }

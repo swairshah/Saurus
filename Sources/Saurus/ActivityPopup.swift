@@ -51,7 +51,6 @@ extension Workspace {
 
   private func showActivityPopup() {
     guard palette == nil else { return }
-    endSequence()
     tabSelection = nil
     if activityPopup == nil { activityPopup = ActivityPopupState() }
     filterFocusRequest &+= 1

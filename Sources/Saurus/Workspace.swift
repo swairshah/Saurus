@@ -32,6 +32,7 @@ struct Palette: Identifiable {
   var renameTarget: RenameTarget?
   var optionReturn: ((String) -> Void)?
   var editsShortcuts = false
+  var listMode: ListShortcutMode?
 }
 
 struct WindowTarget: Hashable, Codable {
@@ -114,12 +115,24 @@ final class Workspace: ObservableObject {
       }
     }
   }
-  @Published var activityPopup: ActivityPopupState?
+  @Published var activityPopup: ActivityPopupState? {
+    didSet {
+      if (oldValue == nil) != (activityPopup == nil) { endSequence() }
+    }
+  }
   @Published var filterFocusRequest = 0
   @Published var filter = "" { didSet { if oldValue != filter { tabSelection = nil } } }
   @Published var filtering = false
   @Published var copyBuffer: CopyBuffer?
-  @Published var palette: Palette?
+  @Published var palette: Palette? {
+    didSet {
+      if oldValue?.id != palette?.id { endSequence() }
+    }
+  }
+  var listMode: ListShortcutMode? {
+    if let palette { return palette.listMode }
+    return activityPopup == nil ? nil : .activity
+  }
   @Published var search = false
   private(set) var noticeLink: URL?
   private var noticeGeneration = 0

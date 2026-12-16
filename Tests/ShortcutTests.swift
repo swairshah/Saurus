@@ -133,6 +133,23 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(ws.serverSettings.status.object("pairing").text("state") == "off")
   ws.showingPairDevice = false
   #expect(h.configError == "")
+  ws.perform("session.switch")
+  try press("j", 38)
+  #expect(ws.paletteStep == 1)
+  ws.dismiss()
+  ws.perform("client.palette.toggle")
+  try press("j", 38)
+  #expect(ws.paletteStep == 0)
+  ws.dismiss()
+  let horizontal = ws.horizontal
+  ws.horizontal = true
+  ws.showActivity()
+  try press("g", 5)
+  #expect(ws.sequence.qualified == "activity/g")
+  try press("j", 38)
+  #expect(ws.activityPopup != nil && ws.sequence.isEmpty && ws.paletteStep == 0)
+  ws.dismissActivityPopup()
+  ws.horizontal = horizontal
   ws.copyBuffer = CopyBuffer("abcd\nsecond")
   try press("g", 5)
   try press("g", 5)
