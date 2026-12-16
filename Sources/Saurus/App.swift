@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
   func applicationDidFinishLaunching(_ notification: Notification) {
     UNUserNotificationCenter.current().delegate = self
     NSWindow.allowsAutomaticWindowTabbing = false
+    installFolderServices()
     AppPresence.shared.start()
     for name in [NSMenu.didAddItemNotification, NSMenu.didBeginTrackingNotification] {
       NotificationCenter.default.addObserver(
