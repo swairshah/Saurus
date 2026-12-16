@@ -169,15 +169,24 @@ func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 }
 
 func replayAtResize(frame, output []byte, size terminalSizeRequest) []byte {
+	replay, _ := decodeReplay(frame, output, size, false)
+	return replay
+}
+
+// A speculative stream has never requested a size. Sparse full-screen
+// updates require an exact grid, so fall back to a negotiated snapshot
+// when the application was drawing for a different viewer.
+func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bool) ([]byte, bool) {
 	if len(frame) == 0 {
-		return nil
+		return nil, false
 	}
 	screen := ghostScreen{C.restore_vt((*C.uint8_t)(unsafe.Pointer(&frame[0])), C.size_t(len(frame)))}
 	if screen.ptr == nil {
-		return nil
+		return nil, false
 	}
 	defer screen.free()
 	screen.write(output)
+	alternate := bool(C.alternate_screen(screen.ptr))
 	// A second viewer may have a different grid from the PTY owner. Reflow
 	// text and cursor together before the formatter emits an absolute CUP.
 	if size.cols > 0 && size.rows > 0 && size.cols <= 1024 && size.rows <= 512 {
@@ -185,24 +194,27 @@ func replayAtResize(frame, output []byte, size terminalSizeRequest) []byte {
 		C.ghostty_terminal_get(screen.ptr, C.GHOSTTY_TERMINAL_DATA_COLS, unsafe.Pointer(&cols))
 		C.ghostty_terminal_get(screen.ptr, C.GHOSTTY_TERMINAL_DATA_ROWS, unsafe.Pointer(&rows))
 		if int(cols) != size.cols || int(rows) != size.rows {
+			if alternate && speculative {
+				return nil, true
+			}
 			screen.resize(size.cols, size.rows)
 		}
 	}
 	result := screen.replay()
 	if result == nil {
-		return nil
+		return nil, alternate
 	}
 	// The formatter exports only the active screen. Recover the underlying
 	// shell from the disposable decoder *after* saving the application's
 	// cursor and partial escape sequence. Never switch the live PTY's screen.
 	prefix := []byte("\x1bc")
-	if C.alternate_screen(screen.ptr) {
+	if alternate {
 		screen.write([]byte("\x18\x1b[?1049l\x1b[?1047l\x1b[?47l"))
 		if !C.alternate_screen(screen.ptr) {
 			prefix = append(prefix, screen.render(4)...)
 		}
 	}
-	return append(prefix, result...)
+	return append(prefix, result...), alternate
 }
 func newScreen(cols, rows int) *ghostScreen {
 	return &ghostScreen{C.create_vt(C.int(cols), C.int(rows))}

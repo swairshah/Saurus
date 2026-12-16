@@ -52,33 +52,55 @@ func (r *publicClient) exchange(batch controlBatch, timeout time.Duration) error
 func (r *publicClient) exchangeBounded(batch controlBatch, timeout time.Duration, limit int) error {
 	for len(batch) > 0 {
 		count := min(len(batch), limit)
-		pending := make(map[string]*controlQuery, count)
-		for _, q := range batch[:count] {
-			id, err := r.sendControl("", q.method, q.params)
-			if err != nil {
-				return err
-			}
-			pending[id] = q
+		pending, err := r.sendBatch(batch[:count])
+		if err != nil {
+			return err
 		}
-		deadline := time.After(timeout)
-		for len(pending) > 0 {
-			select {
-			case reply := <-r.responses:
-				id := str(reply, "id")
-				q := pending[id]
-				if q == nil {
-					return fmt.Errorf("unexpected control response %q", id)
-				}
-				delete(pending, id)
-				q.receive(reply)
-			case <-r.closed:
-				return r.readError
-			case <-deadline:
-				r.conn.Close()
-				return fmt.Errorf("%s timed out", batch[0].method)
-			}
+		if err = r.receiveBatch(pending, timeout); err != nil {
+			return err
 		}
 		batch = batch[count:]
+	}
+	return nil
+}
+
+type pendingBatch struct {
+	method  string
+	replies map[string]*controlQuery
+}
+
+// Write the whole batch before later keyboard events. A newly mounted
+// terminal can then relay input while its resize acknowledgements arrive.
+func (r *publicClient) sendBatch(batch controlBatch) (*pendingBatch, error) {
+	pending := &pendingBatch{batch[0].method, make(map[string]*controlQuery, len(batch))}
+	for _, q := range batch {
+		id, err := r.sendControl("", q.method, q.params)
+		if err != nil {
+			return nil, err
+		}
+		pending.replies[id] = q
+	}
+	return pending, nil
+}
+
+func (r *publicClient) receiveBatch(pending *pendingBatch, timeout time.Duration) error {
+	deadline := time.After(timeout)
+	for len(pending.replies) > 0 {
+		select {
+		case reply := <-r.responses:
+			id := str(reply, "id")
+			q := pending.replies[id]
+			if q == nil {
+				return fmt.Errorf("unexpected control response %q", id)
+			}
+			delete(pending.replies, id)
+			q.receive(reply)
+		case <-r.closed:
+			return r.readError
+		case <-deadline:
+			r.conn.Close()
+			return fmt.Errorf("%s timed out", pending.method)
+		}
 	}
 	return nil
 }

@@ -249,10 +249,29 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 	return o.stream, o.err
 }
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
-	defer s.c.Close()
-	snapshot := new(snapshotFrame)
 	cache := replayCache{stream: s}
 	defer cache.discard(false)
+	return s.readTerminal(maxSnapshot, func(frame []byte) error {
+		replay := replaySnapshot(frame, s.size)
+		if replay == nil {
+			return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
+		}
+		cache.start(frame)
+		return emit(true, replay)
+	}, func(part []byte, metadata bool) error {
+		if metadata {
+			return cache.metadata(part, emit)
+		}
+		cache.appendOutput(part)
+		return emit(false, part)
+	})
+}
+
+// A terminal has one reader for its entire lifetime, even if it becomes
+// visible between two fragments of a server marker or character.
+func (s *terminalStream) readTerminal(limit int, start func([]byte) error, feed func([]byte, bool) error) error {
+	defer s.c.Close()
+	snapshot := new(snapshotFrame)
 	for {
 		kind, data, e := s.c.ReadMessage()
 		if e != nil {
@@ -262,6 +281,9 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 			return fmt.Errorf("expected binary terminal message")
 		}
 		if snapshot != nil {
+			if len(data) > limit-len(snapshot.bytes) {
+				return fmt.Errorf("terminal snapshot exceeds size limit")
+			}
 			frame, rest, err := snapshot.feed(data)
 			if err != nil {
 				return err
@@ -269,25 +291,14 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 			if frame == nil {
 				continue
 			}
-			replay := replaySnapshot(frame, s.size)
-			if replay == nil {
-				return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
-			}
-			cache.start(frame)
-			if err = emit(true, replay); err != nil {
+			if err = start(frame); err != nil {
 				return err
 			}
 			data = rest
 			snapshot = nil
 			s.c.SetReadDeadline(time.Time{})
 		}
-		if err := s.filter.feed(data, func(part []byte, metadata bool) error {
-			if metadata {
-				return cache.metadata(part, emit)
-			}
-			cache.appendOutput(part)
-			return emit(false, part)
-		}); err != nil {
+		if err := s.filter.feed(data, feed); err != nil {
 			return err
 		}
 	}
