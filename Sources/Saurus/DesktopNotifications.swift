@@ -78,7 +78,7 @@ extension Workspace {
   }
 
   func terminalNotification(_ title: String, _ body: String, for pane: Block, on h: Host) {
-    guard enabled("notifications.macos.terminal_notifications"), !muted.contains(pane.window),
+    guard enabled("notifications.macos.terminal_notifications"), !isMuted(pane.window, on: h),
       h.connected, !pane.exited, h.hasPane(pane.id), !title.isEmpty || !body.isEmpty
     else { return }
     notifications.post(

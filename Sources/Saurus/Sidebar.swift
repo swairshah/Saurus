@@ -192,15 +192,30 @@ struct ProgramIndicator: View {
   let background: Color
   var scale: CGFloat = 1
 
+  private var color: Color {
+    switch reason {
+    case .program("done"): return Color(terminalHex: dark ? "83b4e2" : "669ad1")
+    case .program("blocked"): return .orange
+    case .program("error"): return .red
+    default: return .accentColor
+    }
+  }
+  private var label: String {
+    switch reason {
+    case .program("done"): return "Finished"
+    case .program(let state): return state.capitalized
+    case .manual: return "Unread"
+    }
+  }
+
   var body: some View {
     let done = reason == .program("done")
-    let blue = Color(terminalHex: dark ? "83b4e2" : "669ad1")
     Circle()
-      .fill(done ? blue : Color.accentColor)
+      .fill(color)
       .frame(width: 7 * scale, height: 7 * scale)
       .overlay(Circle().stroke(background, lineWidth: scale))
       .offset(x: scale, y: done ? 0 : -scale)
-      .accessibilityLabel(done ? "Finished" : "Unread")
+      .accessibilityLabel(label)
       .allowsHitTesting(false)
   }
 }
@@ -265,7 +280,7 @@ struct TabRow: View {
   var appearance: some View {
     let indicator = ws.tabIndicator(h, tab)
     let trailing = ws.trailingActivity(h, tab)
-    let animate = !lifted && !reordering && ws.animatedAttention(trailing, reduceMotion: reduceMotion)
+    let animate = !lifted && !reordering && ws.animatedAttention(trailing, on: h, reduceMotion: reduceMotion)
     return HStack(spacing: 7 * grid.scale) {
       let icons = tab.iconBlocks
       let maximum = max(0, Int(ws.metric("interface.tabs.count")))
@@ -306,7 +321,7 @@ struct TabRow: View {
         startPoint: .leading, endPoint: .trailing)
     )
     .padding(
-      .trailing, hover || ws.muted.contains(tab.id) || trailing != nil ? 17 * grid.scale : 0
+      .trailing, hover || ws.isMuted(tab.id, on: h) || trailing != nil ? 17 * grid.scale : 0
     )
     .overlay(alignment: .trailing) {
       if hover {
@@ -319,8 +334,8 @@ struct TabRow: View {
         }.buttonStyle(.plain)
           .onHover { overClose = $0 }.onDisappear { overClose = false }
           .help(ws.rangeIncluding(h, tab.id) == nil ? "Close Tab" : "Close Selected Tabs")
-      } else if ws.muted.contains(tab.id) {
-        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
+      } else if ws.isMuted(tab.id, on: h) {
+        Image(systemName: "speaker.slash.fill").font(.caption2).foregroundStyle(.secondary)
       } else if let trailing {
         Status(block: trailing)
       }
@@ -374,8 +389,8 @@ struct TabRow: View {
             ws.rename(.tab(tab.id), on: h)
           }
           Divider()
-          Button(ws.muted.contains(tab.id) ? "Unmute Tab" : "Mute Tab") {
-            ws.muteTabs([tab.id], muted: !ws.muted.contains(tab.id))
+          Button(ws.isMuted(tab.id, on: h) ? "Unmute Tab" : "Mute Tab") {
+            ws.muteTabs([tab.id], on: h, muted: !ws.isMuted(tab.id, on: h))
           }
           Button(ws.tabUnread(h, tab) ? "Mark as Read" : "Mark as Unread") {
             ws.markTab(h, tab)

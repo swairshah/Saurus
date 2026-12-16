@@ -12,8 +12,8 @@ extension Preference {
 }
 
 extension Workspace {
-  func animatedAttention(_ pane: Block?, reduceMotion: Bool) -> Bool {
-    guard let pane, pane.needsAttention, !muted.contains(pane.window),
+  func animatedAttention(_ pane: Block?, on source: Host? = nil, reduceMotion: Bool) -> Bool {
+    guard let pane, pane.needsAttention, !isMuted(pane.window, on: source ?? host),
       enabled("notifications.activity.tab_activity"), statusEnabled(pane.state, "tabs")
     else { return false }
     return enabled(Preference.animateBlocked.id) && !reduceMotion && option("interface.animation.style") != "off"

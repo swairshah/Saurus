@@ -63,9 +63,25 @@ extension Workspace {
     closeItem(h, tab: range.anchor)
   }
 
-  func muteTabs(_ ids: [String], muted value: Bool) {
-    if value { muted.formUnion(ids) } else { muted.subtract(ids) }
-    updateBadge()
+  func isMuted(_ id: String, on h: Host) -> Bool {
+    mutedByHost[h.id]?.contains(id) == true
+  }
+
+  func muteTabs(_ ids: [String], on target: Host? = nil, muted value: Bool) {
+    let h = target ?? host
+    var next = mutedByHost[h.id] ?? []
+    if value {
+      let live = Set(h.sessions.flatMap(\.tabs).map(\.id))
+      next.formUnion(ids.filter(live.contains))
+    } else {
+      next.subtract(ids)
+    }
+    guard next != (mutedByHost[h.id] ?? []) else { return }
+    for ws in AppPresence.shared.relatedWindows(self) {
+      ws.mutedByHost[h.id] = next.isEmpty ? nil : next
+      ws.updateBadge()
+    }
+    hostPreferences.saveMutedTabs(mutedByHost)
   }
 
   func moveRange(_ range: TabSelection, to destination: String, before: String? = nil) {

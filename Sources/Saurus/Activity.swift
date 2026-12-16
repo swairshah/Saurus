@@ -38,10 +38,16 @@ extension Workspace {
   func paneIndicator(_ host: Host, _ block: Block) -> UnreadReason? {
     let reason = unreadPanes[PaneAddress(host: host.id, block: block.id)]
     if case .program(let state) = reason,
-      muted.contains(block.window) || !enabled("notifications.activity.tab_activity")
-        || !statusEnabled(state, "tabs")
+      !enabled("notifications.activity.tab_activity") || !statusEnabled(state, "tabs")
     {
       return nil
+    }
+    // The mute symbol occupies the trailing slot. Keep live activity visible
+    // on the icon even after visiting the pane has cleared its unread mark.
+    if reason == nil, isMuted(block.window, on: host), block.needsAttention || block.state == "working",
+      enabled("notifications.activity.tab_activity"), statusEnabled(block.state, "tabs")
+    {
+      return .program(block.state)
     }
     return reason
   }
@@ -53,7 +59,7 @@ extension Workspace {
   }
 
   func trailingActivity(_ host: Host, _ tab: Tab) -> Block? {
-    guard enabled("notifications.activity.tab_activity") && !muted.contains(tab.id) else {
+    guard enabled("notifications.activity.tab_activity") && !isMuted(tab.id, on: host) else {
       return nil
     }
     let visible = tab.blocks.filter { pane in
@@ -91,7 +97,7 @@ extension Workspace {
       guard h.connected else { return count }
       return count
         + sidebarSessions(on: h).flatMap(\.tabs).filter { tab in
-          guard !muted.contains(tab.id) else { return false }
+          guard !isMuted(tab.id, on: h) else { return false }
           if unread.contains(tab.id) { return true }
           return tab.blocks.contains { block in
             switch unreadPanes[PaneAddress(host: h.id, block: block.id)] {
@@ -133,10 +139,13 @@ extension Workspace {
     let live = Set(current.flatMap(\.blocks).map(\.id))
     let oldTabs = old.flatMap(\.tabs)
     let removed = Set(oldTabs.map(\.id)).subtracting(current.map(\.id))
-    let silentTabs = muted
+    let silentTabs = mutedByHost[host.id] ?? []
     if !removed.isEmpty {
       unread.subtract(removed)
-      muted.subtract(removed)
+    }
+    if !silentTabs.isEmpty && !isQuick {
+      let stale = silentTabs.subtracting(current.map(\.id))
+      if !stale.isEmpty { muteTabs(Array(stale), on: host, muted: false) }
     }
     if unreadPanes.keys.contains(where: { $0.host == host.id && !live.contains($0.block) }) {
       unreadPanes = unreadPanes.filter { $0.key.host != host.id || live.contains($0.key.block) }
@@ -165,7 +174,7 @@ extension Workspace {
           || (prior.exited && !pane.exited)
         {
           completedPanes.remove(address)
-          if unreadPanes[address] == .program("done") { unreadPanes[address] = nil }
+          if case .program = unreadPanes[address] { unreadPanes[address] = nil }
         }
         let state: String
         if pane.finishes(prior) {
@@ -175,7 +184,6 @@ extension Workspace {
           guard pane.state != "done", changed || prior.message != pane.message else { continue }
           state = pane.state
         }
-        guard !silentTabs.contains(tab.id) else { continue }
         reportActivity(state, pane, host, visible: true)
       }
     }
@@ -196,7 +204,8 @@ extension Workspace {
       let address = PaneAddress(host: host.id, block: pane.id)
       if unreadPanes[address] != .manual { unreadPanes[address] = .program(state) }
     }
-    guard AppPresence.shared.presentsActivity(self, for: host.id) else { return }
+    guard !isMuted(pane.window, on: host), AppPresence.shared.presentsActivity(self, for: host.id)
+    else { return }
     if (!focused || state == "done") && enabled("notifications.activity.sounds")
       && statusEnabled(state, "sound") && metric("notifications.activity.sound_volume") > 0
     {

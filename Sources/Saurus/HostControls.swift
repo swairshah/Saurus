@@ -260,6 +260,14 @@ extension HostPreferences {
     let env = ProcessInfo.processInfo.environment
     return env["SAURUS_SOCKET"] ?? env["SAURUS_HOME"] ?? "default"
   }
+  var mutedTabs: [String: Set<String>] {
+    let stored = defaults.dictionary(forKey: "mutedTabs." + profile) as? [String: [String]]
+    return (stored ?? [:]).mapValues(Set.init)
+  }
+  func saveMutedTabs(_ tabs: [String: Set<String>]) {
+    defaults.set(tabs.mapValues { $0.sorted() }, forKey: "mutedTabs." + profile)
+  }
+
   var macHosts: [Object] {
     get { defaults.array(forKey: "macHosts." + profile) as? [Object] ?? [] }
     nonmutating set { defaults.set(newValue, forKey: "macHosts." + profile) }

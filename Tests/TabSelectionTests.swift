@@ -6,7 +6,10 @@ import Testing
 
 @Test @MainActor func tabSelectionScope() throws {
   _ = NSApplication.shared
-  let ws = Workspace()
+  let suite = "saurus.test.selection." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let ws = Workspace(hostPreferences: HostPreferences(defaults))
   let h = ws.local
   h.connected = true
   h.sessions = ["a", "b"].map { name in

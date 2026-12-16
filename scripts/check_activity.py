@@ -52,6 +52,20 @@ def completions(server):
         print(f"{Path(server).name} delivered one agent chime, cleared its dot, and signaled one clean exit.")
 
 
+def mute_windows(server):
+    with endpoint(server) as lab:
+        lab("new", "mute", "--shell=none", "--", "/bin/sh", "-c",
+            r"while true; do printf '\033]7501;state=working:app=pi\007'; read -r step || exit; "
+            r"printf '\033]7501;state=done:app=pi\007'; read -r step || exit; done")
+        env = dict(lab.env, SAURUS_MUTE_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopMuteWindows"],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=45)
+        assert result.returncode == 0 and "desktopMuteWindows() passed" in result.stdout, result.stdout[-2000:]
+        print(f"{Path(server).name} kept mute across three windows and played one tone after unmuting.")
+
+
 def terminal_notifications(server):
     with endpoint(server) as lab:
         lab("new", "main", "--shell=none", "--", "/bin/cat")
@@ -74,5 +88,6 @@ if __name__ == "__main__":
     for executable in (SAURUS, REX):
         check(executable)
         completions(executable)
+        mute_windows(executable)
         terminal_notifications(executable)
 

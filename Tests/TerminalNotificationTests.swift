@@ -36,9 +36,9 @@ private func noticeFrame(
   ws.prefs[terminalNotices] = "false"
   ws.receive(noticeFrame(), h)
   ws.prefs[terminalNotices] = "true"
-  ws.muted.insert("tools")
+  ws.mutedByHost[ws.local.id, default: []].insert("tools")
   ws.receive(noticeFrame(), h)
-  ws.muted.remove("tools")
+  ws.mutedByHost[ws.local.id, default: []].remove("tools")
   ws.notifications.active = { true }
   ws.receive(noticeFrame(), h)
   ws.notifications.active = { false }

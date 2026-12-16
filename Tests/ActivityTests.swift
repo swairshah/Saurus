@@ -67,7 +67,7 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
   ws.select(h, h.sessions[0].tabs[1])
   #expect(ws.attentionCount() == 0)
   ws.markPane(h, "review")
-  ws.muted.insert("main")
+  ws.mutedByHost[ws.local.id, default: []].insert("main")
   #expect(ws.attentionCount() == 0)
   let old = h.sessions
   h.sessions = []
@@ -320,4 +320,103 @@ extension WorkspaceInteractionTests {
       try data.write(to: URL(fileURLWithPath: output + (dark ? "-dark.png" : "-light.png")))
     }
   }
+}
+
+@Test @MainActor func tabMutePersistsPerHostAndKeepsTheIndicator() throws {
+  _ = NSApplication.shared
+  let suite = "saurus.test.mute." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let profile = HostPreferences(defaults)
+  let ws = Workspace(hostPreferences: profile)
+  ws.hostFilter = .all
+  ws.prefs = [:]
+  let remote = Host("other", "Lab", "/tmp/lab.sock")
+  let local = ws.local
+  ws.hosts = [local, remote]
+  for h in ws.hosts {
+    h.connected = true
+    h.sessions = [activitySession()]
+  }
+  var tones = [String]()
+  ws.playActivitySound = { name, _ in tones.append(name) }
+  ws.muteTabs(["main", "unknown"], on: remote, muted: true)
+  #expect(!ws.isMuted("main", on: local))
+  #expect(ws.isMuted("main", on: remote))
+  #expect(profile.mutedTabs == ["other": ["main"]])
+  let other = Workspace(hostPreferences: HostPreferences(defaults))
+  #expect(other.isMuted("main", on: remote))
+  let old = remote.sessions
+  remote.sessions = [activitySession(["", "done", "blocked", "idle"])]
+  ws.activityChanges(old, remote)
+  let tab = try #require(remote.tab)
+  #expect(tones.isEmpty && ws.attentionCount(forDock: true) == 0)
+  #expect(ws.tabIndicator(remote, tab) == .program("done"))
+  #expect(ws.trailingActivity(remote, tab) == nil)
+  let previous = local.sessions
+  local.sessions = remote.sessions
+  ws.activityChanges(previous, local)
+  #expect(tones == ["success"] && ws.attentionCount(forDock: true) == 1)
+  ws.select(remote, tab, block: "build")
+  #expect(ws.tabIndicator(remote, tab) == .program("blocked"))
+  #expect(!ws.tabUnread(remote, tab))
+  ws.muteTabs(["main"], on: remote, muted: false)
+  #expect(profile.mutedTabs.isEmpty && ws.trailingActivity(remote, tab)?.state == "blocked")
+  ws.perform("client.tab.mute", ["window_id": "main", "muted": true])
+  #expect(profile.mutedTabs == ["other": ["main"]])
+  let beforeClose = remote.sessions
+  remote.sessions.removeAll()
+  ws.activityChanges(beforeClose, remote)
+  #expect(profile.mutedTabs.isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_MUTE_LAB"] != nil))
+@MainActor func desktopMuteWindows() async throws {
+  _ = NSApplication.shared
+  let helper = try #require(ProcessInfo.processInfo.environment["SAURUS_TEST_HELPER"])
+  let suite = "saurus.test.windows." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var tones = [String]()
+  func open() -> Workspace {
+    let ws = Workspace(hostPreferences: HostPreferences(defaults), helperURL: URL(fileURLWithPath: helper))
+    ws.prefs = [:]
+    ws.playActivitySound = { tone, _ in tones.append(tone) }
+    ws.start()
+    AppPresence.shared.register(ws)
+    return ws
+  }
+  func wait(_ windows: [Workspace], _ state: String) async throws {
+    for _ in 0..<240 {
+      if windows.allSatisfy({ $0.local.connected && $0.block?.state == state }) { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "waiting for \(state) in \(windows.map { $0.local.status })", code: 1)
+  }
+  let first = open()
+  let second = open()
+  defer { first.stop(); second.stop() }
+  try await wait([first, second], "working")
+  let tab = try #require(first.tab)
+  first.perform("client.tab.mute", ["window_id": tab.id, "muted": true])
+  #expect(second.muted == [tab.id])
+  first.local.terminal("write", ["data": "finish\r"])
+  try await wait([first, second], "done")
+  #expect(tones.isEmpty)
+  for ws in [first, second] {
+    let completed = try #require(ws.tab)
+    #expect(ws.tabIndicator(ws.local, completed) == .program("done"))
+    #expect(ws.attentionCount(forDock: true) == 0)
+  }
+  let third = open()
+  defer { third.stop() }
+  try await wait([third], "done")
+  #expect(third.muted == [tab.id])
+  third.perform("client.tab.mute", ["window_id": tab.id, "muted": false])
+  #expect(first.muted.isEmpty && second.muted.isEmpty && tones.isEmpty)
+  first.local.terminal("write", ["data": "again\r"])
+  try await wait([first, second, third], "working")
+  first.local.terminal("write", ["data": "finish\r"])
+  try await wait([first, second, third], "done")
+  #expect(tones == ["success"])
 }

@@ -142,12 +142,7 @@ extension Workspace {
         closeItem(h, tab: t.id)
       }
     case "client.tab.mute":
-      if a["muted"] as? Bool ?? !muted.contains(wid) {
-        muted.insert(wid)
-      } else {
-        muted.remove(wid)
-      }
-      updateBadge()
+      muteTabs([wid], on: h, muted: a["muted"] as? Bool ?? !isMuted(wid, on: h))
     case "client.tab.unread":
       if let id = a.text("block_id").nonempty {
         markPane(h, id, unread: a["unread"] as? Bool)

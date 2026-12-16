@@ -73,7 +73,8 @@ final class Workspace: ObservableObject {
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
   @Published var shortcutEdits = ShortcutEdit.load()
   @Published var tabSelection: TabSelection?
-  @Published var muted = Set<String>()
+  @Published var mutedByHost: [String: Set<String>] = [:]
+  var muted: Set<String> { mutedByHost[host.id] ?? [] }
   @Published var unread = Set<String>()
   @Published var unreadPanes = [PaneAddress: UnreadReason]()
   var playActivitySound: (String, Float) -> Void = { ActivitySound.play($0, volume: $1) }
@@ -170,6 +171,7 @@ final class Workspace: ObservableObject {
   ) {
     self.helperURL = helperURL
     self.hostPreferences = hostPreferences
+    mutedByHost = hostPreferences.mutedTabs
     hostFilter = hostPreferences.sidebarFilter
     pendingTarget = target
     host = local

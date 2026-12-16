@@ -142,7 +142,7 @@ struct ActivityRow: View {
           ActivityMessage(
             text: message,
             animate: !reduceMotion && ws.option("interface.animation.style") != "off"
-              && !ws.muted.contains(item.tab.id)
+              && !ws.isMuted(item.tab.id, on: item.host)
           )
           .font(.system(size: size - 2)).foregroundStyle(ws.ink.opacity(0.82))
           .padding(.horizontal, 8).padding(.vertical, 3)
@@ -166,7 +166,7 @@ struct ActivityRow: View {
       ProgramIcon(ws: ws, block: item.pane, selected: current, focused: current, host: item.host)
         .scaleEffect(size / 13)
         .modifier(AttentionBounce(
-          enabled: !popup && ws.animatedAttention(item.pane, reduceMotion: reduceMotion),
+          enabled: !popup && ws.animatedAttention(item.pane, on: item.host, reduceMotion: reduceMotion),
           scale: size / 13))
         .frame(width: 20 * size / 13, height: 22 * size / 13)
         .overlay(alignment: .topTrailing) {
@@ -192,8 +192,8 @@ struct ActivityRow: View {
           Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
             .frame(width: 16, height: 22).contentShape(Rectangle())
         }.buttonStyle(.plain).help(split ? "Close Pane" : "Close Tab")
-      } else if ws.muted.contains(item.tab.id) {
-        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
+      } else if ws.isMuted(item.tab.id, on: item.host) {
+        Image(systemName: "speaker.slash.fill").font(.caption2).foregroundStyle(.secondary)
       } else if item.state != "unread" && item.state != "tabs" {
         Status(block: item.pane)
       }
@@ -215,8 +215,8 @@ struct ActivityRow: View {
       }
       ws.markPane(item.host, item.pane.id, unread: !item.unread)
     }
-    Button(ws.muted.contains(item.tab.id) ? "Unmute Tab" : "Mute Tab") {
-      ws.muteTabs([item.tab.id], muted: !ws.muted.contains(item.tab.id))
+    Button(ws.isMuted(item.tab.id, on: item.host) ? "Unmute Tab" : "Mute Tab") {
+      ws.muteTabs([item.tab.id], on: item.host, muted: !ws.isMuted(item.tab.id, on: item.host))
     }
     Divider()
     if split { Button("Close Pane") { ws.closeActivity(item) } }
