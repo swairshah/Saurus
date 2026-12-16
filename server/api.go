@@ -1264,7 +1264,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 	case "process":
 		return b.process(), nil
 	case "program_resume_records":
-		d.checkProgram(b)
+		d.checkProgram(b, false)
 		return b.resumeRecords(), nil
 	case "program_status":
 		records := []M{}

@@ -445,7 +445,7 @@ func serve(opts serverOptions) error {
 		srv.Close()
 		d.Lock()
 		d.stopping = true
-		d.scanPrograms()
+		d.scanPrograms(false)
 		for _, b := range d.blocks {
 			b.kill()
 		}
@@ -490,7 +490,7 @@ func serve(opts serverOptions) error {
 			d.scanForeground(now)
 		case <-refresh.C:
 			d.Lock()
-			d.scanPrograms()
+			d.scanPrograms(false)
 			d.Unlock()
 		case <-d.changed:
 			if tick == nil {
@@ -702,6 +702,8 @@ func wireEvent(name string, data M) M {
 			payload = fields(data, "id ids record reason")
 		case "terminal.desktop_notification":
 			payload = fields(data, "title body")
+		case "terminal.program_resume_changed":
+			payload = fields(data, "records reason")
 		case "terminal.ports_changed":
 			payload = fields(data, "status ports processes truncated")
 		case "terminal.progress_report":

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -29,8 +30,28 @@ func main() {
 		for _, word := range []string{"writer", "--resume", "case_123"} {
 			words = append(words, base64.StdEncoding.EncodeToString([]byte(word)))
 		}
-		body := fmt.Sprintf("pid=%d:time=%d:argv=%s", os.Getpid(), time.Now().Unix(), strings.Join(words, ","))
-		fmt.Fprintf(os.Stderr, "\x1b]7577;%s:mac=%x\x1b\\", body, sha256.Sum256([]byte(body+":"+os.Getenv("OSC7577_TOKEN"))))
+		report := func(field string) {
+			body := fmt.Sprintf("pid=%d:time=%d:%s", os.Getpid(), time.Now().Unix(), field)
+			fmt.Fprintf(os.Stderr, "\x1b]7577;%s:mac=%x\x1b\\", body, sha256.Sum256([]byte(body+":"+os.Getenv("OSC7577_TOKEN"))))
+		}
+		command := "argv=" + strings.Join(words, ",")
+		report(command)
+		if os.Getenv("LAB_REPORT_CONTROL") == "1" {
+			input := bufio.NewScanner(os.Stdin)
+			for input.Scan() {
+				switch strings.TrimSpace(input.Text()) {
+				case "report":
+					report(command)
+				case "clear":
+					report("clear=1")
+				case "reject":
+					report("argv=AA==")
+				case "exit":
+					return
+				}
+			}
+			return
+		}
 	}
 	fmt.Println("resume fixture ready")
 	time.Sleep(40 * time.Second)

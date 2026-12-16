@@ -393,7 +393,7 @@ function _event(name,fields)
     ev.creator_name=fields.creator_name or "com.superlogical."..creator
     ev.name=kind
     ev.type="block_event"
-    if name=="terminal.ports_changed" then
+    if name=="terminal.ports_changed" or name=="terminal.program_resume_changed" then
       ev.source="session"
       payload.session_id,payload.block_id,payload.creator_name=nil,nil,nil
     end

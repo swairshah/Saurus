@@ -297,20 +297,50 @@ func (d *Server) refreshProgram(b *Block) {
 		b.restart = saved
 	}
 }
-func (d *Server) checkProgram(b *Block) {
+
+// Broadcast only the public description. Commands, report arguments, program
+// paths and retained environment values belong to program_resume_records.
+func resumeChange(reason string, view M) M {
+	records := []M{}
+	if view != nil {
+		record := fields(view, "program cwd reported_at source chosen trusted rule untrusted_reason")
+		record["owner"] = fields(obj(view, "owner"), "pid name")
+		records = append(records, record)
+	}
+	return M{"records": records, "reason": reason}
+}
+
+func (d *Server) checkProgram(b *Block, rulesChanged bool) {
 	old := b.resumeView
 	d.refreshProgram(b)
-	if !b.held && !bytes.Equal(encoded(old), encoded(b.resumeView)) {
-		d.event("terminal.program_resume_changed", M{"block_id": b.ID, "session_id": b.Session, "creator_name": terminal})
+	if b.held || bytes.Equal(encoded(old), encoded(b.resumeView)) {
+		return
 	}
+	view := b.resumeView
+	reason := "detected"
+	switch {
+	case rulesChanged:
+		reason = "rules_changed"
+		// Rex sends the last detected identity once when a rule is
+		// withdrawn. It no longer appears in the resumable records.
+		if view == nil && str(old, "source") == "detected" && obj(old, "owner")["pid"] == b.foreground() {
+			view = fields(old, "owner program cwd reported_at source")
+			view["untrusted_reason"] = "no_rule"
+		}
+	case view == nil:
+		reason = "owner_exited"
+	case str(view, "source") != "detected":
+		reason = "report"
+	}
+	d.terminalEvents(b)("program_resume_changed", resumeChange(reason, view))
 }
-func (d *Server) scanPrograms() {
+func (d *Server) scanPrograms(rulesChanged bool) {
 	if d.opts.noRestore || os.Geteuid() == 0 {
 		return
 	}
 	for _, b := range d.blocks {
 		if b.Creator == terminal && (b.resume != nil || b.resumeView != nil || d.config != nil && d.config.resume.detect) {
-			d.checkProgram(b)
+			d.checkProgram(b, rulesChanged)
 		}
 	}
 }

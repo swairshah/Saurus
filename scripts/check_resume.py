@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from compare import REX, ROOT, SAURUS
+from reverse import bridge
 
 CONFIG = """
 rex.set("resume.trust.report", {
@@ -89,6 +90,7 @@ def server(exe, home):
             time.sleep(0.04)
         else:
             raise TimeoutError("waiting for test server")
+        lab.env, lab.address = env, address
         yield lab
     finally:
         proc.terminate()
@@ -226,6 +228,77 @@ def compare_config():
     )
 
 
+def resume_events(exe, worker):
+    """Compare public event frames with the private, on-demand records."""
+    with TemporaryDirectory(dir="/tmp") as tmp:
+        home = Path(tmp).resolve()
+        setup(home, worker)
+        with server(exe, home) as lab, bridge(
+            [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+        ) as (send, until):
+            send("session.attach_all", event_scope="all")
+
+            def change(bid, reason, expected):
+                def matches(msg):
+                    event = msg.get("payload", {}).get("payload", {}).get("event", {})
+                    data = event.get("payload", {})
+                    return (event.get("type") == "block_event" and data.get("block_id") == bid
+                            and data.get("name") == "program_resume_changed")
+
+                packet = until(matches)["payload"]["payload"]["event"]["payload"]
+                assert packet["creator_name"] == "com.superlogical.terminal"
+                data = packet["payload"]
+                assert set(data) == {"records", "reason"} and data["reason"] == reason, data
+                if expected is None:
+                    assert data["records"] == []
+                    return
+                row, = data["records"]
+                assert row == expected, (row, expected)
+
+            def description(bid, name):
+                row = record(lab, bid)[0]
+                assert row["program"] == name and row["command"]
+                if name == "writer":
+                    assert row["env"] == ["LAB_COLOR=blue"] and row["reported_command"]
+                return {k: row[k] for k in ("owner", "program", "cwd", "reported_at", "source",
+                                            "chosen", "trusted", "rule") if k in row}
+
+            created = json.loads(lab(
+                "new", "writer", "--cwd", str(home), "--json", "--shell=none", "--",
+                "/usr/bin/env", "LAB_REPORT_CONTROL=1", "LAB_COLOR=blue", str(home / "bin/writer"),
+                "--model", "private-option", "sample prompt"))
+            writer = created["initial_windows"][0]["block_ids"][0]
+            owner = {"session_id": created["session_id"], "block_id": writer}
+
+            def send_line(command):
+                send("block.method", **owner, method="write", args={"data": command + "\r"})
+
+            for cmd, why in [("", None), ("clear", "clear"), ("reject", "rejected")]:
+                if cmd:
+                    send_line(cmd)
+                    change(writer, why, None)
+                    assert not record(lab, writer)
+                    send_line("report")
+                wait_for("resume report", lambda: record(lab, writer))
+                reported = description(writer, "writer")
+                change(writer, "report", reported)
+            viewer = start(lab, home, "viewer")
+            wait_for("detected", lambda: record(lab, viewer))
+            detected = description(viewer, "viewer")
+            change(viewer, "detected", detected)
+            (home / "init.lua").write_text("-- remove both rules\n")
+            assert not json.loads(lab("config", "reload", "--json"))["diagnostics"]
+            for bid, row in [(writer, reported), (viewer, detected)]:
+                del row["trusted"], row["rule"]
+                if bid == viewer:
+                    del row["chosen"]
+                row["untrusted_reason"] = "no_rule"
+                change(bid, "rules_changed", row)
+            assert record(lab, writer)[0]["untrusted_reason"] == "no_rule"
+            assert record(lab, viewer) == []
+            print(Path(exe).name, "passed public resume records, clears, rejection, detection and rule removal.")
+
+
 def exercise(exe, worker):
     with TemporaryDirectory(dir="/tmp") as tmp:
         home = Path(tmp).resolve()
@@ -326,4 +399,6 @@ if __name__ == "__main__":
             check=True,
             cwd=ROOT,
         )
+        for exe in (REX, SAURUS):
+            resume_events(exe, worker)
         assert exercise(REX, worker) == exercise(SAURUS, worker)

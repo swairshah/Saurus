@@ -151,26 +151,29 @@ func (b *Block) foreground() int {
 	}
 	return group
 }
-func (b *Block) report(body string) bool {
+func (b *Block) report(body string) string {
 	rec, fields := reportEnvelope(body, b.token, time.Now().Unix())
 	if rec == nil || b.resume != nil && rec.PID == b.resume.PID && rec.Time < b.resume.Time {
-		return false
+		return ""
 	}
 	if resumePayload(rec, fields) == nil || rec.Clear {
 		if b.resume == nil || b.resume.PID != rec.PID {
-			return false
+			return ""
 		}
 		b.resume = nil
-		return true
+		if rec.Clear {
+			return "clear"
+		}
+		return "rejected"
 	}
 	if b.foreground() != rec.PID {
-		return false
+		return ""
 	}
 	if rec.Cwd == "" {
 		rec.Cwd = b.Cwd
 	}
 	b.resume = rec
-	return true
+	return "report"
 }
 
 func (b *Block) resumeRecords() M {

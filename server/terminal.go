@@ -617,9 +617,9 @@ func (d *Server) spawn(b *Block, o M) error {
 		return false
 	})
 	b.vt.RegisterOscHandler(7577, func(data []byte) bool {
-		if b.report(strings.TrimPrefix(string(data), "7577;")) {
+		if reason := b.report(strings.TrimPrefix(string(data), "7577;")); reason != "" {
 			d.refreshProgram(b)
-			event("program_resume_changed", M{})
+			event("program_resume_changed", resumeChange(reason, b.resumeView))
 		}
 		return true
 	})

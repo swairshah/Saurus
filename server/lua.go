@@ -247,7 +247,7 @@ func (d *Server) reload() error {
 	if err != nil {
 		r.L.Close()
 		d.configError = err.Error()
-		d.scanPrograms()
+		d.scanPrograms(true)
 		d.event("config_error", M{"error": err.Error()})
 		return err
 	}
@@ -266,7 +266,7 @@ func (d *Server) reload() error {
 			break
 		}
 	}
-	d.scanPrograms()
+	d.scanPrograms(true)
 	close(old.stop)
 	go r.loop()
 	d.event("config_reloaded", M{"path": file, "generation": r.configVersion["generation"]})

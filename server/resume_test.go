@@ -21,13 +21,17 @@ func TestResumeRejectionVsIgnore(t *testing.T) {
 	original := &Resume{PID: 123, Time: now, Argv: []string{"editor"}}
 	b := &Block{token: token, resume: original}
 	for _, payload := range []string{sign("clear=1", now) + "a", sign("clear=1", now-80), sign("clear=1", now-1), sign("clear=1", now+80), sign("argv=???", now-1)} {
-		if b.report(payload) || b.resume != original {
+		if b.report(payload) != "" || b.resume != original {
 			t.Fatal("unauthenticated or stale report affected current owner")
 		}
 	}
 	for _, payload := range []string{"clear=1", "clear=1:argv=YQ==", "argv=YQ==:argv=Yg==", "argv=YQ==:need=unknown", "argv=AA==", "argv=Ag", "argv=LmkvZg==", "argv=YQ==:cwd=YQ==", "argv=YQ==" + strings.Repeat(",Yg==", 128)} {
 		b.resume = original
-		if !b.report(sign(payload, now)) || b.resume != nil {
+		want := "rejected"
+		if payload == "clear=1" {
+			want = "clear"
+		}
+		if b.report(sign(payload, now)) != want || b.resume != nil {
 			t.Errorf("old record survived replacement %q", payload)
 		}
 	}
@@ -167,6 +171,32 @@ func TestResumeScopedEnvironment(t *testing.T) {
 	for _, reserved := range []string{"OSC7577_TOKEN", "SSH_AUTH_SOCK", "SAURUS_BLOCK", "REX_CONFIG", "GHOSTTY_SHELL_FEATURES"} {
 		if allowedResumeEnv(M{"env": M{reserved: "keep"}}, reserved) {
 			t.Fatal(reserved)
+		}
+	}
+}
+
+func TestResumeEventPublishesOnlyPublicFields(t *testing.T) {
+	view := M{
+		"owner": M{"pid": 42, "name": "writer", "argv": "sensitive"},
+		"cwd":   "/tmp", "program": "writer", "reported_at": "now", "chosen": true, "trusted": true, "rule": "writer",
+		"command": []string{"writer", "sensitive"}, "reported_command": []string{"writer", "sensitive"},
+		"env": []string{"LAB_COLOR=sensitive"}, "program_path": "/sensitive", "future": "sensitive",
+	}
+	event := resumeChange("report", view)
+	rows, _ := event["records"].([]M)
+	if len(rows) != 1 || str(event, "reason") != "report" {
+		t.Fatal("resume event must contain one report")
+	}
+	if strings.Contains(string(encoded(event)), "sensitive") {
+		t.Fatal("resume broadcast leaked a command, environment or internal field")
+	}
+	if len(rows[0]) != 7 || len(obj(rows[0], "owner")) != 2 || view["command"] == nil || obj(view, "owner")["argv"] == nil {
+		t.Fatal("lost public fields or mutated private view")
+	}
+	for _, reason := range []string{"owner_exited", "clear", "rejected"} {
+		data := resumeChange(reason, nil)
+		if str(data, "reason") != reason || string(encoded(data["records"])) != "[]" {
+			t.Fatalf("invalid removal: %v", data)
 		}
 	}
 }
