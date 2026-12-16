@@ -1,4 +1,5 @@
 import AppKit
+import class SwiftUI.NSHostingView
 import Testing
 
 @testable import Saurus
@@ -139,4 +140,88 @@ import Testing
   let empty = Tab([:])
   #expect(empty.floatingToggle(all: false) == nil)
   #expect(empty.floatingToggle(all: true) == nil)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_FLOAT_DRAG"] != nil))
+@MainActor func remoteFloatingDrag() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let h = Saurus.Host("floating", "Lab", try #require(env["SAURUS_FLOAT_DRAG"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  defer { ws.stop() }
+  func floating() -> Layer? { h.tab?.layers.first { $0.floating } }
+  func waitFor(_ label: String, _ check: () -> Bool) async throws {
+    for _ in 0..<400 {
+      if check() { return }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    throw NSError(domain: "\(label) \(ws.notice) \(h.status) \(floating()?.bounds ?? [])", code: 1)
+  }
+  ws.connect(h)
+  try await waitFor("connect") { h.connected && floating() != nil }
+  ws.select(h, try #require(h.tab))
+  let id = try #require(floating()?.blocks.first?.id)
+  let surface = try #require(h.surfaces[id])
+  let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 600),
+                        styleMask: .borderless, backing: .buffered, defer: false)
+  let content = NSHostingView(rootView: TestPaneWindow(ws: ws).frame(width: 1000, height: 600))
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = content
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  content.layoutSubtreeIfNeeded()
+  try await waitFor("first frame") { surface.session.readViewportText()?.contains("floating>") == true }
+  try await Task.sleep(for: .milliseconds(320))
+  let view = try #require(surface.state.attachedPlatformView)
+  func frame() -> CGRect { view.convert(view.bounds, to: nil) }
+  func mouse(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) throws {
+    let event = try #require(NSEvent.mouseEvent(
+      with: type, location: NSPoint(x: x, y: 600 - y), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    window.sendEvent(event)
+  }
+  func drag(_ x: CGFloat, _ y: CGFloat, dx: CGFloat, dy: CGFloat) async throws -> CGRect {
+    try mouse(.leftMouseDown, x: x, y: y)
+    for i in 1...4 {
+      try mouse(.leftMouseDragged, x: x + dx * CGFloat(i) / 4, y: y + dy * CGFloat(i) / 4)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    content.layoutSubtreeIfNeeded()
+    let final = frame()
+    try mouse(.leftMouseUp, x: x + dx, y: y + dy)
+    try await Task.sleep(for: .milliseconds(55))
+    content.layoutSubtreeIfNeeded()
+    print("Floating drag, last frame \(final), after release \(frame())")
+    #expect(frame() == final)
+    return final
+  }
+  let original = frame()
+  let moved = try await drag(340, 137, dx: 100, dy: 60)
+  #expect(moved == original.offsetBy(dx: 100, dy: -60))
+  try await waitFor("move") {
+    guard let b = floating()?.bounds else { return false }
+    return abs(b[0] - 0.30) < 0.001 && abs(b[1] - 0.30) < 0.001
+  }
+  #expect(frame() == moved)
+  let resized = try await drag(787, 467, dx: 60, dy: 30)
+  #expect(resized.width == moved.width + 60 && resized.height == moved.height + 30)
+  try await waitFor("resize") {
+    guard let b = floating()?.bounds else { return false }
+    return abs(b[2] - 0.56) < 0.001 && abs(b[3] - 0.55) < 0.001
+  }
+  #expect(frame() == resized)
+  // Rapid moves should start from the position already drawn on the Mac.
+  ws.perform("pane.move.left")
+  ws.perform("pane.move.up")
+  try await Task.sleep(for: .milliseconds(55))
+  content.layoutSubtreeIfNeeded()
+  #expect(frame() == resized.offsetBy(dx: -100, dy: 60))
+  try await waitFor("moved by keyboard") { h.pendingLayerBounds.isEmpty }
+  #expect(frame() == resized.offsetBy(dx: -100, dy: 60))
+  #expect(surface.state.attachedPlatformView === view)
+  #expect(ws.notice.isEmpty)
 }

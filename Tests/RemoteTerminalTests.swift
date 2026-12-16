@@ -529,7 +529,7 @@ private struct RemoteTabsView: View {
   }
 }
 
-private struct DividerWindow: View {
+struct TestPaneWindow: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     if let tab = ws.tab { LayoutView(ws: ws, tab: tab) }
@@ -565,7 +565,7 @@ private struct DividerWindow: View {
                         styleMask: .borderless, backing: .buffered, defer: false)
   window.alphaValue = 0
   window.isExcludedFromWindowsMenu = true
-  let view = NSHostingView(rootView: DividerWindow(ws: ws).frame(width: 1100, height: 520))
+  let view = NSHostingView(rootView: TestPaneWindow(ws: ws).frame(width: 1100, height: 520))
   window.contentView = view
   window.orderBack(nil)
   defer { window.orderOut(nil) }

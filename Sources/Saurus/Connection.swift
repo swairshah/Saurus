@@ -473,7 +473,7 @@ final class Host: Identifiable {
   var terminalLaunch: TerminalLaunchInput?
   var pendingSplitRatios = [String: Double]()
   let dividerMoves = DividerMoves()
-  var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
+  var pendingLayerBounds = [String: LayerMove]()
   struct TabAddress: Hashable {
     let session, window: String
   }

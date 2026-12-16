@@ -171,7 +171,8 @@ extension Workspace {
     guard tab.zoom.isEmpty, let tiled = tab.layers.first(where: { !$0.floating }),
       let source = tab.layers.first(where: { $0.blocks.contains { $0.id == id } }),
       !source.minimized else { return false }
-    let parts = LayoutPart.collect(tiled.layout, size: paneAreaSize, gap: paneGap)
+    let parts = LayoutPart.collect(
+      tiled.layout, size: paneAreaSize, gap: paneGap, pending: h.requestedRatios)
     if source.floating {
       let bounds = h.pendingLayerBounds[source.id]?.bounds ?? source.bounds
       guard let dock = placement.dock(bounds, onto: parts) else { return false }
@@ -184,5 +185,49 @@ extension Workspace {
       h.call("session.float_block", ["block_id": id, "bounds": placement.float(pane.rect)])
     }
     return true
+  }
+}
+
+// Mouse-up clears the transient drag offset. Keep its normalized result
+// until the server publishes that layout, including across key repeats.
+extension Host {
+  struct LayerMove {
+    let token = UUID().uuidString
+    let bounds: [CGFloat]
+    var revision: Int?
+  }
+
+  func placeLayer(_ id: String, at bounds: [CGFloat]) {
+    guard connected, let bridge else { return }
+    let move = LayerMove(bounds: bounds)
+    pendingLayerBounds[id] = move
+    workspace?.objectWillChange.send()
+    routes[move.token] = { [weak self] reply in
+      guard let self, self.pendingLayerBounds[id]?.token == move.token else { return }
+      if let revision = reply.object("payload")["revision"] as? Int {
+        self.pendingLayerBounds[id]?.revision = revision
+        self.reconcileLayerBounds()
+      } else {
+        self.pendingLayerBounds[id] = nil
+        if let error = reply.object("error").text("message").nonempty {
+          self.workspace?.show(error)
+        }
+      }
+      self.workspace?.objectWillChange.send()
+    }
+    bridge.send("session.resize_layer", ["layer_id": id, "bounds": bounds], id: move.token)
+  }
+
+  func reconcileLayerBounds() {
+    guard !pendingLayerBounds.isEmpty else { return }
+    var waiting = [String: LayerMove]()
+    for session in sessions {
+      for layer in session.tabs.flatMap(\.layers) where layer.floating {
+        guard let move = pendingLayerBounds[layer.id] else { continue }
+        if let revision = move.revision, session.revision == 0 || session.revision >= revision { continue }
+        waiting[layer.id] = move
+      }
+    }
+    pendingLayerBounds = waiting
   }
 }

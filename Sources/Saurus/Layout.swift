@@ -35,7 +35,8 @@ struct LayerView: View {
   var floating: Bool { layer.floating && tab.zoom.isEmpty }
   var area: CGRect {
     if !floating { return CGRect(origin: .zero, size: total) }
-    return FloatingPlacement(size: total).frame(layer.bounds, move: delta, resize: resize)
+    let bounds = ws.host.pendingLayerBounds[layer.id]?.bounds ?? layer.bounds
+    return FloatingPlacement(size: total).frame(bounds, move: delta, resize: resize)
   }
   func finishMove() {
     defer {
@@ -43,8 +44,7 @@ struct LayerView: View {
       resize = .zero
     }
     guard let bounds = FloatingPlacement(size: total).normalized(area) else { return }
-    ws.host.pendingLayerBounds[layer.id] = nil
-    ws.host.call("session.resize_layer", ["layer_id": layer.id, "bounds": bounds])
+    ws.host.placeLayer(layer.id, at: bounds)
   }
   var body: some View {
     let size = area.size
@@ -494,7 +494,7 @@ extension Layer {
 
 extension Workspace {
   func movePane(_ id: String, on h: Host, toward direction: String) -> Bool {
-    guard h.connected, let bridge = h.bridge, !h.closingBlocks.contains(id),
+    guard h.connected, h.bridge != nil, !h.closingBlocks.contains(id),
       let tab = h.tabContaining(id), tab.zoom.isEmpty,
       let layer = tab.layers.first(where: { $0.blocks.contains { $0.id == id } })
     else { return false }
@@ -509,14 +509,7 @@ extension Workspace {
     let key = layer.id
     guard let next = layer.shifted(toward: direction, from: h.pendingLayerBounds[key]?.bounds)
     else { return false }
-    let token = UUID().uuidString
-    h.pendingLayerBounds[key] = (token, next)
-    h.routes[token] = { [weak self, weak h] reply in
-      guard let h, h.pendingLayerBounds[key]?.token == token else { return }
-      h.pendingLayerBounds[key] = nil
-      if let message = reply.object("error").text("message").nonempty { self?.show(message) }
-    }
-    bridge.send("session.resize_layer", ["layer_id": key, "bounds": next], id: token)
+    h.placeLayer(key, at: next)
     return true
   }
 }
