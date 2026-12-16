@@ -1129,8 +1129,12 @@ func run(argv []string) error {
 		return nil
 	}
 	if verb == "capture" {
-		fmt.Println(str(result, "content"))
-		return nil
+		text := str(result, "content")
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		_, err := io.WriteString(os.Stdout, text)
+		return err
 	}
 	if items := list(result, outKey); items != nil {
 		for _, v := range items {

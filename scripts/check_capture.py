@@ -3,6 +3,7 @@
 from compare import SAURUS, REX, endpoint
 from reverse import bridge
 import json
+import subprocess
 import time
 
 def point(x, y, tag="active"):
@@ -64,6 +65,47 @@ cat"""
     return result
 
 
+def whitespace(server):
+    """Printed spaces and untouched cells have different capture semantics."""
+    with endpoint(server) as lab:
+        pane = json.loads(lab("new", "spaces", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                              r"printf 'word  \n\nnext  \n  \n \n\033]2;drawn\007'; exec /bin/cat"))
+        sid = pane["session_id"]
+        bid, = pane["initial_windows"][0]["block_ids"]
+        result = {}
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+
+            def terminal(name, **args):
+                return send("block.method", session_id=sid, block_id=bid, method=name, args=args)
+
+            for _ in range(150):
+                if terminal("title").get("title") == "drawn":
+                    break
+                time.sleep(.01)
+            else:
+                raise TimeoutError("capture fixture did not draw")
+            for y in (None, 0, 2, 3, 4, 5):
+                for fmt in ("text", "vt", "html"):
+                    for trim in (None, False, True):
+                        args = {} if y is None else {"area": {"to": point(7, y)}}
+                        if trim is not None:
+                            args["trim"] = trim
+                        content = terminal("format", format=fmt, **args)["content"]
+                        result[y, fmt, trim] = content
+                        if y is not None:
+                            continue
+                        options = [] if trim is None else ["--trim=" + str(trim).lower()]
+                        expected = content if content.endswith("\n") else content + "\n"
+                        for cli in (REX, SAURUS):
+                            data = subprocess.check_output(
+                                [cli, "-S", lab.address, "--autostart=false", "capture",
+                                 "-b", bid, "--format", fmt, *options],
+                                cwd=lab.home, env=lab.env, timeout=5)
+                            assert data == expected.encode(), (cli, server, fmt, trim, data)
+        return result
+
+
 if __name__=="__main__":
     original=inspect(REX)
     local=inspect(SAURUS)
@@ -72,3 +114,6 @@ if __name__=="__main__":
         print(k,str(original[k])[:245],str(local[k])[:245])
     assert not diff,diff
     print(len(local),"capture comparisons and seven rejected selections matched.")
+    spaces = whitespace(REX)
+    assert spaces == whitespace(SAURUS)
+    print(len(spaces), "whitespace comparisons and both CLIs' output matched on both servers.")
