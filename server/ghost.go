@@ -88,20 +88,24 @@ static size_t screen_rows(GhosttyTerminal t) {
     ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_TOTAL_ROWS,&rows);
     return rows;
 }
-static bool read_prompts(GhosttyTerminal t, uint8_t *rows, size_t count) {
-    bool any=false;
+static size_t read_prompts(GhosttyTerminal t, uint8_t *rows, size_t count, bool unwrap) {
+    size_t n=0;
+    bool any=false, previous_wrapped=false;
     for (size_t i=0; i<count; i++) {
         GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=0,.y=i}}};
         GhosttyGridRef ref;
         GhosttyRow row;
         GhosttyRowSemanticPrompt kind;
         if (ghostty_terminal_grid_ref(t,p,&ref)!=GHOSTTY_SUCCESS ||
-            ghostty_grid_ref_row(&ref,&row)!=GHOSTTY_SUCCESS ||
-            ghostty_row_get(row,GHOSTTY_ROW_DATA_SEMANTIC_PROMPT,&kind)!=GHOSTTY_SUCCESS) return false;
-        rows[i]=kind;
-        any |= kind!=GHOSTTY_ROW_SEMANTIC_NONE;
+            ghostty_grid_ref_row(&ref,&row)!=GHOSTTY_SUCCESS) return 0;
+        if (!previous_wrapped) {
+            if (ghostty_row_get(row,GHOSTTY_ROW_DATA_SEMANTIC_PROMPT,&kind)!=GHOSTTY_SUCCESS) return 0;
+            rows[n++]=kind;
+            any |= kind!=GHOSTTY_ROW_SEMANTIC_NONE;
+        }
+        if (unwrap && ghostty_row_get(row,GHOSTTY_ROW_DATA_WRAP,&previous_wrapped)!=GHOSTTY_SUCCESS) return 0;
     }
-    return any;
+    return any ? n : 0;
 }
 static int link_at(GhosttyTerminal t, uint16_t x, uint32_t y, uint8_t *buf, size_t len, size_t *n) {
     GhosttyPoint p={.tag=GHOSTTY_POINT_TAG_SCREEN,.value={.coordinate={.x=x,.y=y}}};
@@ -158,7 +162,7 @@ static void capture_position(GhosttyTerminal t,size_t *history,uint16_t *x,uint1
     ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_CURSOR_X,x);
     ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_CURSOR_Y,y);
 }
-static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t *len) {
+static int render_vt(GhosttyTerminal terminal, int mode, bool unwrap, uint8_t **data, size_t *len) {
     if (mode == 3) return ghostty_snapshot_encode_alloc(terminal,NULL,data,len);
     GhosttyFormatter formatter;
     if (ghostty_formatter_terminal_new(NULL,&formatter,terminal) != GHOSTTY_SUCCESS) return -1;
@@ -170,7 +174,7 @@ static int render_vt(GhosttyTerminal terminal, int mode, uint8_t **data, size_t 
         GhosttyFormatterExtras extras = mode == 4 ? GHOSTTY_FORMATTER_EXTRA_CURSOR :
             GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_EXTRAS,&extras);
-        bool trim = false, unwrap = false;
+        bool trim = false;
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_TRIM,&trim);
         ghostty_formatter_set(formatter,GHOSTTY_FORMATTER_OPT_UNWRAP,&unwrap);
     }
@@ -192,16 +196,16 @@ type ghostScreen struct {
 	mouse nativeMouse
 }
 
-func (g *ghostScreen) promptRows() []byte {
+func (g *ghostScreen) promptRows() []byte { return g.promptLines(false) }
+
+func (g *ghostScreen) promptLines(unwrap bool) []byte {
 	n := int(C.screen_rows(g.ptr))
 	if n <= 0 || n > 1<<20 {
 		return nil
 	}
 	rows := make([]byte, n)
-	if !C.read_prompts(g.ptr, (*C.uint8_t)(unsafe.Pointer(&rows[0])), C.size_t(n)) {
-		return nil
-	}
-	return rows
+	count := C.read_prompts(g.ptr, (*C.uint8_t)(unsafe.Pointer(&rows[0])), C.size_t(n), C.bool(unwrap))
+	return rows[:count]
 }
 
 func (g *ghostScreen) cursorAtPrompt() bool {
@@ -234,15 +238,31 @@ func (g *ghostScreen) theme(t *terminalTheme) {
 }
 
 // The snapshot stores semantic prompt rows but the VT formatter only
-// emits their text. Restore the row boundaries used by jump_to_prompt.
-// P marks the current row without moving the cursor to a fresh line.
+// emits their text. Restore the boundaries used by jump_to_prompt.
 // End the prompt before writing output. Never synthesize a command exit.
 func (g *ghostScreen) replayRows(mode int) []byte {
-	data := g.render(mode)
+	// Replaying a soft wrap as CRLF looks identical until the viewer
+	// resizes, selects a line, or copies a long command.
+	data := g.formatRows(mode, true)
 	if len(data) == 0 {
 		return data
 	}
-	rows := g.promptRows()
+	// The formatter emits modes and tab stops before drawing the cells.
+	// Delay disabling autowrap until the history has wrapped naturally.
+	// Only edit the mode prefix, never the contents or a partial sequence.
+	prefix := 0
+	if mode == 1 {
+		const home, off = "\x1b[H", "\x1b[?7l"
+		if i := bytes.Index(data, []byte(home)); i >= 0 {
+			prefix = i + len(home)
+			if j := bytes.Index(data[:i], []byte(off)); j >= 0 {
+				copy(data[j:], data[j+len(off):])
+				copy(data[len(data)-len(off):], off)
+				prefix -= len(off)
+			}
+		}
+	}
+	rows := g.promptLines(true)
 	const input = "\x1b]133;B\x1b\\"
 	atPrompt := g.cursorAtPrompt()
 	if len(rows) == 0 {
@@ -251,11 +271,13 @@ func (g *ghostScreen) replayRows(mode int) []byte {
 		}
 		return data
 	}
-	const start = "\x1b]133;P\x1b\\"
+	// RIS assumes a shell will redraw on resize. A spectator resizing
+	// locally may never trigger a SIGWINCH on the owner's PTY.
+	const start = "\x1b]133;A;redraw=0\x1b\\"
 	const continuation = "\x1b]133;P;k=c\x1b\\"
 	const end = "\x1b]133;C\x1b\\"
-	// With trim and unwrap disabled, each physical row has exactly one
-	// CRLF separator except the last. Fall back on unfamiliar layouts.
+	// Ghostty recreates continuation markers while wrapping each logical
+	// prompt. Only hard line breaks have a CRLF in the formatted stream.
 	if bytes.Count(data, []byte("\r\n")) != len(rows)-1 {
 		return data
 	}
@@ -263,6 +285,8 @@ func (g *ghostScreen) replayRows(mode int) []byte {
 		bytes.Count(rows, []byte{C.GHOSTTY_ROW_SEMANTIC_PROMPT})*len(start+end) +
 		bytes.Count(rows, []byte{C.GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION})*len(continuation+end)
 	out := make([]byte, 0, size)
+	out = append(out, data[:prefix]...)
+	data = data[prefix:]
 	for i, kind := range rows {
 		line, rest, _ := bytes.Cut(data, []byte("\r\n"))
 		data = rest
@@ -389,10 +413,12 @@ func (g *ghostScreen) free() {
 		g.ptr = nil
 	}
 }
-func (g *ghostScreen) render(mode int) []byte {
+func (g *ghostScreen) render(mode int) []byte { return g.formatRows(mode, false) }
+
+func (g *ghostScreen) formatRows(mode int, unwrap bool) []byte {
 	var data *C.uint8_t
 	var n C.size_t
-	if g.ptr == nil || C.render_vt(g.ptr, C.int(mode), &data, &n) != 0 {
+	if g.ptr == nil || C.render_vt(g.ptr, C.int(mode), C.bool(unwrap), &data, &n) != 0 {
 		return nil
 	}
 	defer C.ghostty_free(nil, data, n)
