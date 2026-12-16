@@ -1,11 +1,26 @@
 import AppKit
 
-struct ShortcutSequence: Hashable {
+struct ShortcutSequence: Hashable, Codable {
   var mode = ""
   var keys = [String]()
   var isEmpty: Bool { keys.isEmpty }
+  var chord: String { keys.joined(separator: ">") }
+  var qualified: String { mode.isEmpty ? chord : mode + "/" + chord }
   func appending(_ key: String) -> Self {
     Self(mode: mode, keys: keys + [key])
+  }
+}
+
+// Identify the source by its complete path as well as the action. A reload
+// may give a different command the same key, or change the action's arguments.
+struct ShortcutEdit: Codable, Hashable {
+  let action: String
+  let source: ShortcutSequence
+  let replacement: String?
+
+  static func load(_ defaults: UserDefaults = .standard) -> [Self] {
+    guard let data = defaults.data(forKey: "shortcutEdits") else { return [] }
+    return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
   }
 }
 
@@ -31,6 +46,8 @@ struct ShortcutBindings {
   private var exclusive = Set<String>()
   private(set) var shortcuts = [String: String]()
   private var alternatives = [String: [String]]()
+  private var paths = [String: ShortcutSequence]()
+  private(set) var applied = [ShortcutEdit: Binding]()
   private(set) var luaKeys = Set<String>()
   static let directoryKey = "shift+cmd+g"
   // Find Previous and Go to Directory share a key in different contexts.
@@ -48,7 +65,7 @@ struct ShortcutBindings {
     }
     return commands.first(where: { $0.key == key })?.id ?? aliases[key]
   }
-  init(config: Object, overrides: [String: String]) {
+  init(config: Object, overrides: [String: String], edits: [ShortcutEdit] = []) {
     var definitions = [ShortcutSequence: [Binding]]()
     var blocked = Set<ShortcutSequence>()
     var order = 0
@@ -154,6 +171,43 @@ struct ShortcutBindings {
           Binding(action: id, args: [:], order: order))
       }
     }
+    // Apply removals against the original definitions, then insert the new
+    // strokes. Moving A to B must not make a later edit of B move A again.
+    for edit in edits {
+      let path = edit.source
+      guard let key = path.keys.first, !key.isEmpty else { continue }
+      let action = edit.action
+      let original: Binding
+      if let bound = definitions[path]?.last {
+        guard !bound.action.isEmpty else { continue }
+        if path.mode == "copy" {
+          guard CopyShortcut.matches(bound)?.id == action else { continue }
+        } else {
+          guard path.mode.isEmpty, bound.action == action else { continue }
+        }
+        original = bound
+        definitions[path]?.removeAll { $0.action == bound.action }
+      } else {
+        guard path.mode.isEmpty, path.keys.count == 1, !hiddenDefaults.contains(action),
+          Self.defaultCommand(key, searching: action == "client.find.previous") == action
+        else { continue }
+        original = Binding(action: action, args: [:], order: -1)
+      }
+      applied[edit] = original
+      if path.mode.isEmpty, path.keys.count == 1, key == Self.directoryKey {
+        hiddenDefaults.insert(action)
+      } else if path.mode == "copy" || (path.keys.count == 1 && Self.defaultCommand(key) == action)
+      {
+        definitions[path, default: []].insert(Binding(action: "", args: [:], order: 0), at: 0)
+      }
+    }
+    for edit in edits {
+      guard let original = applied[edit], let key = edit.replacement?.nonempty else { continue }
+      let target = ShortcutSequence(mode: edit.source.mode, keys: [ShortcutStroke.normalize(key)])
+      order += 1
+      definitions[target, default: []].append(
+        Binding(action: original.action, args: original.args, order: order))
+    }
     // A removal suppresses just the corresponding key, never its children.
     let winners = definitions.compactMap { path, bindings in bindings.last.map { (path, $0) } }
       .sorted { $0.1.order < $1.1.order }
@@ -179,7 +233,8 @@ struct ShortcutBindings {
         && (command.key != Self.directoryKey || !hiddenDefaults.contains(command.id))
       shortcuts[command.id] = visible ? command.key : ""
     }
-    for (key, action) in Self.aliases where graph[ShortcutSequence()]?[key] == nil {
+    for (key, action) in Self.aliases.sorted(by: { $0.key < $1.key })
+    where graph[ShortcutSequence()]?[key] == nil {
       alternatives[action, default: []].append(key)
     }
     let copyRoot = ShortcutSequence(mode: "copy")
@@ -202,7 +257,8 @@ struct ShortcutBindings {
         ]?[path.keys.last ?? ""]?.match, current.order == binding.order
       else { continue }
       if let previous = shortcuts[item.id] { alternatives[item.id, default: []].append(previous) }
-      shortcuts[item.id] = path.keys.joined(separator: ">")
+      shortcuts[item.id] = path.chord
+      paths[path.qualified] = path
     }
     for (path, binding) in winners where path.mode.isEmpty && !binding.action.isEmpty {
       var parent = ShortcutSequence()
@@ -216,11 +272,28 @@ struct ShortcutBindings {
           if let previous = shortcuts[binding.action]?.nonempty {
             alternatives[binding.action, default: []].append(previous)
           }
-          shortcuts[binding.action] = path.keys.joined(separator: ">")
+          shortcuts[binding.action] = path.chord
+          paths[path.qualified] = path
         }
         break
       }
     }
+    for (id, choices) in alternatives where shortcuts[id]?.nonempty == nil {
+      shortcuts[id] = choices.first
+    }
+  }
+
+  func keys(for id: String) -> [String] {
+    let primary = shortcuts[id]?.nonempty.map { [$0] } ?? []
+    return (primary + (alternatives[id] ?? [])).reduce(into: []) {
+      if !$0.contains($1) { $0.append($1) }
+    }
+  }
+
+  func path(for id: String, key: String) -> ShortcutSequence {
+    let mode = CopyShortcut.byID[id] == nil ? "" : "copy"
+    let fallback = ShortcutSequence(mode: mode, keys: [key])
+    return paths[fallback.qualified] ?? fallback
   }
 
   func matchingKey(_ filter: ShortcutFilter, for item: Choice) -> String? {
@@ -231,7 +304,9 @@ struct ShortcutBindings {
     if CopyShortcut.byID[item.id] != nil,
       item.detail.localizedCaseInsensitiveContains(filter.query)
         || item.keywords.localizedCaseInsensitiveContains(filter.query)
-    { return key }
+    {
+      return key
+    }
     return item.title.localizedCaseInsensitiveContains(filter.query)
       || item.id.localizedCaseInsensitiveContains(filter.query) ? key : nil
   }
@@ -306,7 +381,7 @@ extension Workspace {
     let visible = shortcutOverrides.filter { id, _ in
       !id.hasPrefix("host:") || remoteAction(id) != nil
     }
-    return local.keyboard(overrides: visible)
+    return local.keyboard(overrides: visible, edits: shortcutEdits)
   }
 
   func shortcutHelp(_ title: String, _ action: String) -> String {

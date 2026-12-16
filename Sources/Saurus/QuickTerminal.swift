@@ -173,6 +173,7 @@ extension Workspace {
     }
     guard let panel, let model = workspace else { return }
     model.shortcutOverrides = source.shortcutOverrides
+    model.shortcutEdits = source.shortcutEdits
     model.prefs = source.prefs
     model.applyAppearanceMode()
     if panel.isMiniaturized { panel.deminiaturize(nil) }

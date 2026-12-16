@@ -86,9 +86,14 @@ final class AppPresence: NSObject {
   }
   func syncShortcuts(_ ws: Workspace) {
     UserDefaults.standard.set(ws.shortcutOverrides, forKey: "shortcuts")
-    if !ws.isQuick { QuickTerminal.workspace?.shortcutOverrides = ws.shortcutOverrides }
+    UserDefaults.standard.set(try? JSONEncoder().encode(ws.shortcutEdits), forKey: "shortcutEdits")
+    if !ws.isQuick {
+      QuickTerminal.workspace?.shortcutOverrides = ws.shortcutOverrides
+      QuickTerminal.workspace?.shortcutEdits = ws.shortcutEdits
+    }
     for other in windows.allObjects where other !== ws {
       other.shortcutOverrides = ws.shortcutOverrides
+      other.shortcutEdits = ws.shortcutEdits
     }
   }
   func sync(_ ws: Workspace, key: String) {

@@ -272,11 +272,15 @@ final class Host: Identifiable {
       }
     }
   }
-  private var cachedShortcuts: (overrides: [String: String], bindings: ShortcutBindings)?
-  func keyboard(overrides: [String: String]) -> ShortcutBindings {
-    if let cache = cachedShortcuts, cache.overrides == overrides { return cache.bindings }
-    let value = ShortcutBindings(config: config, overrides: overrides)
-    cachedShortcuts = (overrides, value)
+  private var cachedShortcuts: (
+    overrides: [String: String], edits: [ShortcutEdit], bindings: ShortcutBindings
+  )?
+  func keyboard(overrides: [String: String], edits: [ShortcutEdit] = []) -> ShortcutBindings {
+    if let cache = cachedShortcuts, cache.overrides == overrides, cache.edits == edits {
+      return cache.bindings
+    }
+    let value = ShortcutBindings(config: config, overrides: overrides, edits: edits)
+    cachedShortcuts = (overrides, edits, value)
     return value
   }
   var configError = ""

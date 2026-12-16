@@ -69,6 +69,7 @@ final class Workspace: ObservableObject {
     UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
   @Published var shortcutOverrides =
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
+  @Published var shortcutEdits = ShortcutEdit.load()
   @Published var tabSelection: TabSelection?
   @Published var muted = Set<String>()
   @Published var unread = Set<String>()

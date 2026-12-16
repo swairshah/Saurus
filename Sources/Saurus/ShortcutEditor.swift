@@ -16,6 +16,9 @@ extension Workspace {
 struct ShortcutMap {
   var saved: [String: String]
   var lua: Set<String>
+  var edits = [ShortcutEdit]()
+  var applied = [ShortcutEdit: ShortcutBindings.Binding]()
+  var isEmpty: Bool { saved.isEmpty && edits.isEmpty }
   func shadowsLua(_ key: String) -> Bool {
     lua.contains(key) || lua.contains(where: { $0.hasPrefix(key + ">") })
   }
@@ -30,7 +33,22 @@ struct ShortcutMap {
       }
       return "\"" + bytes.joined() + "\""
     }
-    return saved.keys.sorted().compactMap { id in
+    func literal(_ value: Any) -> String {
+      if let s = value as? String { return quote(s) }
+      if let n = value as? NSNumber {
+        if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+        return n.stringValue
+      }
+      if let fields = value as? Object {
+        let pairs = fields.keys.sorted().map { "[\(quote($0))] = \(literal(fields[$0]!))" }
+        return "{ " + pairs.joined(separator: ", ") + " }"
+      }
+      if let array = value as? [Any] {
+        return "{ " + array.map(literal).joined(separator: ", ") + " }"
+      }
+      return "nil"
+    }
+    let recorded = saved.keys.sorted().compactMap { id -> String? in
       guard let raw = saved[id], !raw.isEmpty else { return nil }
       let key = ShortcutStroke.normalize(raw)
       // A remote action belongs to one configured Mac connection. Exporting
@@ -60,7 +78,19 @@ struct ShortcutMap {
       let note = GlobalShortcuts.actions.contains(id)
         ? "-- Use Saurus Settings to make this shortcut available from other apps.\n" : ""
       return note + unbind + "rex.bind(\(quote(key)), \(quote(id)))"
-    }.joined(separator: "\n")
+    }
+    var removals = [String](), replacements = [String]()
+    for edit in edits {
+      guard let binding = applied[edit] else { continue }
+      let id = quote(binding.action)
+      removals.append("rex.unbind(\(quote(edit.source.qualified)), \(id))")
+      if let key = edit.replacement {
+        let target = ShortcutSequence(mode: edit.source.mode, keys: [key])
+        let args = binding.args.isEmpty ? "" : ", " + literal(binding.args)
+        replacements.append("rex.bind(\(quote(target.qualified)), \(id)\(args))")
+      }
+    }
+    return (recorded + removals + replacements).joined(separator: "\n")
   }
   func problem(_ key: String, for action: String) -> String? {
     let copy = CopyShortcut.byID[action] != nil
@@ -70,6 +100,15 @@ struct ShortcutMap {
       return "Include Command, Control or Option."
     }
     let key = stroke.name
+    let scope = copy ? "copy" : ""
+    func removed(_ id: String) -> Bool {
+      applied.keys.contains { $0.action == id && $0.source == ShortcutSequence(mode: scope, keys: [key]) }
+    }
+    if let other = applied.keys.first(where: {
+      $0.source.mode == scope && $0.replacement == key && $0.action != action
+    }) {
+      return "Assigned to " + (CopyShortcut.byID[other.action]?.title ?? other.action)
+    }
     if [
       "cmd+q", "cmd+h", "cmd+m", "cmd+c", "cmd+v", "cmd+x", "cmd+a", "cmd+z", "cmd+space",
       "cmd+tab",
@@ -83,7 +122,7 @@ struct ShortcutMap {
       return "Assigned to " + (CopyShortcut.byID[other.key]?.title ?? other.key)
     }
     if copy {
-      if let other = CopyShortcut.byKey[key], other.id != action,
+      if let other = CopyShortcut.byKey[key], other.id != action, !removed(other.id),
         key != other.keys.first || saved[other.id] == nil
       {
         return "Assigned to " + other.title
@@ -94,11 +133,13 @@ struct ShortcutMap {
       }
       return nil
     }
-    if let item = commands.first(where: { $0.id != action && $0.key == key && saved[$0.id] == nil })
+    if let item = commands.first(where: {
+      $0.id != action && $0.key == key && saved[$0.id] == nil && !removed($0.id)
+    })
     {
       return "Assigned to " + item.title
     }
-    if let alias = ShortcutBindings.aliases[key], alias != action {
+    if let alias = ShortcutBindings.aliases[key], alias != action, !removed(alias) {
       return "Assigned to " + (commands.first { $0.id == alias }?.title ?? alias)
     }
     if ShortcutBindings.defaultCommand(key) == "client.tab.goto" && action != "client.tab.goto" {
