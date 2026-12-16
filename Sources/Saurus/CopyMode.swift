@@ -15,7 +15,8 @@ struct CopyBuffer {
   private(set) var columns: Int
   private var starts = [Point]()
   let snapshotID = UUID()
-  var styles = CopyStyles()
+  private(set) var styledPages = [CopyStyles]()
+  var openingPage: ClosedRange<Point>?
   var sample: CopySample {
     let visible = top..<min(lines.count, top + page)
     return CopySample(
@@ -23,7 +24,28 @@ struct CopyBuffer {
       screenOffset: visible.upperBound == lines.count ? nil : top)
   }
   func spans(_ row: Int) -> [CopyStyles.Span] {
-    styles.spans(at: starts[row], length: lines[row].count)
+    let start = starts[row]
+    let length = lines[row].count
+    let end = Point(row: start.row, col: start.col + max(0, length - 1))
+    // A wider pane may put the tail of one page and the start of the
+    // next on the same line. Draw those two fragments together.
+    if let page = styledPages.first(where: {
+      $0.coverage.contains(start) && $0.coverage.contains(end)
+    }) {
+      return page.spans(at: start, length: length)
+    }
+    return styledPages.flatMap { $0.spans(at: start, length: length) }
+  }
+  mutating func remember(_ page: CopyStyles) {
+    if openingPage == page.coverage { openingPage = nil }
+    if styledPages.count >= 4 { styledPages.removeFirst() }
+    styledPages.append(page)
+  }
+  func needsStyles(_ region: ClosedRange<Point>) -> Bool {
+    guard openingPage != region else { return false }
+    return !styledPages.contains {
+      $0.coverage.contains(region.lowerBound) && $0.coverage.contains(region.upperBound)
+    }
   }
   var cursor: Point
   var anchor: Point?
@@ -341,10 +363,11 @@ extension Workspace {
   func copyCommand(_ name: String, _ a: Object = [:]) {
     if name == "enter" {
       guard let target = block, !target.plugin else { return }
-      guard let snapshot = host.surfaces[target.id]?.copySnapshot() else {
+      guard var snapshot = host.surfaces[target.id]?.copySnapshot() else {
         show("Waiting for the terminal to appear")
         return
       }
+      snapshot.openingPage = snapshot.sample.coverage
       copyBuffer = snapshot
       sampleCopyStyles(snapshot, blockID: target.id)
       return
@@ -513,6 +536,17 @@ struct CopyOverlay: View {
     .padding(.top, (ws.headers ? 4 : vertical) + anchor).padding(.bottom, vertical)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
     .foregroundStyle(colors.foreground).background(colors.background)
+    .task(id: buffer.top) {
+      // Only sample when scrolling stops. Moving within a page makes no
+      // requests, even while the host is still preparing the opening frame.
+      let id = buffer.snapshotID
+      do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+      guard let current = ws.copyBuffer, current.snapshotID == id,
+        current.top == buffer.top, let block = ws.block,
+        current.needsStyles(current.sample.coverage)
+      else { return }
+      ws.sampleCopyStyles(current, blockID: block.id)
+    }
     .overlay(
       alignment: buffer.cursor.row - buffer.top < 2 && buffer.page > 4
         ? .bottomTrailing : .topTrailing

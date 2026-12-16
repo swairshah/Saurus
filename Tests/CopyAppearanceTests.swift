@@ -33,7 +33,7 @@ import Testing
       .replacingOccurrences(of: " M ", with: " \u{1b}[31mM\u{1b}[0m ")
       .replacingOccurrences(of: "passed.", with: "\u{1b}[1;32mpassed.\u{1b}[0m")
   }.joined(separator: "\r\n")
-  buffer.styles = try #require(buffer.sample.decode(colored))
+  buffer.remember(try #require(buffer.sample.decode(colored)))
   buffer.move("history_top")
   buffer.move("down", 2)
   buffer.move("right", 3)
@@ -84,7 +84,7 @@ import Testing
   #expect(buffer.sample.decode("abc界\r\ndd") == nil)
   let esc = "\u{1b}"
   let vt = "ab\(esc)[3;4:3;38:2::15:16:17mc界\r\nd\(esc)[0md\r\n\(esc)]52;c;ignored\u{7}xyz  "
-  buffer.styles = try #require(buffer.sample.decode(vt))
+  buffer.remember(try #require(buffer.sample.decode(vt)))
   let span = try #require(buffer.spans(0).first)
   #expect(span.range == 2..<4)
   #expect(span.style.ink == .rgb(0x0f1011))
@@ -99,6 +99,26 @@ import Testing
   #expect(buffer.selected == "ab")
 }
 
+@Test func copyStyleCacheBoundsAndReflow() throws {
+  var buffer = CopyBuffer("aabbccddeeff", columns: 2)
+  buffer.page = 1
+  let first = buffer.sample.coverage
+  buffer.openingPage = first
+  #expect(!buffer.needsStyles(first))
+  for i in 0..<6 {
+    buffer.top = i
+    let page = buffer.sample
+    buffer.remember(try #require(page.decode("\u{1b}[3\(i)m" + buffer.lines[i])))
+    #expect(!buffer.needsStyles(page.coverage))
+  }
+  #expect(buffer.styledPages.count == 4)
+  #expect(buffer.needsStyles(first))
+  buffer.resize(columns: 4, rows: 2)
+  #expect(buffer.spans(0).isEmpty)
+  #expect(buffer.spans(1).map(\.range) == [0..<2, 2..<4])
+  #expect(buffer.spans(2).map(\.style.ink) == [.index(4), .index(5)])
+}
+
 @Test @MainActor func copyStyleFollowsThemeAndCellSelectionPreferences() throws {
   let ws = Workspace()
   ws.prefs = [
@@ -109,7 +129,7 @@ import Testing
   ]
   var buffer = CopyBuffer("abcdef", columns: 40)
   let vt = "\u{1b}[1;3;31;44mabcd\u{1b}[0m\u{1b}[38;2;1;2;3mef"
-  buffer.styles = try #require(buffer.sample.decode(vt))
+  buffer.remember(try #require(buffer.sample.decode(vt)))
   buffer.move("right")
   buffer.toggle("char")
   buffer.move("right")

@@ -165,7 +165,12 @@ private struct ScrollTestTabs: View {
   try await wait("active colors") {
     ws.copyBuffer?.spans(live.cursor.row).first?.style.ink == .rgb(0x0c2238)
   }
+  let firstLine = try #require(live.lines.firstIndex { $0.hasPrefix("line 001") })
+  try await wait("colors after jumping to history") {
+    ws.copyBuffer?.spans(firstLine).first?.style.ink == .index(1)
+  }
   #expect(ws.copyBuffer?.cursor.row == 0)
+  #expect(ws.copyBuffer?.styledPages.count == 2)
   try press("q", 12)
   #expect(s.state.scrollToRow(5))
   try await wait("scrollbar") { s.state.scrollbar?.offset == 5 }

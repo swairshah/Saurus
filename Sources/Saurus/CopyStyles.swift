@@ -7,6 +7,7 @@ struct CopyStyles {
     let range: Range<Int>
     let style: CanvasScreen.Style
   }
+  let coverage: ClosedRange<CopyBuffer.Point>
   var rows = [Int: [Span]]()
 
   func spans(at start: CopyBuffer.Point, length: Int) -> [Span] {
@@ -25,6 +26,12 @@ struct CopySample {
   let columns: Int
   let screenOffset: Int?
   static let limit = 512 * 1024
+
+  var coverage: ClosedRange<CopyBuffer.Point> {
+    let last = starts[starts.count - 1]
+    let end = last.col + max(0, lines[lines.count - 1].count - 1)
+    return starts[0]...CopyBuffer.Point(row: last.row, col: end)
+  }
 
   var args: Object? {
     guard !lines.isEmpty, lines.count <= 512, (1...1024).contains(columns) else { return nil }
@@ -48,7 +55,7 @@ struct CopySample {
     grid.columns = columns
     grid.rows = lines.count
     grid.read(vt)
-    var result = CopyStyles()
+    var result = CopyStyles(coverage: coverage)
     let grouped = Dictionary(grouping: grid.runs, by: \.y)
     for (index, line) in lines.enumerated() {
       let runs = grouped[index] ?? []
@@ -74,7 +81,7 @@ struct CopySample {
 }
 
 extension Workspace {
-  // Copy mode is already interactive when this single bounded, read-only
+  // Copy mode is already interactive when this bounded, read-only
   // viewport request goes out. A server without VT formatting stays usable.
   func sampleCopyStyles(_ snapshot: CopyBuffer, blockID: String) {
     let sample = snapshot.sample
@@ -90,11 +97,11 @@ extension Workspace {
       else { return }
       Task { @MainActor [weak self, weak owner] in
         let styles = await Task.detached(priority: .userInitiated) { sample.decode(content) }.value
-        guard let styles, !styles.rows.isEmpty, let self, let owner,
+        guard let styles, let self, let owner,
           self.host === owner, owner.connectionGeneration == connection, self.block?.id == blockID,
           self.copyBuffer?.snapshotID == id
         else { return }
-        self.copyBuffer?.styles = styles
+        self.copyBuffer?.remember(styles)
       }
     }
     bridge.send("block.method", ["block_id": blockID, "method": "format", "args": args], id: key)
