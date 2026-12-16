@@ -10,6 +10,8 @@ type ghostScreen struct {
 
 func replaySnapshot([]byte, terminalSizeRequest) []byte { return nil }
 
+func (b *Block) alternateScreen() bool { return b.vt.IsAltScreen() }
+
 func (g *ghostScreen) fallbackMode(n int, set bool) {
 	if g != nil {
 		switch n {

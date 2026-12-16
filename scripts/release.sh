@@ -14,6 +14,7 @@ python3 scripts/check_server.py
 SAURUS_TEST_DESKTOP_PLUGINS=1 python3 scripts/check_plugins.py
 python3 scripts/check_prompts.py
 python3 scripts/check_keymap.py
+python3 scripts/check_terminal_actions.py
 python3 scripts/check_routes.py
 python3 scripts/check_diagnostics.py
 if command -v uv >/dev/null 2>&1; then

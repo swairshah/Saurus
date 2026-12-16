@@ -1264,13 +1264,19 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		}
 		return M{}, d.resizeTerminal(b, size, peer)
 	case "clear", "reset":
-		seq := "\x1b[2J\x1b[3J\x1b[H"
+		seq := "\x18\x1bc" // Cancel an unfinished escape sequence before RIS.
 		if name == "reset" {
-			seq = "\x1bc"
-			b.status("state=clear")
+			b.reportStatus("state=clear", d.terminalEvents(b))
+		} else {
+			seq = b.clearSequence()
+			if seq == "" {
+				return M{}, nil
+			}
 		}
 		b.ghost.write([]byte(seq))
-		b.vt.WriteString(seq)
+		// The portable VT treats ED 3 as an erase of the visible screen too.
+		// Clear its history explicitly so both renderers retain the edit line.
+		b.vt.WriteString(strings.TrimSuffix(seq, "\x1b[3J"))
 		b.vt.ClearScrollback()
 		d.output(b, []byte(seq))
 		return M{}, nil

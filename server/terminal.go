@@ -175,6 +175,23 @@ func (b *Block) format(ansi, active bool) string {
 	}
 	return buf.String()
 }
+
+// Delete only the rows above the edit line, preserving attributes, the
+// cursor column and any text below it. Apply the same edit to every viewer.
+func (b *Block) clearSequence() string {
+	if b.alternateScreen() {
+		return ""
+	}
+	_, _, row, native := b.ghost.capturePosition()
+	if !native {
+		row = b.vt.CursorPosition().Y
+	}
+	if row == 0 {
+		return "\x1b[3J"
+	}
+	return fmt.Sprintf("\x1b7\x1b[H\x1b[%dM\x1b8\x1b[%dA\x1b[3J", row, row)
+}
+
 func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	// A spectator's geometry must never resize the owner's live PTY.
 	if b.vt.IsAltScreen() || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
@@ -218,6 +235,18 @@ func (b *Block) statusRecord(id string) M {
 		}
 	}
 	return record
+}
+
+func (d *Server) terminalEvents(b *Block) func(string, M) {
+	return func(name string, p M) {
+		if b.held {
+			return
+		}
+		p["block_id"] = b.ID
+		p["session_id"] = b.Session
+		p["creator_name"] = terminal
+		d.event("terminal."+name, p)
+	}
 }
 
 func (b *Block) status(body string) bool {
@@ -539,15 +568,7 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.input = make(chan []byte, 512)
 	b.done = make(chan struct{})
 	b.records = map[string]M{}
-	event := func(name string, p M) {
-		if b.held {
-			return
-		}
-		p["block_id"] = b.ID
-		p["session_id"] = b.Session
-		p["creator_name"] = terminal
-		d.event("terminal."+name, p)
-	}
+	event := d.terminalEvents(b)
 	b.vt.SetCallbacks(vt.Callbacks{
 		EnableMode: func(mode ansi.Mode) {
 			if m, ok := mode.(ansi.DECMode); ok {

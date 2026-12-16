@@ -115,6 +115,13 @@ import "unsafe"
 
 type ghostScreen struct{ ptr C.GhosttyTerminal }
 
+func (b *Block) alternateScreen() bool {
+	if b.ghost == nil || b.ghost.ptr == nil {
+		return b.vt.IsAltScreen()
+	}
+	return bool(C.alternate_screen(b.ghost.ptr))
+}
+
 // Native mode state is already tracked by libghostty.
 func (g *ghostScreen) fallbackMode(int, bool) {}
 func (g *ghostScreen) mode(n int) (bool, bool) {
