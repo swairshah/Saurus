@@ -557,6 +557,10 @@ final class Host: Identifiable {
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
     unseenOutput.subtract(ids)
     self.workspace = workspace
+    if let requested = explicitSelection {
+      let selected = block.flatMap { ids.contains($0.id) ? surfaces[$0.id] : nil }
+      if workspace.host !== self || selected !== requested { explicitSelection = nil }
+    }
     guard let bridge else { return }
     // A change of layer mounts a new native NSView. Reattach even if the
     // set of visible terminal IDs stayed identical.
@@ -627,6 +631,19 @@ final class Host: Identifiable {
       subscribeReadyPanes()
     }
   }
+  // A client action can select a tab without raising its window. Let that
+  // one pane take a full-screen grid, including when it still needs layout.
+  // An automatic state refresh in an inactive window stays passive.
+  private weak var explicitSelection: Surface?
+  func activateSelectedPane() {
+    guard workspace?.window?.isKeyWindow == false, let id = block?.id, watching.contains(id),
+      let pane = surfaces[id] else { return }
+    explicitSelection = pane
+    if pane.ready {
+      subscribeReadyPanes(activating: id)
+    }
+  }
+
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
@@ -647,7 +664,10 @@ final class Host: Identifiable {
         for (pane, size) in sizes { terminal("resize", size, block: pane) }
       }
     }
-    if let id, ready.contains(id), workspace?.host === self, workspace?.window?.isKeyWindow != false {
+    if let id, let pane = surfaces[id], ready.contains(id), workspace?.host === self,
+      workspace?.window?.isKeyWindow != false || explicitSelection === pane
+    {
+      explicitSelection = nil
       request["interactive"] = id
     }
     call("saurus.watch", request)

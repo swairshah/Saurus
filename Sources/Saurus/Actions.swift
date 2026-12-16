@@ -613,6 +613,9 @@ extension Workspace {
           let tab = session.tabs.first(where: { $0.id == a.text("window_id") }) ?? session.tab
         {
           select(remote, tab, block: a.text("block_id").nonempty)
+          if fromAPI, host === remote, remote.tab?.id == tab.id {
+            remote.activateSelectedPane()
+          }
           return
         }
       }
