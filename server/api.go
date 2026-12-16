@@ -569,17 +569,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return M{"client_id": peer.ID, "view": d.view(s)}, nil
 	case "session.detach":
 		d.clearUndo(func(u undoItem) bool { return u.owner == peer.ID && u.session == s })
-		if peer.attached[sid] {
-			changes := ownershipChanges{}
-			for _, b := range s.allBlocks() {
-				if b.sessionOwnable() {
-					d.releaseOwnership(peer, b, "disconnect", changes)
-				}
-			}
-			changes.publish(d)
-			delete(peer.attached, sid)
-			d.event("client_disconnected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.summary()["principal"]})
-		}
+		d.detachClient(peer, s)
 		return ok, nil
 	case "session.help":
 		return d.help(), nil
@@ -693,11 +683,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["label"] = s.Label
 		return done("session_label_changed")
 	case "session.destroy":
+		defer d.batchDesktopChanges()()
 		if len(s.Windows) == 0 {
 			undo = nil
 		}
 		d.clearUndo(func(u undoItem) bool { return u.session == s && (undo == nil || u.owner != peer.ID) })
 		if undo != nil {
+			d.detachForUndo(s)
 			d.remember(undoItem{session: s}, undo)
 		} else {
 			d.dropSession(s)

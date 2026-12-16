@@ -146,7 +146,8 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 
 func (d *Server) clientLeft(id string, principal M, attached map[string]bool) {
 	for sid := range attached {
-		if d.session(sid) != nil {
+		if s := d.session(sid); s != nil {
+			s.viewers = remove(s.viewers, id)
 			d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": principal})
 		}
 	}

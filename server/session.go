@@ -286,9 +286,48 @@ func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) err
 func (d *Server) attachClient(peer *Peer, sid string) {
 	if !peer.attached[sid] {
 		peer.attach(sid)
+		if s := d.session(sid); s != nil {
+			s.viewers = append(s.viewers, peer.ID)
+		}
 		d.event("client_connected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.summary()["principal"], "connected_at": peer.joined})
 	}
 }
+
+func (d *Server) detachClient(peer *Peer, s *Session) {
+	if !peer.attached[s.ID] {
+		return
+	}
+	changes := ownershipChanges{}
+	for _, b := range s.allBlocks() {
+		if b.sessionOwnable() {
+			d.releaseOwnership(peer, b, "disconnect", changes)
+		}
+	}
+	changes.publish(d)
+	delete(peer.attached, s.ID)
+	s.viewers = remove(s.viewers, peer.ID)
+	d.event("client_disconnected", M{"session_id": s.ID, "client_id": peer.ID, "principal": peer.identity()})
+}
+
+// Closing a whole session detaches each viewer in turn. Those handoffs
+// determine the last real PTY size kept for Undo, even with no owner left.
+func (d *Server) detachForUndo(s *Session) {
+	for _, id := range slices.Clone(s.viewers) {
+		if peer := d.peers[id]; peer != nil {
+			d.detachClient(peer, s)
+		}
+	}
+	s.viewers = nil
+	// Lost clients and previously closed windows can still have preferences
+	// even though they didn't participate in the live detach sequence.
+	for _, b := range d.blocks {
+		if b.Session == s.ID {
+			clear(b.desired)
+			clear(b.themes)
+		}
+	}
+}
+
 func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	requests := list(p, "data_tickets")
 	if len(requests) > 8 {

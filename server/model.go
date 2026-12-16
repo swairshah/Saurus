@@ -273,6 +273,7 @@ func (w *Window) nearest(key, dir string) string {
 }
 
 type Session struct {
+	viewers  []string  // attachment order, including clients in the recovery window
 	Detached []*Block  `json:"detached,omitempty"`
 	ID       string    `json:"session_id"`
 	Label    string    `json:"label"`

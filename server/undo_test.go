@@ -76,3 +76,56 @@ func TestUndoDuration(t *testing.T) {
 		t.Fatal("fractional duration accepted")
 	}
 }
+
+func TestUndoSharedTerminalSize(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	sid := str(f.call("session.view", M{}), "session_id")
+	viewers := []fixture{f}
+	for _, name := range []string{"second", "third"} {
+		p := &Peer{ID: name, out: make(chan []byte, 100), done: make(chan struct{})}
+		f.d.Lock()
+		f.d.peers[name] = p
+		f.d.Unlock()
+		viewers = append(viewers, fixture{t, f.d, p})
+	}
+	join := func(i int) {
+		v := viewers[i]
+		v.call("session.attach", M{"session_id": sid})
+		v.call("session.own_block", M{"block_ids": []string{bid}, "mode": "request"})
+		v.call(terminal+".resize", M{"block_id": bid, "args": M{
+			"columns": 90 + i, "rows": 30 + i, "cell_width_px": 8 + i, "cell_height_px": 16 + i,
+		}})
+	}
+	check := func(owner string, grid, requests int) {
+		t.Helper()
+		size := f.call(terminal+".size", M{"block_id": bid})
+		if str(size, "owner") != owner || len(list(size, "desired")) != requests ||
+			num(size, "columns", 0) != float64(90+grid) || num(size, "rows", 0) != float64(30+grid) ||
+			num(size, "cell_width_px", 0) != float64(8+grid) || num(size, "cell_height_px", 0) != float64(16+grid) {
+			t.Fatalf("expected %q with grid %d and %d requests: %v", owner, grid, requests, size)
+		}
+	}
+	for i := range viewers {
+		join(i)
+	}
+	check(f.p.ID, 0, 3)
+	viewers[1].call("block.close", M{"block_id": bid, "undoable_for_secs": 20, "keep_session": true})
+	viewers[1].call("client.undo_close", M{})
+	check("second", 1, 3)
+	viewers[1].call("session.disown_block", M{"block_ids": []string{bid}})
+	check("", 1, 3)
+	// Requests have a different order from attachments after the second
+	// viewer detaches and joins again. It must be the last one disconnected.
+	viewers[1].call("session.detach", M{"session_id": sid})
+	join(0)
+	join(1)
+	join(2)
+	check(f.p.ID, 0, 3)
+	f.call("session.destroy", M{"session_id": sid, "undoable_for_secs": 20})
+	f.call("client.undo_close", M{})
+	f.call("session.attach", M{"session_id": sid})
+	check("", 1, 0)
+	f.call("session.own_block", M{"block_ids": []string{bid}, "mode": "request"})
+	check(f.p.ID, 1, 0)
+}
