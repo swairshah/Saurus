@@ -121,6 +121,8 @@ In **Settings → Terminal** choose a cursor style, blink speed, thickness, roun
 
 ### App updates
 
+**Settings → Server → Server Version** compares the running server with the helper included in this app. The Server section also shows which API revision they share. **About Saurus** and the menu bar show a shorter summary. Use **Copy Version Info** to include both builds. Older servers may report a version without a build date. In that case Saurus shows **Build unknown**. Checking the version leaves active sessions running.
+
 In **Settings → General**, choose Stable, Preview or Snapshot. Preview also includes Stable. Snapshot includes all three. The info button opens the schedule and download options. Newly built copies check hourly when a feed is present and default to notifying you. Automatic installation waits until the app's windows have been out of sight for three seconds. The server and its terminal processes continue running. Restarting the server to use a different daemon binary ends its current terminals.
 
 This build reads a signed `appcast.xml` beside Saurus.app. If you move the app, Control-click the version card and choose **Choose Update Folder…** to point it at the folder with the feed and matching ZIP files. A short-lived helper serves files on loopback while the updater needs them. There is no public Saurus feed. An empty folder skips scheduled checks.
@@ -433,7 +435,9 @@ If the home goes offline, Saurus uses the last saved list. Host edits queue on t
 
 ### Embedded Tailscale
 
-Open **Settings → Server** or use `saurus server tailscale on --hostname my-mac`. Use `saurus server status --json` for sign-in and HTTPS status. Once HTTPS is ready, **Pair via QR Code** and `saurus server tailscale pair` display only the address. Anyone scanning it still needs authorization. The separate **Create Pairing Code** flow grants a particular device access after confirmation.
+Open **Settings → Server** or use `saurus server tailscale on --hostname my-mac`. Use `saurus server status --json` for sign-in and HTTPS status. Choose **Pair Device with QR Code…** in the menu bar, command palette or Server settings. The sheet follows sign-in, machine approval and HTTPS readiness. If needed, it links to the Tailscale console for [device approval](https://tailscale.com/docs/features/access-control/device-management/device-approval) and [HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
+
+The first QR code, like `saurus server tailscale pair`, contains only the address. Devices that already have access can use it. **Create Pairing Code** creates a separate five-minute Saurus link. Keep that link private. On the other computer, use `saurus pair -`, paste the link and finish stdin. Only confirm if both devices show the same code. Opening the sheet alone never grants access.
 
 To connect to a saved peer through this server, enable **Developer mode** and **Connect through this server’s Tailscale** in **Settings → Developer**. The CLI equivalent for owner-only access is `saurus server tailscale on --outbound`. Running `on` reapplies both outbound and member access flags every time. Each defaults to off. **Allow tailnet members grants shell access to other devices admitted by the tailnet.** Review the device list and network policy before changing it.
 
