@@ -32,6 +32,11 @@ import Testing
 }
 
 @Test func tabsScrollingAndTypography() {
+  #expect(ClientActions.spacing("-2px")?.amount == -2)
+  #expect(ClientActions.spacing("3 %")?.unit == "%")
+  #expect(ClientActions.spacing("4")?.unit == nil)
+  #expect(!ClientActions.accepts(
+    "client.setting.terminal.advanced_fonts.character_spacing", ["value": "badpx"]))
   #expect(ClientActions.tabIndex(-1, count: 12) == 11)
   #expect(ClientActions.tabIndex(9, count: 12) == 8)
   #expect(ClientActions.tabIndex(-1, count: 0) == nil)

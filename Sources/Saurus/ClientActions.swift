@@ -53,6 +53,13 @@ enum ClientActions {
   static func integer(_ a: Object, _ key: String) -> Int? {
     number(a, key).flatMap(Int.init(exactly:))
   }
+  static func spacing(_ value: String) -> (amount: Int, unit: String?)? {
+    let text = value.trimmingCharacters(in: .whitespaces).lowercased()
+    let unit = ["px", "%"].first { text.hasSuffix($0) }
+    let digits = text.dropLast(unit?.count ?? 0).trimmingCharacters(in: .whitespaces)
+    guard let amount = Int(digits) else { return nil }
+    return (amount, unit)
+  }
   static func accepts(_ name: String, _ a: Object) -> Bool {
     // Keep the Saurus-only bottom toolbar and the original System alias
     // available to existing callers of these two settings.
@@ -71,6 +78,8 @@ enum ClientActions {
     case "pane.copy_mode.count": return (0...9).contains(integer(a, "digit") ?? -1)
     case "client.mode.enter": return !a.text("name").isEmpty
     case "client.theme.import": return !a.text("path").isEmpty
+    case "client.setting.terminal.advanced_fonts.character_spacing":
+      return spacing(a.text("value")) != nil
     case "client.setting.terminal.typography.font": return !a.text("value").isEmpty
     case "client.setting.terminal.typography.size": return fontSize(22, a) != nil
     default: return true

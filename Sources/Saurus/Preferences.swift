@@ -320,7 +320,13 @@ extension Workspace {
     var value = args["value"].map { String(describing: $0) } ?? ""
     if item.id == AppearanceMode.key && value == "system" { value = AppearanceMode.system.rawValue }
     if let b = args["value"] as? Bool, item.toggle { value = String(b) }
-    if item.id == "terminal.colors.contrast", let enabled = args["value"] as? Bool {
+    if item.id == "terminal.advanced_fonts.character_spacing", let raw = args["value"] as? String {
+      guard let spacing = ClientActions.spacing(raw) else { return }
+      if let unit = spacing.unit { prefs["terminal.advanced_fonts.character_spacing_unit"] = unit }
+      value = String(spacing.amount)
+    }
+    if item.id == "terminal.colors.contrast", args.isEmpty || args["value"] is Bool {
+      let enabled = args["value"] as? Bool ?? (current == "1")
       setPreference(item, enabled ? "3" : "1")
       return
     }
