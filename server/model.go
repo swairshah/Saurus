@@ -113,21 +113,38 @@ func (n *Node) leaves() []string {
 	return append(n.Before.leaves(), n.After.leaves()...)
 }
 func (n *Node) cut(key string) *Node {
+	root, _ := n.cutSplit(key)
+	return root
+}
+
+// Removing a leaf collapses exactly its parent split, unless it was the root.
+func (n *Node) cutSplit(key string) (*Node, string) {
 	if n == nil || n.Block == key {
-		return nil
+		return nil, ""
 	}
 	if n.Block != "" {
-		return n
+		return n, ""
 	}
-	n.Before = n.Before.cut(key)
-	n.After = n.After.cut(key)
+	var removed string
+	n.Before, removed = n.Before.cutSplit(key)
 	if n.Before == nil {
-		return n.After
+		return n.After, n.ID
 	}
-	if n.After == nil {
-		return n.Before
+	if removed == "" {
+		n.After, removed = n.After.cutSplit(key)
+		if n.After == nil {
+			return n.Before, n.ID
+		}
 	}
-	return n
+	return n, removed
+}
+
+func (n *Node) appendSplitIDs(ids []string) []string {
+	if n == nil || n.Block != "" {
+		return ids
+	}
+	ids = n.Before.appendSplitIDs(append(ids, n.ID))
+	return n.After.appendSplitIDs(ids)
 }
 func validateSplitRatio(p M) error {
 	if p["ratio"] != nil {
@@ -152,14 +169,14 @@ func (n *Node) split(o M, newNode *Node) {
 }
 
 type Layer struct {
-	lastFocus string
-	lastUsed  uint64
-	ID        string   `json:"layer_id"`
-	Kind      string   `json:"kind"`
-	Bounds    Rect     `json:"bounds"`
-	Root      *Node    `json:"layout"`
-	Blocks    []*Block `json:"blocks"`
-	Minimized bool     `json:"minimized"`
+	focusOrder []string
+	lastUsed   uint64
+	ID         string   `json:"layer_id"`
+	Kind       string   `json:"kind"`
+	Bounds     Rect     `json:"bounds"`
+	Root       *Node    `json:"layout"`
+	Blocks     []*Block `json:"blocks"`
+	Minimized  bool     `json:"minimized"`
 }
 type Window struct {
 	focusCounter uint64
@@ -207,9 +224,13 @@ func (w *Window) nearest(key, dir string) string {
 			continue
 		}
 		j := 1 - i
-		score := d + math.Abs(q[j]+q[j+2]/2-r[j]-r[j+2]/2)
-		if score < best {
-			best = score
+		// Only panes facing this edge are candidates. Keep layout order
+		// when several leaves share the same border.
+		if min(q[j]+q[j+2], r[j]+r[j+2]) <= max(q[j], r[j])+1e-10 {
+			continue
+		}
+		if d < best-1e-10 {
+			best = d
 			target = k
 		}
 	}

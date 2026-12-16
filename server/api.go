@@ -762,9 +762,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			if err := capacity("panes", d.opts.maxPanes, len(w.keys()), 1); err != nil {
 				return nil, err
 			}
-			w.layer(anchor).Root.find(anchor).split(p, &Node{Block: key})
+			target := w.layer(anchor).Root.find(anchor)
+			target.split(p, &Node{Block: key})
+			ok["created_split_id"] = target.ID
 			s.Detached = remove(s.Detached, b)
-			d.focus(peer, s, w, key)
 			return done("session_view_changed")
 		}
 		return nil, fmt.Errorf("block is detached")
@@ -977,7 +978,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			a := parent.Root.find(anchor)
 			a.split(p, node)
 			ok["anchor_id"] = anchor
-			ok["split_ids"] = []string{a.ID}
+			ok["split_ids"] = node.appendSplitIDs([]string{a.ID})
 		}
 		w.Zoom = ""
 		ids := node.leaves()
@@ -1042,10 +1043,18 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		a := l.Root.find(key)
 		z := dest.layer(other).Root.find(other)
+		followSource := s.Active == w.ID && w.Focus == key
+		followOther := s.Active == dest.ID && dest.Focus == other
 		if method == "session.swap_blocks" {
 			if w != dest {
 				w.Zoom = ""
 				dest.Zoom = ""
+				if w.Focus == key {
+					w.Focus = other
+				}
+				if dest.Focus == other {
+					dest.Focus = key
+				}
 			}
 			a.Block, z.Block = z.Block, a.Block
 		} else {
@@ -1054,7 +1063,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 					return nil, err
 				}
 			}
-			l.Root = l.Root.cut(key)
+			var removed string
+			l.Root, removed = l.Root.cutSplit(key)
+			if removed != "" {
+				ok["removed_split_id"] = removed
+			}
 			if l.Root == nil {
 				w.Layers = remove(w.Layers, l)
 			}
@@ -1062,8 +1075,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				s.Windows = remove(s.Windows, w)
 			}
 			z.split(p, a)
+			ok["created_split_id"] = z.ID
 		}
-		d.focus(peer, s, dest, key)
+		if w != dest && followSource {
+			d.focus(peer, s, dest, key)
+		} else if w != dest && method == "session.swap_blocks" && followOther {
+			d.focus(peer, s, w, other)
+		}
 		return done("session_view_changed")
 	case "session.float_block":
 		bounds, err := floatingBounds(p, peer)

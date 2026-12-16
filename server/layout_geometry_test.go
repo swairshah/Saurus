@@ -46,3 +46,45 @@ func TestBoundsAndSplitGeometry(t *testing.T) {
 		t.Fatalf("array bounds = %v", l.Bounds)
 	}
 }
+
+func TestMoveKeepsPaneFocus(t *testing.T) {
+	f := setup(t)
+	a := str(f.call("session.create", M{"layout": layoutLeaf()}), "block_id")
+	s := f.d.Sessions[0]
+	w := s.Windows[0]
+	r := f.call("session.new_split", M{"anchor_id": a, "direction": "horizontal", "layout": M{"split": M{"direction": "vertical", "before": layoutLeaf(), "after": layoutLeaf(), "ratio": .1}}})
+	root := w.Layers[0].Root
+	b, c := root.After.Before.Block, root.After.After.Block
+	split := root.After.ID
+	if ids := list(r, "split_ids"); len(ids) != 2 || ids[0] != root.ID || ids[1] != split {
+		t.Fatalf("missing nested split ID %v", ids)
+	}
+	f.call("session.focus_direction", M{"direction": "right"})
+	f.call("session.swap_blocks", M{"block_id": a, "other_block_id": c})
+	if w.Focus != b {
+		t.Fatal("unexpected focus after background swap")
+	}
+	move := M{"block_id": b, "anchor_block_id": c, "side": "before", "direction": "vertical"}
+	r = f.call("session.move_block", move)
+	if r["removed_split_id"] != split || r["created_split_id"] != root.Before.ID {
+		t.Fatalf("moving a split returned %v", r)
+	}
+	f.call("session.detach_block", M{"block_id": b})
+	if w.Focus != a {
+		t.Fatal("lost most recent surviving pane")
+	}
+	r = f.call("session.move_block", move)
+	if r["removed_split_id"] != nil || r["created_split_id"] != root.Before.ID || w.Focus != a {
+		t.Fatalf("reattachment changed focus or split IDs %v", r)
+	}
+	next := f.call("session.new_window", M{"layout": layoutLeaf(), "focus": false})
+	dest := str(next, "block_id")
+	f.call("session.move_block", M{"block_id": b, "anchor_block_id": dest})
+	if s.Active != w.ID || w.Focus != a || s.window(b).Focus != dest {
+		t.Fatal("moving a background pane changed focus")
+	}
+	f.call("session.swap_blocks", M{"block_id": dest, "other_block_id": a})
+	if s.Active != next["window_id"] || s.window(a).Focus != a || w.Focus != dest {
+		t.Fatal("focus failed to follow active pane across windows")
+	}
+}

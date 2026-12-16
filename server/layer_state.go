@@ -38,7 +38,6 @@ func (d *Server) setLayerState(peer *Peer, s *Session, w *Window, l *Layer, p M)
 			return false, badRequest("at least one layer must remain visible")
 		}
 		if w.layer(w.Focus) == l {
-			l.lastFocus = w.Focus
 			w.Focus = next.preferredBlock()
 			w.recordFocus()
 		}
@@ -67,8 +66,10 @@ func (d *Server) setLayerState(peer *Peer, s *Session, w *Window, l *Layer, p M)
 }
 func (l *Layer) preferredBlock() string {
 	keys := l.Root.leaves()
-	if slices.Contains(keys, l.lastFocus) {
-		return l.lastFocus
+	for i := len(l.focusOrder) - 1; i >= 0; i-- {
+		if slices.Contains(keys, l.focusOrder[i]) {
+			return l.focusOrder[i]
+		}
 	}
 	if len(keys) > 0 {
 		return keys[0]
@@ -79,7 +80,12 @@ func (l *Layer) preferredBlock() string {
 func (w *Window) recordFocus() {
 	if l := w.layer(w.Focus); l != nil {
 		w.focusCounter++
-		l.lastFocus = w.Focus
+		if n := len(l.focusOrder); n == 0 || l.focusOrder[n-1] != w.Focus {
+			l.focusOrder = slices.DeleteFunc(l.focusOrder, func(id string) bool {
+				return id == w.Focus || l.Root.find(id) == nil
+			})
+			l.focusOrder = append(l.focusOrder, w.Focus)
+		}
 		l.lastUsed = w.focusCounter
 	}
 }
