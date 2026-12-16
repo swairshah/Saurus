@@ -165,6 +165,13 @@ final class HelperDiagnostics {
 }
 
 final class Bridge: @unchecked Sendable {
+  // Readers drain independently of the main queue. At quit the app can
+  // wait for all helpers together, even if a window just disappeared.
+  private static let desktopReaders = DispatchGroup()
+  static func finishDisconnectsOnQuit() {
+    _ = desktopReaders.wait(timeout: .now() + .milliseconds(500))
+  }
+
   let process = Process()
   private let writeQueue = DispatchQueue(label: "saurus.writer")
   @MainActor var pendingRemoteKeys = [String: [PendingRemoteKey]]()
@@ -223,7 +230,8 @@ final class Bridge: @unchecked Sendable {
     }
     let stdout = output.fileHandleForReading
     let diagnostics = HelperDiagnostics(errors)
-    DispatchQueue.global(qos: .userInitiated).async {
+    let readers = recovery ? Self.desktopReaders : nil
+    DispatchQueue.global(qos: .userInitiated).async(group: readers) {
       var buffer = Data()
       var first = true
       var awaitingHandshake = recovery

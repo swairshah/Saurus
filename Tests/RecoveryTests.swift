@@ -97,7 +97,8 @@ import Testing
   ws.connect(h)
   try await waitFor("fresh connection") { h.connected && h.session?.tabs.count == 2 }
   #expect(h.controlID != client && h.undoScope != scope)
-  let helperProcess = try #require(h.bridge?.process)
-  h.detach("Explicit disconnect")
-  try await waitFor("helper exit") { !helperProcess.isRunning }
+  let presence = AppPresence()
+  presence.register(ws)
+  presence.disconnectOnQuit()
+  #expect(h.bridge == nil && !h.connected)
 }

@@ -28,6 +28,12 @@ final class AppPresence: NSObject, NSMenuDelegate {
       ws.connect(ws.local)
     }
   }
+  func disconnectOnQuit() {
+    for ws in windows.allObjects + [QuickTerminal.workspace].compactMap({ $0 }) {
+      ws.stop()
+    }
+    Bridge.finishDisconnectsOnQuit()
+  }
   private var windows = NSHashTable<Workspace>.weakObjects()
   func relatedWindows(_ source: Workspace) -> [Workspace] {
     var result = [source]

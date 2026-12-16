@@ -84,7 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
       }
     }
   }
-  func applicationWillTerminate(_ notification: Notification) { PortForwards.shared.stopAll() }
+  func applicationWillTerminate(_ notification: Notification) {
+    PortForwards.shared.stopAll()
+    AppPresence.shared.disconnectOnQuit()
+  }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 struct WorkspaceKey: FocusedValueKey { typealias Value = Workspace }
