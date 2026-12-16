@@ -117,7 +117,11 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 				info[k] = v
 			}
 		}
-		summary["info"] = info
+		if len(info) == 0 {
+			delete(summary, "info")
+		} else {
+			summary["info"] = info
+		}
 		summary["connection_state"], summary["connection_lost_at"] = "lost", now
 		old := &lostClient{
 			key: p.reconnectKey, principal: p.principal(), origin: p.origin, summary: summary,

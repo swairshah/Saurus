@@ -23,6 +23,36 @@ def check_client_info(server):
         info = app["info"]
         assert info["platform"] == platform and info["name"] == "Saurus", info
         assert send("client.inspect", client_id=app["client_id"])["client"]["info"] == info
+        assert not send("client.list", kinds=["gui"])["clients"]
+
+
+def check_label_events(server):
+    cmd = [SAURUS, "-S", server.address, "--autostart=false"]
+    with bridge(cmd, server.env, raw=True) as (watch, until), bridge(cmd, server.env, raw=True) as (send, _):
+        watch("session.attach_all", event_scope="all")
+        label = "é" * 32
+        send("client.set_label", label="  " + label + "\n")
+        send("client.set_label", label=label)
+        for invalid, reason in [(label + "x", "64 bytes"), ("a\nb", "U+000A")]:
+            error = send.finish(send.start("client.set_label", label=invalid), error="bad_request")
+            assert reason in error["message"], error
+        client, = [c for c in watch("client.list")["clients"] if c["info"].get("label") == label]
+        send("client.set_label", label=" ")
+        send("client.set_label", label="")
+        # Drain the observer through a reply on the same connection.
+        end = watch.start("client.inspect", client_id=client["client_id"])
+        changes = []
+        while True:
+            message = until(lambda _: True)
+            payload = message.get("payload", {})
+            if message.get("id") == end:
+                assert "label" not in payload["client"]["info"]
+                break
+            if payload.get("type") == "client_changed":
+                changed = payload["payload"]["client"]
+                assert changed["client_id"] == client["client_id"]
+                changes.append(changed["info"].get("label"))
+        assert changes == [label, None], changes
 
 
 def query(binary, server, local=False, structured=True):
@@ -53,6 +83,7 @@ def query(binary, server, local=False, structured=True):
 for executable in (SAURUS, REX):
     with endpoint(executable) as server:
         check_client_info(server)
+        check_label_events(server)
         native = query(SAURUS, server)
         other = query(REX, server)
         assert native == other, (native, other)

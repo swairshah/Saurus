@@ -709,7 +709,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	d.mu.Unlock()
 	var batch controlBatch
 	var label *controlQuery
-	if name := str(p, "label"); name != "" {
+	if name := initialClientLabel(str(p, "label")); name != "" {
 		label = batch.add("client.set_label", M{"label": name})
 	}
 	startup := fields(p, "preferred_session_id attach_session_ids")

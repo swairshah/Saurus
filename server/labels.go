@@ -8,6 +8,43 @@ import (
 	"unicode/utf8"
 )
 
+const maxClientLabelBytes = 64
+
+// An initial label is advisory. A client can still connect with a long
+// computer name, but an explicit rename must either fit or fail unchanged.
+func initialClientLabel(label string) string {
+	label = strings.TrimSpace(label)
+	if len(label) > maxClientLabelBytes {
+		end := maxClientLabelBytes
+		for !utf8.RuneStart(label[end]) {
+			end--
+		}
+		label = label[:end]
+	}
+	if strings.IndexFunc(label, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return label
+}
+
+func clientLabel(input any) (string, error) {
+	const prefix = "client set label request: "
+	label, ok := input.(string)
+	if !ok && input != nil {
+		return "", badRequest(prefix + "label must be a string")
+	}
+	label = strings.TrimSpace(label)
+	if len(label) > maxClientLabelBytes {
+		return "", badRequest(prefix + "label must be at most 64 bytes")
+	}
+	for _, r := range label {
+		if unicode.IsControl(r) {
+			return "", badRequest(fmt.Sprintf(prefix+"label contains control character %U", r))
+		}
+	}
+	return label, nil
+}
+
 func normalizedLabel(p M, key string) (string, error) {
 	label, ok := p[key].(string)
 	if !ok && p[key] != nil {

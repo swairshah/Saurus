@@ -216,8 +216,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)
 		}
-		peer.Info["kind"] = "mac"
-		peer.Label = str(p, "label")
+		peer.Label = initialClientLabel(str(p, "label"))
 		peer.restoreSession, peer.restoreFrom = str(p, "preferred_session_id"), d.Active
 		peer.send(encoded(d.desktopState(d.desktopSession(peer))))
 		return M{"client_id": peer.ID}, nil
@@ -385,7 +384,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if kinds := list(p, "kinds"); len(kinds) > 0 {
 			clients = slices.DeleteFunc(clients, func(c M) bool {
 				kind := str(obj(c, "info"), "kind")
-				return !slices.Contains(kinds, any(kind)) && !(kind == "app" && slices.Contains(kinds, any("gui")))
+				return !slices.Contains(kinds, any(kind))
 			})
 		}
 		return M{"clients": clients}, nil
@@ -395,8 +394,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if key := str(p, "client_id"); key != "" && key != peer.ID {
 			return nil, badRequest("may only label this client")
 		}
-		peer.Label = str(p, "label")
-		d.event("client_changed", M{"client": peer.summary()})
+		label, err := clientLabel(p["label"])
+		if err != nil {
+			return nil, err
+		}
+		if peer.Label != label {
+			peer.Label = label
+			d.event("client_changed", M{"client": peer.summary()})
+		}
 		return M{}, nil
 	case "client.reply":
 		return d.reply(peer, p)

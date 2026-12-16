@@ -30,6 +30,35 @@ func (p *Peer) wants(name string, data M) bool {
 	}
 	return p.scope == "session" && (name == "session_created" || name == "session_destroyed" || name == "session_moved" || name == "session_label_changed" || name == "session_state_changed")
 }
+
+// Only the public client fields belong in presence events and inspections.
+// Keep the label in one place so clearing it cannot expose an old hello label.
+func (p *Peer) readClientInfo(client M) {
+	p.Label = initialClientLabel(str(client, "label"))
+	p.Info = M{}
+	for _, k := range []string{"kind", "platform", "name", "version"} {
+		value := str(client, k)
+		if value == "" {
+			continue
+		}
+		switch k {
+		case "kind":
+			switch value {
+			case "app", "cli", "agent":
+			default:
+				value = "other"
+			}
+		case "platform":
+			switch value {
+			case "macos", "ios", "linux", "windows", "web", "freebsd":
+			default:
+				value = "other"
+			}
+		}
+		p.Info[k] = value
+	}
+}
+
 func (p *Peer) summary() M {
 	info := maps.Clone(p.Info)
 	if info == nil {
@@ -39,9 +68,12 @@ func (p *Peer) summary() M {
 		info["kind"] = "app"
 		info["name"] = "Saurus"
 	}
-	v := M{"client_id": p.ID, "info": info, "principal": p.identity(), "connection_state": "connected", "connected_at": p.joined}
+	v := M{"client_id": p.ID, "principal": p.identity(), "connection_state": "connected", "connected_at": p.joined}
 	if p.Label != "" {
 		info["label"] = p.Label
+	}
+	if len(info) > 0 {
+		v["info"] = info
 	}
 	if len(p.attached) > 0 {
 		ids := []string{}

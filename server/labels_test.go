@@ -1,9 +1,48 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
+
+func TestClientPresence(t *testing.T) {
+	peer := &Peer{}
+	for _, tc := range []struct{ hello, info M }{
+		{M{"kind": "app", "platform": "macos", "ignored": true}, M{"kind": "app", "platform": "macos"}},
+		{M{"kind": "gui", "platform": "darwin"}, M{"kind": "other", "platform": "other"}},
+		{M{"kind": "agent", "name": "Lab", "platform": "web"}, M{"kind": "agent", "name": "Lab", "platform": "web"}},
+		{M{"label": "  Studio  "}, M{"label": "Studio"}},
+		{M{"label": strings.Repeat("界", 22)}, M{"label": strings.Repeat("界", 21)}},
+		{M{"label": "A\nB", "version": "1"}, M{"version": "1"}},
+		{M{"label": "", "kind": "", "extra": "ignored"}, nil},
+	} {
+		peer.readClientInfo(tc.hello)
+		got, present := peer.summary()["info"].(M)
+		if present != (tc.info != nil) || !maps.Equal(got, tc.info) {
+			t.Errorf("hello %v: got %v, want %v", tc.hello, got, tc.info)
+		}
+	}
+}
+
+func TestClientLabelChanges(t *testing.T) {
+	f := setup(t)
+	f.p.readClientInfo(M{"name": "Lab", "label": "  First "})
+	if f.d.client(f.p, "First") != f.p {
+		t.Fatal("initial label is missing from client lookup")
+	}
+	exact := strings.Repeat("é", 32)
+	f.call("client.set_label", M{"label": "  " + exact + " "})
+	for _, invalid := range []any{exact + "x", "bad\nlabel", 12} {
+		if _, err := f.d.call(f.p, "client.set_label", M{"label": invalid}); err == nil || f.p.Label != exact {
+			t.Fatalf("invalid update changed label: %q, %v", f.p.Label, err)
+		}
+	}
+	f.call("client.set_label", M{"label": ""})
+	if _, present := obj(f.p.summary(), "info")["label"]; present || f.d.client(f.p, "First") != nil {
+		t.Fatal("clearing the label restored the initial value")
+	}
+}
 
 func TestValidateLabelsBeforeSpawning(t *testing.T) {
 	f := setup(t)
