@@ -40,7 +40,7 @@ let baseCommands: [Command] = [
     "pane.minimize_all_floating", "Minimize All Floating Windows", "alt+shift+cmd+enter",
     "minus.rectangle"),
   Command("pane.zoom", "Zoom Pane", "shift+cmd+enter", "arrow.up.left.and.arrow.down.right"),
-  Command("pane.balance", "Balance Panes", "", "rectangle.split.2x1"),
+  Command("pane.balance", "Balance Splits", "", "rectangle.split.2x1"),
   Command("pane.close", "Close Pane", "cmd+w", "xmark"),
   Command("pane.rename", "Rename Pane…", "", "pencil"),
   Command("pane.copy_mode.enter", "Enter Copy Mode", "shift+cmd+c", "doc.on.doc"),
@@ -668,11 +668,7 @@ extension Workspace {
           "side": sign < 0 ? "before" : "after", "focus": true, "ratio": a["ratio"] ?? 0.5,
           "layout": layout,
         ]
-      ) { [weak self] _ in
-        if self?.enabled("interface.splits_focus.autobalance") == true {
-          self?.perform("pane.balance")
-        }
-      }
+      )
     case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
       "pane.focus_next", "pane.focus_previous":
       // Rex's relative client actions are scoped to the session. Local
@@ -699,7 +695,9 @@ extension Workspace {
           "delta": sign * ((a["amount"] as? Double) ?? 5) / 100,
         ])
     case "pane.balance":
-      for layer in w?.layers ?? [] { balance(h, layer.layout, layer.blocks.first?.id ?? key) }
+      for layer in w?.layers ?? [] {
+        h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.pendingSplitRatios).moves)
+      }
     case "pane.float", "pane.new_floating":
       let create = name == "pane.new_floating" || w?.blocks.count == 1
       var request: Object = ["block_id": key, "focus": true]
@@ -810,11 +808,5 @@ extension Workspace {
       actionContext(&params, session: sid, block: key)
       local.call("client.action", params)
     }
-  }
-  func balance(_ h: Host, _ node: Object, _ key: String) {
-    guard let split = node.text("split_id").nonempty else { return }
-    h.call("session.resize_pane", ["block_id": key, "split_id": split, "ratio": 0.5])
-    balance(h, node.object("before"), key)
-    balance(h, node.object("after"), key)
   }
 }

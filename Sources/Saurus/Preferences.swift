@@ -182,7 +182,7 @@ let preferences = [
   Preference(
     "interface.inactive_panes.surface_opacity", "Surface opacity (%)", "100", [], 10...100),
   Preference("interface.splits_focus.focus_follows_mouse", "Focus follows mouse", "false"),
-  Preference("interface.splits_focus.autobalance", "Balance panes after splitting", "false"),
+  Preference("interface.splits_focus.autobalance", "Autobalance splits", "true"),
   Preference(
     "notifications.overview.position", "Notification position", "bottom_center",
     ["top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"]),

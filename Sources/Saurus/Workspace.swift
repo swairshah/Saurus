@@ -514,6 +514,7 @@ final class Workspace: ObservableObject {
           show("The tab is no longer available.")
         }
       }
+      autobalance(h, priorTabs: priorTabs)
       activityChanges(previous, h, successfulExits: Set(msg["successful_exits"] as? [String] ?? []))
       h.statusMethod = msg["extended_status"] as? Bool == true ? "saurus.status" : "server.status"
       if h === local && !sequence.isEmpty

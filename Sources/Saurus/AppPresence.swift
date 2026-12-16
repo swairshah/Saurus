@@ -92,6 +92,16 @@ final class AppPresence: NSObject, NSMenuDelegate {
   }
   // Each window receives the same snapshots. Only one connected window
   // should play audio or post a system notification for a particular host.
+  // A server broadcasts a split to every attached window. Let just one of
+  // the windows viewing that session send the corresponding resize requests.
+  func balancesSplits(_ source: Workspace, host: String, session: String) -> Bool {
+    let candidates = windows.allObjects.filter {
+      $0.isRunning && $0.host.connected && $0.host.id == host && $0.host.active == session
+    }
+    let owner = candidates.first { $0.window?.isKeyWindow == true } ?? candidates.first
+    return owner == nil || owner === source
+  }
+
   func presentsActivity(_ source: Workspace, for hostID: String) -> Bool {
     let candidates = windows.allObjects.filter { ws in
       ws.isRunning && ws.hosts.contains { $0.id == hostID && $0.connected }

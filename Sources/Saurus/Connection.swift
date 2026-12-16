@@ -439,6 +439,7 @@ final class Host: Identifiable {
   var supportsTabPreparation = false
   var selectionGeneration: UInt64 = 0
   var pendingSelection: (session: String, tab: String?)?
+  var pendingSplitRatios = [String: Double]()
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   struct TabAddress: Hashable {
     let session, window: String
