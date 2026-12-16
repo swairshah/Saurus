@@ -80,7 +80,10 @@ cp -f .build/checkouts/libghostty-spm/LICENSE "$app/Contents/Resources/GhosttyKi
 cp -f .build/checkouts/libghostty-spm/Sources/GhosttyTheme/LICENSE "$app/Contents/Resources/Themes-LICENSE"
 codesign --force --sign - "$app/Contents/Helpers/saurus"
 manifest="$app/Contents/Resources/ServerVersion.json"
-"$app/Contents/Helpers/saurus" --autostart=false version --json >"$manifest"
+# Capture through a pipe. On the first launch the helper can exit successfully
+# with zero bytes when its stdout points inside its own app bundle.
+server_version=$("$app/Contents/Helpers/saurus" --autostart=false version --json)
+printf '%s\n' "$server_version" >"$manifest"
 # Never ship a missing or stale build record, even if the helper exited zero.
 test "$(plutil -extract built_at raw -o - "$manifest")" = "$stamp"
 plutil -extract api_revision raw -expect integer -o - "$manifest" >/dev/null
