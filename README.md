@@ -373,6 +373,12 @@ Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `-
 - Device pairing uses a Saurus-specific expiring link. On the other device use `saurus pair -`, paste the link and finish stdin. Compare the displayed codes before approving. Remove a pairing in Server settings. Revoking a pairing does not remove access independently granted to a same-account device. The pairing flow has been tested with simulated identities only.
 - The two Linux releases statically link libghostty-vt 1.1.0, including terminal snapshots and key encoding. The optional pure Go build has reduced snapshot support. The desktop app requires macOS.
 
+### Reconnecting after a drop
+
+If a connection drops, Saurus retries the saved host. When it reaches the same endpoint in time, the window can resume its client on Saurus Server or Rex Server. A tab closed just before the drop can still be reopened with **⇧⌘T** while its undo timer is running. If another viewer deliberately took control of a terminal, that viewer keeps control.
+
+Saurus Server holds a disconnected client for up to one minute and keeps at most 256 such clients. The app keeps its single-use reconnect token in memory and sends it only to the original endpoint. Use a matching remote helper for recovery over SSH. Choosing **Disconnect**, quitting Saurus or switching to a different endpoint starts a fresh client on the next connection. Running shells survive as long as their sessions and server stay alive.
+
 ### Open or share a service
 
 With a remote session selected, use **Forward Port…** in the command palette. Enter a port, a `host:port` pair, or an HTTP or HTTPS URL. Use `8080:3000` to listen specifically on local port 8080 and connect to remote port 3000. For a running forward, press Return to open it or Option-Return to close it. **Close Port Forward…** lists the app’s forwards across all hosts. Saved ports in **Settings → Remote Hosts** still use the same port on both sides.
@@ -396,7 +402,7 @@ Both commands default to a free loopback port. Use `--port` for a fixed listenin
 
 ### Recovering port forwards
 
-On a native HTTPS or Unix socket connection, the forwarding helper registers the short hostname as its client label. If the control connection drops, the helper retries with the original session and forward IDs. Listeners keep their assigned ports. Reconnect any open connections to those ports. If the helper itself was killed, run the same fixed mapping again on that machine to reclaim the idle forward. Starting a new command with port 0 requests a new port.
+On a native HTTPS or Unix socket connection, the forwarding helper registers the short hostname as its client label. If the control connection drops, the helper tries to resume its original client before reclaiming the session’s forwards by ID. Listeners keep their assigned ports. Reconnect any open connections to those ports. If the helper itself was killed, run the same fixed mapping again on that machine to reclaim the idle forward. Starting a new command with port 0 requests a new port.
 
 Use `./dist/saurus forward ls -A` to see all sessions. A disconnected helper appears as `away` while its client record exists. Saurus keeps that record for one minute. After expiry, `forward close -s SESSION --orphaned` removes abandoned forwards from that session. To close specific forwards, supply their short or full IDs. Use `forward close -s SESSION --all` to close every forward in that session, including live ones.
 
@@ -564,6 +570,7 @@ python3 scripts/check_config_reload.py
 python3 scripts/check_resources.py
 python3 scripts/check_input.py
 python3 scripts/check_agent_forward.py
+python3 scripts/check_reconnect.py
 python3 scripts/reverse.py
 ```
 
