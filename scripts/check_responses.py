@@ -5,11 +5,12 @@ from pathlib import Path
 import os
 import time
 from compare import SAURUS, REX, endpoint
+from check_catalog import structure
 from reverse import bridge
 
 
-def output_schemas():
-    with endpoint(REX) as lab:
+def output_schemas(executable):
+    with endpoint(executable) as lab:
         catalog = json.loads(lab("api", "call", "help.all", "{}"))
     methods = catalog["methods"] + [
         m for group in catalog["block_types"] for m in group["methods"]
@@ -17,9 +18,14 @@ def output_schemas():
     return {m["invoke"]["method"]: m.get("output_schema", {}) for m in methods}
 
 
-def issues(value, spec, path, extras):
+def issues(value, spec, path, extras, layout=None):
     if not isinstance(spec, dict):
         return
+    if spec.get("$anchor") == "view-layout-node":
+        layout = spec
+    if spec.get("$ref") == "#view-layout-node":
+        assert layout is not None
+        spec = layout
     kind = {
         dict: "object",
         list: "array",
@@ -34,9 +40,16 @@ def issues(value, spec, path, extras):
         types = [types]
     if types and kind not in types and not (kind == "integer" and "number" in types):
         yield path + " has " + kind + ", expected " + "/".join(types)
+    if "enum" in spec and value not in spec["enum"]:
+        yield path + " outside enum"
+    if kind in ("integer", "number"):
+        if value < spec.get("minimum", value) or value > spec.get("maximum", value):
+            yield path + " outside range"
     if isinstance(value, list):
+        if not spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", len(value)):
+            yield path + " wrong length"
         for item in value:
-            yield from issues(item, spec.get("items"), path + "[]", extras)
+            yield from issues(item, spec.get("items"), path + "[]", extras, layout)
     if isinstance(value, dict):
         properties = spec.get("properties", {})
         for key in spec.get("required", []):
@@ -44,12 +57,14 @@ def issues(value, spec, path, extras):
                 yield path + "." + key + " missing"
         for key, field in value.items():
             if key in properties:
-                yield from issues(field, properties[key], path + "." + key, extras)
+                yield from issues(field, properties[key], path + "." + key, extras, layout)
             elif spec.get("additionalProperties") is False:
                 extras.add(path + "." + key)
+            elif isinstance(spec.get("additionalProperties"), dict):
+                yield from issues(field, spec["additionalProperties"], path + "." + key, extras, layout)
 
 
-def inspect(executable, schemas):
+def inspect(executable, schemas, advertised):
     values = {}
     with endpoint(executable) as lab:
         lab("new", "example", "--shell=none", "--", "/bin/cat")
@@ -102,6 +117,7 @@ def inspect(executable, schemas):
                 values["com.superlogical.terminal." + method] = result
     failures, extra = set(), set()
     for key, value in values.items():
+        assert structure(advertised[key]) == structure(schemas[key]), key
         failures.update(issues(value, schemas[key], key, extra))
     return failures, extra, len(values)
 
@@ -148,13 +164,14 @@ def osc_metadata(executable, schemas):
 
 
 if __name__ == "__main__":
-    schemas = output_schemas()
+    schemas = output_schemas(REX)
+    advertised = output_schemas(SAURUS)
     for executable in (REX, SAURUS):
-        missing, extra, n = inspect(executable, schemas)
+        missing, extra, n = inspect(executable, schemas, advertised)
         assert not missing and not extra, (sorted(missing), sorted(extra))
         osc_metadata(executable, schemas)
         print(
             Path(executable).name,
             n,
-            "sample responses passed field and type checks, plus OSC metadata.",
+            "response schemas matched and live samples passed, including OSC metadata.",
         )

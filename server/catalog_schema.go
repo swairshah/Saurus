@@ -6,9 +6,9 @@ import (
 	"unicode"
 )
 
-// Named request shapes used in the public catalog. Keep nested definitions
+// Named shapes used in the public catalog. Keep nested definitions
 // alongside the same field notation used for the top-level parameters.
-var inputObjects = map[string]string{
+var catalogObjects = map[string]string{
 	"host":          "id +label +endpoints:?[]string icon host_id added_from updated_at source",
 	"server":        "+name +id",
 	"context":       "session_id block_id client_id",
@@ -27,7 +27,7 @@ var inputObjects = map[string]string{
 	"removal":       "+keys:?[]string action mode",
 }
 
-func inputObject(spec []string) M {
+func catalogObject(spec []string) M {
 	out := M{"type": "object", "additionalProperties": false}
 	props := M{}
 	var required []string
@@ -40,7 +40,7 @@ func inputObject(spec []string) M {
 		if !typed {
 			kind = "string"
 		}
-		props[key] = inputType(kind)
+		props[key] = catalogType(kind)
 	}
 	if len(props) > 0 {
 		out["properties"] = props
@@ -51,17 +51,20 @@ func inputObject(spec []string) M {
 	return out
 }
 
-func inputType(kind string) M {
+func catalogType(kind string) M {
 	if item, ok := strings.CutPrefix(kind, "?"); ok {
-		s := inputType(item)
+		s := catalogType(item)
 		s["type"] = []string{"null", str(s, "type")}
 		return s
 	}
 	if item, ok := strings.CutPrefix(kind, "[]"); ok {
-		return M{"type": "array", "items": inputType(item)}
+		return M{"type": "array", "items": catalogType(item)}
 	}
-	if spec, ok := inputObjects[kind]; ok {
-		return inputObject(strings.Fields(spec))
+	if spec, ok := catalogObjects[kind]; ok {
+		return catalogObject(strings.Fields(spec))
+	}
+	if spec, ok := responseObjects[kind]; ok {
+		return catalogObject(strings.Fields(spec))
 	}
 	if strings.Contains(kind, "|") {
 		return M{"type": "string", "enum": strings.Split(kind, "|")}
@@ -73,31 +76,54 @@ func inputType(kind string) M {
 		return M{"type": kind}
 	case "unsigned":
 		return M{"type": "integer", "minimum": 0}
+	case "uint8":
+		return M{"type": "integer", "minimum": 0, "maximum": 255}
+	case "uint16":
+		return M{"type": "integer", "minimum": 0, "maximum": 65535}
 	case "uint32":
 		return M{"type": "integer", "minimum": 0, "maximum": 4294967295}
 	case "int32":
 		return M{"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
 	case "keyCode":
 		return M{"type": "string", "enum": catalogKeyCodes()}
+	case "timestamp":
+		return M{"type": "string", "format": "date-time"}
+	case "events":
+		return M{"type": "object", "additionalProperties": true}
+	case "methods":
+		return M{"type": "object", "additionalProperties": catalogType("method")}
+	case "rectangle":
+		return M{"type": "array", "items": catalogType("number"), "minItems": 4, "maxItems": 4}
+	case "layoutNode":
+		node := catalogObject(strings.Fields("+rect:rectangle block_id:?string split:?splitNode"))
+		delete(node, "additionalProperties")
+		node["$anchor"] = "view-layout-node"
+		return node
+	case "splitNode":
+		split := catalogObject(strings.Fields("+split_id:?string +direction:horizontal|vertical +ratio:number +before:nodeRef +after:nodeRef"))
+		delete(split, "additionalProperties")
+		return split
+	case "nodeRef":
+		return M{"$ref": "#view-layout-node"}
 	case "event":
-		s := inputObject(strings.Fields("+type payload:any"))
+		s := catalogObject(strings.Fields("+type payload:any"))
 		delete(s, "additionalProperties")
 		return s
 	case "bounds":
-		rectangle := inputObject(strings.Fields("+x:number +y:number +w:number +h:number"))
+		rectangle := catalogObject(strings.Fields("+x:number +y:number +w:number +h:number"))
 		delete(rectangle, "additionalProperties")
 		return M{"anyOf": []M{
-			{"type": "array", "items": inputType("number"), "minItems": 4, "maxItems": 4},
+			catalogType("rectangle"),
 			rectangle,
 		}}
 	case "point":
-		point := inputObject(strings.Fields("tag x:unsigned y:unsigned"))
+		point := catalogObject(strings.Fields("tag x:unsigned y:unsigned"))
 		delete(point, "additionalProperties")
 		return M{"type": []string{"null", "object", "string"}, "anyOf": []M{
-			inputType("string"), point, {"type": "null"},
+			catalogType("string"), point, {"type": "null"},
 		}}
 	default:
-		panic("unknown catalog input type " + kind)
+		panic("unknown catalog type " + kind)
 	}
 }
 

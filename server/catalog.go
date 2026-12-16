@@ -9,7 +9,7 @@ import (
 
 // Each line declares one method. + marks a required field, ? permits
 // explicit JSON null. Unannotated parameters are strings. Use [] for
-// arrays, | for alternatives and inputObjects for nested fields.
+// arrays, | for alternatives and catalogObjects for nested fields.
 const interfaceSpec = `
 block.close +session_id block_id window_id keep_last:boolean undoable_for_secs:integer
 block.event +session_id +block_id +event:event
@@ -139,12 +139,12 @@ func signatures(spec, creator string) []M {
 		if len(fields) == 0 {
 			continue
 		}
-		input := inputObject(fields[1:])
+		input := catalogObject(fields[1:])
 		key, method := "input_schema", fields[0]
 		if creator != "" {
 			key, method = "args_schema", creator+"."+method
 		}
-		item := M{"name": fields[0], key: input, "invoke": M{"method": method}, "output_schema": M{"type": "object"}}
+		item := M{"name": fields[0], key: input, "invoke": M{"method": method}, "output_schema": resultSchema(method)}
 		if method == "help.all" {
 			delete(item, key)
 			delete(item, "output_schema")
