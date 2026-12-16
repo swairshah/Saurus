@@ -89,10 +89,7 @@ func (r *Runtime) publishPublic(sid, name string, raw M, sessionEvent bool) {
 			name = creator + "." + str(raw, "name")
 		}
 	}
-	select {
-	case r.events <- encoded(M{"name": name, "event": ev}):
-	default:
-	}
+	r.events.publish(encoded(M{"name": name, "event": ev}))
 }
 
 func (r *publicClient) actionParameters(p M) (M, error) {

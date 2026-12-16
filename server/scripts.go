@@ -53,6 +53,11 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	set("_next_event", func(L *lua.LState) int {
 		timer := time.NewTimer(time.Duration(float64(L.CheckNumber(1)) * 1e9))
 		defer timer.Stop()
+		mode := L.OptString(2, "")
+		var events <-chan struct{}
+		if mode != "sleep" {
+			events = r.events.ready(mode == "wait")
+		}
 		select {
 		case <-peer.done:
 			L.RaiseError("client disconnected")
@@ -63,8 +68,14 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		case out := <-r.scope().chunks:
 			r.callback(out)
 			return 0
-		case msg := <-r.events:
-			return push(L, json.RawMessage(msg), nil)
+		case <-events:
+			msg, lost := r.events.take(mode == "wait")
+			if lost > 0 {
+				r.scriptLog(fmt.Sprintf("Warning: Lua event queue full: dropped %d events", lost))
+			}
+			if msg != nil {
+				return push(L, json.RawMessage(msg), nil)
+			}
 		}
 		return 0
 	})

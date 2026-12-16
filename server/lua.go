@@ -39,7 +39,7 @@ type Runtime struct {
 	keyPaths      map[string]bool
 	configVersion M
 	peer          *Peer
-	events        chan []byte
+	events        luaEvents
 	stop          chan struct{}
 }
 
@@ -161,7 +161,7 @@ func (r *Runtime) invoke(name string, args ...any) (result any, err error) {
 func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, configPath()) }
 func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
-	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, events: make(chan []byte, 128), stop: make(chan struct{})}
+	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, stop: make(chan struct{})}
 	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
 	register("_encode", encodeLua)
 	register("_setting", r.setResume)
@@ -277,17 +277,21 @@ func (r *Runtime) publish(name string, data M) {
 	if sid := str(data, "session_id"); sid != "" && r.eventSession != "" && r.eventSession != sid && name != "session_created" && name != "session_destroyed" {
 		return
 	}
-	select {
-	case r.events <- encoded(M{"name": name, "data": data}):
-	default:
-	}
+	r.events.publish(encoded(M{"name": name, "data": data}))
 }
 func (r *Runtime) loop() {
 	for {
 		select {
 		case <-r.stop:
 			return
-		case buf := <-r.events:
+		case <-r.events.ready(false):
+			buf, lost := r.events.take(false)
+			if lost > 0 {
+				log.Printf("Lua event queue full: dropped %d events", lost)
+			}
+			if buf == nil {
+				continue
+			}
 			var msg M
 			json.Unmarshal(buf, &msg)
 			name := str(msg, "name")

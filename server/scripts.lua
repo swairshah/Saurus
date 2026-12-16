@@ -39,9 +39,15 @@ local function matches(filter,ev,ctx)
 end
 local function pump(name,filter,timeout,failFast)
   local deadline=timeout and _now()+timeout or math.huge
-  -- In the CLI the event loop starts after the script returns. A wait
-  -- inside a script consumes messages without re-entering its callbacks.
+  -- The CLI runs handlers after the script or current handler returns.
+  -- Sleeping leaves the queue alone. A wait with listeners scans ahead
+  -- without consuming the handlers' copies, including the matching event.
   local callbacks=not cli or name==false
+  local mode=""
+  if not callbacks then
+    if name==nil then mode="sleep"
+    elseif listening>0 then mode="wait" end
+  end
   local state={}
   local function callbackError(err)
     if _stopped() then error(err,0) end
@@ -67,7 +73,7 @@ local function pump(name,filter,timeout,failFast)
       end
     end
     if name==false and listening==0 and next(timers)==nil then return end
-    local msg=_next_event(math.min(60,math.max(0,due-_now())))
+    local msg=_next_event(math.min(60,math.max(0,due-_now())),mode)
     if msg then
       local ev=msg.event or _event(msg.name,msg.data)
       local ctx=context("event",ev)
