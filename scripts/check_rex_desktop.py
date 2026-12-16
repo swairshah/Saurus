@@ -202,19 +202,27 @@ def check(server, reference):
             change("focus_window", window_id=third)
             verify("j", second, third, right)
             perform("pane.focus", direction="left")
-            # Rex's relative API action operates on the default tab, a
-            # single pane here. Saurus explicitly targets the visible split.
-            if reference:
-                verify("k", second, third, right)
-            else:
-                verify("k", second, second, left)
+            verify("k", second, third, right)
             change("focus_window", window_id=second)
             change("focus_block", block_id=right)
             time.sleep(.3)
             perform("pane.focus", direction="left")
             verify("l", second, second, left)
-        print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed 12 input checks "
-              f"(cross-client focus left went to {'right' if reference else 'left'}).")
+            # With two splits, verify exactly which pane moves. A no-op
+            # implementation also passes the single-pane background case.
+            other_left = created["focused_block_id"]
+            lab("split", "-b", other_left, "--shell=none", "--", "/bin/cat")
+            other_right = view()["windows"][1]["focused_block_id"]
+            expected[other_right] = []
+            for key, action, target in [("m", "pane.focus.left", other_left),
+                                        ("n", "pane.focus_next", other_right),
+                                        ("o", "pane.focus_previous", other_left)]:
+                time.sleep(.3)
+                perform(action)
+                wait_for(f"{action} on the shared active tab", lambda:
+                         view()["windows"][1]["focused_block_id"] == target)
+                verify(key, second, third, left)
+        print(f"{'Rex' if reference else 'Saurus'}.app on {Path(server).name} passed all 15 input and focus checks.")
 
 
 if __name__ == "__main__":

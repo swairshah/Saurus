@@ -626,13 +626,22 @@ extension Workspace {
           self?.perform("pane.balance")
         }
       }
-    case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down":
-      h.call(
-        "session.focus_direction", ["block_id": key, "direction": dir, "wrap": a["wrap"] ?? true])
-    case "pane.focus_next", "pane.focus_previous":
-      h.call(
-        name.contains("next") ? "session.focus_next_pane" : "session.focus_previous_pane",
-        ["block_id": key, "wrap": true])
+    case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
+      "pane.focus_next", "pane.focus_previous":
+      // Rex's relative client actions are scoped to the session. Local
+      // shortcuts and explicitly addressed actions start at the selected pane.
+      var args: Object = ["wrap": a["wrap"] ?? true]
+      if fromAPI && a.text("block_id").isEmpty {
+        args["session_id"] = sid
+      } else {
+        args["block_id"] = key
+      }
+      if name == "pane.focus_next" || name == "pane.focus_previous" {
+        h.call(name == "pane.focus_next" ? "session.focus_next_pane" : "session.focus_previous_pane", args)
+      } else {
+        args["direction"] = dir
+        h.call("session.focus_direction", args)
+      }
     case "pane.move", "pane.move.left", "pane.move.right", "pane.move.up", "pane.move.down":
       movePane(key, on: h, toward: dir)
     case "pane.resize":
