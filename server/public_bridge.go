@@ -616,9 +616,13 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 	var screen, current *controlQuery
 	var candidate *gridCandidate
 	if prior := d.streams[bid]; prior != nil {
-		// An already visible split can be selected without another mount.
-		// Check its owner and mode alongside focus. Neither changes size.
-		if candidate = prior.candidate.Load(); candidate != nil {
+		// Piggyback the probes on an actual focus change. Local tab
+		// preparation needs no server reply. Let watch probe asynchronously
+		// so the user's first key can pass the pending grid check.
+		if changeFocus {
+			candidate = prior.candidate.Load()
+		}
+		if candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
 	} else if networkEndpoint(d.endpoint) && bid != "" && !d.preparing(bid) && !d.background[bid].paused &&

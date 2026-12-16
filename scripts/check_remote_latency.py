@@ -434,6 +434,7 @@ def input_during_handoff():
             opened = len(connections)
             gate.clear()
             try:
+                prep = b.start("saurus.prepare_tab", block_id=bid)
                 take = b.start("saurus.watch", blocks=[bid], interactive=bid)
                 key = b.start("block.method", block_id=bid, method="write", args={"data": "X"})
                 data = b""
@@ -443,6 +444,7 @@ def input_during_handoff():
             finally:
                 gate.set()
             assert b.finish(key)["bytes_written"] == 1
+            b.finish(prep)
             b.finish(take)
             snapshot = b64decode(read_b(lambda m: m["type"] == "replay")["data"])
             assert snapshot.count(b"readyX") == 1

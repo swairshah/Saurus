@@ -169,22 +169,24 @@ func TestFocusExistingGrid(t *testing.T) {
 			result := make(chan error, 1)
 			changeFocus := scenario != "local tab"
 			go func() { _, err := d.prepareTab(M{"block_id": bid}, changeFocus); result <- err }()
-			var focus M
 			if changeFocus {
-				focus = read("session.focus_block")
-			}
-			modes, size := read("block.method"), read("block.method")
-			screen := "alternate"
-			if scenario == "primary" {
-				screen = "primary"
-			}
-			answer(size, M{"owner": "other"})
-			answer(modes, M{"screen": screen})
-			if changeFocus {
+				focus := read("session.focus_block")
+				modes, size := read("block.method"), read("block.method")
+				screen := "alternate"
+				if scenario == "primary" {
+					screen = "primary"
+				}
+				answer(size, M{"owner": "other"})
+				answer(modes, M{"screen": screen})
 				answer(focus, M{})
 			}
-			if err := <-result; err != nil {
-				t.Fatal(err)
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("tab preparation blocked the input queue")
 			}
 			if scenario == "expired" {
 				d.preparedAt = time.Now().Add(-time.Second)
@@ -198,11 +200,16 @@ func TestFocusExistingGrid(t *testing.T) {
 			}
 			done := make(chan struct{})
 			go h.run(d.publicClient, done)
+			if !changeFocus {
+				modes, size := read("block.method"), read("block.method")
+				answer(size, M{"owner": "other"})
+				answer(modes, M{"screen": "alternate"})
+			}
 			if scenario == "current" || !changeFocus {
 				answer(read("session.own_block"), M{})
 				source.applied <- true
 			} else {
-				modes, size = read("block.method"), read("block.method")
+				modes, size := read("block.method"), read("block.method")
 				answer(size, M{"owner": "me"})
 				answer(modes, M{"screen": "primary"})
 			}
