@@ -116,6 +116,59 @@ def check(server, client, count=240):
         print(f"{Path(client).name} on {Path(server).name} delivered all {count} callbacks in order.")
 
 
+def concurrent_jobs(server):
+    """Another connection can run Lua while the first waits for a command."""
+    with endpoint(server) as lab:
+        pane = json.loads(lab("new", "jobs", "--json", "--shell=none", "--", "/bin/cat"))
+        sid = pane["session_id"]
+        bid, = pane["initial_windows"][0]["block_ids"]
+        (lab.home / "init.lua").write_text("local dir = " + json.dumps(str(lab.home)) + r'''
+local order = {}
+rex.action{name="job", title="Run", run=function(ctx, a)
+    order={"start"}
+    local argv={"/bin/sh","-c",'touch "$1/ready"; while [ ! -f "$1/go" ]; do sleep .02; done', "gate", dir}
+    local options={timeout=4}
+    local result
+    if a.kind=="stream" then result=assert(rex.exec.start(argv, options)):wait()
+    elseif a.kind=="session" then result=assert(rex.exec.session(argv, options))
+    else result=assert(rex.exec(argv, options)) end
+    assert(result.ok)
+    table.insert(order,"done")
+    return table.concat(order,",")
+end}
+rex.action{name="visit", title="Visit", run=function(ctx,a)
+    table.insert(order,a.label)
+    if a.label=="other" then assert(io.open(dir.."/go","w")):close() end
+    return table.concat(order,",")
+end}
+''')
+        lab("config", "reload")
+        command = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with (bridge(command, lab.env, raw=True) as (send, _),
+              bridge(command, lab.env, raw=True) as (other, _)):
+            for client in send, other:
+                client("session.attach", session_id=sid)
+            for kind in ("exec", "stream", "session"):
+                ready = lab.home / "ready"
+                ready.unlink(missing_ok=True)
+                (lab.home / "go").unlink(missing_ok=True)
+                job = send.start("client.action", session_id=sid, block_id=bid,
+                                 action="job", args={"kind": kind})
+                for _ in range(250):
+                    if ready.exists():
+                        break
+                    time.sleep(.01)
+                else:
+                    raise TimeoutError(f"{kind} job did not start")
+                queued = send.start("client.action", session_id=sid, action="visit", args={"label": "same"})
+                reply = other("client.action", session_id=sid, action="visit", args={"label": "other"})
+                assert reply["result"] == "start,other", reply
+                assert send.finish(job)["result"] == "start,other,done"
+                result = send.finish(queued)
+                assert result["ordered_after"] == job and result["result"] == "start,other,done,same", result
+        print(f"{Path(server).name} ran other clients' actions while keeping each connection in order.")
+
+
 def reload_action(server, valid):
     with endpoint(server) as lab:
         lab("new", "work", "--shell=none", "--", "/bin/cat")
@@ -173,6 +226,7 @@ rex.action{{name="who", title="Who", run=function() return "old" end}}
 
 if __name__ == "__main__":
     for executable in (REX, SAURUS):
+        concurrent_jobs(executable)
         for cli in (REX, SAURUS):
             closed_session(executable, cli)
             check(executable, cli)
