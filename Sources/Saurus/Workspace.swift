@@ -394,11 +394,21 @@ final class Workspace: ObservableObject {
         "actions": h === local
           ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
       ]
+      // Only the selected remote needs a display while the sidebar loads.
+      // All other hosts stay on their control connections until selection.
+      if h !== local && (h === host || pendingTarget?.host == h.id) {
+        let target = pendingTarget?.host == h.id ? pendingTarget : nil
+        subscription["prepare_selected"] = true
+        subscription["startup_window_id"] = target?.tab ?? h.tab?.id
+        subscription["preferred_session_id"] = target?.session ?? h.active.nonempty
+      }
       // After a disconnect the server can return fresh views for the known
       // sessions with its directory. An empty ID list would select nothing.
       if h !== local, !h.sessions.isEmpty {
         subscription["attach_session_ids"] = h.sessions.map(\.id)
-        subscription["preferred_session_id"] = h.active.nonempty
+        if subscription["preferred_session_id"] == nil {
+          subscription["preferred_session_id"] = h.active.nonempty
+        }
       }
       h.call("saurus.subscribe", subscription)
     } catch { disconnected(h, error.localizedDescription) }

@@ -19,6 +19,7 @@ type prefetchedPane struct {
 	sid, bid, request string
 	stop              chan struct{}
 	resume            bool
+	startup           *controlQuery
 	history, ticket   string
 	inputSize         terminalSizeRequest
 	waitingInput      bool
@@ -51,6 +52,20 @@ func (d *publicDesktop) hasPreview(sid, bid string) bool {
 func (p *prefetchedPane) close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.closeLocked()
+}
+
+// A restored window can be hidden or superseded before AppKit measures
+// any panes. Release its speculative sockets even if no watch arrives.
+func (p *prefetchedPane) expireStartup() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.live && p.claim == nil {
+		p.closeLocked()
+	}
+}
+
+func (p *prefetchedPane) closeLocked() {
 	if !p.closed {
 		p.closed = true
 		close(p.stop)
@@ -254,11 +269,15 @@ func (d *publicDesktop) prefetch(sid string) error {
 	return nil
 }
 
-func (d *publicDesktop) openPreview(session, bid string) error {
+func (d *publicDesktop) keepPreview(p *prefetchedPane) {
 	if d.previews == nil {
 		d.previews = map[string]*prefetchedPane{}
 		d.openSlots = make(chan struct{}, maxTerminalOpens)
 	}
+	d.previews[p.bid] = p
+}
+
+func (d *publicDesktop) openPreview(session, bid string) error {
 	id, err := d.sendControl(prefetchPrefix, "data.connect", M{"session_id": session, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
 	if err != nil {
 		return err
@@ -282,7 +301,7 @@ func (d *publicDesktop) openPreview(session, bid string) error {
 		// Overlap the WebSocket upgrade with both control replies.
 		p.dial = d.startTerminalDial()
 	}
-	d.previews[bid] = p
+	d.keepPreview(p)
 	return nil
 }
 

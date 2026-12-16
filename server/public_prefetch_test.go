@@ -5,6 +5,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestDesktopParkedViewsRestoreOnlyVisibleSplit(t *testing.T) {
@@ -346,5 +348,68 @@ func TestPrefetchedFullScreenHandoff(t *testing.T) {
 	write("!")
 	if !stream.aligned.Load() || string(output) != "-live\x1b[6;65HXY!" {
 		t.Fatalf("unexpected output after promotion: %q", output)
+	}
+}
+
+func TestStartupDisplayScope(t *testing.T) {
+	for _, scenario := range []string{"selected", "other tab", "minimized", "restoring other session", "wrong ticket", "zoomed away", "plugin"} {
+		t.Run(scenario, func(t *testing.T) {
+			sid, bid, wid := id("session"), id("block"), id("window")
+			b := M{"block_id": bid, "creator_name": terminal}
+			layer := M{"blocks": []any{b}}
+			window := M{"window_id": wid, "layers": []any{layer}}
+			view := M{"session_id": sid, "active_window_id": wid, "windows": []any{window}}
+			ticket := M{"session_id": sid, "block_id": bid, "ticket": "one-use", "subprotocol": dataProtocol, "data_ref_id": "terminal"}
+			reply := M{"selected_session": M{"session": M{"session_id": sid}, "view": view}, "data_tickets": []any{ticket}}
+			d := publicDesktop{publicClient: &publicClient{active: sid}}
+			preferred := wid
+			switch scenario {
+			case "other tab":
+				preferred = id("window")
+			case "minimized":
+				layer["state"] = "minimized"
+			case "restoring other session":
+				d.active = id("session")
+			case "wrong ticket":
+				ticket["block_id"] = id("block")
+			case "zoomed away":
+				window["zoomed_block_id"] = id("block")
+			case "plugin":
+				b["creator_name"] = "other"
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dial := &terminalDial{cancel: cancel, ready: make(chan *websocket.Conn), err: context.Canceled}
+			d.prepareStartup(reply, preferred, dial)
+			if scenario != "selected" {
+				if ctx.Err() == nil || len(d.previews) != 0 {
+					t.Fatal("unrelated pane acquired the startup connection")
+				}
+				return
+			}
+			p := d.previews[bid]
+			if len(d.previews) != 1 || p == nil || ctx.Err() != nil || p.sid != sid {
+				t.Fatal("missing startup preview")
+			}
+			p.expireStartup()
+			close(dial.ready)
+			if ctx.Err() == nil || p.ready() {
+				t.Fatal("abandoned startup socket survived expiry")
+			}
+		})
+	}
+}
+
+func TestStartupExpiryLeavesClaimedDisplayAlive(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		p := &prefetchedPane{live: live, stop: make(chan struct{})}
+		if !live {
+			p.takeOpening(&terminalOpen{})
+		}
+		p.expireStartup()
+		if p.closed {
+			t.Fatal("startup deadline closed a mounted or transferring pane")
+		}
+		p.close()
 	}
 }

@@ -248,6 +248,10 @@ func bootstrapViews(reply M) map[string]M {
 	return views
 }
 
+func terminalTicketRequest() []M {
+	return []M{{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}}
+}
+
 func bootstrapTicket(reply M, sid, bid string) *controlQuery {
 	for _, row := range asMaps(reply, "data_tickets") {
 		if str(row, "session_id") == sid && str(row, "block_id") == bid &&
@@ -318,7 +322,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		if fresh && d.preparing(bid) && !d.legacyBoot {
 			bootstrap = views.add("session.bootstrap", M{
 				"event_scope": "session", "attach_session_ids": []string{sid},
-				"data_tickets": []M{{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}},
+				"data_tickets": terminalTicketRequest(),
 			})
 		} else {
 			requestView(sid)
@@ -631,6 +635,48 @@ func (d *publicDesktop) rememberLaunch(params, result, options M) {
 	d.launches[str(result, "block_id")] = terminalLaunch{session: sid, cwd: cwd}
 }
 
+// Only prime displays for the selected window. A reconnect may include
+// tickets for other sessions, whose terminals should remain idle.
+func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *terminalDial) {
+	sid := d.active
+	view := bootstrapViews(reply)[sid]
+	wid := first(preferred, str(view, "active_window_id"))
+	if sid == "" || wid == "" {
+		firstDial.cancel()
+		return
+	}
+	window := findRow(view, "windows", "window_id", wid)
+	zoom := str(window, "zoomed_block_id")
+	for _, layer := range asMaps(window, "layers") {
+		if str(layer, "state") == "minimized" || flag(layer, "minimized", false) {
+			continue
+		}
+		for _, block := range asMaps(layer, "blocks") {
+			bid := str(block, "block_id")
+			if bid == "" || zoom != "" && zoom != bid || str(block, "creator_name") != terminal ||
+				d.previews[bid] != nil || d.streams[bid] != nil || len(d.previews) >= maxTerminalOpens {
+				continue
+			}
+			q := bootstrapTicket(reply, sid, bid)
+			if q == nil {
+				continue
+			}
+			dial := firstDial
+			if dial == nil {
+				dial = d.startTerminalDial()
+			}
+			firstDial = nil
+			p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), dial: dial, startup: q}
+			d.keepPreview(p)
+			time.AfterFunc(3*time.Second, p.expireStartup)
+			go d.readAhead(p, str(q.result, "ticket"))
+		}
+	}
+	if firstDial != nil {
+		firstDial.cancel()
+	}
+}
+
 func (d *publicDesktop) subscribe(p M) (M, error) {
 	d.mu.Lock()
 	d.work = make(map[string]workReport)
@@ -649,6 +695,18 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	// already include detailed pane events. Server-wide client presence
 	// would duplicate notifications for every CLI connection.
 	startup["event_scope"] = "session"
+	var firstDial *terminalDial
+	if flag(p, "prepare_selected", false) && len(list(startup, "attach_session_ids")) <= maxTerminalOpens {
+		// Upgrade a single socket during bootstrap. No ticket is redeemed
+		// until the server identifies the selected session and window.
+		startup["data_tickets"] = terminalTicketRequest()
+		firstDial = d.startTerminalDial()
+		defer func() {
+			if firstDial != nil {
+				firstDial.cancel()
+			}
+		}()
+	}
 	attached := batch.add("session.bootstrap", startup)
 	params := M{"server_actions": "all"}
 	if actions := list(p, "actions"); actions != nil {
@@ -680,6 +738,10 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 		}
 	}
 	d.active = first(str(p, "preferred_session_id"), str(obj(obj(initial, "selected_session"), "session"), "session_id"))
+	if firstDial != nil {
+		d.prepareStartup(initial, str(p, "startup_window_id"), firstDial)
+		firstDial = nil
+	}
 	return d.snapshot(true, initial)
 }
 
@@ -742,7 +804,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		}
 	} else if networkEndpoint(d.endpoint) && bid != "" && !d.preparing(bid) && !d.background[bid].paused &&
 		d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil &&
-		!d.hasPreview(sid, bid) {
+		!d.hasPreview(sid, bid) && (d.previews[bid] == nil || d.previews[bid].startup == nil) {
 		// Start the upgrade during layout. The first measured watch probes
 		// the screen in the same batch as its non-disruptive grid request.
 		d.upgrade = d.startTerminalDial()
@@ -883,7 +945,8 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		if preview != nil {
 			delete(d.previews, o.bid)
 			resuming := preview.resume && o.mode == "" && o.resize == nil
-			if preview.sid == o.sid && (o.resize != nil || resuming) {
+			if preview.sid == o.sid && (o.resize != nil || resuming) &&
+				(preview.startup == nil || d.restored[o.bid] == "" && d.sizes[o.bid].measured()) {
 				stream, replay, alternate := preview.activate(d.sizes[o.bid], d.clientID)
 				if stream != nil {
 					d.streams[o.bid] = stream
@@ -905,6 +968,23 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 					o.claim = o.own(&changes, mode)
 					promoted = append(promoted, o)
 					continue
+				}
+				// Transfer an in-flight startup greeting rather than opening
+				// another connection when the Mac wins the race to layout.
+				if preview.startup != nil && len(planned) == 1 && len(changes) == 0 && handoff == nil {
+					if opening := preview.takeOpening(o); opening != nil {
+						o.ticket, o.dial = preview.startup, preview.dial
+						o.queueGrid(&changes)
+						pending, err := d.sendBatch(changes)
+						if err != nil {
+							preview.close()
+							if stream := <-opening; stream != nil {
+								stream.c.Close()
+							}
+							return nil, nil, err
+						}
+						return nil, &mountBatch{opening: opening, pending: pending, restoring: planned, session: selected}, nil
+					}
 				}
 				if resuming && len(planned) == 1 && len(changes) == 0 && handoff == nil {
 					if opening := preview.takeOpening(o); opening != nil {
@@ -1009,7 +1089,7 @@ func (m *mountBatch) run(r *publicClient) error {
 	}
 	if m.pending != nil {
 		if len(m.restoring) != 0 {
-			return r.mountLaunch(m.restoring[0], m.pending)
+			return r.mountLaunch(m.restoring[0], m.pending, m.opening)
 		}
 		return r.receiveBatch(m.pending, 12*time.Second)
 	}

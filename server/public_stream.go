@@ -241,12 +241,15 @@ func cancelGroup(group []*terminalOpen) {
 // The layout query already supplied a ticket for this new shell. Overlap
 // authentication with the measured grid request on the control connection.
 // Only the mount worker reads replies. The desktop can relay addressed keys.
-func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch) error {
-	greeting := make(chan *terminalStream, 1)
-	go func() {
-		s, _ := r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
-		greeting <- s
-	}()
+func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch, greeting <-chan *terminalStream) error {
+	if greeting == nil {
+		ready := make(chan *terminalStream, 1)
+		go func() {
+			s, _ := r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
+			ready <- s
+		}()
+		greeting = ready
+	}
 	err := r.receiveBatch(pending, 12*time.Second)
 	if err == nil {
 		err = r.finishGrid([]*terminalOpen{o})
