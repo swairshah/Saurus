@@ -88,7 +88,9 @@ func (n *Node) arrange(r Rect) {
 	}
 	a[i+2] *= n.Ratio
 	b[i] += a[i+2]
-	b[i+2] -= a[i+2]
+	// The wire layout scales both extents independently. Subtracting
+	// the first extent can round the adjacent edge into a different pane.
+	b[i+2] *= 1 - n.Ratio
 	n.Before.arrange(a)
 	n.After.arrange(b)
 }
@@ -210,18 +212,15 @@ func (w *Window) layer(key string) *Layer {
 // need not belong to the server's active window.
 func (w *Window) paneTarget(method, key, direction string, wrap bool) string {
 	if method == "session.focus_direction" {
-		next := w.nearest(key, direction)
-		if next == "" && wrap {
-			reverse := map[string]string{"up": "down", "left": "right", "right": "left", "down": "up"}[direction]
-			for cur := key; reverse != ""; {
-				cur = w.nearest(cur, reverse)
-				if cur == "" {
-					break
-				}
-				next = cur
-			}
+		l := w.layer(key)
+		if l == nil {
+			return ""
 		}
-		return next
+		leaf := l.Root.find(key)
+		if leaf == nil || leaf.Block == "" {
+			return ""
+		}
+		return l.Root.directionalFocus(leaf, direction, wrap)
 	}
 	keys := w.keys()
 	idx := slices.Index(keys, key)
@@ -237,6 +236,54 @@ func (w *Window) paneTarget(method, key, direction string, wrap bool) string {
 		return ""
 	}
 	return keys[(idx+len(keys))%len(keys)]
+}
+
+// Directional focus compares the origins of panes entirely beyond the
+// requested edge. They need not share a border. On wrap, move the source
+// one layer width or height back and search in the same direction again.
+// Keep swap's adjacent-edge search separate.
+func (root *Node) directionalFocus(from *Node, direction string, wrap bool) string {
+	axis := 0
+	if direction == "up" || direction == "down" {
+		axis = 1
+	} else if direction != "left" && direction != "right" {
+		return ""
+	}
+	forward := direction == "right" || direction == "down"
+	origin := from.Rect
+	distance := math.Inf(1)
+	target := ""
+	var visit func(*Node)
+	visit = func(n *Node) {
+		if n == nil || n == from {
+			return
+		}
+		if n.Block == "" {
+			visit(n.Before)
+			visit(n.After)
+			return
+		}
+		r := n.Rect
+		if forward && r[axis] < origin[axis]+origin[axis+2] ||
+			!forward && r[axis]+r[axis+2] > origin[axis] {
+			return
+		}
+		x, y := r[0]-origin[0], r[1]-origin[1]
+		// Equal distances prefer the later leaf in split order.
+		if d := x*x + y*y; d <= distance {
+			distance, target = d, n.Block
+		}
+	}
+	visit(root)
+	if target == "" && wrap {
+		if forward {
+			origin[axis]--
+		} else {
+			origin[axis]++
+		}
+		visit(root)
+	}
+	return target
 }
 
 func (w *Window) nearest(key, dir string) string {

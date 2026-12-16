@@ -160,3 +160,34 @@ func TestResizeLayerOutsideActiveSession(t *testing.T) {
 		t.Fatal("resize did not stay scoped to the selected tab")
 	}
 }
+
+// Results measured with session.focus_direction on Rex Server. The tall
+// right-hand pane faces two neighbors. The lower left area is split again.
+func TestDirectionalFocus(t *testing.T) {
+	leaf := func(id string) *Node { return &Node{Block: id} }
+	root := &Node{Direction: "horizontal", Ratio: .5,
+		Before: &Node{Direction: "vertical", Ratio: .60, Before: leaf("a"),
+			After: &Node{Direction: "horizontal", Ratio: .5, Before: leaf("c"), After: leaf("e")}},
+		After: &Node{Direction: "vertical", Ratio: .35, Before: leaf("b"), After: leaf("d")}}
+	root.arrange(Rect{0, 0, 1, 1})
+	w := &Window{Layers: []*Layer{{Root: root}}}
+	for _, tc := range []struct{ from, plain, wrapped string }{
+		{"a", "--bc", "bcbc"}, {"b", "a--d", "aead"}, {"c", "-ae-", "daea"},
+		{"d", "eb--", "ebcb"}, {"e", "cbd-", "cbdb"},
+	} {
+		for i, dir := range []string{"left", "up", "right", "down"} {
+			for _, wrap := range []bool{false, true} {
+				want := tc.plain[i : i+1]
+				if wrap {
+					want = tc.wrapped[i : i+1]
+				}
+				if want == "-" {
+					want = ""
+				}
+				if got := w.paneTarget("session.focus_direction", tc.from, dir, wrap); got != want {
+					t.Errorf("from %s %s wrap=%v got %q, want %q", tc.from, dir, wrap, got, want)
+				}
+			}
+		}
+	}
+}
