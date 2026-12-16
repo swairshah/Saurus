@@ -74,7 +74,9 @@ struct AppTile: View {
   @ViewBuilder var body: some View {
     let name = slug ?? ProgramArtwork.slug(program: program)
     let tile = Group {
-      if !(customShell && name == "shell"), let image = ProgramArtwork.image(name) {
+      if let image = ProgramArtwork.nativeGlyph(name), let palette = ProgramArtwork.colors[name] {
+        nativeTile(image, name, palette)
+      } else if !(customShell && name == "shell"), let image = ProgramArtwork.image(name) {
         Image(nsImage: image).resizable().interpolation(.high).frame(width: width, height: width)
           .frame(width: width, height: height)
       } else {
@@ -88,6 +90,44 @@ struct AppTile: View {
         .overlay(RoundedRectangle(cornerRadius: 4.5).stroke(.black.opacity(0.22), lineWidth: 0.6))
         .shadow(color: .black.opacity(0.07), radius: 0.8, y: 0.4)
     }
+  }
+
+  private func nativeTile(_ image: NSImage, _ name: String, _ palette: ProgramArtwork.Palette)
+    -> some View
+  {
+    let shape = RoundedRectangle(cornerRadius: height * 0.32, style: .continuous)
+    let mark = Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+    let tint = name == "shell" && customShell ? shellTint : Color(terminalHex: palette.ink)
+    return ZStack {
+      shape.fill(Color(terminalHex: palette.base))
+      shape.fill(
+        LinearGradient(
+          colors: [.white.opacity(0.21), .white.opacity(0.025), .black.opacity(0.055)],
+          startPoint: .top, endPoint: .bottom))
+      if !dark {
+        shape.strokeBorder(.black.opacity(0.13), lineWidth: 0.5)
+      }
+      Group {
+        switch name {
+        case "antigravity":
+          AngularGradient(
+            colors: [.blue, .purple, .blue, .cyan, .green, .yellow, .orange, .red, .blue],
+            center: UnitPoint(x: 0.5, y: 0.66)
+          ).mask(mark)
+        case "gemini":
+          AngularGradient(
+            colors: [.blue, .blue, .green, .yellow, .red, .blue], center: .center
+          ).mask(mark)
+        case "node", "python", "neovim", "git", "github", "gitlab", "opencode", "copilot",
+          "bun", "orbstack", "podman", "redis", "tart", "caddy", "proto":
+          mark
+        default:
+          tint.mask(mark)
+        }
+      }
+      .frame(width: width * 0.52, height: width * 0.52)
+    }
+    .frame(width: width, height: height)
   }
 
   private var fallback: some View {
@@ -173,7 +213,9 @@ struct TabIconStack<Icon: View>: View {
     if total > 0 {
       ZStack {
         ForEach((0..<total).reversed(), id: \.self) { index in
-          icon(index).offset(y: CGFloat(total - 1) * 1.25 - CGFloat(index) * 2.5)
+          icon(index)
+            .shadow(color: index + 1 < total ? .black.opacity(0.28) : .clear, radius: 0.65, y: -0.5)
+            .offset(y: CGFloat(total - 1) * 1.25 - CGFloat(index) * 2.5)
         }
       }.frame(width: 20, height: 22)
     }

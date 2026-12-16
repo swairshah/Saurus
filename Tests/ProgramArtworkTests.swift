@@ -4,7 +4,8 @@ import Testing
 @testable import Saurus
 
 @Test func programIdentities() {
-  #expect(ProgramArtwork.catalog.count == 156)
+  #expect(ProgramArtwork.sharedColors.count == 156)
+  #expect(ProgramArtwork.catalog.count == 169)
   for name in ProgramArtwork.catalog {
     #expect(ProgramArtwork.slug(program: name) == name)
   }
@@ -13,6 +14,7 @@ import Testing
     "codex-aarch64-apple-darwin": "codex", "agy": "antigravity",
     "nvim": "neovim", "python3.12": "python", "pine": "shell", "zsh": "shell",
     "kubectl": "kubernetes", "lazygit": "git-changes", "cargo": "rust",
+    "curl": "shell-curl", "man": "shell-manual", "pscale": "planetscale",
   ] {
     #expect(ProgramArtwork.slug(program: name) == slug)
   }
@@ -62,18 +64,30 @@ import Testing
   }
 }
 
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REX_ICONS"] == "1"))
+@MainActor func installedRexGlyphs() throws {
+  _ = NSApplication.shared
+  for name in ProgramArtwork.catalog.sorted() {
+    let native = try #require(ProgramArtwork.nativeGlyph(name), "Missing Rex glyph for \(name)")
+    #expect(native.isValid)
+    #expect(ProgramArtwork.image(name, glyph: true) === native)
+  }
+}
+
 @Test @MainActor func programIconPreview() throws {
   _ = NSApplication.shared
   #expect(ProgramArtwork.image("../../app") == nil)
+  #expect(ProgramArtwork.nativeGlyph("../terminal") == nil)
   guard let path = ProcessInfo.processInfo.environment["SAURUS_ICON_PROOF"] else { return }
-  for name in ProgramArtwork.catalog {
+  for name in ProgramArtwork.sharedColors.keys {
     for glyph in [true, false] {
       let art = try #require(ProgramArtwork.image(name, glyph: glyph))
-      #expect(art.size.width == art.size.height)
+      #expect(art.size.width > 0 && art.size.height > 0)
+      if !glyph { #expect(art.size.width == art.size.height) }
     }
   }
   let ws = Workspace()
-  ws.prefs = [:]
+  ws.prefs = [SidebarGrid.key: "13"]
   ws.dayTheme = "Buttercream Diner"
   ws.dark = false
   ws.horizontal = false
