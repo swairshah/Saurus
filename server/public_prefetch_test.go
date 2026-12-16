@@ -352,7 +352,7 @@ func TestPrefetchedFullScreenHandoff(t *testing.T) {
 }
 
 func TestStartupDisplayScope(t *testing.T) {
-	for _, scenario := range []string{"selected", "other tab", "minimized", "restoring other session", "wrong ticket", "zoomed away", "plugin"} {
+	for _, scenario := range []string{"selected", "other tab", "minimized", "restoring other session", "wrong ticket", "zoomed away", "hidden tile", "float above zoom", "plugin"} {
 		t.Run(scenario, func(t *testing.T) {
 			sid, bid, wid := id("session"), id("block"), id("window")
 			b := M{"block_id": bid, "creator_name": terminal}
@@ -374,6 +374,14 @@ func TestStartupDisplayScope(t *testing.T) {
 				ticket["block_id"] = id("block")
 			case "zoomed away":
 				window["zoomed_block_id"] = id("block")
+				layer["blocks"] = []any{b, M{"block_id": window["zoomed_block_id"]}}
+			case "hidden tile":
+				layer["kind"] = "tiled"
+				window["tiled_zoomed_block_id"] = id("block")
+			case "float above zoom":
+				layer["kind"] = "floating"
+				window["tiled_zoomed_block_id"] = id("block")
+				window["zoomed_block_id"] = window["tiled_zoomed_block_id"]
 			case "plugin":
 				b["creator_name"] = "other"
 			}
@@ -381,7 +389,7 @@ func TestStartupDisplayScope(t *testing.T) {
 			defer cancel()
 			dial := &terminalDial{cancel: cancel, ready: make(chan *websocket.Conn), err: context.Canceled}
 			d.prepareStartup(reply, preferred, dial)
-			if scenario != "selected" {
+			if scenario != "selected" && scenario != "float above zoom" {
 				if ctx.Err() == nil || len(d.previews) != 0 {
 					t.Fatal("unrelated pane acquired the startup connection")
 				}

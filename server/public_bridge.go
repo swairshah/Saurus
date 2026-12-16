@@ -656,13 +656,22 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 	}
 	window := findRow(view, "windows", "window_id", wid)
 	zoom := str(window, "zoomed_block_id")
+	tiledZoom := str(window, "tiled_zoomed_block_id")
 	for _, layer := range asMaps(window, "layers") {
 		if str(layer, "state") == "minimized" || flag(layer, "minimized", false) {
 			continue
 		}
+		// A floating pane can sit above a zoomed tile. Keep both live,
+		// without opening the splits hidden within either layer.
+		selected := zoom
+		if tiledZoom != "" && str(layer, "kind") == "tiled" {
+			selected = tiledZoom
+		} else if zoom != "" && findRow(layer, "blocks", "block_id", zoom) == nil {
+			selected = ""
+		}
 		for _, block := range asMaps(layer, "blocks") {
 			bid := str(block, "block_id")
-			if bid == "" || zoom != "" && zoom != bid || str(block, "creator_name") != terminal ||
+			if bid == "" || selected != "" && selected != bid || str(block, "creator_name") != terminal ||
 				d.previews[bid] != nil || d.streams[bid] != nil || len(d.previews) >= maxTerminalOpens {
 				continue
 			}
