@@ -381,6 +381,10 @@ Use `rex.exec.start` to stream output and keep a process handle. [examples/jobs.
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
 
+When a sign-in page from a remote host redirects to a local port, Saurus can send the browser’s reply back to the remote program. Check the site, host and port in the prompt, then choose **Forward and Open**. Saurus waits until that exact port is available before opening your browser. If it’s busy, the request fails and the existing listener stays in place.
+
+This works with `saurus open`, `rex open` and ⌘-click on an HTTPS sign-in link with an explicit HTTP callback to `localhost`, `127.0.0.1` or `[::1]` on port 1024 or higher. The temporary forward closes five seconds after the last reply, after ten minutes at most, or when the host disconnects. You can close it sooner in **Settings → Server → Port forwarding**.
+
 ### Three Lua plugins to try
 
 Copy the [plugins folder](examples/plugins) beside the server’s `init.lua`. Add the `require` and optional `rex.bind` lines for the plugins you want from [examples/plugins.lua](examples/plugins.lua) to that file. Check the configuration and reload it. These actions use the built-in Lua API and work without rexd. Existing app shortcuts take priority.
