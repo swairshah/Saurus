@@ -96,19 +96,43 @@ type terminalStream struct {
 	size   terminalSizeRequest
 }
 
-// The WebSocket upgrade needs only the endpoint. Start it alongside control
-// requests, then present the single-use ticket once ownership has settled.
-// The data socket never sees any terminal bytes before that point.
-func (r *publicClient) connectTerminal(sid, bid, mode string, resize M) (*terminalStream, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var c *websocket.Conn
-	var dialErr error
-	done := make(chan struct{})
+type terminalDial struct {
+	cancel context.CancelFunc
+	ready  chan *websocket.Conn
+	err    error
+}
+
+// The upgrade needs only the endpoint. An abandoned selection closes its
+// connection without ever requesting a ticket or opening a terminal.
+func (r *publicClient) startTerminalDial() *terminalDial {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	d := &terminalDial{cancel: cancel, ready: make(chan *websocket.Conn)}
 	go func() {
-		c, dialErr = dialDataStream(ctx, r.endpoint, dataProtocol)
-		close(done)
+		defer close(d.ready)
+		defer cancel()
+		c, err := dialDataStream(ctx, r.endpoint, dataProtocol)
+		if err != nil {
+			d.err = err
+			return
+		}
+		select {
+		case d.ready <- c:
+		case <-ctx.Done():
+			c.Close()
+			d.err = ctx.Err()
+		case <-time.After(3 * time.Second):
+			c.Close()
+			d.err = context.DeadlineExceeded
+		}
 	}()
+	return d
+}
+
+func (r *publicClient) connectTerminal(sid, bid, mode string, resize M, dial *terminalDial) (*terminalStream, error) {
+	if dial == nil {
+		dial = r.startTerminalDial()
+	}
+	defer dial.cancel()
 	var batch controlBatch
 	ticket := batch.add("data.connect", M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": dataProtocol})
 	var screen, claim, grid *controlQuery
@@ -140,17 +164,18 @@ func (r *publicClient) connectTerminal(sid, bid, mode string, resize M) (*termin
 		_, err = r.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode})
 	}
 	if err != nil {
-		cancel()
-	}
-	<-done
-	if err != nil {
-		if c != nil {
-			c.Close()
-		}
 		return nil, err
 	}
-	if dialErr != nil {
-		return nil, dialErr
+	c := <-dial.ready
+	if c == nil {
+		if dial.err != context.DeadlineExceeded {
+			return nil, dial.err
+		}
+		// A long control request can outlive the upgrade's idle window.
+		c, err = dialDataStream(context.Background(), r.endpoint, dataProtocol)
+		if err != nil {
+			return nil, err
+		}
 	}
 	welcome, err := greetDataStream(c, str(ticket.result, "ticket"), dataProtocol)
 	if err != nil {
@@ -164,7 +189,7 @@ func (r *publicClient) connectTerminal(sid, bid, mode string, resize M) (*termin
 	return &terminalStream{sid: sid, c: c, filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
 }
 func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
-	return r.connectTerminal(sid, bid, "", nil)
+	return r.connectTerminal(sid, bid, "", nil, nil)
 }
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	defer s.c.Close()

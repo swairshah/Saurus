@@ -3,10 +3,64 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
+
+func TestAbandonedTerminalUpgrade(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "saurus-upgrade-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "server.sock")
+	t.Setenv("SAURUS_SOCKET", socket)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	opened := make(chan struct{})
+	disconnected := make(chan error, 1)
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up := websocket.Upgrader{Subprotocols: []string{dataProtocol}}
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer c.Close()
+		close(opened)
+		_, _, err = c.ReadMessage()
+		disconnected <- err
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	d := &publicDesktop{publicClient: &publicClient{}}
+	d.upgrade = d.startTerminalDial()
+	defer d.cancelUpgrade()
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upgrade did not start")
+	}
+	d.cancelUpgrade()
+	select {
+	case err := <-disconnected:
+		if err == nil {
+			t.Fatal("sent a data ticket before watch")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("abandoned connection left open")
+	}
+}
 
 func TestSnapshotFraming(t *testing.T) {
 	// Use a synthetic boundary here. Ghostty still has to validate real payloads.

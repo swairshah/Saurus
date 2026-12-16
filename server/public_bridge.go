@@ -25,6 +25,7 @@ type publicDesktop struct {
 	prepared      string
 	alternate     bool
 	preparedAt    time.Time
+	upgrade       *terminalDial
 	sessions      []string
 	details       map[string]M
 	startingDirs  map[string]string
@@ -330,6 +331,7 @@ func (d *publicDesktop) release(sid, bid string) {
 // Selecting a new tab already sends focus before AppKit mounts its view.
 // Use that round trip to check which screen will need a size handoff.
 func (d *publicDesktop) focus(p M) (M, error) {
+	d.cancelUpgrade()
 	d.prepared = ""
 	sid, _, bid, err := d.scope(p)
 	if err != nil {
@@ -340,11 +342,15 @@ func (d *publicDesktop) focus(p M) (M, error) {
 	var screen *controlQuery
 	if bid != "" && d.streams[bid] == nil && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
+		if strings.HasPrefix(d.endpoint, "https://") {
+			d.upgrade = d.startTerminalDial()
+		}
 	}
 	if err := d.exchange(batch, 12*time.Second); err != nil {
 		return nil, err
 	}
 	if focus.err != nil {
+		d.cancelUpgrade()
 		return nil, focus.err
 	}
 	d.active = sid
@@ -355,6 +361,14 @@ func (d *publicDesktop) focus(p M) (M, error) {
 	d.signal()
 	return focus.result, nil
 }
+
+func (d *publicDesktop) cancelUpgrade() {
+	if d.upgrade != nil {
+		d.upgrade.cancel()
+		d.upgrade = nil
+	}
+}
+
 func (d *publicDesktop) watch(p M) error {
 	desired := map[string]bool{}
 	for _, k := range list(p, "blocks") {
@@ -411,10 +425,16 @@ func (d *publicDesktop) watch(p M) error {
 				}
 			}
 		}
+		var dial *terminalDial
 		if d.prepared == bid {
+			if time.Since(d.preparedAt) < time.Second {
+				dial, d.upgrade = d.upgrade, nil
+			} else {
+				d.cancelUpgrade()
+			}
 			d.prepared = ""
 		}
-		stream, e := d.connectTerminal(sid, bid, mode, resize)
+		stream, e := d.connectTerminal(sid, bid, mode, resize, dial)
 		if e != nil {
 			if prior == nil {
 				d.release(sid, bid)
@@ -473,6 +493,7 @@ func (d *publicDesktop) inputParameters(p M, watched *terminalStream) (M, error)
 func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Writer) error {
 	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, sizes: map[string]terminalSizeRequest{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
 	defer func() {
+		d.cancelUpgrade()
 		close(d.stopped)
 		for _, s := range d.streams {
 			s.c.Close()
