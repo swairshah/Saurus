@@ -130,9 +130,13 @@ Click the filter button at the foot of the sidebar. Choose **Online Hosts** to f
 
 Press ⌘. to see Activity. A split tab can have several reporting panes. Select one to focus that pane. The Dock badge counts a tab once even when two panes have unread updates. With horizontal tabs, Activity and ⌥⌘F open a searchable popup. Use the arrow keys to move, Return to visit a pane and Escape to dismiss it.
 
-When an agent finishes or a terminal exits successfully, Saurus plays a short chime. A background pane gets a soft blue dot on its program icon. Visit that pane to clear the dot. In a split tab, visiting a different pane leaves the dot in place. A terminal that closes automatically can still sound the chime.
+When an agent finishes or a terminal exits successfully, Saurus plays a [short chime](Sources/Saurus/Success.wav). A background pane gets a soft blue dot on its program icon. Visit that pane to clear the dot. In a split tab, visiting a different pane leaves the dot in place. A terminal that closes automatically can still sound the chime.
 
-Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. These choices take effect in open windows. **Play sounds** and **Volume** apply across statuses. Mute a tab from its context menu to silence it. Closing a tab yourself does not play the completion sound.
+Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. These choices take effect in open windows. **Play sounds** and **Volume** apply across statuses. Closing a tab yourself does not play the completion sound.
+
+Choose **Mute Tab** in the tab’s context menu to silence its alerts and exclude it from the Dock count. You’ll still see its status on the icon. The mute follows that tab across windows and relaunches. Turn off **Animate blocked tabs** under **Program activity** to keep the indicators still. Priority Activity shows the program’s message under its name and session.
+
+When you close a pane, tab or session with work in progress, a blocked or failed task, a Done status or unread activity, Saurus lists the affected programs first. Click a program to visit its pane, press Return to close or Escape to cancel. A selection of tabs gets one confirmation. Saurus also checks for new output in hidden terminals it’s watching. Visiting the terminal clears that warning.
 
 To see macOS banners from tools that send OSC 9 or OSC 777, enable **Settings → Notifications → Show terminal notifications** and allow notifications in macOS. While Saurus is inactive, messages can come from any unmuted tab, including a background session on Rex Server. Click a banner to focus the reporting pane in its current window. Older Saurus helpers can only report messages from visible terminals.
 
