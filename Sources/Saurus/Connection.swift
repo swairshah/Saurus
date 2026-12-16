@@ -419,6 +419,7 @@ final class Host: Identifiable {
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
+  var unseenOutput = Set<String>()
   var sizesOnWatch = false
   var supportsSelectionRanges = false
   var supportsTerminalNotifications = false
@@ -536,6 +537,7 @@ final class Host: Identifiable {
   }
 
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
+    unseenOutput.subtract(ids)
     self.workspace = workspace
     guard let bridge else { return }
     // A change of layer mounts a new native NSView. Reattach even if the

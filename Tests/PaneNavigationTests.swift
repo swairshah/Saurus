@@ -129,6 +129,17 @@ import Testing
   try await verifyServer(review.pane.id, zoomed: false)
   #expect(!ws.sidebar && ws.activityPopup == nil)
   ws.closeActivity(review)
+  #expect(ws.pendingClose?.programs.map(\.id) == [review.pane.id])
+  #expect(h.closingBlocks.isEmpty && ws.recentCloses.isEmpty)
+  #expect(ws.handle(try activityKey("\u{1b}", 53)))
+  try await verifyServer(review.pane.id, zoomed: false)
+  #expect(ws.pendingClose == nil && h.hasPane(review.pane.id))
+  ws.closeActivity(build, wholeTab: true)
+  #expect(ws.pendingClose?.programs.count == 2)
+  ws.visitClosingProgram(build.pane.id)
+  try await verifyServer(build.pane.id, zoomed: false)
+  ws.closeActivity(review)
+  #expect(ws.handle(try activityKey("\r", 36)))
   try await waitFor("close one reporting pane") {
     ws.tab?.blocks.count == 1 && ws.block?.id == build.pane.id
   }

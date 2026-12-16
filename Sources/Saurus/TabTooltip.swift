@@ -170,7 +170,7 @@ extension View {
   // Resolve above both the clipped sidebar scroll view and native terminal.
   func tabTooltips(_ ws: Workspace) -> some View {
     overlayPreferenceValue(TabTooltipSource.self) { source in
-      if let source, !ws.canvas, ws.activityPopup == nil, ws.palette == nil, ws.hostEditor == nil {
+      if let source, ws.pendingClose == nil, !ws.canvas, ws.activityPopup == nil, ws.palette == nil, ws.hostEditor == nil {
         GeometryReader { proxy in
           let rect = proxy[source.bounds]
           if rect.intersects(CGRect(origin: .zero, size: proxy.size)) {

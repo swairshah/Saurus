@@ -378,6 +378,10 @@ struct TabRow: View {
           TabTooltipAnchor(ws: ws, hover: ws.tabTooltip, host: h, tab: tab, horizontal: horizontalBar)
         }
       }
+      .closeAnchor(
+        ws, h, .tab(tab.id),
+        edge: horizontalBar ? (ws.bottomToolbar ? .top : .bottom)
+          : (ws.sidebarOnRight ? .leading : .trailing))
       .accessibilityElement(children: .combine).accessibilityLabel(title.text)
       .accessibilityValue(tab.alert.map { $0.message.nonempty ?? $0.state } ?? "")
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -635,6 +639,7 @@ struct Sidebar: View {
             reorder(h, s.id, group: true), including: canReorder ? .all : .subviews
           )
           .modifier(shift(h, s.id, group: false))
+          .closeAnchor(ws, h, .session(s.id), edge: ws.sidebarOnRight ? .leading : .trailing)
           .contextMenu {
             Button("New Tab") { ws.newTab(h, s) }
             Button("Rename Session…") {

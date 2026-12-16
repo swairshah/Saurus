@@ -123,7 +123,7 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
   }
 }
 
-@MainActor private func activityKey(
+@MainActor func activityKey(
   _ text: String, _ code: UInt16,
   _ modifiers: NSEvent.ModifierFlags = []
 ) throws -> NSEvent {

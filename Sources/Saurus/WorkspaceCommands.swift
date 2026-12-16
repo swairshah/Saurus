@@ -138,9 +138,7 @@ extension Workspace {
       "client.host.remove":
       chooseHost(name, a.text("host"))
     case "client.tab.close_others":
-      for t in h.session?.tabs ?? [] where t.id != wid {
-        closeItem(h, tab: t.id)
-      }
+      requestClose(h, (h.session?.tabs ?? []).filter { $0.id != wid }.map { .tab($0.id) })
     case "client.tab.mute":
       muteTabs([wid], on: h, muted: a["muted"] as? Bool ?? !isMuted(wid, on: h))
     case "client.tab.unread":
@@ -163,9 +161,7 @@ extension Workspace {
       }
       palette = Palette(title: "Move Pane to Tab", choices: choices)
     case "pane.close_others":
-      for b in tab?.blocks ?? [] where b.id != key {
-        closeItem(h, pane: b.id)
-      }
+      requestClose(h, (tab?.blocks ?? []).filter { $0.id != key }.map { .pane($0.id) })
     case "pane.view_activity":
       h.terminal("program_status", block: key) { data in
         let entries = data.rows("records").enumerated().map { index, item in

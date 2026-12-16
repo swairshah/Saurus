@@ -260,6 +260,7 @@ struct Pane: View {
       }
     }
     .background(paddingBackground.opacity(ws.surfaceOpacity))
+    .closeAnchor(ws, ws.host, .pane(block.id))
     .simultaneousGesture(
       MagnifyGesture(minimumScaleDelta: 0.05).onEnded { event in
         guard ws.enabled("interface.keyboard_trackpad.use_gestures"), let tab = ws.tab,

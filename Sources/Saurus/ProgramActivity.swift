@@ -202,6 +202,9 @@ struct ActivityRow: View {
   var body: some View {
     contents.contentShape(Rectangle()).onTapGesture(perform: open).onHover { hover = $0 }
       .overlay { if !popup { ActivityMiddleClick { ws.closeActivity(item) } } }
+      .closeAnchor(
+        ws, item.host, split ? .pane(item.pane.id) : .tab(item.tab.id),
+        edge: popup ? .bottom : (ws.sidebarOnRight ? .leading : .trailing))
       .help(item.context + " · " + item.title + "\n" + item.detail)
       .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
       .accessibilityAction { open() }

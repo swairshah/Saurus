@@ -137,6 +137,7 @@ extension Workspace {
   func activityChanges(_ old: [Session], _ host: Host, successfulExits: Set<String> = []) {
     let current = host.sessions.flatMap(\.tabs)
     let live = Set(current.flatMap(\.blocks).map(\.id))
+    host.unseenOutput.formIntersection(live)
     let oldTabs = old.flatMap(\.tabs)
     let removed = Set(oldTabs.map(\.id)).subtracting(current.map(\.id))
     let silentTabs = mutedByHost[host.id] ?? []

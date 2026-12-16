@@ -72,6 +72,7 @@ final class Workspace: ObservableObject {
   @Published var shortcutOverrides =
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
   @Published var shortcutEdits = ShortcutEdit.load()
+  @Published var pendingClose: CloseReview?
   @Published var tabSelection: TabSelection?
   @Published var mutedByHost: [String: Set<String>] = [:]
   var muted: Set<String> { mutedByHost[host.id] ?? [] }
@@ -280,6 +281,7 @@ final class Workspace: ObservableObject {
       [weak self] event in
       guard let self, event.window == self.window else { return event }
       self.tabTooltip.dismiss()
+      if self.pendingClose != nil && event.type != .keyDown && event.type != .keyUp { return event }
       if event.type == .rightMouseDown || event.type == .otherMouseDown { return event }
       if event.type == .leftMouseDown { return self.handleTitlebarClick(event) ? nil : event }
       if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
@@ -291,6 +293,7 @@ final class Workspace: ObservableObject {
     if isQuick && host !== local { connect(host) }
   }
   func stop() {
+    pendingClose = nil
     cancelSidebarDrag = nil
     endSequence()
     forwardedPresses.removeAll()
@@ -388,6 +391,7 @@ final class Workspace: ObservableObject {
         let bytes = Data(base64Encoded: msg.text("data"))
       else { return }
       let replay = msg.text("type") == "replay"
+      if !replay && !bytes.isEmpty && !h.watching.contains(id) { h.unseenOutput.insert(id) }
       let wasAlternate = surface.display.alternateScreen
       surface.display.receive(bytes, replay: replay)
       // A shell was free to reflow on the owner's grid. A full-screen
@@ -597,9 +601,9 @@ final class Workspace: ObservableObject {
     window?.title = title.nonempty ?? "Saurus"
   }
   func focus() {
-    guard palette == nil && activityPopup == nil && !filtering && !search && !canvas else { return }
+    guard pendingClose == nil && palette == nil && activityPopup == nil && !filtering && !search && !canvas else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self, self.palette == nil, self.activityPopup == nil, !self.search, !self.filtering, !self.canvas else {
+      guard let self, self.pendingClose == nil, self.palette == nil, self.activityPopup == nil, !self.search, !self.filtering, !self.canvas else {
         return
       }
       self.surface?.requestFocus()

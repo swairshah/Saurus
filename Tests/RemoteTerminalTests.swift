@@ -384,6 +384,9 @@ private struct RemoteTabsView: View {
     let id = try #require(tabs[i].focused?.id)
     #expect(h.surfaces[id]?.output.enabled == false)
     #expect(h.surfaces[id]?.session.readViewportText()?.contains("hidden-\(i)") == true)
+    ws.closeItem(h, tab: tabs[i].id)
+    try #require(ws.pendingClose?.programs.map(\.reason) == ["New output"])
+    ws.cancelClose()
     let start = ContinuousClock.now
     ws.select(h, tabs[i])
     let surface = try #require(h.surfaces[id])
@@ -392,6 +395,7 @@ private struct RemoteTabsView: View {
       surface.state.attachedPlatformView?.window === window && screen().contains("hidden-\(i)")
     }
     let visible = start.duration(to: .now)
+    #expect(!h.unseenOutput.contains(id))
     #expect(surface.state.attachedPlatformView.map(ObjectIdentifier.init) == views[id])
     try #require(surface.state.paste(text: "typed-\(i)"))
     try await waitFor("echo \(i)") { screen().contains("tab-\(i)>hidden-\(i)typed-\(i)") }

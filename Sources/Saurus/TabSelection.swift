@@ -57,10 +57,9 @@ extension Workspace {
       return
     }
     guard range.matches(h) else { return }
-    tabSelection = nil
     // Close the active tab last so a single undo restores the focused shell.
-    for member in range.ids where member != range.anchor { closeItem(h, tab: member) }
-    closeItem(h, tab: range.anchor)
+    let ids = range.ids.filter { $0 != range.anchor } + [range.anchor]
+    requestClose(h, ids.map(CloseTarget.tab))
   }
 
   func isMuted(_ id: String, on h: Host) -> Bool {
@@ -115,7 +114,7 @@ extension Workspace {
     case "client.tab.close":
       closeTabs(host, including: range.anchor)
     case "client.tab.close_others":
-      for t in session.tabs where !range.ids.contains(t.id) { closeItem(host, tab: t.id) }
+      requestClose(host, session.tabs.filter { !range.ids.contains($0.id) }.map { .tab($0.id) })
     case "client.tab.move.forward", "client.tab.move.backward":
       guard let index = session.tabs.firstIndex(where: { $0.id == range.ids.first }) else { break }
       let after = index + range.ids.count

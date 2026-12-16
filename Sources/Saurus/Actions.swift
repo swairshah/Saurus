@@ -118,6 +118,16 @@ func pretty(_ key: String) -> String {
 
 extension Workspace {
   func handle(_ event: NSEvent) -> Bool {
+    if pendingClose != nil {
+      if !event.isARepeat {
+        switch keyName(event) {
+        case "escape": cancelClose()
+        case "enter": confirmClose()
+        default: break
+        }
+      }
+      return true
+    }
     if repeatForwardedKey(event) { return true }
     // A leader, a one-shot mode or a newly opened picker can change how a
     // held key resolves. Keep its repeats out of the new context.

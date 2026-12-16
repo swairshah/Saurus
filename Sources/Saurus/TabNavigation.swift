@@ -65,32 +65,28 @@ extension Workspace {
   // The server's live undo stack is per control connection. Keep the matching
   // host and directory in this window, in close order, without saving commands,
   // environment, scrollback or credentials to disk.
-  func closeItem(_ h: Host, tab id: String = "", pane: String = "", session sid: String = "") {
+  func sendClose(_ h: Host, _ scope: CloseScope) {
     guard let bridge = h.bridge else { return }
     var args: Object = ["undoable_for_secs": undoSeconds]
     let method: String
-    if !sid.isEmpty {
+    let allowShell: Bool
+    switch scope.target {
+    case .session(let id):
       method = "session.destroy"
-      args["session_id"] = sid
-    } else {
+      args["session_id"] = id
+      allowShell = false
+    case .tab(let id):
+      method = "session.close_window"
+      args["window_id"] = id
       args["keep_session"] = keepsEmptySession
-      method = pane.isEmpty ? "session.close_window" : "block.close"
-      args[pane.isEmpty ? "window_id" : "block_id"] = pane.isEmpty ? id : pane
+      allowShell = true
+    case .pane(let id):
+      method = "block.close"
+      args["block_id"] = id
+      args["keep_session"] = keepsEmptySession
+      allowShell = true
     }
-    guard
-      let session = h.sessions.first(where: { s in
-        s.id == sid || s.tabs.contains { t in t.id == id || t.blocks.contains { $0.id == pane } }
-      })
-    else { return }
-    let tab =
-      sid.isEmpty
-      ? session.tabs.first { t in t.id == id || t.blocks.contains { $0.id == pane } }
-      : session.tab
-    let affected = Set(
-      !sid.isEmpty
-        ? session.tabs.flatMap(\.blocks).map(\.id)
-        : !pane.isEmpty ? [pane] : (tab?.blocks.map(\.id) ?? []))
-    guard affected.isDisjoint(with: h.closingBlocks) else { return }
+    let affected = Set(scope.blocks.map(\.id))
     h.markClosing(affected, pending: true)
     let token = UUID().uuidString
     if undoSeconds == 0 {
@@ -103,7 +99,7 @@ extension Workspace {
       bridge.send(method, args, id: token)
       return
     }
-    let item = ClosedTab(host: h, session: session, tab: tab, allowShell: sid.isEmpty)
+    let item = ClosedTab(host: h, session: scope.session, tab: scope.tab, allowShell: allowShell)
     item.paneIDs = affected
     recentCloses.append(item)
     if recentCloses.count > 64 { recentCloses.removeFirst() }

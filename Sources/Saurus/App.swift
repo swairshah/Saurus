@@ -249,6 +249,7 @@ struct RootView: View {
     }
     .frame(minWidth: ws.isQuick ? 300 : 650, minHeight: ws.isQuick ? 155 : 390)
     .tabTooltips(ws)
+    .closeConfirmation(ws)
     .onHover { hover in if ws.isQuick { (ws.window as? QuickPanel)?.controls(hover: hover) } }
     .background(WindowRef(ws: ws))
     .tint(ws.themeAccent).accentColor(ws.themeAccent)
