@@ -1,0 +1,102 @@
+package main
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// A directory update can coincide with a label change, a pane change and
+// the closure of an unrelated session. Never wait for untouched layouts.
+func TestPublicDirectoryRefresh(t *testing.T) {
+	conn, peer := testSocketPair(t, "rex.control.v1")
+	d := &publicDesktop{publicClient: publicConnection(conn, ""), sessions: []string{"a", "b", "c", "d"}}
+	for _, sid := range d.sessions {
+		d.attached[sid] = true
+		d.views[sid] = M{"session_id": sid, "label": sid, "revision": 1}
+	}
+	d.active = "c"
+	d.event(wireEvent("session_label_changed", M{"session_id": "a", "label": "renamed"}))
+	d.event(wireEvent("session_view_changed", M{"session_id": "b", "revision": 2}))
+	d.event(wireEvent("session_moved", M{"session_id": "d", "before_session_id": "a"}))
+	d.event(wireEvent("session_destroyed", M{"session_id": "c"}))
+	d.event(wireEvent("session_created", M{"session_id": "e", "label": "new"}))
+	directory := M{"sessions": []any{
+		M{"session_id": "d", "label": "d"}, M{"session_id": "a", "label": "renamed"},
+		M{"session_id": "b", "label": "b"}, M{"session_id": "e", "label": "new"},
+	}}
+	layout := func(sid, label string, revision int) M {
+		return M{"session_id": sid, "label": label, "revision": revision}
+	}
+	// Withhold replies until the whole batch arrives and return them in
+	// reverse order. An unrelated view request would stall this refresh.
+	refresh := func(inFlight func(), batches ...map[string]M) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.snapshot(false, nil)
+			done <- err
+		}()
+		for i, want := range batches {
+			var replies []M
+			for len(want) > 0 {
+				var req M
+				if err := peer.ReadJSON(&req); err != nil {
+					t.Fatalf("waiting for %v: %v", want, err)
+				}
+				key := str(req, "method") + ":" + str(obj(req, "payload"), "session_id")
+				payload, ok := want[key]
+				if !ok {
+					t.Fatalf("unexpected directory query %s, still waiting for %v", key, want)
+				}
+				delete(want, key)
+				replies = append(replies, M{"type": "response", "id": req["id"], "payload": payload})
+			}
+			if i == 0 && inFlight != nil {
+				inFlight()
+			}
+			slices.Reverse(replies)
+			for _, reply := range replies {
+				if err := peer.WriteJSON(reply); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("refresh requested more views after receiving all changed sessions")
+		}
+	}
+	refresh(func() {
+		d.event(wireEvent("session_view_changed", M{"session_id": "d", "revision": 3}))
+	}, map[string]M{
+		"session.list:":  directory,
+		"session.view:a": layout("a", "renamed", 2),
+		"session.view:b": layout("b", "b", 2),
+	}, map[string]M{
+		"session.attach:e": {"client_id": "client:1", "view": layout("e", "new", 1)},
+	})
+	if !slices.Equal(d.sessions, []string{"d", "a", "b", "e"}) || d.active != "d" ||
+		d.attached["c"] || d.views["c"] != nil || !d.attached["e"] || d.views["a"]["label"] != "renamed" ||
+		num(d.views["b"], "revision", 0) != 2 || num(d.views["d"], "revision", 0) != 1 {
+		t.Fatal("bad incremental reconciliation", d.sessions, d.views)
+	}
+	refresh(nil, map[string]M{"session.view:d": layout("d", "d", 3)})
+	if num(d.views["d"], "revision", 0) != 3 {
+		t.Fatal("lost concurrent layout change")
+	}
+	d.event(wireEvent("session_moved", M{"session_id": "d"}))
+	refresh(nil, map[string]M{"session.list:": directory})
+	// A recovery request, unlike a directory event, has no reliable
+	// change set. Revalidate the retained sessions as well.
+	d.refreshSoon()
+	all := map[string]M{"session.list:": directory}
+	for sid, view := range d.views {
+		all["session.view:"+sid] = view
+	}
+	refresh(nil, all)
+}
