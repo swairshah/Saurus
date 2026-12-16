@@ -63,30 +63,39 @@ import os
     ws.prefs["terminal.colors.display_p3"] = String(wide)
     ws.prefs[scheme.dark ? "themes.dark.extended_palette" : "themes.light.extended_palette"] =
       String(extended)
-    ws.updateAppearance()
     let item = scheme.definition(wide)
     let context = "\(scheme.name), P3 = \(wide), extended = \(extended)"
-    session.receive(ask)
-    try #require(session.waitForPendingOutput())
-    for _ in 0..<100 {
-      if replies.withLock({ $0.contains(Data("\u{1b}]12;rgb:".utf8)) }) { break }
-      try await Task.sleep(for: .milliseconds(3))
-    }
-    let received = replies.withLock { data in
-      defer { data.removeAll(keepingCapacity: true) }
-      return String(decoding: data, as: UTF8.self).split(separator: "\u{07}").map(String.init)
-    }
-    try #require(received.count == 259, "\(context) returned \(received.count) replies")
     var expected = (0...255).map { index in
       response("4;\(index)", extended || index < 16 ? item.palette[index]! : xterm(index))
     }
     expected.append(response("10", item.foreground))
     expected.append(response("11", item.background))
     expected.append(response("12", try #require(item.cursorColor)))
-    if let mismatch = zip(received, expected).first(where: { $0 != $1 }) {
-      Issue.record(
-        "\(context) returned \(mismatch.0.debugDescription), expected \(mismatch.1.debugDescription)"
-      )
+    ws.updateAppearance()
+    // Ghostty applies changes asynchronously. The first read can still
+    // contain the previous palette. Poll without applying the settings again.
+    for attempt in 0...3 {
+      if attempt > 0 { try await Task.sleep(for: .milliseconds(16)) }
+      session.receive(ask)
+      try #require(session.waitForPendingOutput())
+      for _ in 0..<100 {
+        if replies.withLock({ $0.contains(Data("\u{1b}]12;rgb:".utf8)) }) { break }
+        try await Task.sleep(for: .milliseconds(3))
+      }
+      let received = replies.withLock { data in
+        defer { data.removeAll(keepingCapacity: true) }
+        return String(decoding: data, as: UTF8.self).split(separator: "\u{07}").map(String.init)
+      }
+      try #require(received.count == 259, "\(context) returned \(received.count) replies")
+      if received == expected {
+        if attempt != 0 { print("Palette changed on retry", attempt, context) }
+        return
+      }
+      if attempt == 3, let mismatch = zip(received, expected).first(where: { $0 != $1 }) {
+        Issue.record(
+          "\(context) returned \(mismatch.0.debugDescription), expected \(mismatch.1.debugDescription)"
+        )
+      }
     }
   }
   for scheme in TerminalSchemes.all {
