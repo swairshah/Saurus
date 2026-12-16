@@ -38,6 +38,7 @@ type Runtime struct {
 	meta          M
 	keys          M
 	keyPaths      map[string]bool
+	argChecks     map[string]*actionValidator
 	configVersion M
 	peer          *Peer
 	subscriptions M

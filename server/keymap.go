@@ -13,6 +13,7 @@ import (
 func (r *Runtime) readKeys() error {
 	v, err := r.invoke("_keys")
 	r.keys, _ = v.(M)
+	r.argChecks = r.bindingValidators()
 	r.keyPaths = make(map[string]bool)
 	// Named definitions with identical arguments share their first row.
 	// Lua callbacks stay independent, but use one forwarding row at the
@@ -244,7 +245,7 @@ func (t *shortcutTable) layers(rows []M, names map[string]bool, builtin bool) er
 	}
 	return nil
 }
-func (t *shortcutTable) finish(result M, checks bool) {
+func (t *shortcutTable) finish(result M, checks bool, validators map[string]*actionValidator) {
 	modes := []M{}
 	used := map[string]bool{}
 	bindings := []M{}
@@ -252,6 +253,17 @@ func (t *shortcutTable) finish(result M, checks bool) {
 		used[b.mode] = true
 		if checks && !t.known[b.action] {
 			t.warn(b, fmt.Sprintf("unknown action %q", b.action))
+		}
+		if checks && !b.builtin {
+			validator := validators[b.action]
+			if validator == nil {
+				validator = blockArgChecks[b.action]
+			}
+			if validator != nil {
+				if err := validator.validate(b.args); err != nil {
+					t.warn(b, fmt.Sprintf("arguments for %q: %v", b.action, err))
+				}
+			}
 		}
 		if b.action == "client.mode.enter" {
 			a, _ := b.args.(M)
@@ -331,6 +343,14 @@ func paletteActions(actions []M) M {
 
 var localPaletteActions = paletteActions(blockActions)
 
+var blockArgChecks = func() map[string]*actionValidator {
+	checks := map[string]*actionValidator{}
+	for _, a := range blockActions {
+		checks[str(a, "name")] = newActionValidator(a["args"])
+	}
+	return checks
+}()
+
 func (d *Server) keymap(peer *Peer, p M) (M, error) {
 	if id := str(p, "client_id"); id != "" && id != peer.ID {
 		return nil, badRequest("expected this client's ID")
@@ -382,9 +402,14 @@ func (d *Server) keymap(peer *Peer, p M) (M, error) {
 	if e := table.layers(asMaps(p, "overrides"), names, false); e != nil {
 		return nil, e
 	}
-	table.finish(result, len(offered) > 0)
 	if _, ok := p["actions"]; ok {
 		peer.offerActions(offered)
 	}
+	// The table now owns a snapshot of this request. Do schema work
+	// without holding up terminal input or a subsequent keymap request.
+	validators := d.config.argChecks
+	d.Unlock()
+	defer d.Lock()
+	table.finish(result, len(offered) > 0, validators)
 	return result, nil
 }

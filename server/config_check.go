@@ -28,11 +28,11 @@ func configReport(file string) (M, error) {
 	value, metaErr := r.invoke("_metadata")
 	r.meta, _ = value.(M)
 	r.finishSettings()
-	diagnostics := r.diagnostics
 	if err == nil {
 		err = metaErr
 	}
 	keysErr := r.readKeys()
+	diagnostics := r.diagnostics
 	if err == nil {
 		err = keysErr
 	}
