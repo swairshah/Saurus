@@ -313,10 +313,31 @@ Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `-
 - For a running local Rex server, choose **Use Rex on This Mac** to fill its standard socket. Local and tailnet endpoints may serve different sessions. For a nonstandard socket, use **Add Remote Host** with `unix:///absolute/path/to/server.sock`. The CLI accepts `./dist/saurus -S unix:///absolute/path/to/server.sock ls`. Use an isolated profile to experiment. A connected client can take ownership of a visible pane, resize it and change server state. Saurus detects the server at connection time. With Rex, `saurus do` runs Lua in the CLI process, including `rex.exec` and `rex.exec.start`. Use `rex.exec.session` for a command in a detached server PTY.
 - For SSH, put the matching `saurus` executable in the remote noninteractive PATH. Use **Add Remote Host** with an SSH alias or run `./dist/saurus -S ssh://user@host:2222 ls`. The app uses batch-mode OpenSSH. Configure host verification and key authentication in your normal SSH client first. Use `./dist/saurus -S ssh://alias cp file :path` to copy a file.
 - In **Settings → Remote Hosts** select System to use OpenSSH’s normal agent configuration or select a provider or custom socket for new SSH connections and forwards. **Check** asks the selected agent how many keys it offers. Only the count is displayed. A CLI process outside the app can use `SAURUS_SSH_AGENT_SOCKET=/absolute/path/to/socket`. This selects a local authentication agent. It does not enable agent forwarding.
-- **Forward Port** accepts a local and target port, for example `8080:3000`. You can also use `./dist/saurus forward new -L 8080:127.0.0.1:3000` or `-R` for the reverse direction. Saurus server forwarding supports loopback TCP addresses and Unix sockets. Stop the command to release the mapping. SSH connections use the system SSH client for forwarding.
+- Click a localhost link in a remote terminal to open it on this Mac. Saurus uses a free local port and reuses the same forward for subsequent links to that service. Click **Copy Link** in the notice to copy the local URL.
 - For the embedded Tailscale node, see **Settings → Server**. It starts disabled. An enabled node has independent sign-in state and needs tailnet HTTPS for the endpoint. Use `./dist/saurus -S https://your-machine.your-tailnet.ts.net ls` from a permitted device. Default access is restricted to matching untagged Tailscale accounts and explicitly paired devices. **A connected device can run commands as you and access files.** Only approve trusted devices. Avoid broad tailnet access.
 - Device pairing uses a Saurus-specific expiring link. On the other device use `saurus pair -`, paste the link and finish stdin. Compare the displayed codes before approving. Remove a pairing in Server settings. Revoking a pairing does not remove access independently granted to a same-account device. The pairing flow has been tested with simulated identities only.
 - The two Linux releases statically link libghostty-vt 1.1.0, including terminal snapshots and key encoding. The optional pure Go build has reduced snapshot support. The desktop app requires macOS.
+
+### Open or share a service
+
+With a remote session selected, use **Forward Port…** in the command palette. Enter a port, a `host:port` pair, or an HTTP or HTTPS URL. Use `8080:3000` to listen specifically on local port 8080 and connect to remote port 3000. For a running forward, press Return to open it or Option-Return to close it. **Close Port Forward…** lists the app’s forwards across all hosts. Saved ports in **Settings → Remote Hosts** still use the same port on both sides.
+
+Use the following commands in separate terminals. Replace `HOST` with the remote endpoint, `SESSION` with the session label or ID, and `BLOCK` with a terminal label or ID. Keep the command running while using its URL. Press Ctrl-C to release the forward.
+
+```sh
+# Open the remote web app in this Mac’s browser.
+./dist/saurus -S HOST forward open -s SESSION 'http://localhost:3000/docs?q=one#intro'
+
+# Print a local URL for the service listening in a remote terminal.
+./dist/saurus -S HOST forward open --url-only BLOCK
+
+# Give the remote session a URL for a service running on this Mac.
+./dist/saurus -S HOST forward share -s SESSION 3000
+```
+
+If several ports are listening in the terminal, select one by running `forward open` with a specific port. You can also supply a hostname or a bracketed IPv6 address with a port. Paths, queries and fragments stay in the generated URL. Forwarding leaves HTTPS certificates unchanged, so the certificate must be valid for the hostname used in the browser.
+
+Both commands default to a free loopback port. Use `--port` for a fixed listening port. **Using `--bind '*'` exposes the listener to other machines that can reach it.** Over SSH, `open` and `share` need the remote `saurus` command and OpenSSH Unix socket forwarding. For explicit TCP or Unix socket mappings, use `forward new -L 8080:127.0.0.1:3000` or `-R` for the reverse direction.
 
 ### Recovering port forwards
 
