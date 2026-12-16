@@ -40,7 +40,7 @@ func resumeEnvironment(raw []byte, keep map[string]bool) map[string]string {
 }
 
 func reservedResumeEnv(key string) bool {
-	return key == "OSC7577_TOKEN" || strings.HasPrefix(key, "SAURUS_") || strings.HasPrefix(key, "REX_") || strings.HasPrefix(key, "GHOSTTY_")
+	return key == "OSC7577_TOKEN" || key == "SSH_AUTH_SOCK" || strings.HasPrefix(key, "SAURUS_") || strings.HasPrefix(key, "REX_") || strings.HasPrefix(key, "GHOSTTY_")
 }
 
 func allowedResumeEnv(rule M, key string) bool {

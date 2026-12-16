@@ -164,7 +164,7 @@ func TestResumeScopedEnvironment(t *testing.T) {
 	if len(env) != 2 || env["FOO"] != "abc=def" || env["PATH"] != "/test" {
 		t.Fatal(env)
 	}
-	for _, reserved := range []string{"OSC7577_TOKEN", "SAURUS_BLOCK", "REX_CONFIG", "GHOSTTY_SHELL_FEATURES"} {
+	for _, reserved := range []string{"OSC7577_TOKEN", "SSH_AUTH_SOCK", "SAURUS_BLOCK", "REX_CONFIG", "GHOSTTY_SHELL_FEATURES"} {
 		if allowedResumeEnv(M{"env": M{reserved: "keep"}}, reserved) {
 			t.Fatal(reserved)
 		}

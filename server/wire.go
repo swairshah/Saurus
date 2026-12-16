@@ -352,6 +352,7 @@ func serve(opts serverOptions) error {
 	}
 	defer ln.Close()
 	d := newServer()
+	defer d.agents.cleanup()
 	defer d.removeRexdTempLink()
 	d.opts = opts
 	if err := d.web.load(opts.origins); err != nil {

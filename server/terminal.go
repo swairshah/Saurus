@@ -31,6 +31,7 @@ type Block struct {
 	PluginMethods                   []string `json:"plugin_methods,omitempty"`
 	audio                           *audioPipe
 	forward                         *forwarding
+	agentPath                       string
 	Step                            string `json:"step,omitempty"`
 	Generation                      int    `json:"generation,omitempty"`
 	clip                            clip
@@ -95,6 +96,7 @@ func (b *Block) kill() {
 		return
 	}
 	b.closed = true
+	b.removeAgentLink()
 	b.endAudio()
 	if b.forward != nil {
 		b.forward.close()
@@ -501,10 +503,18 @@ func (d *Server) spawn(b *Block, o M) error {
 		b.token = newToken()
 		env = append(env, "OSC7577_TOKEN="+b.token)
 	}
+	// Explicit environment overrides and removals belong to the caller.
+	if _, specified := obj(o, "env")["SSH_AUTH_SOCK"]; !specified {
+		if err := d.agents.terminal(b, b.Session); err != nil {
+			return fmt.Errorf("prepare SSH agent socket: %w", err)
+		}
+		env = append(env, "SSH_AUTH_SOCK="+b.agentPath)
+	}
 	command.Env = env
 	started := time.Now()
 	f, err := pty.StartWithSize(command, &pty.Winsize{Cols: uint16(b.Cols), Rows: uint16(b.Rows)})
 	if err != nil {
+		b.removeAgentLink()
 		return err
 	}
 	b.PID = command.Process.Pid
@@ -650,6 +660,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		d.Lock()
 		defer d.Unlock()
 		b.Exited = true
+		b.removeAgentLink()
 		b.ExitCode = command.ProcessState.ExitCode()
 		f.Close()
 		b.vt.Close()

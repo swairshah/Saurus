@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 const tunnel = "com.superlogical.tunnel"
 
 type forwarding struct {
+	agent                    *agentRoute
 	away                     M
 	pending                  sync.Map
 	ctx                      context.Context
@@ -78,17 +80,33 @@ func forwardEndpoint(a M, listen bool) (network, address string, e error) {
 	}
 	return "tcp", net.JoinHostPort(ip.String(), strconv.Itoa(int(port))), nil
 }
-func newTunnel(p *Peer, host, sid string, spec M) (*Block, error) {
+func (d *Server) newTunnel(p *Peer, sid string, spec M) (*Block, error) {
 	a := obj(spec, "options")
 	listen := str(spec, "flavor") == tunnel+".listen"
+	var route *agentRoute
+	var network, addr string
 	if flag(a, "ssh_agent", false) {
-		return nil, fmt.Errorf("SSH agent forwarding is unsupported")
-	}
-	network, addr, e := forwardEndpoint(a, listen)
-	if e != nil {
-		return nil, e
+		if !listen || a["path"] != nil || a["address"] != nil || a["host"] != nil || a["port"] != nil {
+			return nil, badRequest("SSH agent forwarding requires an automatic Unix listener")
+		}
+		link, err := d.agents.session(sid)
+		if err != nil {
+			return nil, err
+		}
+		network, addr = "unix", d.agents.path("f", sid)
+		if target, _ := os.Readlink(link); target == addr {
+			return nil, &requestError{"conflict", "session already has a forwarded SSH agent", 409}
+		}
+		route = &agentRoute{link: link, fallback: d.agents.fallback}
+	} else {
+		var err error
+		network, addr, err = forwardEndpoint(a, listen)
+		if err != nil {
+			return nil, err
+		}
 	}
 	f := &forwarding{
+		agent:   route,
 		network: network, addr: addr, path: str(a, "path"),
 		clientAddr: str(a, "client_address"), clientTarget: str(a, "client_target"),
 		lastOwner: p.ID, principal: p.principal(),
@@ -100,9 +118,15 @@ func newTunnel(p *Peer, host, sid string, spec M) (*Block, error) {
 		}
 		f.l = l
 		f.addr = l.Addr().String()
+		if route != nil {
+			if err := replaceAgentLink(route.link, f.addr); err != nil {
+				l.Close()
+				return nil, err
+			}
+		}
 	}
 	f.ctx, f.cancel = context.WithCancel(context.Background())
-	b := &Block{ID: id("block"), Placement: "detached", Host: host, Session: sid, Owner: p.ID, Creator: tunnel, Flavor: str(spec, "flavor"), Label: str(spec, "label"), forward: f}
+	b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: p.ID, Creator: tunnel, Flavor: str(spec, "flavor"), Label: str(spec, "label"), forward: f}
 	return b, nil
 }
 
@@ -120,6 +144,9 @@ func (f *forwarding) release() {
 
 func (f *forwarding) close() {
 	f.release()
+	if f.agent != nil {
+		f.agent.restore(f.addr)
+	}
 	if f.l != nil {
 		f.l.Close()
 	}
@@ -149,6 +176,9 @@ func (f *forwarding) info() M {
 	}
 	if f.path != "" {
 		r["requested_path"] = f.path
+	}
+	if f.agent != nil {
+		r["ssh_agent"] = true
 	}
 	if f.clientAddr != "" {
 		r["client_address"] = f.clientAddr

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -262,6 +263,7 @@ type State struct {
 	HostID   string     `json:"host_id"`
 }
 type Server struct {
+	agents        agentDirectory
 	rexdTempLink  string
 	deviceBackend audioBackend
 	audioDevices  map[bool]*audioPipe
@@ -334,6 +336,13 @@ func (d *Server) tidy() {
 					}
 					if b.plugin != nil && b.Session != s.ID {
 						b.notifyPlugin("session_attached", M{"session_id": s.ID, "block_id": b.ID})
+					}
+					if b.agentPath != "" && b.Session != s.ID {
+						if err := d.agents.terminal(b, s.ID); err != nil {
+							// Never retain the previous session's agent after a move.
+							b.removeAgentLink()
+							slog.Warn("could not move terminal agent link", "error", err)
+						}
 					}
 					b.Session = s.ID
 					d.pluginFocus(s, w, b)

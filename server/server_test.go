@@ -40,6 +40,7 @@ func setup(t *testing.T) fixture {
 		for _, b := range d.blocks {
 			b.kill()
 		}
+		d.agents.cleanup()
 		close(d.config.stop)
 		close(p.done)
 	})

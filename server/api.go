@@ -552,7 +552,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			return done("block_created")
 		}
 		if flavor := str(p, "flavor"); flavor == tunnel+".dial" || flavor == tunnel+".listen" {
-			b, err := newTunnel(peer, d.HostID, sid, p)
+			b, err := d.newTunnel(peer, sid, p)
 			if err != nil {
 				return nil, err
 			}
