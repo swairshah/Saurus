@@ -271,13 +271,29 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	for bid, b := range blocks {
 		maps.Copy(b, d.details[bid])
 	}
+	result := M{"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}
+	if exits := d.prunePanes(blocks); len(exits) != 0 {
+		result["successful_exits"] = exits
+	}
+	return result, nil
+}
+
+// The public bridge coalesces events. A short-lived terminal can disappear
+// between two snapshots, leaving no exited block for the Mac to observe.
+func (d *publicDesktop) prunePanes(blocks map[string]M) []string {
+	var exits []string
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for bid := range d.details {
 		if blocks[bid] == nil {
+			if num(d.exits[bid], "exit_code", -1) == 0 {
+				exits = append(exits, bid)
+			}
 			delete(d.details, bid)
 			delete(d.sizes, bid)
 		}
 	}
-	return M{"type": "state", "live_programs": true, "sizes_on_watch": true, "prepare_tab": true, "state": M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config}, nil
+	return exits
 }
 func (d *publicDesktop) rememberDirectory(method string, params, result M) {
 	if method == "session.create" {

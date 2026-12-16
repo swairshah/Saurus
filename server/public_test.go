@@ -195,3 +195,20 @@ func TestPublicEventDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDesktopReportsOnlySuccessfulAutoCloseOnce(t *testing.T) {
+	d := &publicDesktop{
+		publicClient: &publicClient{exits: map[string]M{
+			"ok": {"exit_code": float64(0)}, "failed": {"exit_code": float64(1)},
+			"held": {"exit_code": float64(0)}, "unknown": {},
+		}},
+		details: map[string]M{"ok": {}, "failed": {}, "held": {}, "manual": {}, "unknown": {}},
+	}
+	live := map[string]M{"held": {}}
+	if exits := d.prunePanes(live); len(exits) != 1 || exits[0] != "ok" {
+		t.Fatalf("unexpected completions: %v", exits)
+	}
+	if exits := d.prunePanes(live); len(exits) > 0 || len(d.details) != 1 {
+		t.Fatalf("duplicate completions: %v, details: %v", exits, d.details)
+	}
+}
