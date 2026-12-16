@@ -33,6 +33,7 @@ type publicDesktop struct {
 	startingDirs   map[string]string
 	sizes          map[string]terminalSizeRequest
 	streams        map[string]*terminalStream
+	background     backgroundPanes
 	previews       map[string]*prefetchedPane
 	previewSession string
 	openSlots      chan struct{}
@@ -416,7 +417,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		if candidate = prior.candidate.Load(); candidate != nil {
 			screen, current = batch.probeGrid(sid, bid)
 		}
-	} else if bid != "" && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
+	} else if bid != "" && !d.background[bid].paused() && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
 		if strings.HasPrefix(d.endpoint, "https://") {
 			d.upgrade = d.startTerminalDial()
@@ -461,8 +462,18 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			desired[bid] = true
 		}
 	}
+	selected := str(p, "prefetch_session_id")
+	background := backgroundPanes{}
 	var planned []*terminalOpen
 	for bid := range desired {
+		if prior := d.streams[bid]; prior != nil {
+			background.retain(d.background, selected, prior.sid, bid)
+		} else if parked := d.background[bid]; parked.paused() {
+			background.retain(d.background, selected, parked.session, bid)
+			if background[bid].paused() {
+				continue
+			}
+		}
 		var resize M
 		if args := obj(obj(p, "sizes"), bid); len(args) != 0 && d.streams[bid] == nil {
 			var err error
@@ -491,8 +502,13 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			d.probedGrid = nil
 			continue
 		}
+		background.retain(d.background, selected, sid, bid)
 		if interactive {
 			mode = "interactive"
+		} else if d.background[bid].paused() {
+			// The existing control connection still owns the grid or is
+			// waiting for it. Restore data without changing that order.
+			mode = ""
 		}
 		planned = append(planned, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize})
 	}
@@ -506,6 +522,12 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			changes.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
 		}
 	}
+	for bid, pane := range d.background {
+		if pane.paused() && !desired[bid] {
+			changes.add("session.disown_block", M{"session_id": pane.session, "block_ids": []string{bid}})
+		}
+	}
+	d.background = background
 	var opens, promoted []*terminalOpen
 	for _, o := range planned {
 		preview := d.previews[o.bid]
@@ -846,6 +868,15 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					return fmt.Errorf("terminal stream: %w", chunk.err)
 				}
 				d.refreshSoon()
+				continue
+			}
+			// Detach only the data socket. State, completion events and
+			// size ownership belong to the control connection. Removing
+			// the source first fences both late output and the close error.
+			if !chunk.replay && (handoff == nil || handoff.old != chunk.source) &&
+				d.background.pause(chunk.id, len(chunk.data)) {
+				delete(d.streams, chunk.id)
+				chunk.source.c.Close()
 				continue
 			}
 			kind := "output"

@@ -53,6 +53,7 @@ type Peer struct {
 	out            chan []byte
 	done           chan struct{}
 	watch          map[string]*Block
+	background     backgroundPanes
 	gui            bool
 	notices        bool
 	restoreSession string
@@ -191,7 +192,7 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 func (d *Server) output(b *Block, data []byte) {
 	var packet []byte
 	for _, p := range d.peers {
-		if p.watch[b.ID] != nil {
+		if p.watch[b.ID] != nil && !p.background.pause(b.ID, len(data)) {
 			if packet == nil {
 				packet = encoded(M{"type": "output", "block_id": b.ID, "data": data})
 			}

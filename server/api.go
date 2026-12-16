@@ -224,10 +224,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "saurus.watch":
 		changes := ownershipChanges{}
 		desired := map[string]*Block{}
+		selected := str(p, "prefetch_session_id")
+		background := backgroundPanes{}
 		for _, v := range list(p, "blocks") {
 			k, _ := v.(string)
 			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal {
 				desired[k] = b
+				background.retain(peer.background, selected, b.Session, k)
+				resuming := peer.background[k].paused() && !background[k].paused()
 				// A full-screen app patches absolute cells on the owner's grid.
 				// Only the foreground viewer may change that grid on handoff.
 				size := b.desired[peer.ID]
@@ -238,6 +242,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 					if peer.watch[k] == nil {
 						b.viewers.Add(1)
 					}
+				}
+				if peer.watch[k] == nil || take || resuming {
 					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot(b.desired[peer.ID])}))
 				}
 			}
@@ -250,7 +256,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				b.viewers.Add(-1)
 			}
 		}
-		peer.watch = desired
+		peer.watch, peer.background = desired, background
 		changes.publish(d)
 		return ok, nil
 	case "saurus.selection":

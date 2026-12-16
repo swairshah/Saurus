@@ -599,8 +599,9 @@ final class Host: Identifiable {
       } else {
         subscribeReadyPanes()
       }
-    } else if supportsTabPreparation, returningToSession, !ids.isDisjoint(with: previouslyReady) {
-      // A retained tab has no new mount callback to move read-ahead back.
+    } else if returningToSession, !ids.isDisjoint(with: previouslyReady) {
+      // Retained views have no new mount callback. Tell either server which
+      // session should resume live output, even if the set of grids is unchanged.
       subscribeReadyPanes()
     }
   }
@@ -612,7 +613,7 @@ final class Host: Identifiable {
     deferredRelease = nil
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
     var request: Object = ["blocks": ready]
-    if supportsTabPreparation, workspace?.host === self, !watching.isEmpty, let session {
+    if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
     }
     if !sizes.isEmpty {

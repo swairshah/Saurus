@@ -58,6 +58,7 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 		for _, peer := range d.peers {
 			if peer.watch[id] != nil {
 				delete(peer.watch, id)
+				delete(peer.background, id)
 				b.viewers.Add(-1)
 			}
 		}
