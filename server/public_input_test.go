@@ -122,3 +122,42 @@ func TestOrderedTerminalResizes(t *testing.T) {
 		}
 	}
 }
+
+func TestIndependentDividerWrites(t *testing.T) {
+	views := map[string]M{"work": {"windows": []any{M{"layers": []any{M{
+		"blocks": []any{M{"block_id": "a"}, M{"block_id": "b"}, M{"block_id": "c"}},
+		"layout": M{"split": M{"split_id": "outer", "direction": "horizontal",
+			"before": M{"block_id": "a"}, "after": M{"split": M{"split_id": "inner",
+				"direction": "vertical", "before": M{"block_id": "b"}, "after": M{"block_id": "c"}}}}},
+	}}}}}}
+	move := M{"block_id": "a", "split_id": "inner", "ratio": 0.63}
+	got := liveDivider(views, "work", move)
+	if str(got, "session_id") != "work" || str(got, "direction") != "vertical" ||
+		str(got, "before_block_id") != "b" || str(got, "after_block_id") != "c" || got["ratio"] != 0.63 {
+		t.Fatal("misaddressed divider", got)
+	}
+	for _, incompatible := range []M{
+		{"session_id": "elsewhere"}, {"block_id": "gone"}, {"split_id": "closed"},
+		{"delta": .2}, {"ratio": nil}, {"before_block_id": "b"},
+	} {
+		p := fields(move, "block_id split_id ratio")
+		for k, v := range incompatible {
+			p[k] = v
+		}
+		if liveDivider(views, "work", p) != nil {
+			t.Fatalf("unsafe divider request %v", p)
+		}
+	}
+	writes := map[string]pendingWrite{"key": {ordered: true}, "split": {divider: "outer"}}
+	if !canPassDivider("inner", writes) || canPassDivider("outer", writes) ||
+		!canPassWrites("block.method", M{"method": "resize"}, true, writes) ||
+		canPassWrites("session.move_block", M{}, false, writes) {
+		t.Fatal("incorrect ordering for independent divider, grid or layout changes")
+	}
+	for _, barrier := range []pendingWrite{{launch: "new", ordered: true}, {}} {
+		writes["wait"] = barrier
+		if canPassDivider("inner", writes) {
+			t.Fatal("bypassed a launch or unordered input")
+		}
+	}
+}

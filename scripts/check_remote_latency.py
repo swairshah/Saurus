@@ -398,6 +398,50 @@ def ordered_resizes():
             assert elapsed < 3 * rtt, elapsed
 
 
+def input_during_divider_move():
+    # Hold all replies, including the first layout revision. The independent
+    # CLI must see the divider, both grid sizes and the input before release.
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate) as address:
+        shell = ["--json", "--shell=none", "--", "/bin/sh", "-c",
+                 "stty raw -echo; printf 'ready>'; exec /bin/cat"]
+        first = json.loads(lab("new", "split", *shell))["initial_windows"][0]["block_ids"][0]
+        second = json.loads(lab("split", "--split", "right", "-b", first, *shell))["block_ids"][0]
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            state = until(lambda m: m["type"] == "state")["state"]
+            layer = state["sessions"][0]["windows"][0]["layers"][0]
+            split = layer["layout"]["split_id"]
+            send("saurus.watch", blocks=[first, second])
+            for bid in (first, second):
+                until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            gate.clear()
+            try:
+                drag = send.start("session.resize_pane", block_id=first, split_id=split, ratio=.625)
+                requests = [send.start("block.method", block_id=bid, method="resize",
+                                       args=dict(cols=cols, rows=24, cell_width_px=9, cell_height_px=18))
+                            for bid, cols in ((first, 75), (second, 45))]
+                key = send.start("block.method", block_id=first, method="write", args={"data": "free"})
+                deadline = time.monotonic() + 2
+                while "ready>free" not in lab("capture", "-b", first, "--trim"):
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("typing waited for a layout reply")
+                    time.sleep(.02)
+                for bid, cols in ((first, 75), (second, 45)):
+                    assert json.loads(lab("block", "call", "size", "-b", bid))["columns"] == cols
+                result = json.loads(lab("session", "inspect", "split", "--json"))
+                assert result["windows"][0]["layers"][0]["layout"]["split"]["ratio"] == .625
+            finally:
+                gate.set()
+            assert send.finish(drag)["revision"] > 0
+            for token in requests:
+                assert send.finish(token) == {}
+            assert send.finish(key)["bytes_written"] == 4
+            assert lab("capture", "-b", second, "--trim").strip() == "ready>"
+            print("Both grids and the key reached Rex before any divider reply was released.")
+
+
 def forwarded_input(server):
     # Interleave a direct write, a forwarded shortcut and a local Lua
     # fallback. A release must never pass its press or run a second callback.
@@ -1146,6 +1190,7 @@ if __name__ == "__main__":
     many_sessions(restore=True)
     ordered_input()
     ordered_resizes()
+    input_during_divider_move()
     input_during_handoff()
     recover_stream()
     prefetch_input()

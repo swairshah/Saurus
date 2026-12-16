@@ -16,6 +16,7 @@ type pendingWrite struct {
 	receipts []writeReceipt
 	preview  *prefetchedPane
 	launch   string
+	divider  string
 }
 
 // Only a live terminal can use the terminal resize action. In particular,
@@ -34,6 +35,36 @@ func (d *publicDesktop) orderedInput(p M, watchedSID string) bool {
 			first(str(p, "session_id"), watchedSID) == watchedSID
 	}
 	return false
+}
+
+// Absolute ratios for distinct splits are independent of each other
+// and of PTY measurements. Keep requests for the same split serialized.
+// A resize with a relative delta or no attached view takes the normal path.
+func liveDivider(views map[string]M, sid string, p M) M {
+	if sid == "" || first(str(p, "session_id"), sid) != sid || str(p, "split_id") == "" ||
+		p["before_block_id"] != nil || p["ratio"] == nil || p["delta"] != nil {
+		return nil
+	}
+	bid := str(p, "block_id")
+	w := windowFor(views[sid], bid)
+	if w == nil {
+		return nil
+	}
+	args, err := resizeArguments(w, bid, p)
+	if err != nil {
+		return nil
+	}
+	args["session_id"] = sid
+	return args
+}
+
+func canPassDivider(split string, writes map[string]pendingWrite) bool {
+	for _, w := range writes {
+		if w.launch != "" || w.divider == split || !w.ordered && w.divider == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // AppKit measures the original half of a split before the new view is

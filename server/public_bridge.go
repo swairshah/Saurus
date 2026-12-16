@@ -1233,16 +1233,20 @@ func interactiveWrite(p M) bool {
 }
 
 func (d *publicDesktop) inputParameters(p M, watchedSID string) (M, error) {
-	if watchedSID != "" {
-		return blockParameters(watchedSID, str(p, "block_id"), p)
-	}
-	sid, _, bid, err := d.scope(p)
-	if err != nil {
-		return nil, err
+	sid, bid := watchedSID, str(p, "block_id")
+	if sid == "" {
+		var err error
+		sid, _, bid, err = d.scope(p)
+		if err != nil {
+			return nil, err
+		}
 	}
 	args, err := blockParameters(sid, bid, p)
 	if err == nil && str(p, "method") == "resize" {
 		a := obj(args, "args")
+		// A live resize may overlap snapshot's removal of closed panes.
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		d.sizes[bid] = terminalSizeRequest{
 			cols: int(num(a, "columns", 0)), rows: int(num(a, "rows", 0)),
 			width: int(num(a, "cell_width_px", 0)), height: int(num(a, "cell_height_px", 0)),
@@ -1285,6 +1289,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	// Snapshots and handoffs share one control reader. While one is pending,
 	// writes to watched terminals and replies on the desktop queue can flow.
 	var refreshed chan struct{}
+	var published map[string]M
 	var state M
 	var refreshErr error
 	var handoff *gridHandoff
@@ -1296,6 +1301,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		<-refreshed
 		refreshed = nil
+		published = nil
 		if m := mounting; m != nil {
 			mounting = nil
 			if refreshErr != nil {
@@ -1438,6 +1444,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			}
 		case <-schedule:
 			due = nil
+			// Snapshot replaces entries in views. The previous, immutable
+			// views still describe the dividers currently drawn by AppKit.
+			published = maps.Clone(d.views)
 			refreshed = make(chan struct{})
 			go func(done chan struct{}) {
 				state, refreshErr = d.snapshot(false, nil)
@@ -1537,6 +1546,25 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if s := d.streams[bid]; s != nil {
 				watchedSID = s.sid
 			}
+			if method == "session.resize_pane" && d.streams[bid] != nil &&
+				(refreshed == nil || published != nil) && canPassDivider(str(p, "split_id"), writes) {
+				views := published
+				if views == nil {
+					views = d.views
+				}
+				if args := liveDivider(views, watchedSID, p); args != nil {
+					id, err := d.sendControl("desktop:", method, args)
+					if err != nil {
+						return err
+					}
+					pending[id] = msg["id"]
+					writes[id] = pendingWrite{divider: str(p, "split_id")}
+					if stalled == nil {
+						stalled = time.After(12 * time.Second)
+					}
+					continue
+				}
+			}
 			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
 			if len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
 				deferred <- msg
@@ -1552,8 +1580,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				continue
 			}
 			readOnly := method == "block.method" && desktopRead(p)
+			liveResize := ordered && str(p, "method") == "resize" && published != nil
 			if refreshed == nil || method != "block.method" || first(str(p, "session_id"), watchedSID) != watchedSID ||
-				(str(p, "method") != "write" && str(p, "method") != "input" && !readOnly) {
+				(str(p, "method") != "write" && str(p, "method") != "input" && !readOnly && !liveResize) {
 				watchedSID = ""
 			}
 			if watchedSID == "" {
@@ -1610,7 +1639,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				// Older hosts still need a reply before each subsequent resize.
 				if input && !readOnly && (d.streams[str(p, "block_id")] != nil || str(p, "method") != "set_theme") {
 					write := pendingWrite{ordered: ordered, receipts: receipts, preview: preview}
-					if str(p, "method") == "resize" && d.launchTicket != nil && d.preparing(d.prepared) &&
+					if str(p, "method") == "resize" && refreshed == nil && d.launchTicket != nil && d.preparing(d.prepared) &&
 						bid != d.prepared && d.streams[bid] != nil {
 						write.launch = d.prepared
 					}
