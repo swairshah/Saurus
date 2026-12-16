@@ -52,19 +52,22 @@ func logLua(L *lua.LState) int {
 }
 
 func (r *Runtime) diagnostic(L *lua.LState) int {
-	severity, source, message := L.CheckString(1), L.CheckString(2), L.CheckString(3)
+	r.reportDiagnostic(L.CheckString(1), L.CheckString(2), L.CheckString(3), L.OptString(4, ""))
+	return 0
+}
+
+func (r *Runtime) reportDiagnostic(severity, source, message, mode string) {
 	if r.scriptMode {
 		r.scriptLog(fmt.Sprintf("%s %s: %s", severity, source, message))
 	} else if r.peer == nil {
 		item := M{"source": source, "severity": severity, "message": message}
-		if mode := L.OptString(4, ""); mode != "" {
+		if mode != "" {
 			item["mode"] = mode
 		}
 		r.diagnostics = append(r.diagnostics, item)
 	} else {
 		slog.Warn(message, "source", source)
 	}
-	return 0
 }
 
 func (r *Runtime) scriptLog(msg string) {

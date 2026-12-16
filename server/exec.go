@@ -219,13 +219,16 @@ func (r *Runtime) handle(L *lua.LState, p *luaProcess) int {
 }
 
 func commandFor(argv []string, options M) (*exec.Cmd, error) {
-	cwd := expand(str(options, "cwd"))
-	if cwd != "" && !filepath.IsAbs(cwd) {
-		var e error
-		cwd, e = filepath.Abs(cwd)
-		if e != nil {
-			return nil, e
+	cwd := str(options, "cwd")
+	if cwd != "" {
+		if _, e := os.Stat(cwd); e != nil {
+			return nil, fmt.Errorf("%s: working directory: %w", argv[0], e)
 		}
+		absolute, e := filepath.Abs(cwd)
+		if e != nil {
+			return nil, fmt.Errorf("%s: working directory: %w", argv[0], e)
+		}
+		cwd = absolute
 	}
 	env := map[string]string{}
 	if !flag(options, "clear_env", false) {
@@ -264,7 +267,7 @@ func commandFor(argv []string, options M) (*exec.Cmd, error) {
 			}
 		}
 		if found == "" {
-			return nil, fmt.Errorf("%s: command not found", binary)
+			return nil, fmt.Errorf("%s: executable file not found in PATH", binary)
 		}
 		binary = found
 	}
@@ -292,30 +295,11 @@ func jobResult(code int, timedOut, truncated bool) M {
 }
 
 func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
-	args := L.CheckTable(1)
-	argv := []string{}
-	for i := 1; i <= args.Len(); i++ {
-		arg, ok := args.RawGetInt(i).(lua.LString)
-		if !ok {
-			return push(L, nil, fmt.Errorf("expected a list of strings"))
-		}
-		argv = append(argv, string(arg))
+	req, err := r.readExec(L, async, session)
+	if err != nil {
+		return push(L, nil, err)
 	}
-	if len(argv) == 0 || argv[0] == "" {
-		return push(L, nil, fmt.Errorf("empty command"))
-	}
-	opts := M{}
-	callbacks := map[string]*lua.LFunction{}
-	if L.Get(2) != lua.LNil {
-		L.CheckTable(2).ForEach(func(k, v lua.LValue) {
-			key := k.String()
-			if fn, ok := v.(*lua.LFunction); ok && (key == "stdout" || key == "stderr") {
-				callbacks[key] = fn
-			} else {
-				opts[key] = fromLua(v, 0)
-			}
-		})
-	}
+	argv, opts, callbacks := req.argv, req.opts, req.callbacks
 	if session {
 		result, err := r.sessionCommand(L, argv, opts)
 		return push(L, result, err)
@@ -354,7 +338,7 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 		if p.stdin != nil {
 			p.stdin.Close()
 		}
-		return push(L, nil, e)
+		return push(L, nil, fmt.Errorf("%s: %w", argv[0], e))
 	}
 	scope.jobs = append(scope.jobs, p)
 	timeout := num(opts, "timeout", 0)
