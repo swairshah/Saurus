@@ -572,13 +572,18 @@ def forwarded_input(server):
             print(f"{Path(server).name} {len(messages)*copies} consecutive input requests arrived in order.", flush=True)
 
 
-def desktop(server, rtt=.04, *, bash=None):
+def desktop(server, rtt=.04, *, bash=None, redraw=False):
     with endpoint(server) as lab, delayed(lab, rtt) as address:
         if bash:
             bash.start(lab)
         else:
+            # A shell can request a prompt redraw on SIGWINCH. The second
+            # viewer changes font size while the first keeps the PTY at 80x24.
+            prompt = r"\033]133;A;redraw=1\007user@server:~/play$ \033]133;B\007" if redraw else "user@server:~/play$ "
+            after = r"\033]133;C\007\r\nnext$ " if redraw else r"\nnext$ "
             lab("new", "reflow", "--shell=none", "--", "/bin/sh", "-c",
-                r"""read -r line; stty raw -echo; printf '\033c'; for i in 1 2 3 4 5 6 7; do printf '%100s\r\n' x; done; printf 'user@server:~/play$ '; dd bs=1 count=3 2>/dev/null; printf '\nnext$ '; exec /bin/cat""")
+                r"""read -r line; stty raw -echo; printf '\033c'; for i in 1 2 3 4 5 6 7; do printf '%100s\r\n' x; done; printf "$1"; dd bs=1 count=3 2>/dev/null; printf "$2"; exec /bin/cat""",
+                "reflow", prompt, after)
         bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
         cli = [SAURUS, "-S", lab.address, "--autostart=false"]
         with bridge(cli, lab.env) as (send, until):
@@ -600,7 +605,8 @@ def desktop(server, rtt=.04, *, bash=None):
             if bash:
                 bash.check(lab, until, proc.stdout)
             assert send("block.method", block_id=bid, method="size", args={})["columns"] == 80
-            print(f"Native Mac Ghostty displayed consecutive commands and prompts across a resize on {Path(server).name}.")
+            kind = "redraw-enabled" if redraw else "plain"
+            print(f"Native Mac Ghostty displayed consecutive commands and {kind} prompts across a resize on {Path(server).name}.")
 
 
 def first_wheel(server):
@@ -636,12 +642,15 @@ def replay_boundaries(server):
         cases = ((b"\x1b[48;2;22", b";43;33mhi"), (b"\x1b[2;", b"4Hhi"),
                  (b"\xe7\x95", b"\x8chi"), (b"\x1b]2;new", b" title\x07hi"),
                  (b"\x1b[?10", b"49h\x1b[Hhi"))
+        prompt = b"\x1bc\x1b]133;A;redraw=1\x07shell> \x1b]133;B\x07" + b"1234567890" * 6
+        trials = [(cols, head + start, start, tail)
+                  for cols, head in [(80, b"\x1bcshell>"), (46, prompt)] for start, tail in cases]
         program = f"""
 import os, tty
 tty.setraw(0)
 os.write(1, b"ready")
-for start, tail in {cases!r}:
-    for part in (b"\\x1bcshell>" + start, tail):
+for _, beginning, _, tail in {trials!r}:
+    for part in (beginning, tail):
         while os.read(0, 1) != b"g":
             pass
         os.write(1, part)
@@ -666,18 +675,23 @@ os.read(0, 1)
                     seen += b64decode(read_a(lambda m: m["type"] == "output")["data"])
                 assert seen == data
 
-            for start, tail in cases:
-                send_bytes(b"\x1bcshell>" + start)
-                b("saurus.watch", blocks=[bid])
+            for cols, beginning, start, tail in trials:
+                send_bytes(beginning)
+                grid = dict(cols=cols, rows=24, cell_width_px=8, cell_height_px=16)
+                b("saurus.watch", blocks=[bid], sizes={bid: grid})
                 snapshot = b64decode(read_b(lambda m: m["type"] == "replay")["data"])
                 assert snapshot.endswith(start), (start, snapshot[-60:])
+                assert b"shell>" in snapshot
+                if cols != 80:
+                    assert b"1234567890" * 6 in snapshot, snapshot[-240:]
+                    assert a("block.method", block_id=bid, method="size", args={})["columns"] == 80
                 send_bytes(tail)
                 seen = b""
                 while len(seen) < len(tail):
                     seen += b64decode(read_b(lambda m: m["type"] == "output")["data"])
                 assert seen == tail
                 b("saurus.watch", blocks=[])
-            print(f"{Path(server).name} preserved all five incomplete sequences through live attachment.")
+            print(f"{Path(server).name} preserved five partial sequences on both equal and narrower viewing grids.")
 
 
 def input_during_handoff():
@@ -1299,6 +1313,7 @@ if __name__ == "__main__":
         forwarded_input(server)
         replay_boundaries(server)
         desktop(server)
+        desktop(server, redraw=True)
         first_wheel(server)
         handoff(server)
         fullscreen(server)

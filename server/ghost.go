@@ -314,7 +314,10 @@ func (g *ghostScreen) replayRows(mode int) []byte {
 // any unfinished scalar or control sequence so the first live bytes are
 // interpreted just as they were on the PTY, even on a same-size attach.
 func (g *ghostScreen) replay() []byte {
-	result := g.replayRows(1)
+	return g.appendContinuation(g.replayRows(1))
+}
+
+func (g *ghostScreen) appendContinuation(result []byte) []byte {
 	if result == nil {
 		return nil
 	}
@@ -325,6 +328,34 @@ func (g *ghostScreen) replay() []byte {
 		result = append(result, C.GoBytes(unsafe.Pointer(data), C.int(n))...)
 	}
 	return result
+}
+
+// A viewer can have a different grid without resizing the PTY. The shell
+// will not get SIGWINCH, even when its last OSC 133 promised a redraw.
+// Suppress prompt clearing only for this final, viewer-local reflow. Real
+// PTY resizes earlier in the stream must keep their normal semantics.
+func (g *ghostScreen) fitPrompt(cols, rows int, size terminalSizeRequest) []byte {
+	if g.atGround() {
+		g.write([]byte("\x1b]133;C\x1b\\"))
+		g.resize(size.cols, size.rows)
+		g.write([]byte("\x1b]133;B\x1b\\"))
+		return g.replay()
+	}
+	// Never insert an OSC inside a partial codepoint or control sequence.
+	// Reflow just the complete cells on a fresh screen, then reattach the
+	// original parser's continuation exactly once.
+	cells := g.replayRows(1)
+	if cells == nil {
+		return nil
+	}
+	viewer := newScreen(cols, rows)
+	if viewer.ptr == nil {
+		return nil
+	}
+	defer viewer.free()
+	viewer.write(cells)
+	viewer.resize(size.cols, size.rows)
+	return g.appendContinuation(viewer.replayRows(1))
 }
 
 func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
@@ -365,6 +396,13 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 		if int(cols) != size.cols || int(rows) != size.rows {
 			if alternate && speculative {
 				return nil, true
+			}
+			if !alternate && screen.cursorAtPrompt() {
+				replay := screen.fitPrompt(int(cols), int(rows), size)
+				if replay == nil {
+					return nil, false
+				}
+				return append([]byte("\x1bc"), replay...), false
 			}
 			screen.resize(size.cols, size.rows)
 		}

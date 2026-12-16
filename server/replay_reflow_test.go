@@ -67,3 +67,46 @@ func TestReplaySoftWrap(t *testing.T) {
 		})
 	}
 }
+
+func TestReplayViewerPrompt(t *testing.T) {
+	const history = "previous command\r\noutput\r\n"
+	const prompt = "\x1b[32muser@server:\x1b[m~/play$ \x1b]133;B\als"
+	for _, tc := range []struct{ name, begin, end string }{
+		{"ready", "", ""},
+		{"unicode", "\xe7\x95", "\x8c"},
+		{"color", "\x1b[48;2;22", ";43;33m"},
+		{"title", "\x1b]2;new", " title\a"},
+		{"cursor", "\x1b[2;", "4H"},
+		{"mode", "\x1b[?20", "04h"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := newScreen(16, 6)
+			defer owner.free()
+			owner.write([]byte(history + "\x1b]133;A;redraw=1\a" + prompt + tc.begin))
+			frame := owner.render(3)
+			for _, cols := range []int{10, 16, 34} {
+				want := newScreen(16, 6)
+				defer want.free()
+				want.write([]byte(history + "\x1b]133;A;redraw=0\a" + prompt + tc.begin))
+				want.resize(cols, 7)
+				got := newScreen(cols, 7)
+				defer got.free()
+				replay := replaySnapshot(frame, terminalSizeRequest{cols: cols, rows: 7})
+				if !bytes.HasSuffix(replay, []byte(tc.begin)) {
+					t.Fatalf("lost partial input %q at %d columns", tc.begin, cols)
+				}
+				got.write(replay)
+				compareReflow(t, want, got, "different viewer grid")
+				for _, g := range []*ghostScreen{want, got} {
+					g.write([]byte(tc.end + "X"))
+					g.resize(25, 7)
+					g.write([]byte("Y"))
+				}
+				compareReflow(t, want, got, "live input after resize")
+			}
+			if !bytes.Equal(frame, owner.render(3)) {
+				t.Fatal("spectator changed the owner's terminal")
+			}
+		})
+	}
+}
