@@ -1232,7 +1232,9 @@ def row(i):
     return "\033[48;2;21;21;21m" + ("item " + str(i)).ljust(w, ".") + "\033[0m"
 emit("ready")
 wait(b"g")
-emit("\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[?25l\033[HTABLE")
+# Save the column just after TABLE before the second viewer joins.
+# The header's dimensions depend on restoring it after the handoff.
+emit("\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[?25l\033[1;6H\0337\033[HTABLE")
 if sys.argv[1] == "split":
     wait(b"b")
     emit(f" BACKGROUND {os.get_terminal_size().columns}")
@@ -1243,7 +1245,7 @@ deadline = time.monotonic() + 2
 while os.get_terminal_size().columns == 143 and time.monotonic() < deadline:
     time.sleep(.01)
 w, h = os.get_terminal_size()
-emit(f"\033[2J\033[HTABLE {w}x{h}\033[2;{h-1}r")
+emit(f"\033[2J\0338 {w}x{h}\033[HTABLE\033[2;{h-1}r")
 for i in range(1, h-1):
     emit(f"\033[{i+1};1H" + row(i))
 for i in range(h-1, h+19):
