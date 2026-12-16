@@ -119,6 +119,13 @@ func pretty(_ key: String) -> String {
 extension Workspace {
   func handle(_ event: NSEvent) -> Bool {
     if repeatForwardedKey(event) { return true }
+    // A leader, a one-shot mode or a newly opened picker can change how a
+    // held key resolves. Keep its repeats out of the new context.
+    if event.isARepeat {
+      if nonRepeatingPresses.contains(event.keyCode) { return true }
+    } else {
+      nonRepeatingPresses.remove(event.keyCode)
+    }
     let key = keyName(event)
     if key == "escape", let cancel = cancelSidebarDrag {
       cancel()
@@ -247,6 +254,7 @@ extension Workspace {
     case .pass:
       return defaultKey(key, event)
     case .prefix(let path):
+      nonRepeatingPresses.insert(event.keyCode)
       performSequence(path)
       return true
     case .run(let binding, let path):
@@ -258,9 +266,11 @@ extension Workspace {
       endSequence()
       let remoteName = action.hasPrefix("host:") ? remoteAction(action) : nil
       let metadata = (remoteName == nil ? local : host).config.object("actions")[remoteName ?? action]
-      if event.isARepeat, let spec = metadata as? Object, spec["repeats"] as? Bool != true
-      {
-        return true
+      let repeats = (metadata as? Object).map { $0["repeats"] as? Bool == true }
+        ?? (ClientActions.repeatable.contains(action) || !Self.offeredNames.contains(action))
+      if !repeats {
+        nonRepeatingPresses.insert(event.keyCode)
+        if event.isARepeat { return true }
       }
       if modes.last?.1 == true && action != "client.mode.exit" && action != "client.mode.exit_all" {
         modes.removeLast()
@@ -313,10 +323,14 @@ extension Workspace {
       return true
     }
     if key.hasPrefix("cmd+"), let n = Int(key.dropFirst(4)), n > 0 {
-      perform("client.tab.goto", ["index": n == 9 ? -1 : n])
+      if !event.isARepeat { perform("client.tab.goto", ["index": n == 9 ? -1 : n]) }
       return true
     }
     if let action = ShortcutBindings.defaultCommand(key, searching: search) {
+      if !ClientActions.repeatable.contains(action) {
+        nonRepeatingPresses.insert(event.keyCode)
+        if event.isARepeat { return true }
+      }
       perform(action)
       return true
     }

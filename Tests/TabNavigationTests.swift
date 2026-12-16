@@ -59,12 +59,14 @@ import Testing
     throw NSError(
       domain: "\(description): \(ws.notice) \(h.status) \(ws.tab?.name ?? "-")", code: 1)
   }
-  func press(_ text: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws {
+  func press(
+    _ text: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags, held: Bool = false
+  ) throws {
     let event = try #require(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1,
         windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
-        isARepeat: false, keyCode: code))
+        isARepeat: held, keyCode: code))
     #expect(ws.handle(event))
   }
   try await waitFor("connection") { h.connected && h.sessions.count == 2 }
@@ -72,7 +74,17 @@ import Testing
   let second = try #require(h.sessions.last?.tab)
   let originalID = try #require(first.focused?.id)
   ws.select(h, first)
+  let initial = ws.sidebar
+  try press("/", 44, .command)
+  try press("/", 44, .command, held: true)
+  #expect(ws.sidebar != initial)
+  try press("/", 44, .command)
+  #expect(ws.sidebar == initial)
   try press("\t", 48, .control)
+  #expect(ws.tab?.id == second.id)
+  try press("\t", 48, .control, held: true)
+  #expect(ws.tab?.id == first.id)
+  try press("\t", 48, .control, held: true)
   #expect(ws.tab?.id == second.id)
   try press("[", 33, [.command, .shift])
   #expect(ws.tab?.id == first.id)

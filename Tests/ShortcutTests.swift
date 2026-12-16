@@ -283,13 +283,15 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     "github": ("o", 31, "o", 31), "claude": ("i", 34, "a", 0),
     "checkpoints": ("z", 6, "c", 8), "snapshot": ("s", 1, "i", 34),
   ]
-  func press(_ letter: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws {
+  func press(
+    _ letter: String, _ code: UInt16, flags: NSEvent.ModifierFlags = [], held: Bool = false
+  ) throws {
     let text = flags.contains(.shift) ? letter.uppercased() : letter
     let event = try #require(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
-        characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        characters: text, charactersIgnoringModifiers: text, isARepeat: held, keyCode: code))
     try #require(ws.handle(event), "Key not handled: \(letter)")
   }
   func invoke(_ action: String) throws {
@@ -299,10 +301,13 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     try #require(ws.shortcuts.shortcuts[name] == expected, "Expected \(expected) for \(name)")
     if leader {
       try press("p", 35, flags: .command)
+      try press("p", 35, flags: .command, held: true)
       try #require(ws.sequence.keys == ["cmd+p"] && ws.palette == nil)
       try press(key, second)
+      try press(key, second, held: true)
     } else {
       try press(chord, code, flags: [.control, .option, .shift])
+      try press(chord, code, flags: [.control, .option, .shift], held: true)
     }
     #expect(ws.sequence.isEmpty)
   }

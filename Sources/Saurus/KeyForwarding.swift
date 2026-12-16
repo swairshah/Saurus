@@ -139,6 +139,7 @@ extension Workspace {
     return true
   }
   func releaseForwardedKey(_ event: NSEvent) -> Bool {
+    nonRepeatingPresses.remove(event.keyCode)
     guard let press = forwardedPresses.removeValue(forKey: event.keyCode) else { return false }
     press.send(event)
     return true
