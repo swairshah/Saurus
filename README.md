@@ -590,7 +590,7 @@ When you select a terminal running a full-screen app such as Vim, Saurus asks th
 
 When you switch tabs, Saurus keeps recently visited terminals in the selected session up to date. A background pane can retain its terminal size. Only visible panes can send keystrokes or new size requests from their views.
 
-When you first open a tab on Rex Server, Saurus can send keystrokes as soon as the server confirms the pane and its size, even while the first screen is loading. Wait for the prompt if you need to check which program has focus.
+You can start typing as soon as you open a tab, split or session. Saurus holds the first keystrokes until it knows which pane the server created and the terminal has a usable size. Switching away or disconnecting discards that pending input. If you press ⌘V while the pane opens and the clipboard changes before delivery, Saurus cancels the paste.
 
 When you leave a session on Rex Server, Saurus closes its terminal streams and keeps listening for status changes. Programs keep running and completion alerts still arrive. When you return, Saurus refreshes the visible panes first. You can type while the screen refreshes. The server’s snapshot determines how much history is available.
 
