@@ -311,6 +311,17 @@ rex.bind("resize/left", "pane.resize", {direction="left", amount=3})
 
 Press Control-K, then H to see the choices, or R to resize with the arrow keys. Escape cancels a sequence or exits the current mode. A mode can bind Escape explicitly. Use `once=true` in the enter action to leave after one shortcut. Nonexclusive modes check the next mode down before using the normal shortcuts. To block one key inside a mode, use `rex.unbind("resize/left")`.
 
+To use **J** and **K** to move the highlight in a list, add these bindings to your local Lua config. Each mode is active only while its list is open. You can still type both letters in the terminal, rename fields and other prompts.
+
+```lua
+for _, mode in ipairs({"switcher", "palette", "activity"}) do
+  rex.bind(mode .. "/j", "client.list.next")
+  rex.bind(mode .. "/k", "client.list.previous")
+end
+```
+
+Open the session switcher with ⌘K, the command palette with ⇧⌘P, or Activity with ⌘. when using horizontal tabs. Return opens the highlighted row. Escape cancels a pending sequence or closes the list. To keep J and K available for filtering, use `/ctrl+j` and `/ctrl+k` in the bindings. Clicking outside these lists or Insert Path dismisses the list and sends the click to the item underneath.
+
 A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
 
 Callbacks run in the local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. For example, this binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
