@@ -2,18 +2,19 @@
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 from compare import ROOT, REX, SAURUS, endpoint
 
 
-def check(server):
+def check(server, binary):
     with endpoint(server) as lab:
         lab("new", "TLS", "--shell=none", "--", "/bin/cat")
         session = json.loads(lab("session", "inspect", "TLS", "--json"))
         env = dict(lab.env, SAURUS_TEST_TLS_SOCKET=lab.address.removeprefix("unix://"),
                    SAURUS_TEST_TLS_SESSION=session["session_id"],
                    SAURUS_TEST_TLS_BLOCK=session["windows"][0]["focused_block_id"])
-        probe = subprocess.run([ROOT / ".build/host-port-check", "-test.run=^TestHostPortAttachment$",
+        probe = subprocess.run([binary, "-test.run=^TestHostPortAttachment$",
                                 "-test.timeout=15s", "-test.v"], env=env, cwd=lab.home,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True)
         assert not probe.returncode and "--- PASS: TestHostPortAttachment" in probe.stdout, probe.stdout[-800:]
@@ -21,7 +22,9 @@ def check(server):
 
 
 if __name__ == "__main__":
-    subprocess.run(["go", "test", "-tags", "ghostty", "-c", "-o", ROOT / ".build/host-port-check"],
-                   cwd=ROOT / "server", check=True)
-    for server in (SAURUS, REX):
-        check(server)
+    with TemporaryDirectory(prefix="saurus-tls.") as directory:
+        binary = Path(directory) / "host-port-check"
+        subprocess.run(["go", "test", "-tags", "ghostty", "-c", "-o", binary],
+                       cwd=ROOT / "server", check=True)
+        for server in (SAURUS, REX):
+            check(server, binary)
