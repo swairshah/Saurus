@@ -56,6 +56,7 @@ ldflags="-X main.driverDigest=$digest -X main.buildTimestamp=$stamp"
 if [[ "$distribution" == 1 ]]; then
     for arch in arm64 amd64; do
         (cd server && MACOSX_DEPLOYMENT_TARGET=15.0 CGO_ENABLED=1 GOARCH="$arch" \
+            CGO_CFLAGS="-O2 -mmacosx-version-min=15.0" CGO_LDFLAGS="-mmacosx-version-min=15.0" \
             go build -tags ghostty -trimpath -ldflags "-s -w $ldflags" -o "$stage/$arch" .)
     done
     lipo -create "$stage/arm64" "$stage/amd64" -output "$helper"

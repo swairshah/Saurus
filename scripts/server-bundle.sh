@@ -24,4 +24,4 @@ plutil -insert LSBackgroundOnly -bool true "$info"
 codesign --force --sign "${SAURUS_SIGN_IDENTITY:?Set a Developer ID Application identity}" \
     --timestamp --options runtime "$bundle"
 codesign --verify --strict --deep "$bundle"
-"$contents/MacOS/saurus" --autostart=false microphone install --dry-run
+"$contents/MacOS/saurus" microphone install --dry-run
