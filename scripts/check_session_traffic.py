@@ -16,6 +16,8 @@ from reverse import bridge
 class Meter:
     def __init__(self):
         self.peers = set()
+        self.streams = set()
+        self.data_bytes = 0
         self.total = 0
         self.lock = threading.Lock()
 
@@ -33,9 +35,23 @@ class Meter:
         with self.lock:
             return self.total
 
-    def record(self, size):
+    def open_data(self, client):
+        with self.lock:
+            self.streams.add(client)
+
+    def close_data(self, client):
+        with self.lock:
+            self.streams.discard(client)
+
+    def data(self):
+        with self.lock:
+            return self.streams.copy(), self.data_bytes
+
+    def record(self, client, size):
         with self.lock:
             self.total += size
+            if client in self.streams:
+                self.data_bytes += size
 
 
 def measured(server, reference):
@@ -101,8 +117,16 @@ def measured(server, reference):
         select(other, first)
         initial = owner(first)
         visible = burst("active")
+        active_streams, delivered = meter.data()
         select(current, second)
+        hidden_streams, before = meter.data()
         inactive = burst("hidden")
+        _, after = meter.data()
+        if server == REX:
+            assert delivered >= 512 * 1024, "missing active data stream"
+            assert len(active_streams) == len(hidden_streams) == 1 and active_streams.isdisjoint(hidden_streams), (
+                "old data stream still open", len(active_streams), len(hidden_streams))
+            assert after == before, ("terminal bytes while hidden", after - before)
         assert owner(first) == initial
         select(other, first)
         again = burst("returned")

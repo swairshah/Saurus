@@ -27,6 +27,9 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
 
     def forward(src, dst, gate=None, downstream=False):
         queued = deque()
+        probe = meter is not None and not downstream
+        data_request = b"GET /api/data"
+        prefix = b""
         try:
             while not stop.is_set():
                 while queued and queued[0][0] <= time.monotonic():
@@ -47,11 +50,20 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
                             dst.sendall(chunk)
                         break
                     if downstream and meter is not None:
-                        meter.record(len(data))
+                        meter.record(dst, len(data))
+                    if probe and len(prefix) < len(data_request):
+                        # Identify a terminal connection from the request path
+                        # alone, even if the HTTP request arrives in pieces.
+                        prefix += data[:len(data_request)-len(prefix)]
+                        if prefix == data_request:
+                            meter.open_data(src)
                     queued.append((time.monotonic() + rtt / 2, data))
             dst.shutdown(socket.SHUT_WR)
         except (OSError, ValueError):
             pass
+        finally:
+            if probe:
+                meter.close_data(src)
 
     def accept():
         while not stop.is_set():
