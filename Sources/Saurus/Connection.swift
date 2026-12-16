@@ -575,8 +575,7 @@ final class Host: Identifiable {
     guard changed || watching != ids || placement != next else { return }
     splitMountDeadline?.cancel()
     splitMountDeadline = nil
-    let returningToSession = visible?.session != visibleTabAddress?.session && visible != nil
-    let updateResponders = !supportsTabPreparation && watching != ids
+    let changedPanes = watching != ids
     let previouslyReady = Set(surfaces.compactMap { $1.ready ? $0 : nil })
     visibleTabAddress = visible
     surfaces = surfaces.filter { next[$0.key] != nil && next[$0.key] == placement[$0.key] }
@@ -620,11 +619,10 @@ final class Host: Identifiable {
       } else {
         subscribeReadyPanes()
       }
-    } else if (returningToSession && !ids.isDisjoint(with: previouslyReady))
-      || (updateResponders && !previouslyReady.isEmpty)
-    {
-      // Retained views have no new mount callback. Resume session output and
-      // tell the native server which views can answer terminal queries.
+    } else if changedPanes && !previouslyReady.isEmpty
+      && (!supportsTabPreparation || !ids.isDisjoint(with: previouslyReady)) {
+      // Retained views get no new mount callback. Tell the bridge which
+      // panes need output now and which can be prepared in the background.
       subscribeReadyPanes()
     }
   }
@@ -635,10 +633,9 @@ final class Host: Identifiable {
     deferredRelease?.cancel()
     deferredRelease = nil
     let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
-    var request: Object = ["blocks": ready, "notify_paused": true]
-    if !supportsTabPreparation {
-      request["visible_blocks"] = ready.filter { watching.contains($0) }
-    }
+    var request: Object = [
+      "blocks": ready, "notify_paused": true, "visible_blocks": ready.filter { watching.contains($0) },
+    ]
     if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
     }
