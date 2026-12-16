@@ -109,6 +109,7 @@ type terminalStream struct {
 	size           terminalSizeRequest
 	clientID       string
 	candidate      atomic.Pointer[gridCandidate]
+	aligned        atomic.Bool // reader has followed the original viewport without a grid mismatch
 	awaitingReplay bool
 }
 

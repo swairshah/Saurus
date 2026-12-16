@@ -7,6 +7,7 @@ import "time"
 // loop updates streams and sizes, and reads next after run closes done.
 type gridHandoff struct {
 	old       *terminalStream
+	size      terminalSizeRequest
 	clientID  string
 	requestID any
 	retiring  chan struct{}
@@ -14,6 +15,19 @@ type gridHandoff struct {
 	probed    *gridCandidate
 	probedAt  time.Time
 	reconnect bool
+}
+
+// A take on an unchanged grid need not send any resize marker. Require
+// agreement between the live display, our latest request and the server.
+// A stale local measurement or a missed marker still needs a full replay.
+func (h *gridHandoff) aligned(current M) bool {
+	if !h.old.aligned.Load() || h.size.cols != h.old.size.cols || h.size.rows != h.old.size.rows {
+		return false
+	}
+	matches := func(grid M) bool {
+		return num(grid, "columns", 0) == float64(h.size.cols) && num(grid, "rows", 0) == float64(h.size.rows)
+	}
+	return matches(current) && matches(findRow(current, "desired", "client_id", h.clientID))
 }
 
 func (h *gridHandoff) retired() bool {
@@ -40,6 +54,7 @@ func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 	}
 	o := &h.next
 	source := h.old.candidate.Load()
+	unchanged := false
 	if source == nil || source != h.probed || time.Since(h.probedAt) > 250*time.Millisecond {
 		var batch controlBatch
 		screen, current := batch.probeGrid(o.sid, o.bid)
@@ -57,8 +72,9 @@ func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 		if source != nil && source.owner != str(current.result, "owner") {
 			source = nil
 		}
+		unchanged = source == nil && h.aligned(current.result)
 	}
-	if source != nil {
+	if source != nil || unchanged {
 		var claims controlBatch
 		claim := o.own(&claims, "take")
 		if err := r.exchange(claims, 12*time.Second); err != nil {
@@ -67,6 +83,15 @@ func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 		}
 		if claim.err != nil {
 			o.err = claim.err
+			return
+		}
+		if unchanged {
+			if h.old.aligned.Load() {
+				return
+			}
+			// A concurrent resize invalidated the original display.
+			o.mode = ""
+			h.replace(r)
 			return
 		}
 		select {

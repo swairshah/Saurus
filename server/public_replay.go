@@ -48,7 +48,8 @@ func (c *replayCache) appendOutput(data []byte) {
 }
 
 func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error {
-	if c.frame == nil {
+	s := c.stream
+	if c.frame == nil && !s.aligned.Load() {
 		return nil
 	}
 	var event struct {
@@ -56,19 +57,28 @@ func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error
 		Cols, Rows  int
 	}
 	if json.Unmarshal(data, &event) != nil {
+		s.aligned.Store(false)
 		c.discard(false)
 		return nil
 	}
 	if event.Type != "resize" {
 		return nil
 	}
-	s := c.stream
 	if event.Cols <= 0 || event.Rows <= 0 || event.Cols > 1024 || event.Rows > 512 || event.Owner == "" {
+		s.aligned.Store(false)
 		c.discard(false)
 		return nil
 	}
+	matches := event.Cols == s.size.cols && event.Rows == s.size.rows
+	if !matches {
+		s.aligned.Store(false)
+	}
+	if c.frame == nil {
+		return nil
+	}
 	if s.candidate.Load() == nil {
-		if event.Owner == s.clientID || event.Cols == s.size.cols && event.Rows == s.size.rows {
+		if event.Owner == s.clientID || matches {
+			s.aligned.Store(matches)
 			c.discard(false)
 		} else {
 			s.candidate.Store(&gridCandidate{owner: event.Owner, applied: make(chan bool, 1)})
@@ -87,6 +97,7 @@ func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error
 		return nil
 	}
 	err := emit(true, replay)
+	s.aligned.Store(matches && err == nil)
 	c.discard(err == nil)
 	return err
 }

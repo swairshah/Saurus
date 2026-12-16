@@ -711,7 +711,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		if prior != nil {
 			handoff = &gridHandoff{
 				next: terminalOpen{sid: sid, bid: bid, mode: "take"},
-				old:  prior, clientID: d.clientID, retiring: make(chan struct{}),
+				old:  prior, size: size, clientID: d.clientID, retiring: make(chan struct{}),
 			}
 			handoff.probed, handoff.probedAt = d.probedGrid, d.preparedAt
 			d.probedGrid = nil

@@ -251,3 +251,36 @@ func TestPaneNavigationOnLocalTab(t *testing.T) {
 		}
 	}
 }
+
+func TestHandoffRequiresConsistentGrid(t *testing.T) {
+	size := terminalSizeRequest{cols: 90, rows: 33}
+	h := gridHandoff{old: &terminalStream{size: size}, size: size, clientID: "mine"}
+	request := M{"client_id": "mine", "columns": 90.0, "rows": 33.0}
+	current := M{"columns": 90.0, "rows": 33.0, "desired": []any{request}}
+	if h.aligned(current) {
+		t.Fatal("trusted a stream before its resize marker")
+	}
+	h.old.aligned.Store(true)
+	if !h.aligned(current) {
+		t.Fatal("missed matching viewport")
+	}
+	current["columns"] = 80.0
+	if h.aligned(current) {
+		t.Fatal("ignored the server grid")
+	}
+	current["columns"] = 90.0
+	request["rows"] = 44.0
+	if h.aligned(current) {
+		t.Fatal("ignored a pending resize")
+	}
+	request["rows"] = 33.0
+	h.size.cols++
+	if h.aligned(current) {
+		t.Fatal("ignored the local viewport")
+	}
+	h.size = size
+	request["client_id"] = "other"
+	if h.aligned(current) {
+		t.Fatal("accepted another viewer's request")
+	}
+}
