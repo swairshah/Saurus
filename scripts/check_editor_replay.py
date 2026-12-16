@@ -3,6 +3,7 @@
 from base64 import b64decode
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -143,6 +144,48 @@ def compare(server):
             )
 
 
+def cursor_appearance(server):
+    """Exercise both snapshot decoders without relying on a specific vimrc."""
+    cases = [
+        ("", b"", b"", False),
+        ("\033[5 q\033]12;#ffa032\007", b"5", b"ffa032", True),
+        ("\033[4 q\033]12;rgb:1/8/f\033\\", b"4", b"1188ff", False),
+        ("\033[?25l\033[?12h", b"", b"", True),
+        ("\033[?1049h\033[2 q\033]12;#ab2458\007", b"2", b"ab2458", False),
+        ("\033[?1049h\033[6 q\033[?12h", b"5", b"", True),
+    ]
+    grid = dict(cols=90, rows=33, cell_width_px=10, cell_height_px=20)
+    with endpoint(server) as lab:
+        for number, (seq, shape, color, blink) in enumerate(cases):
+            pane = json.loads(lab(
+                "new", f"Cursor{number}", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                'stty raw -echo; printf "%s" "$1"; exec /bin/cat', "fixture", seq + "ready",
+            ))
+            bid = pane["initial_windows"][0]["block_ids"][0]
+            for _ in range(100):
+                if "ready" in lab("capture", "-b", bid, "--trim"):
+                    break
+                time.sleep(.02)
+            else:
+                raise TimeoutError("cursor fixture did not finish drawing")
+            with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (send, read):
+                send("saurus.subscribe", label="Mac")
+                read(lambda m: m["type"] == "state")
+                mount = send.start("saurus.watch", blocks=[bid], interactive=bid, sizes={bid: grid})
+                msg = read(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+                frame = b64decode(msg["data"])
+                send.finish(mount)
+                assert b"ready" in frame
+                assert re.findall(rb"\x1b\[(\d) q", frame) == ([shape] if shape else []), frame
+                assert re.findall(rb"\x1b\]12;#(\w{6})", frame) == ([color] if color else []), frame
+                assert (b"\033[?12h" in frame) == blink
+                assert (b"\033[?25l" in frame) == ("\033[?25l" in seq)
+                if "\033[?1049h" in seq:
+                    assert frame.index(b"\033[?1049h") < frame.index(b"\033[" + shape + b" q")
+        print(f"{Path(server).name} restored all six cursor shape, blink, visibility and color cases.")
+
+
 if __name__ == "__main__":
     for app in (REX, SAURUS):
         compare(app)
+        cursor_appearance(app)
