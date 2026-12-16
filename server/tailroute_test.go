@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/types/key"
@@ -141,5 +145,109 @@ func TestTailRouteTransport(t *testing.T) {
 	}
 	if _, ok := f.d.tail.snapshot()["outbound"]; ok {
 		t.Fatal("disabled flag advertised")
+	}
+}
+
+func TestExplicitTailnetHTTP(t *testing.T) {
+	for _, host := range []string{"build.test.ts.net", "100.72.9.4", "[fd7a:115c:a1e0::3]"} {
+		raw := "http://" + host + ":7297"
+		got, e := controlEndpoints(raw)
+		if e != nil || len(got) != 1 || got[0] != raw {
+			t.Fatal(raw, got, e)
+		}
+		if _, e = validateEndpoint(raw); e == nil {
+			t.Fatal("accepted HTTP for coordination", raw)
+		}
+		if _, e = validatedHost(M{"label": "test", "endpoints": []any{raw}}); e != nil {
+			t.Fatal("host rejected", raw, e)
+		}
+	}
+	for _, host := range []string{"example.org", "test.ts.net.example.org", "build..ts.net", "user@build.ts.net", "100.63.9.4", "100.115.92.2", "100.128.1.1", "127.0.0.1", "[::1]"} {
+		if _, e := hostTarget("http://" + host + ":7297"); e == nil {
+			t.Errorf("unexpected HTTP endpoint %q", host)
+		}
+	}
+	for _, target := range []string{"192.0.2.42:7297", "example.ts.net:7297", "[2001:db8::1]:7297", "127.0.0.1:80"} {
+		if e := checkTailnetAddress(target); e == nil {
+			t.Errorf("accepted non-tailnet destination %q", target)
+		}
+	}
+	if err := checkTailnetAddress("[fd7a:115c:a1e0::45]:7297"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTailnetAddress("100.75.2.1:7297"); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := dialTailnetHTTP(t.Context(), "tcp", "127.0.0.1:7297"); err == nil {
+		conn.Close()
+		t.Fatal("connected to a non-tailnet address")
+	} else if !strings.Contains(err.Error(), "refusing HTTP") {
+		t.Fatal(err)
+	}
+}
+
+func TestTailnetHTTPChannels(t *testing.T) {
+	f := setup(t)
+	k := f.create()
+	f.d.Lock()
+	supportsSnapshots := f.d.blocks[k].ghost.render(3) != nil
+	f.d.Unlock()
+	routeFixture(t, f.d)
+	target := httptest.NewServer(f.d.mux())
+	defer target.Close()
+	ctx, stop := context.WithTimeout(t.Context(), 6*time.Second)
+	defer stop()
+	st := &ipnstate.Status{BackendState: "Running", Peer: map[key.NodePublic]*ipnstate.PeerStatus{
+		key.NewNode().Public(): {DNSName: "build.test.ts.net.", TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.88.0.5")}},
+	}}
+	f.d.tail.mu.Lock()
+	f.d.tail.status = M{"state": "running"}
+	f.d.tail.route = &tailRoute{ctx, stop, func(context.Context) (*ipnstate.Status, error) { return st, nil }, func(parent context.Context, network, addr string) (net.Conn, error) {
+		if network != "tcp" || addr != "100.88.0.5:7297" {
+			t.Errorf("wrong peer %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(parent, network, target.Listener.Addr().String())
+	}}
+	f.d.tail.mu.Unlock()
+	for _, host := range []string{"build.test.ts.net", "100.88.0.5"} {
+		url := "http://" + host + ":7297"
+		control, endpoint, err := dialControl(ctx, url, websocket.Dialer{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if endpoint != url {
+			t.Fatal(endpoint)
+		}
+		control.SetReadDeadline(time.Now().Add(3 * time.Second))
+		result, err := rpc(control, "data.connect", M{"block_id": k, "subprotocol": dataProtocol, "data_ref_id": "terminal"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream, err := dialDataStream(ctx, endpoint, dataProtocol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if supportsSnapshots {
+			if _, err = greetDataStream(stream, str(result, "ticket"), dataProtocol); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// Without libghostty the portable server accepts the ticket but
+			// returns the protocol's "no snapshot" reply on this same channel.
+			raw, err := base64.RawURLEncoding.DecodeString(str(result, "ticket"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if err = stream.WriteMessage(websocket.BinaryMessage, append([]byte{1}, raw...)); err != nil {
+				t.Fatal(err)
+			}
+			kind, msg, err := stream.ReadMessage()
+			if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(msg, []byte{0x82, 2}) {
+				t.Fatal(kind, msg, err)
+			}
+		}
+		stream.Close()
+		gracefulClose(control)
 	}
 }

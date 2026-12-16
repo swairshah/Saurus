@@ -420,7 +420,7 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (M, error) {
 		}
 	} else if bid != "" && !d.background[bid].paused() && d.details[bid] != nil && d.details[bid]["plugin_methods"] == nil && d.details[bid]["step"] == nil && !d.hasPreview(sid, bid) {
 		screen = batch.add("block.method", M{"session_id": sid, "block_id": bid, "method": "modes", "args": M{}})
-		if strings.HasPrefix(d.endpoint, "https://") {
+		if networkEndpoint(d.endpoint) {
 			d.upgrade = d.startTerminalDial()
 		}
 	}

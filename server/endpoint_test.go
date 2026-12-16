@@ -24,6 +24,7 @@ func TestControlEndpoints(t *testing.T) {
 	for input, want := range map[string][]string{
 		"https://studio.home.ts.net/":      {"https://studio.home.ts.net:443", "https://studio.home.ts.net:7297"},
 		"https://[::1]":                    {"https://[::1]:443", "https://[::1]:7297"},
+		"https://[fe80::1%25en0]/":         {"https://[fe80::1%25en0]:443", "https://[fe80::1%25en0]:7297"},
 		"https://studio.home.ts.net:443":   {"https://studio.home.ts.net:443"},
 		"https://studio.home.ts.net:8443/": {"https://studio.home.ts.net:8443"},
 	} {

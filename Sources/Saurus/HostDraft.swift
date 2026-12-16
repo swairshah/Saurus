@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 enum HostEndpoint {
   static let localRexPath = NSHomeDirectory() + "/Library/Application Support/rex/server.sock"
@@ -55,6 +56,23 @@ enum HostEndpoint {
     return String(host.prefix(while: { $0 != "." }))
   }
 
+  private static func tailnetHost(_ raw: String) -> Bool {
+    let host = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if let ip = IPv4Address(host)?.rawValue {
+      return ip[0] == 100 && (64...127).contains(ip[1])
+        && !(ip[1] == 115 && (92...93).contains(ip[2]))
+    }
+    if let ip = IPv6Address(host)?.rawValue {
+      return !host.contains("%") && ip.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
+    }
+    let name = host.hasSuffix(".") ? String(host.dropLast()) : host
+    return name.hasSuffix(".ts.net") && name.utf8.count <= 253
+      && name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { part in
+        (1...63).contains(part.count) && part.first != "-" && part.last != "-"
+          && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+      }
+  }
+
   static func valid(_ value: String) -> Bool {
     guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else {
       return false
@@ -66,8 +84,9 @@ enum HostEndpoint {
       parts.query == nil, parts.fragment == nil, !address.hasSuffix(":"),
       parts.port.map({ (1...65535).contains($0) }) ?? true
     else { return false }
-    if parts.scheme == "https" {
+    if parts.scheme == "https" || parts.scheme == "http" {
       return parts.user == nil && (parts.path.isEmpty || parts.path == "/")
+        && (parts.scheme == "https" || tailnetHost(host))
     }
     return parts.scheme == "ssh" && parts.path.isEmpty && parts.user?.hasPrefix("-") != true
   }

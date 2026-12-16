@@ -55,9 +55,9 @@ func greetDataStream(c *websocket.Conn, ticket, protocol string) ([]byte, error)
 func dialDataStream(ctx context.Context, host, protocol string) (*websocket.Conn, error) {
 	dialer := websocket.Dialer{Subprotocols: []string{protocol}, HandshakeTimeout: 10 * time.Second}
 	address := "ws://localhost/api/data"
-	if strings.HasPrefix(host, "https://") {
-		dialer.NetDialContext = dialHost
-		endpoint, e := validateEndpoint(host)
+	if networkEndpoint(host) {
+		dialer.NetDialContext = endpointDialer(host)
+		endpoint, e := validateHostURL(host)
 		if e != nil {
 			return nil, e
 		}

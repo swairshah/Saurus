@@ -114,7 +114,8 @@ func validateEndpoint(v string) (string, error) {
 			return "", fmt.Errorf("invalid endpoint port")
 		}
 	}
-	return "https://" + u.Host, nil
+	u.Path, u.RawPath = "", ""
+	return u.String(), nil
 }
 
 // A StableNodeID only identifies a node within its own coordination service.

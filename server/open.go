@@ -79,7 +79,7 @@ func openItems(c *websocket.Conn, host string, paths []string, options map[strin
 		if e != nil {
 			return e
 		}
-		if strings.HasPrefix(host, "https://") && strings.HasPrefix(link, "file:") {
+		if networkEndpoint(host) && strings.HasPrefix(link, "file:") {
 			return fmt.Errorf("run saurus open on the machine containing the file")
 		}
 		links[i] = link

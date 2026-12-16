@@ -286,7 +286,8 @@ struct HostEditor: View {
         } else if !port.isEmpty && newPort == nil {
           Text("Enter an unused port from 1 to 65535.").foregroundStyle(.red).padding(.top, 8)
         } else if draft.endpoints.contains(where: { !$0.isEmpty && !HostEndpoint.valid($0) }) {
-          Text("Use an HTTPS URL, SSH address or absolute Unix socket path.").foregroundStyle(.red)
+          Text("Use HTTPS, SSH, a Unix socket path or an HTTP address on your tailnet.")
+            .foregroundStyle(.red)
             .padding(.top, 8)
         }
       }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 14)

@@ -637,8 +637,8 @@ func hostTarget(s string) (string, error) {
 		}
 		return s, nil
 	}
-	if strings.HasPrefix(s, "https://") {
-		return validateEndpoint(s)
+	if networkEndpoint(s) {
+		return validateHostURL(s)
 	}
 	_, e := parseSSH(s)
 	return strings.TrimPrefix(s, "ssh://"), e

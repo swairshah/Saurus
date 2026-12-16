@@ -408,7 +408,7 @@ func run(argv []string) error {
 		}
 	}
 	forwardContext := context.Background()
-	if host != "" && !strings.HasPrefix(host, "https://") && !socketEndpoint(host) {
+	if host != "" && !networkEndpoint(host) && !socketEndpoint(host) {
 		if agentPath != "" {
 			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
 		}
@@ -451,7 +451,7 @@ func run(argv []string) error {
 	}
 	var e error
 	switch {
-	case verb == "server" && sub == "start" && !strings.HasPrefix(host, "https://"):
+	case verb == "server" && sub == "start" && !networkEndpoint(host):
 		if len(args) != 2 || len(cmd) > 0 {
 			return fmt.Errorf("unexpected arguments for server start")
 		}
@@ -460,7 +460,7 @@ func run(argv []string) error {
 			return err
 		}
 		c, e = dialWithStart(true, launch, &hello)
-	case strings.HasPrefix(host, "https://"):
+	case networkEndpoint(host):
 		c, host, e = dialControl(context.Background(), host, websocket.Dialer{}, &hello)
 	case socketEndpoint(host):
 		if _, err := hostTarget(host); err != nil {
@@ -486,8 +486,7 @@ func run(argv []string) error {
 	if desktopRecovery {
 		client := obj(hello, "client")
 		state := M{"type": "saurus.recovery", "client_id": str(client, "id"), "resumed": flag(client, "resumed", false)}
-		if strings.HasPrefix(host, "https://") {
-			endpoint, _ := url.Parse(host)
+		if endpoint, err := url.Parse(host); err == nil && endpoint.Scheme == "https" {
 			state["endpoint_port"] = endpoint.Port()
 		}
 		if token := str(client, "reconnect_token"); len(token) <= 255 && !strings.ContainsAny(token, "\r\n") {
@@ -638,7 +637,7 @@ func run(argv []string) error {
 			p = M{"name": arg(3), "device_id": arg(3)}
 		}
 		if sub == "tailscale" {
-			if options["--auth-key-file"] != "" && strings.HasPrefix(host, "https://") {
+			if options["--auth-key-file"] != "" && networkEndpoint(host) {
 				return fmt.Errorf("enrollment requires a local server")
 			}
 			if options["--auth-key"] != "" {

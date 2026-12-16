@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -174,10 +173,10 @@ func (g *forwardGroup) restoreConnection(parent context.Context) (*websocket.Con
 }
 
 func (g *forwardGroup) dial(ctx context.Context) (*websocket.Conn, error) {
-	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, NetDialContext: dialHost}
+	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, NetDialContext: endpointDialer(g.host)}
 	url := "ws://localhost/api/control"
-	if strings.HasPrefix(g.host, "https://") {
-		endpoint, err := validateEndpoint(g.host)
+	if networkEndpoint(g.host) {
+		endpoint, err := validateHostURL(g.host)
 		if err != nil {
 			return nil, err
 		}

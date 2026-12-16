@@ -90,6 +90,19 @@ import Testing
   #expect(try invalid.environment(for: path, base: [:]) == nil)
 }
 
+@Test func explicitTailnetHTTP() {
+  for host in ["build.demo.ts.net", "100.90.30.10", "[fd7a:115c:a1e0::8]"] {
+    let url = "http://" + host + ":7297"
+    #expect(HostEndpoint.valid(url))
+    #expect(HostEndpoint.target(url) == url)
+    #expect(HostEndpoint.resolved(url, port: "443") == url)
+  }
+  for host in ["example.org", "build.ts.net.other", "build..ts.net", "100.63.0.2",
+               "100.115.92.4", "100.128.0.1", "127.0.0.1", "[::1]", "user@host.ts.net"] {
+    #expect(!HostEndpoint.valid("http://" + host + ":7297"))
+  }
+}
+
 @Test @MainActor func legacyHostBook() async throws {
   let suite = "saurus.host.lab." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))

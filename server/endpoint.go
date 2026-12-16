@@ -5,31 +5,96 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"tailscale.com/net/tsaddr"
 )
 
 const controlProtocol = "rex.control.v1"
 
+func networkEndpoint(address string) bool {
+	return strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "http://")
+}
+
+// HTTP is opt-in for a tailnet peer. Pairing and the coordination
+// service continue to use the stricter HTTPS-only validator.
+func validateHostURL(address string) (string, error) {
+	if !strings.HasPrefix(address, "http://") {
+		return validateEndpoint(address)
+	}
+	secure, err := validateEndpoint("https://" + strings.TrimPrefix(address, "http://"))
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(secure)
+	if err != nil {
+		return "", err
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if !eligibleHost(host) || !(strings.HasSuffix(host, ".ts.net") || tailnetIP(host)) {
+		return "", fmt.Errorf("HTTP requires a Tailscale IP address or a .ts.net hostname")
+	}
+	u.Scheme = "http"
+	return u.String(), nil
+}
+
+func tailnetIP(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == "" && tsaddr.IsTailscaleIP(ip)
+}
+
+// For a system Tailscale installation check each resolved address before
+// connect. Do not resolve once to check and again when opening the socket.
+func checkTailnetAddress(address string) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil || !tailnetIP(host) {
+		return fmt.Errorf("refusing HTTP outside the Tailscale address range")
+	}
+	return nil
+}
+
+func dialTailnetHTTP(ctx context.Context, network, address string) (net.Conn, error) {
+	c, used, err := viaTailnet(ctx, address, false)
+	if err != nil || used {
+		return c, err
+	}
+	d := net.Dialer{ControlContext: func(_ context.Context, _, addr string, _ syscall.RawConn) error {
+		return checkTailnetAddress(addr)
+	}}
+	return d.DialContext(ctx, network, address)
+}
+
+func endpointDialer(endpoint string) func(context.Context, string, string) (net.Conn, error) {
+	if strings.HasPrefix(endpoint, "http://") {
+		return dialTailnetHTTP
+	}
+	return dialHost
+}
+
 // Keep user-specified ports exact. Return explicit ports even for 443 so
 // another connection (e.g. a transfer) cannot select a different server.
 func controlEndpoints(address string) ([]string, error) {
-	canonical, err := validateEndpoint(address)
+	canonical, err := validateHostURL(address)
 	if err != nil {
 		return nil, err
 	}
-	u, _ := url.Parse(canonical)
-	if u.Port() != "" {
+	u, err := url.Parse(canonical)
+	if err != nil {
+		return nil, err
+	}
+	if u.Port() != "" || u.Scheme == "http" {
 		return []string{canonical}, nil
 	}
 	return []string{canonical + ":443", canonical + ":7297"}, nil
 }
 
 func websocketURL(endpoint, channel string) string {
-	return "wss://" + strings.TrimPrefix(endpoint, "https://") + "/api/" + channel
+	return "ws" + strings.TrimPrefix(endpoint, "http") + "/api/" + channel
 }
 
 // DialContext does not interrupt a blocked upgrade read on an already
@@ -38,7 +103,7 @@ func upgradeControl(ctx context.Context, endpoint string, dialer websocket.Diale
 	dialer.Subprotocols = []string{controlProtocol}
 	dial := dialer.NetDialContext
 	if dial == nil {
-		dial = dialHost
+		dial = endpointDialer(endpoint)
 	}
 	var stop func() bool
 	dialer.NetDialContext = func(connectCtx context.Context, network, addr string) (net.Conn, error) {
