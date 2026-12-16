@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -598,9 +599,17 @@ func dialWithStart(auto bool, launch *startRequest, metadata ...*M) (*websocket.
 	return handshake(dialer, "ws://localhost/api/control", conn, metadata...)
 }
 
+// Keep bare paths literal in host records, even when they contain URL escapes.
+func socketEndpoint(s string) bool {
+	return strings.HasPrefix(s, "/") || strings.HasPrefix(s, "unix:///")
+}
+
 // A socket reported by Rex may be a file URL with escaped spaces. Give
 // an existing literal path priority so a '%' in a file name stays valid.
 func socketURLPath(endpoint string) string {
+	if strings.HasPrefix(endpoint, "/") {
+		return endpoint
+	}
 	raw := strings.TrimPrefix(endpoint, "unix://")
 	if strings.Contains(raw, "%") {
 		if _, err := os.Lstat(raw); os.IsNotExist(err) {
@@ -614,7 +623,10 @@ func socketURLPath(endpoint string) string {
 
 func hostTarget(s string) (string, error) {
 	s = normalizeHostEndpoint(s)
-	if strings.HasPrefix(s, "unix:///") && len(s) > len("unix:///") && !strings.ContainsAny(s, "\x00\r\n") {
+	if socketEndpoint(s) {
+		if strings.IndexFunc(s, unicode.IsControl) >= 0 {
+			return "", fmt.Errorf("invalid socket path")
+		}
 		return s, nil
 	}
 	if strings.HasPrefix(s, "https://") {

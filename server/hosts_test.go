@@ -124,3 +124,27 @@ func TestRexEndpointSelection(t *testing.T) {
 		t.Fatal("decoded existing path")
 	}
 }
+
+func TestAbsoluteSocketHost(t *testing.T) {
+	path := t.TempDir() + "/Test Bench/%20.sock"
+	for _, address := range []string{path, "unix://" + path} {
+		h, err := validatedHost(M{"label": "Bench", "endpoints": []any{address}})
+		if err != nil || hostAddresses(h)[0] != address {
+			t.Fatalf("address changed in host record: %v %v", h, err)
+		}
+		if got, err := chooseHost(h); err != nil || got != address {
+			t.Fatalf("host target %q: %v", got, err)
+		}
+		if home, err := specifiedHome(address, ""); err != nil || home.Endpoint != address || home.Label != "%20.sock" {
+			t.Fatalf("home %v: %v", home, err)
+		}
+	}
+	if socketURLPath(path) != path {
+		t.Fatal("bare path was URL decoded")
+	}
+	for _, bad := range []string{"relative/path", "unix://relative", "/tmp/a\nb", "/tmp/a\x00b", "unix:///tmp/a\tb"} {
+		if _, err := hostTarget(bad); err == nil {
+			t.Errorf("allowed %q", bad)
+		}
+	}
+}

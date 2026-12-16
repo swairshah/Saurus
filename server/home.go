@@ -39,11 +39,11 @@ func specifiedHome(address, label string) (homeChoice, error) {
 	if _, err := hostTarget(address); err != nil {
 		return homeChoice{}, err
 	}
-	if !strings.Contains(address, "://") {
+	if !socketEndpoint(address) && !strings.Contains(address, "://") {
 		address = "ssh://" + address
 	}
 	if label == "" {
-		if strings.HasPrefix(address, "unix://") {
+		if socketEndpoint(address) {
 			label = filepath.Base(address)
 		} else if u, err := url.Parse(address); err == nil {
 			label = u.Hostname()
@@ -145,7 +145,7 @@ func directoryConnect(parent context.Context, h homeChoice, auto bool) (*directo
 			return nil, err
 		}
 		addr := normalizeHostEndpoint(h.Endpoint)
-		if !strings.Contains(addr, "://") {
+		if !socketEndpoint(addr) && !strings.Contains(addr, "://") {
 			addr = "ssh://" + addr
 		}
 		args = append([]string{"-S", addr}, args...)
@@ -177,7 +177,7 @@ func directoryConnect(parent context.Context, h homeChoice, auto bool) (*directo
 		if e == nil {
 			e = errors.New("server did not report its identity")
 		}
-		if h.Endpoint != "" && strings.HasPrefix(h.Endpoint, "unix://") {
+		if socketEndpoint(h.Endpoint) {
 			if _, err := os.Stat(socketURLPath(h.Endpoint)); os.IsNotExist(err) {
 				e = errors.New("no socket at this path")
 			}

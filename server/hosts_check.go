@@ -54,7 +54,7 @@ func checkSavedHost(record M, timeout time.Duration) M {
 			stop()
 			attempt["error"] = err.Error()
 			reply["detail"] = err.Error()
-			if strings.HasPrefix(endpoint, "unix://") && err.Error() != "no socket at this path" {
+			if socketEndpoint(endpoint) && err.Error() != "no socket at this path" {
 				reply["status"] = "down"
 				reply["detail"] = "server did not answer"
 			}

@@ -151,11 +151,11 @@ func serverRunning(dir string) bool {
 func readLogs(options map[string]string, out io.Writer) error {
 	dir := expand(first(options["--state-dir"], stateDir()))
 	if host := first(options["-S"], options["--server"]); host != "" {
-		if !strings.HasPrefix(host, "unix:///") {
+		if !socketEndpoint(host) {
 			return fmt.Errorf("server logs are local only")
 		}
 		if options["--state-dir"] == "" {
-			dir = filepath.Dir(strings.TrimPrefix(host, "unix://"))
+			dir = filepath.Dir(socketURLPath(host))
 		}
 	}
 	n, e := strconv.Atoi(first(options["--lines"], options["-n"], "200"))

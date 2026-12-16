@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -21,7 +20,7 @@ func audioCLI(c *websocket.Conn, host, sid, kind, action, path string, opts map[
 	if (action == "status") != (path == "") {
 		return fmt.Errorf("status takes no file, streaming requires a WAV path or -")
 	}
-	if device && (public || host != "" && !strings.HasPrefix(host, "unix://")) {
+	if device && (public || host != "" && !socketEndpoint(host)) {
 		return fmt.Errorf("listen and play require a local Saurus server")
 	}
 	var duration time.Duration

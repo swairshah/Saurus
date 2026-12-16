@@ -70,8 +70,8 @@ func parseServerOptions(args map[string]string) (serverOptions, error) {
 			o.logSize = n
 		case "--listen", "--state-dir", "--config":
 			if k == "--listen" {
-				if !strings.HasPrefix(v, "unix:///") {
-					return o, fmt.Errorf("--listen expects unix:///absolute/path")
+				if !socketEndpoint(v) {
+					return o, fmt.Errorf("--listen expects an absolute path or unix:///absolute/path")
 				}
 				v = strings.TrimPrefix(v, "unix://")
 			}

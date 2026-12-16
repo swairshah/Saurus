@@ -44,6 +44,22 @@ def scenario(client, server):
         home = get("home")
         assert home["home"]["this_machine"] and home["home"]["source"] == "default"
         assert home["principal"]["transport"] == "unix" and home["config"]["generation"] >= 1
+        path = base / "Studio One" / "server.sock"
+        path.parent.mkdir()
+        path.symlink_to(remote.home / "server.sock")
+        remote("new", "Only on Studio", "--shell=none", "--", "/bin/cat")
+        expected = json.loads(remote("ls", "--json"))["sessions"][0]["session_id"]
+        run("hosts", "add", "Jump", str(path))
+        assert rows(local)[0]["endpoints"] == [str(path)]
+        check = get("hosts", "check", "Jump")["hosts"][0]
+        assert check["status"] == "reachable" and check["endpoint"] == str(path), check
+        for target in (str(path), "Jump", "unix://" + str(path)):
+            sessions = get("-S", target, "ls")["sessions"]
+            assert [s["session_id"] for s in sessions] == [expected]
+        path.unlink()
+        run("-S", str(path), "ls", fail=True)
+        assert not path.exists()
+        run("hosts", "remove", "Jump")
         run("hosts", "add", "Shared", local.address)
         run("home", "set", address, "--label", "Studio")
         info = get("home")
@@ -117,7 +133,7 @@ def scenario(client, server):
         assert get("home")["home"]["this_machine"]
         assert list(directory()[1]) == ["Mine"]
         print(Path(client).name, "→", Path(server).name,
-              "home selection, host checks, local precedence, offline edits and replay passed.")
+              "literal socket paths, home selection, host checks, local precedence, offline edits and replay passed.")
 
 
 if __name__ == "__main__":

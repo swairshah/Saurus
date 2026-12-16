@@ -57,6 +57,10 @@ func TestServerRunOptions(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "existing" {
 		t.Fatal(string(data), err)
 	}
+	bare := dir + "/Studio One.sock"
+	if _, err := parseServerOptions(map[string]string{"--listen": bare}); err != nil || socketPath() != bare {
+		t.Fatalf("literal --listen path %q: %v", socketPath(), err)
+	}
 	for k, v := range map[string]string{"--listen": "http://localhost", "--extra-listen": "unix:///tmp/a", "--max-windows": "-1", "--max-blocks": "no", "--no-fs": "1.0", "--restore": "bad"} {
 		if _, err := parseServerOptions(map[string]string{k: v}); err == nil {
 			t.Fatal("accepted", k, v)

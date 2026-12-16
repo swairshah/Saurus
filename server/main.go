@@ -58,7 +58,7 @@ const usage = `Saurus • persistent terminals
   saurus server [run|start|status|stop]
   saurus server install|uninstall [--user] [--dry-run] [ssh://HOST] [-- SERVER-FLAGS...]
   saurus server logs [-n N | --all] [--follow] [--state-dir DIR]
-  saurus server run|start [--listen unix:///path] [--state-dir DIR] [--config PATH]
+  saurus server run|start [--listen /absolute/path] [--state-dir DIR] [--config PATH]
     [--log-format text|json] [--log-level debug|info|warn|error] [--log-max-size 50MiB]
     [--block-dir DIR]... [--block-plugin-reload] [--restore=false] [--exit-empty] [--no-fs]
     [--websocket-origin-pattern ORIGIN] [--max-sessions N] [--max-windows N] [--max-blocks N] [--max-panes N]
@@ -371,7 +371,10 @@ func run(argv []string) error {
 		}
 	}
 	host = normalizeHostEndpoint(host)
-	if host != "" && !strings.Contains(host, ":") {
+	if strings.HasPrefix(host, "unix://") && !socketEndpoint(host) {
+		return fmt.Errorf("expected unix:///absolute/path")
+	}
+	if host != "" && !socketEndpoint(host) && !strings.Contains(host, ":") {
 		preference, err := readHome()
 		if err != nil {
 			return err
@@ -404,7 +407,7 @@ func run(argv []string) error {
 		}
 	}
 	forwardContext := context.Background()
-	if host != "" && !strings.HasPrefix(host, "https://") && !strings.HasPrefix(host, "unix://") {
+	if host != "" && !strings.HasPrefix(host, "https://") && !socketEndpoint(host) {
 		if agentPath != "" {
 			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
 		}
@@ -458,9 +461,9 @@ func run(argv []string) error {
 		c, e = dialWithStart(true, launch, &hello)
 	case strings.HasPrefix(host, "https://"):
 		c, e = dialTLS(host, &hello)
-	case strings.HasPrefix(host, "unix://"):
-		if !strings.HasPrefix(host, "unix:///") {
-			return fmt.Errorf("expected unix:///absolute/path")
+	case socketEndpoint(host):
+		if _, err := hostTarget(host); err != nil {
+			return err
 		}
 		os.Setenv("SAURUS_SOCKET", socketURLPath(host))
 		c, e = dial(false, &hello)
