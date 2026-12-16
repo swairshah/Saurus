@@ -21,7 +21,8 @@ func decodeReplay([]byte, []byte, terminalSizeRequest, bool, ...replayResize) ([
 
 func (b *Block) alternateScreen() bool { return b.vt.IsAltScreen() }
 
-func (g *ghostScreen) theme(t *terminalTheme) {}
+func (g *ghostScreen) needsCursorReplay() bool { return false }
+func (g *ghostScreen) theme(t *terminalTheme)  {}
 func newScreen(cols, rows int) *ghostScreen {
 	g := new(ghostScreen)
 	g.resetModes()

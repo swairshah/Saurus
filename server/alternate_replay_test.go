@@ -112,3 +112,57 @@ func TestReplayShellCursorBehindApp(t *testing.T) {
 		}
 	}
 }
+
+// The initial frame is identical even if replay loses DECSC. The first
+// DECRC and subsequent printable byte reveal the saved location and color.
+func TestReplaySavedCursor(t *testing.T) {
+	for _, mode := range []int{0, 47, 1047, 1049} {
+		entry := ""
+		if mode != 0 {
+			entry = fmt.Sprintf("\x1b[?%dh", mode)
+		}
+		for _, width := range []int{20, 32} {
+			for _, tc := range []struct{ name, body, live string }{
+				{"simple", "\x1b[2;9H\x1b7", "\x1b8!"},
+				{"styled", "\x1b[32;44m\x1b[3;2H\x1b7\x1b[m", "\x1b8!"},
+				{"truecolor", "\x1b[1;3;38;2;222;123;12m\x1b[3;12H\x1b7\x1b[m", "\x1b8!"},
+				{"ansi", "\x1b[2;9H\x1b[s", "\x1b[u!"},
+				{"private", "\x1b[2;9H\x1b[?1048h", "\x1b[?1048l!"},
+				{"pending", "\x1b[2;20HZ\x1b7", "\x1b8!"},
+				{"origin", "\x1b[2;5r\x1b[?6h\x1b[2;3H\x1b7\x1b[?6l", "\x1b8!"},
+				{"origin2", "\x1b[2;5r\x1b[2;3H\x1b7\x1b[?6h", "\x1b8!"},
+				{"protect", "\x1b[1\"q\x1b[2;5H\x1b7\x1b[0\"q", "\x1b8!"},
+				{"marked", "\x1b]133;A;redraw=0\x07$ \x1b]133;B\x07\x1b7", "\x1b8!"},
+			} {
+				t.Run(fmt.Sprintf("%d/%d/%s", mode, width, tc.name), func(t *testing.T) {
+					b := &Block{Cols: 20, Rows: 6, ghost: newScreen(20, 6), vt: vt.NewEmulator(20, 6)}
+					defer b.ghost.free()
+					defer b.vt.Close()
+					write := terminalTestWriter(b)
+					write("shell>" + entry + "\x1b[H" + tc.body + "\x1b[Htext")
+					size := terminalSizeRequest{cols: width, rows: 6}
+					frame := b.ghost.render(3)
+					local := b.snapshot(size)
+					remote := replaySnapshot(frame, size)
+					if !bytes.Equal(frame, b.ghost.render(3)) {
+						t.Fatal("attachment changed the live terminal")
+					}
+					if width != 20 {
+						b.ghost.resize(width, 6)
+					}
+					viewers := []*ghostScreen{newScreen(width, 6), newScreen(width, 6)}
+					for i, replay := range [][]byte{local, remote} {
+						defer viewers[i].free()
+						viewers[i].write(replay)
+						compareReflow(t, b.ghost, viewers[i], "before DECRC")
+					}
+					b.ghost.write([]byte(tc.live))
+					for _, viewer := range viewers {
+						viewer.write([]byte(tc.live))
+						compareReflow(t, b.ghost, viewer, "after DECRC")
+					}
+				})
+			}
+		}
+	}
+}

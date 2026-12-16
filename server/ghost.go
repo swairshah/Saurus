@@ -187,14 +187,16 @@ static int render_vt(GhosttyTerminal terminal, int mode, bool unwrap, uint8_t **
 import "C"
 import (
 	"bytes"
+	"strings"
 	"unsafe"
 
 	"github.com/charmbracelet/x/ansi"
 )
 
 type ghostScreen struct {
-	ptr   C.GhosttyTerminal
-	mouse nativeMouse
+	ptr         C.GhosttyTerminal
+	mouse       nativeMouse
+	savedCursor bool
 }
 
 func (g *ghostScreen) promptRows() []byte { return g.promptLines(false) }
@@ -220,8 +222,27 @@ func (b *Block) alternateScreen() bool {
 	return bool(C.alternate_screen(b.ghost.ptr))
 }
 
-// Native mode state is already tracked by libghostty.
-func (b *Block) trackModes()               {}
+// For same-size local attachments we normally skip snapshot decoding.
+// If a program saved a cursor we need a disposable copy to query it.
+func (b *Block) trackModes() {
+	g := b.ghost
+	b.vt.RegisterEscHandler('7', func() bool { g.savedCursor = true; return false })
+	b.vt.RegisterCsiHandler('s', func(ansi.Params) bool { g.savedCursor = true; return false })
+	b.vt.RegisterCsiHandler(ansi.Command('?', 0, 'h'), func(params ansi.Params) bool {
+		for _, param := range params {
+			switch param.Param(-1) {
+			case 1048, 1049:
+				g.savedCursor = true
+			}
+		}
+		return false
+	})
+	b.vt.RegisterEscHandler('c', func() bool { g.savedCursor = false; return false })
+	b.vt.RegisterCsiHandler(ansi.Command(0, '!', 'p'), func(ansi.Params) bool { g.savedCursor = false; return false })
+}
+
+func (g *ghostScreen) needsCursorReplay() bool { return g.savedCursor }
+
 func (b *Block) writeEmulator(data []byte) { _, _ = b.vt.Write(data) }
 
 func (g *ghostScreen) modeValue(id ansi.Mode) (bool, bool) {
@@ -356,7 +377,50 @@ func (g *ghostScreen) fitPrompt(cols, rows int, size terminalSizeRequest) []byte
 	defer viewer.free()
 	viewer.write(cells)
 	viewer.resize(size.cols, size.rows)
+	// Keep the saved cursor on the same grid as the visible cursor, too.
+	g.resize(size.cols, size.rows)
 	return g.appendContinuation(viewer.replayRows(1))
+}
+
+// Ghostty formats the current cursor but omits the one a program saved
+// with DECSC. Restore it on a disposable decoder after exporting the live
+// screen and continuation. Format only one cell with and without extras
+// to isolate the exact cursor and SGR sequence without scanning history.
+func (g *ghostScreen) takeSavedCursor() []byte {
+	activeOrigin, _ := g.mode(6)
+	g.write([]byte("\x18\x1b8"))
+	savedOrigin, _ := g.mode(6)
+	opts := captureOptions{mode: 1, selected: true}
+	cell, ok := g.captureArea(opts)
+	if !ok {
+		return nil
+	}
+	opts.extras = C.GHOSTTY_FORMATTER_EXTRA_CURSOR | C.GHOSTTY_FORMATTER_EXTRA_STYLE | C.GHOSTTY_FORMATTER_EXTRA_PROTECTION
+	formatted, ok := g.captureArea(opts)
+	state, matched := strings.CutPrefix(formatted, cell)
+	if !ok || !matched || state == "" || (state == "\x1b[1;1H\x1b[0m" && !savedOrigin) {
+		return nil
+	}
+
+	// The scroll margins are still full screen. Address the saved position
+	// in absolute coordinates and reinstate the active origin afterwards.
+	var out []byte
+	if activeOrigin != savedOrigin {
+		out = append(out, originMode(savedOrigin)...)
+	}
+	out = append(out, state...)
+	out = append(out, "\x1b7\x1b[0m\x1b[0\"q"...)
+	if activeOrigin != savedOrigin {
+		out = append(out, originMode(activeOrigin)...)
+	}
+	return out
+}
+
+func originMode(enabled bool) string {
+	if enabled {
+		return "\x1b[?6h"
+	}
+	return "\x1b[?6l"
 }
 
 func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
@@ -388,6 +452,7 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 	}
 	screen.write(output[start:])
 	alternate := bool(C.alternate_screen(screen.ptr))
+	var result []byte
 	// A second viewer may have a different grid from the PTY owner. Reflow
 	// text and cursor together before the formatter emits an absolute CUP.
 	if size.cols > 0 && size.rows > 0 && size.cols <= 1024 && size.rows <= 512 {
@@ -399,19 +464,19 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 				return nil, true
 			}
 			if !alternate && screen.cursorAtPrompt() {
-				replay := screen.fitPrompt(int(cols), int(rows), size)
-				if replay == nil {
-					return nil, false
-				}
-				return append([]byte("\x1bc"), replay...), false
+				result = screen.fitPrompt(int(cols), int(rows), size)
+			} else {
+				screen.resize(size.cols, size.rows)
 			}
-			screen.resize(size.cols, size.rows)
 		}
 	}
-	result := screen.replay()
+	if result == nil {
+		result = screen.replay()
+	}
 	if result == nil {
 		return nil, alternate
 	}
+	saved := screen.takeSavedCursor()
 	// The formatter exports only the active screen. Recover the underlying
 	// shell from the disposable decoder *after* saving the application's
 	// cursor and partial escape sequence. Never switch the live PTY's screen.
@@ -423,13 +488,19 @@ func decodeReplay(frame, output []byte, size terminalSizeRequest, speculative bo
 			// 1049 saves the shell cursor on entry. Legacy 47 and 1047
 			// programs save it themselves with DECSC before switching.
 			prefix = append(prefix, "\x1b7"...)
-			// The alternate screen inherits the shell's rendition. Reset
-			// it after the switch, before the first application cell.
-			if i := bytes.Index(result, []byte("\x1b[3g")); i >= 0 {
-				prefix = append(prefix, result[:i]...)
+		}
+	}
+	// Apply the saved state after switching buffers and before restoring
+	// tab stops, cells, margins and the live cursor. An alternate screen
+	// inherits the shell rendition on entry.
+	if alternate || len(saved) != 0 {
+		if i := bytes.Index(result, []byte("\x1b[3g")); i >= 0 {
+			prefix = append(prefix, result[:i]...)
+			if alternate {
 				prefix = append(prefix, "\x1b[0m"...)
-				result = result[i:]
 			}
+			prefix = append(prefix, saved...)
+			result = result[i:]
 		}
 	}
 	return append(prefix, result...), alternate

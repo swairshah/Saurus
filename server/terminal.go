@@ -195,7 +195,7 @@ func (b *Block) clearSequence() string {
 func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	// A spectator's geometry must never resize the owner's live PTY.
 	alternate := b.alternateScreen()
-	if alternate || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
+	if alternate || b.ghost.needsCursorReplay() || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
 		if data := replaySnapshot(b.ghost.render(3), size); data != nil {
 			return data
 		}
