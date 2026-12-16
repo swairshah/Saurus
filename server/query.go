@@ -159,29 +159,6 @@ func (b *Block) inputMode() (M, error) {
 	}
 	return M{"canonical": t.Lflag&unix.ICANON != 0, "signals": t.Lflag&unix.ISIG != 0, "echo": t.Lflag&unix.ECHO != 0}, nil
 }
-func (b *Block) modes() M {
-	screen := "primary"
-	if b.alternateScreen() {
-		screen = "alternate"
-	}
-	modes := []M{}
-	for _, m := range []struct {
-		n    int
-		name string
-		def  bool
-	}{
-		{1, "cursor_keys", false}, {5, "reverse_colors", false}, {6, "origin", false}, {7, "wraparound", true}, {9, "mouse_event_x10", false}, {12, "cursor_blinking", false}, {25, "cursor_visible", true}, {47, "alt_screen", false}, {1000, "mouse_event_normal", false}, {1002, "mouse_event_button", false}, {1003, "mouse_event_any", false}, {1004, "focus_event", false}, {1005, "mouse_format_utf8", false}, {1006, "mouse_format_sgr", false}, {1007, "mouse_alternate_scroll", true}, {1047, "alt_screen_clear_exit", false}, {1049, "alt_screen_save_cursor_clear_enter", false}, {2004, "bracketed_paste", false}, {2026, "synchronized_output", false},
-	} {
-		v, ok := b.ghost.mode(m.n)
-		if !ok && m.n == 25 {
-			v, ok = !b.vt.CursorHidden(), true
-		}
-		if ok {
-			modes = append(modes, M{"name": m.name, "number": m.n, "set": v, "default": m.def, "ansi": false})
-		}
-	}
-	return M{"screen": screen, "modes": modes}
-}
 
 // OSC metadata belongs to the foreground program at the time of the
 // report. Block ownership, used for resizing, is a separate client ID.

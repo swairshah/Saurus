@@ -11,18 +11,19 @@ import (
 // Keep the portable server's paste framing and control byte substitutions
 // aligned with Ghostty. Raw writes remain byte-for-byte.
 func (g *ghostScreen) paste(text string) ([]byte, error) {
+	bracketed, _ := g.mode(2004)
 	data := []byte(text)
 	for i, c := range data {
 		switch c {
 		case 0, 3, 4, 5, 8, 15, 17, 18, 19, 21, 22, 23, 26, 27, 28, 127:
 			data[i] = ' '
 		case '\n':
-			if !g.bracketed {
+			if !bracketed {
 				data[i] = '\r'
 			}
 		}
 	}
-	if g.bracketed {
+	if bracketed {
 		return append(append([]byte("\x1b[200~"), data...), "\x1b[201~"...), nil
 	}
 	return data, nil
@@ -103,7 +104,7 @@ func (g *ghostScreen) encodeClientKey(input M) ([]byte, error) {
 		if modifier != 1 {
 			return []byte(fmt.Sprintf("\x1b[1;%d%s", modifier, last)), nil
 		}
-		if g.cursor || k.name[0] == 'f' {
+		if cursor, _ := g.mode(1); cursor || k.name[0] == 'f' {
 			return []byte("\x1bO" + last), nil
 		}
 		return []byte("\x1b[" + last), nil

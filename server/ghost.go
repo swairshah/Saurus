@@ -16,6 +16,9 @@ package main
 static GhosttyTerminal create_vt(int cols, int rows) {
     GhosttyTerminal terminal = NULL;
     if (ghostty_terminal_new(NULL,&terminal,cols,rows) != GHOSTTY_SUCCESS) return NULL;
+    // Match the client surface's Unicode width policy, including after RIS.
+    GhosttyTerminalModeConfig graphemes = { .mode = ghostty_mode_new(2027,false), .value = true };
+    ghostty_terminal_set(terminal,GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,&graphemes);
     size_t n = 1024 * 1024;
     ghostty_terminal_set(terminal,GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,&n);
     size_t budget = 64 * 1024 * 1024;
@@ -36,8 +39,8 @@ static void terminal_theme(GhosttyTerminal t,int32_t *colors,int32_t *table) {
  for(int i=0;i<256;i++) if(table[i]>=0)palette[i]=rgb(table[i]);
  ghostty_terminal_set(t,GHOSTTY_TERMINAL_OPT_COLOR_PALETTE,palette);
 }
-static int read_mode(GhosttyTerminal t, int n) {
-  GhosttyTerminalModeConfig c = { .mode = ghostty_mode_new(n,false) };
+static int read_mode(GhosttyTerminal t, int n, bool standard) {
+  GhosttyTerminalModeConfig c = { .mode = ghostty_mode_new(n,standard) };
   if (ghostty_terminal_get(t,GHOSTTY_TERMINAL_DATA_MODE,&c)!=GHOSTTY_SUCCESS) return -1;
   return c.value;
 }
@@ -180,6 +183,8 @@ import "C"
 import (
 	"bytes"
 	"unsafe"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 type ghostScreen struct {
@@ -211,12 +216,15 @@ func (b *Block) alternateScreen() bool {
 }
 
 // Native mode state is already tracked by libghostty.
-func (g *ghostScreen) fallbackMode(int, bool) {}
-func (g *ghostScreen) mode(n int) (bool, bool) {
+func (b *Block) trackModes()               {}
+func (b *Block) writeEmulator(data []byte) { _, _ = b.vt.Write(data) }
+
+func (g *ghostScreen) modeValue(id ansi.Mode) (bool, bool) {
 	if g.ptr == nil {
 		return false, false
 	}
-	v := C.read_mode(g.ptr, C.int(n))
+	_, standard := id.(ansi.ANSIMode)
+	v := C.read_mode(g.ptr, C.int(id.Mode()), C.bool(standard))
 	return v == 1, v >= 0
 }
 func (g *ghostScreen) theme(t *terminalTheme) {

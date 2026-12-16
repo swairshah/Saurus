@@ -36,10 +36,7 @@ func TestMouseSelectionScope(t *testing.T) {
 	b := &Block{Cols: 24, Rows: 5, ghost: newScreen(24, 5), vt: vt.NewEmulator(24, 5), input: make(chan []byte, 8)}
 	defer b.ghost.free()
 	defer b.vt.Close()
-	write := func(s string) {
-		b.ghost.write([]byte(s))
-		_, _ = b.vt.Write([]byte(s))
-	}
+	write := terminalTestWriter(b)
 	write("first group\r\nsecond group")
 	var events []string
 	post := func(name string, m M) { events = append(events, name+":"+str(m, "text")) }
@@ -78,8 +75,6 @@ func TestMouseSelectionScope(t *testing.T) {
 	}
 
 	write("\x1b[?1000h\x1b[?1006h")
-	b.ghost.fallbackMode(1000, true)
-	b.ghost.fallbackMode(1006, true)
 	mouse(&a, "press", 1, 0, "shift")
 	mouse(&a, "release", 4, 0, "shift")
 	if len(b.input) != 0 || len(events) != 1 || events[0] != "selection_copied:irst" {
@@ -98,10 +93,7 @@ func TestWheelMovesViewportOrReportsToPTY(t *testing.T) {
 		input: make(chan []byte, 16), cellWidth: 8, cellHeight: 20}
 	defer b.ghost.free()
 	defer b.vt.Close()
-	write := func(data string) {
-		b.ghost.write([]byte(data))
-		_, _ = b.vt.Write([]byte(data))
-	}
+	write := terminalTestWriter(b)
 	write("first\r\nsecond\r\nthird\r\nfourth\r\nfifth")
 	var pointer mouseSelection
 	wheel := func(dx, dy float64) {
@@ -129,8 +121,6 @@ func TestWheelMovesViewportOrReportsToPTY(t *testing.T) {
 	wheel(0, 1e20)
 	check(3)
 	write("\x1b[?1000h\x1b[?1006h")
-	b.ghost.fallbackMode(1000, true)
-	b.ghost.fallbackMode(1006, true)
 	wheel(0, 0)
 	check(3)
 	for _, sample := range []struct {
@@ -172,19 +162,16 @@ func TestMouseMotionAndOutOfBoundsRelease(t *testing.T) {
 			t.Fatalf("%s at (%d, %d) sent %q, want %q", action, x, y, got, want)
 		}
 	}
-	b.ghost.write([]byte("\x1b[?1003h\x1b[?1006h"))
-	b.ghost.fallbackMode(1003, true)
-	b.ghost.fallbackMode(1006, true)
+	write := terminalTestWriter(b)
+	write("\x1b[?1003h\x1b[?1006h")
 	send("motion", 3, 1, "\x1b[<34;4;2M")
 	send("motion", 3, 1, "")
 	b.cellWidth = 11
 	send("motion", 3, 1, "\x1b[<34;4;2M")
 	send("motion", -1, 29, "")
 	send("release", -1, 29, "\x1b[<2;1;25m")
-	b.ghost.write([]byte("\x1b[?1016h"))
-	b.ghost.fallbackMode(1016, true)
+	write("\x1b[?1016h")
 	send("release", -1, 29, "\x1b[<2;-6;502m")
-	b.ghost.write([]byte("\x1b[?1000h"))
-	b.ghost.fallbackMode(1000, true)
+	write("\x1b[?1000h")
 	send("motion", 4, 1, "")
 }

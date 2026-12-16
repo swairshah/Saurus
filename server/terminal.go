@@ -19,7 +19,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
@@ -589,17 +588,8 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.done = make(chan struct{})
 	b.records = map[string]M{}
 	event := d.terminalEvents(b)
+	b.trackModes()
 	b.vt.SetCallbacks(vt.Callbacks{
-		EnableMode: func(mode ansi.Mode) {
-			if m, ok := mode.(ansi.DECMode); ok {
-				b.ghost.fallbackMode(int(m), true)
-			}
-		},
-		DisableMode: func(mode ansi.Mode) {
-			if m, ok := mode.(ansi.DECMode); ok {
-				b.ghost.fallbackMode(int(m), false)
-			}
-		},
 		Title: func(title string) {
 			if len(title) >= 4096 {
 				return
@@ -694,7 +684,7 @@ func (d *Server) spawn(b *Block, o M) error {
 				d.Lock()
 				if !b.closed {
 					b.writeVT(buf[:n])
-					b.vt.Write(buf[:n])
+					b.writeEmulator(buf[:n])
 					d.output(b, buf[:n])
 				}
 				d.Unlock()
