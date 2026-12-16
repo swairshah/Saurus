@@ -9,6 +9,7 @@ import select
 import socket
 from statistics import median
 import subprocess
+import sys
 import threading
 import time
 
@@ -169,7 +170,64 @@ def desktop(server):
             print(f"Native Mac Ghostty displayed consecutive commands and prompts across a resize on {Path(server).name}.")
 
 
+def fullscreen(server):
+    # Keep a larger client attached. A TUI emits full-width colored rows, then
+    # scrolls only its table body. One wrapped cell corrupts all following rows.
+    with endpoint(server) as lab, delayed(lab, .17) as address:
+        app = lab.home / "table.py"
+        app.write_text(r"""
+import os, tty
+tty.setraw(0)
+def emit(v):
+    os.write(1, v.encode())
+def wait(key):
+    while os.read(0, 1) != key:
+        pass
+def row(i):
+    return "\033[48;2;21;21;21m" + ("item " + str(i)).ljust(w, ".") + "\033[0m"
+emit("ready")
+wait(b"g")
+emit("\033cprimary>\033[?1049h\033[?1003h\033[?1006h\033[?25l\033[HTABLE")
+wait(b"s")
+w, h = os.get_terminal_size()
+emit(f"\033[2J\033[HTABLE {w}x{h}\033[2;{h-1}r")
+for i in range(1, h-1):
+    emit(f"\033[{i+1};1H" + row(i))
+for i in range(h-1, h+19):
+    emit(f"\033[?2026h\033[{h-1};1H\n\033[2K" + row(i) + "\033[?2026l")
+emit(f"\033[r\033[{h};1HDONE")
+wait(b"q")
+emit("\033[?1003l\033[?1006l\033[?25h\033[?1049lexit")
+wait(b"x")
+""")
+        lab("new", "table", "--shell=none", "--", sys.executable, str(app))
+        bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env) as (owner, until):
+            owner("saurus.subscribe", label="First screen")
+            owner("block.method", block_id=bid, method="resize", args={"cols": 143, "rows": 36})
+            owner("saurus.watch", blocks=[bid])
+
+            def displayed(marker):
+                data = b""
+                while marker not in data:
+                    data += b64decode(until(lambda m: m["type"] in ("replay", "output"))["data"])
+
+            displayed(b"ready")
+            owner("block.method", block_id=bid, method="write", args={"data": "g"})
+            displayed(b"TABLE")
+            env = dict(lab.env, SAURUS_REDRAW_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+            proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteFullScreenRedraw"],
+                                  cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, timeout=45)
+            for line in proc.stdout.splitlines():
+                if line.startswith("Full screen"):
+                    print(Path(server).name, line, flush=True)
+            assert proc.returncode == 0 and "remoteFullScreenRedraw() passed" in proc.stdout, proc.stdout[-1700:]
+
+
 if __name__ == "__main__":
     check()
     for server in (REX, SAURUS):
         desktop(server)
+        fullscreen(server)

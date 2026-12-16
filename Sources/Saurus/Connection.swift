@@ -286,6 +286,7 @@ final class Host: Identifiable {
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
   var watching = Set<String>()
+  weak var workspace: Workspace?
   var pendingTabFocus: String?
   var pendingLayerBounds = [String: (token: String, bounds: [CGFloat])]()
   var placement = [String: String]()
@@ -330,6 +331,7 @@ final class Host: Identifiable {
     call("block.method", ["block_id": key, "method": name, "args": args], reply: reply)
   }
   func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
+    self.workspace = workspace
     // A change of layer mounts a new native NSView. Reattach even if the
     // set of visible terminal IDs stayed identical.
     var next = [String: String]()
@@ -365,11 +367,13 @@ final class Host: Identifiable {
   // Ghostty creates a provisional grid before SwiftUI lays out the pane.
   // Resize the PTY first. The subscription takes a snapshot and starts
   // live output under the same server lock, so no output falls in between.
-  func subscribeReadyPanes() {
-    call(
-      "saurus.watch",
-      ["blocks": surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }]
-    )
+  func subscribeReadyPanes(activating id: String? = nil) {
+    let ready = surfaces.compactMap { id, s in s.ready && !closingBlocks.contains(id) ? id : nil }
+    var request: Object = ["blocks": ready]
+    if let id, ready.contains(id), workspace?.host === self, workspace?.window?.isKeyWindow != false {
+      request["interactive"] = id
+    }
+    call("saurus.watch", request)
   }
   func attached(_ id: String, _ surface: Surface) {
     guard surfaces[id] === surface, !surface.ready else { return }
@@ -379,7 +383,7 @@ final class Host: Identifiable {
         surface.state.attachedPlatformView != nil
       else { return }
       surface.ready = true
-      self.subscribeReadyPanes()
+      self.subscribeReadyPanes(activating: self.block?.id == id ? id : nil)
     }
     surface.awaiting = task
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.07, execute: task)

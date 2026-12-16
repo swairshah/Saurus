@@ -20,6 +20,7 @@ import (
 type publicDesktop struct {
 	*publicClient
 	config       M
+	clientID     string
 	sessions     []string
 	details      map[string]M
 	startingDirs map[string]string
@@ -168,6 +169,7 @@ func (d *publicDesktop) snapshot(force bool) (M, error) {
 		if q := queries[sid]; q != nil {
 			view, err = q.result, q.err
 			if err == nil && q.method == "session.attach" {
+				d.clientID = str(view, "client_id")
 				view = obj(view, "view")
 				if str(view, "session_id") != sid {
 					return nil, fmt.Errorf("inconsistent session attachment")
@@ -307,22 +309,47 @@ func (d *publicDesktop) watch(p M) error {
 		}
 	}
 	for bid := range desired {
-		if d.streams[bid] != nil {
+		size := d.sizes[bid]
+		interactive := bid == str(p, "interactive") && size.cols > 0 && size.rows > 0
+		prior := d.streams[bid]
+		if prior != nil && !interactive {
 			continue
 		}
 		sid, _, _, e := d.scope(M{"block_id": bid})
 		if e != nil {
 			return e
 		}
-		if _, e = d.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": "request"}); e != nil {
+		mode := "request"
+		if interactive {
+			// Shell scrollback reflows. A TUI sends sparse patches, scroll
+			// margins and mouse coordinates relative to one exact grid.
+			screen, err := d.terminal(sid, bid, "modes", M{})
+			if err == nil && str(screen, "screen") == "alternate" {
+				mode = "take"
+			}
+		}
+		if prior != nil {
+			if mode != "take" {
+				continue
+			}
+			current, err := d.terminal(sid, bid, "size", M{})
+			if err != nil || str(current, "owner") == d.clientID {
+				continue
+			}
+		}
+		if _, e = d.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": mode}); e != nil {
 			return e
+		}
+		if prior != nil {
+			delete(d.streams, bid)
+			prior.c.Close()
 		}
 		stream, e := d.openTerminal(sid, bid)
 		if e != nil {
 			d.release(sid, bid)
 			return e
 		}
-		stream.size = d.sizes[bid]
+		stream.size = size
 		d.streams[bid] = stream
 		go func() {
 			err := stream.read(func(replay bool, b []byte) error {

@@ -183,7 +183,10 @@ struct Pane: View {
     return ws.background
   }
   func activate() {
-    if !focused { ws.host.call("session.focus_block", ["block_id": block.id]) }
+    if !focused {
+      ws.host.call("session.focus_block", ["block_id": block.id])
+      ws.host.subscribeReadyPanes(activating: block.id)
+    }
     if layer.floating { ws.host.call("session.raise_layer", ["layer_id": layer.id]) }
   }
   var body: some View {

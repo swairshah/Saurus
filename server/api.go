@@ -177,9 +177,16 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			k, _ := v.(string)
 			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal {
 				desired[k] = b
-				if peer.watch[k] == nil {
-					d.setOwnership(peer, b, true, true)
-					b.viewers.Add(1)
+				// A full-screen app patches absolute cells on the owner's grid.
+				// Only the foreground viewer may change that grid on handoff.
+				size := b.desired[peer.ID]
+				take := k == str(p, "interactive") && size.cols > 0 && size.rows > 0 &&
+					b.Owner != peer.ID && b.vt.IsAltScreen()
+				if peer.watch[k] == nil || take {
+					d.setOwnership(peer, b, true, !take)
+					if peer.watch[k] == nil {
+						b.viewers.Add(1)
+					}
 					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot(b.desired[peer.ID])}))
 				}
 			}
