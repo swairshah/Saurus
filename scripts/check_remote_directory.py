@@ -24,14 +24,13 @@ def check(helpers, count=40, repeats=3, rtt=.120):
                 def snapshot(predicate):
                     result = until(lambda m: m["type"] == "state" and predicate(m["state"]["sessions"]))
                     sessions = result["state"]["sessions"]
+                    assert len(sessions) == len(expected)
                     for s in sessions:
-                        if s["session_id"] in expected:
-                            assert s["windows"][0]["focused_block_id"] == expected[s["session_id"]], s
-                    return sessions
+                        assert s["windows"][0]["focused_block_id"] == expected[s["session_id"]], s
+                    assert {s["session_id"] for s in sessions} == set(expected)
 
                 send("saurus.subscribe")
-                initial = snapshot(lambda s: len(s) == count)
-                assert {s["session_id"] for s in initial} == set(expected)
+                snapshot(lambda s: len(s) == count)
                 for operation in ("rename", "move", "create", "destroy"):
                     samples = []
                     if operation == "create":
