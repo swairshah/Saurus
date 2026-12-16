@@ -156,7 +156,7 @@ func (b *Block) inputMode() (M, error) {
 }
 func (b *Block) modes() M {
 	screen := "primary"
-	if b.vt.IsAltScreen() {
+	if b.alternateScreen() {
 		screen = "alternate"
 	}
 	modes := []M{}

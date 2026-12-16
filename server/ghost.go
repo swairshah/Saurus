@@ -136,6 +136,24 @@ func (g *ghostScreen) theme(t *terminalTheme) {
 		C.terminal_theme(g.ptr, (*C.int32_t)(unsafe.Pointer(&t.colors[0])), (*C.int32_t)(unsafe.Pointer(&t.palette[0])))
 	}
 }
+
+// The formatter emits complete cells and modes. Include the beginning of
+// any unfinished scalar or control sequence so the first live bytes are
+// interpreted just as they were on the PTY, even on a same-size attach.
+func (g *ghostScreen) replay() []byte {
+	result := g.render(1)
+	if result == nil {
+		return nil
+	}
+	var data *C.uint8_t
+	var n C.size_t
+	if C.ghostty_terminal_continuation_alloc(g.ptr, nil, &data, &n) == 0 && data != nil {
+		defer C.ghostty_free(nil, data, n)
+		result = append(result, C.GoBytes(unsafe.Pointer(data), C.int(n))...)
+	}
+	return result
+}
+
 func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 	if len(frame) == 0 {
 		return nil
@@ -155,15 +173,9 @@ func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 			screen.resize(size.cols, size.rows)
 		}
 	}
-	result := screen.render(1)
+	result := screen.replay()
 	if result == nil {
 		return nil
-	}
-	var data *C.uint8_t
-	var n C.size_t
-	if C.ghostty_terminal_continuation_alloc(screen.ptr, nil, &data, &n) == 0 && data != nil {
-		defer C.ghostty_free(nil, data, n)
-		result = append(result, C.GoBytes(unsafe.Pointer(data), C.int(n))...)
 	}
 	// The formatter exports only the active screen. Recover the underlying
 	// shell from the disposable decoder *after* saving the application's

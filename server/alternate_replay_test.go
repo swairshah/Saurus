@@ -6,7 +6,38 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+
+	"github.com/charmbracelet/x/vt"
 )
+
+// A subscription can start in the middle of any PTY write, including when
+// both clients already share the same size and the shell is on screen.
+func TestLiveReplayBoundary(t *testing.T) {
+	for _, tc := range []struct{ name, start, end string }{
+		{"color", "\x1b[48;2;22", ";43;33mhi"},
+		{"position", "\x1b[2;", "4Hhi"},
+		{"utf8", "\xe7\x95", "\x8chi"},
+		{"fullscreen", "\x1b[?10", "49h\x1b[Hhi"},
+		{"title", "\x1b]2;new", " title\x07hi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &Block{Cols: 32, Rows: 4, vt: vt.NewEmulator(32, 4), ghost: newScreen(32, 4)}
+			defer b.vt.Close()
+			defer b.ghost.free()
+			first := "shell>" + tc.start
+			b.vt.WriteString(first)
+			b.ghost.write([]byte(first))
+			joined := newScreen(32, 4)
+			defer joined.free()
+			joined.write(b.snapshot(terminalSizeRequest{cols: 32, rows: 4}))
+			joined.write([]byte(tc.end))
+			b.ghost.write([]byte(tc.end))
+			if want, got := b.ghost.render(1), joined.render(1); !bytes.Equal(want, got) {
+				t.Errorf("replay differs after %s: expected %q, got %q", tc.name, b.ghost.render(0), joined.render(0))
+			}
+		})
+	}
+}
 
 func TestAlternateReplay(t *testing.T) {
 	source := newScreen(143, 36)

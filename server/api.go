@@ -230,7 +230,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				// Only the foreground viewer may change that grid on handoff.
 				size := b.desired[peer.ID]
 				take := k == str(p, "interactive") && size.cols > 0 && size.rows > 0 &&
-					b.Owner != peer.ID && b.vt.IsAltScreen()
+					b.Owner != peer.ID && b.alternateScreen()
 				if peer.watch[k] == nil || take {
 					d.setOwnership(peer, b, true, !take)
 					if peer.watch[k] == nil {

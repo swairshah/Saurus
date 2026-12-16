@@ -194,20 +194,21 @@ func (b *Block) clearSequence() string {
 
 func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	// A spectator's geometry must never resize the owner's live PTY.
-	if b.vt.IsAltScreen() || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
+	alternate := b.alternateScreen()
+	if alternate || size.cols > 0 && size.rows > 0 && (size.cols != b.Cols || size.rows != b.Rows) {
 		if data := replaySnapshot(b.ghost.render(3), size); data != nil {
 			return data
 		}
 	}
-	if data := b.ghost.render(1); len(data) > 0 {
+	if data := b.ghost.replay(); len(data) > 0 {
 		return append([]byte("\x1bc"), data...)
 	}
 	pos := b.vt.CursorPosition()
 	mode := "\x1bc"
-	if b.vt.IsAltScreen() {
+	if alternate {
 		mode += "\x1b[?1049h"
 	}
-	content := strings.ReplaceAll(b.format(true, b.vt.IsAltScreen()), "\n", "\r\n")
+	content := strings.ReplaceAll(b.format(true, alternate), "\n", "\r\n")
 	cursor := fmt.Sprintf("\x1b[0m\x1b[%d;%dH", pos.Y+1, pos.X+1)
 	if b.vt.CursorHidden() {
 		cursor += "\x1b[?25l"

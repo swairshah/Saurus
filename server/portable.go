@@ -59,5 +59,6 @@ func (g *ghostScreen) write(data []byte)                       {}
 func (g *ghostScreen) resize(cols, rows int)                   {}
 func (g *ghostScreen) free()                                   {}
 func (g *ghostScreen) render(mode int) []byte                  { return nil }
+func (g *ghostScreen) replay() []byte                          { return nil }
 func (*ghostScreen) capturePosition() (int, int, int, bool)    { return 0, 0, 0, false }
 func (*ghostScreen) captureArea(captureOptions) (string, bool) { return "", false }
