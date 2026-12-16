@@ -229,7 +229,7 @@ def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
                 replay = until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
                 assert b"ready" in b64decode(replay["data"])
                 screen = time.monotonic() - start
-                key = str(i)
+                key = str(i % 10)
                 typed = send.start("block.method", block_id=bid, method="write", args={"data": key})
                 result = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
                 assert b64decode(result["data"]) == key.encode()
