@@ -435,6 +435,10 @@ For Zsh, initialize the completion system and run `source <(saurus completion zs
 
 ### Terminal capabilities
 
+Use **⌘↑** and **⌘↓** to jump between shell prompts in scrollback. You can also search for **Previous Prompt** or **Next Prompt** in the command palette. The Mac app preserves these positions when it reopens a terminal on a Saurus or Rex server that supplies prompt markers.
+
+The packaged Saurus server loads the bundled hooks in its default interactive zsh sessions, including when started through a Homebrew symlink. Other shells need to emit OSC 133 prompt markers for these shortcuts to work. Existing shells keep their startup configuration until you start a new shell.
+
 New shells start with `TERM=xterm-256color` by default. Use `saurus terminfo status` to inspect the choice or `saurus terminfo show` to read the source derived from Ghostty. Set `SAURUS_TERM` in the server environment to force another entry. Use `auto` for automatic selection.
 
 - Preview changes with `saurus terminfo setup --dry-run --json`. The Mac app never runs setup automatically.
