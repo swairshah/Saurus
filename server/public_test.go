@@ -123,8 +123,22 @@ func TestMetadataBoundaries(t *testing.T) {
 	wire := []byte(a + prefix + `{"type":"resize","rows":42}` + "\x1b\\" + b)
 	for split := 0; split <= len(wire); split++ {
 		f := metadataFilter{prefix: []byte(prefix)}
-		got := append(bytes.Clone(f.feed(wire[:split])), f.feed(wire[split:])...)
-		if string(got) != a+b {
+		var got, meta []byte
+		accept := func(p []byte, metadata bool) error {
+			if metadata {
+				meta = append(meta, p...)
+			} else {
+				got = append(got, p...)
+			}
+			return nil
+		}
+		if err := f.feed(wire[:split], accept); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.feed(wire[split:], accept); err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != a+b || string(meta) != `{"type":"resize","rows":42}` {
 			t.Fatalf("frame boundary %d: %q", split, got)
 		}
 	}

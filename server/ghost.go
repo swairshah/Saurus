@@ -155,6 +155,10 @@ func (g *ghostScreen) replay() []byte {
 }
 
 func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
+	return replayAtResize(frame, nil, size)
+}
+
+func replayAtResize(frame, output []byte, size terminalSizeRequest) []byte {
 	if len(frame) == 0 {
 		return nil
 	}
@@ -163,6 +167,7 @@ func replaySnapshot(frame []byte, size terminalSizeRequest) []byte {
 		return nil
 	}
 	defer screen.free()
+	screen.write(output)
 	// A second viewer may have a different grid from the PTY owner. Reflow
 	// text and cursor together before the formatter emits an absolute CUP.
 	if size.cols > 0 && size.rows > 0 && size.cols <= 1024 && size.rows <= 512 {

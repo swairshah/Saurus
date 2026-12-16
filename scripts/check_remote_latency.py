@@ -18,7 +18,7 @@ from reverse import bridge
 
 
 @contextmanager
-def delayed(lab, rtt, *, reply_gate=None):
+def delayed(lab, rtt, *, reply_gate=None, connections=None):
     # Schedule bytes independently, so a burst pays one round trip rather
     # than an artificial sleep per packet. This covers both control and data.
     path = lab.home / "delayed.sock"
@@ -61,6 +61,8 @@ def delayed(lab, rtt, *, reply_gate=None):
                 return
             remote = socket.socket(socket.AF_UNIX)
             remote.connect(str(lab.home / "server.sock"))
+            if connections is not None:
+                connections.append(time.monotonic())
             sockets.extend([client, remote])
             for pair in [(client, remote), (remote, client, reply_gate)]:
                 threading.Thread(target=forward, args=pair, daemon=True).start()
@@ -295,7 +297,8 @@ def input_during_handoff():
     # see input reach the PTY *before* the bridge knows who owns the grid.
     gate = threading.Event()
     gate.set()
-    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate) as address:
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
         lab("new", "handoff", "--shell=none", "--", "/bin/sh", "-c",
             r"""stty raw -echo; printf '\033[?1049h\033[Hready'; exec /bin/cat""")
         bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
@@ -309,6 +312,7 @@ def input_during_handoff():
             assert a("block.method", block_id=bid, method="size", args={})["columns"] == 143
             # Drain any subscription state changes before freezing the link.
             b("saurus.state")
+            opened = len(connections)
             gate.clear()
             try:
                 take = b.start("saurus.watch", blocks=[bid], interactive=bid)
@@ -322,9 +326,10 @@ def input_during_handoff():
             assert b.finish(key)["bytes_written"] == 1
             b.finish(take)
             snapshot = b64decode(read_b(lambda m: m["type"] == "replay")["data"])
-            assert b"readyX" in snapshot
+            assert snapshot.count(b"readyX") == 1
             assert a("block.method", block_id=bid, method="size", args={})["columns"] == 127
-            print("Rex received input with grid replies held. The replacement screen contained the key.")
+            assert len(connections) == opened, "handoff opened another connection"
+            print("Rex received input with grid replies held. The replacement screen contained the key. Reused the original connection.")
 
 
 def handoff(server):

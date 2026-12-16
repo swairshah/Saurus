@@ -13,15 +13,23 @@ func TestGridHandoff(t *testing.T) {
 	for _, tc := range []struct {
 		screen, owner   string
 		reject, replace bool
+		marker          string
 	}{
-		{"primary", "other", false, false},
-		{"alternate", "me", false, false},
-		{"alternate", "other", false, true},
-		{"alternate", "other", true, true},
+		{"primary", "other", false, false, ""},
+		{"alternate", "me", false, false, ""},
+		{"alternate", "other", false, true, ""},
+		{"alternate", "other", true, true, ""},
+		{"alternate", "other", false, false, "applied"},
+		{"alternate", "other", false, true, "unusable"},
+		{"alternate", "other", false, true, "missing"},
+		{"alternate", "other", true, false, "denied"},
 	} {
 		name := tc.screen + "-" + tc.owner
 		if tc.reject {
 			name += "-rejected"
+		}
+		if tc.marker != "" {
+			name += "-" + tc.marker
 		}
 		t.Run(name, func(t *testing.T) {
 			control, peer := testSocketPair(t, "rex.control.v1")
@@ -33,6 +41,10 @@ func TestGridHandoff(t *testing.T) {
 			h := &gridHandoff{
 				clientID: "me", old: &terminalStream{c: old}, retiring: make(chan struct{}),
 				next: terminalOpen{sid: "s", bid: "b", mode: "take", dial: dial},
+			}
+			source := &gridCandidate{owner: tc.owner, applied: make(chan bool, 1)}
+			if tc.marker != "" {
+				h.old.candidate.Store(source)
 			}
 			done := make(chan struct{})
 			go h.run(r, done)
@@ -73,12 +85,32 @@ func TestGridHandoff(t *testing.T) {
 				t.Fatal("input was blocked by the unanswered modes probe")
 			}
 			reply(screen, M{"screen": tc.screen})
+			if tc.marker != "" {
+				claim := read("session.own_block")
+				if h.retired() || obj(claim, "payload")["mode"] != "take" {
+					t.Fatal("original stream must remain open during takeover")
+				}
+				if tc.marker == "denied" {
+					reply(claim, nil)
+				} else {
+					reply(claim, M{})
+					if tc.marker != "missing" {
+						source.applied <- tc.marker == "applied"
+					}
+				}
+			}
 			if tc.replace {
-				ticket, claim := read("data.connect"), read("session.own_block")
-				if !h.retired() || obj(claim, "payload")["mode"] != "take" {
+				ticket := read("data.connect")
+				if !h.retired() {
 					t.Fatal("wrong replacement order")
 				}
-				reply(claim, M{})
+				if tc.marker == "" {
+					claim := read("session.own_block")
+					if obj(claim, "payload")["mode"] != "take" {
+						t.Fatal("missing takeover")
+					}
+					reply(claim, M{})
+				}
 				if tc.reject {
 					reply(ticket, nil)
 				} else {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -55,46 +56,59 @@ func (s *snapshotFrame) feed(chunk []byte) (frame, rest []byte, err error) {
 // Other APCs, including graphics, belong to the terminal.
 type metadataFilter struct{ prefix, pending []byte }
 
-func (f *metadataFilter) feed(data []byte) []byte {
+// Keep the exact boundary between PTY bytes and a resize, even if one
+// message ends mid-prefix or contains multiple updates. Ordinary terminal
+// output (including other APCs) passes through without an allocation.
+func (f *metadataFilter) feed(data []byte, emit func([]byte, bool) error) error {
 	if len(f.pending) > 0 {
 		data = append(f.pending, data...)
 		f.pending = nil
 	}
-	var out []byte
-	for {
-		i := bytes.IndexByte(data, 0x1b)
+	for len(data) > 0 {
+		i := bytes.Index(data, f.prefix)
 		if i < 0 {
-			if out == nil {
-				return data
+			if j := bytes.LastIndexByte(data, 27); j >= 0 && bytes.HasPrefix(f.prefix, data[j:]) {
+				f.pending = bytes.Clone(data[j:])
+				data = data[:j]
 			}
-			return append(out, data...)
+			if len(data) > 0 {
+				return emit(data, false)
+			}
+			break
 		}
-		out = append(out, data[:i]...)
-		data = data[i:]
-		if len(data) < len(f.prefix) && bytes.HasPrefix(f.prefix, data) {
+		if i > 0 {
+			if err := emit(data[:i], false); err != nil {
+				return err
+			}
+			data = data[i:]
+		}
+		j := bytes.Index(data, []byte("\x1b\\"))
+		switch {
+		case j >= 0 && j < 65536:
+			if err := emit(data[len(f.prefix):j], true); err != nil {
+				return err
+			}
+			data = data[j+2:]
+		case len(data) < 65536:
 			f.pending = bytes.Clone(data)
-			return out
-		}
-		if bytes.HasPrefix(data, f.prefix) {
-			if j := bytes.Index(data, []byte("\x1b\\")); j >= 0 && j < 65536 {
-				data = data[j+2:]
-				continue
+			return nil
+		default:
+			if err := emit(data[:len(f.prefix)], false); err != nil {
+				return err
 			}
-			if len(data) < 65536 {
-				f.pending = bytes.Clone(data)
-				return out
-			}
+			data = data[len(f.prefix):]
 		}
-		out = append(out, data[0])
-		data = data[1:]
 	}
+	return nil
 }
 
 type terminalStream struct {
-	sid    string
-	c      *websocket.Conn
-	filter metadataFilter
-	size   terminalSizeRequest
+	sid       string
+	c         *websocket.Conn
+	filter    metadataFilter
+	size      terminalSizeRequest
+	clientID  string
+	candidate atomic.Pointer[gridCandidate]
 }
 
 type terminalDial struct {
@@ -236,6 +250,8 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	defer s.c.Close()
 	snapshot := new(snapshotFrame)
+	cache := replayCache{stream: s}
+	defer cache.discard(false)
 	for {
 		kind, data, e := s.c.ReadMessage()
 		if e != nil {
@@ -256,6 +272,7 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 			if replay == nil {
 				return fmt.Errorf("could not restore terminal snapshot with libghostty-vt")
 			}
+			cache.start(frame)
 			if err = emit(true, replay); err != nil {
 				return err
 			}
@@ -263,10 +280,14 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 			snapshot = nil
 			s.c.SetReadDeadline(time.Time{})
 		}
-		if plain := s.filter.feed(data); len(plain) > 0 {
-			if err := emit(false, plain); err != nil {
-				return err
+		if err := s.filter.feed(data, func(part []byte, metadata bool) error {
+			if metadata {
+				return cache.metadata(part, emit)
 			}
+			cache.appendOutput(part)
+			return emit(false, part)
+		}); err != nil {
+			return err
 		}
 	}
 }

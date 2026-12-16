@@ -494,6 +494,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, error) {
 
 func (d *publicDesktop) listen(bid string, stream *terminalStream) {
 	stream.size = d.sizes[bid]
+	stream.clientID = d.clientID
 	d.streams[bid] = stream
 	go func() {
 		err := stream.read(func(replay bool, b []byte) error {

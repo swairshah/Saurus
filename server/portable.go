@@ -8,7 +8,8 @@ type ghostScreen struct {
 	mouseTracking, mouseFormat     int
 }
 
-func replaySnapshot([]byte, terminalSizeRequest) []byte { return nil }
+func replaySnapshot([]byte, terminalSizeRequest) []byte         { return nil }
+func replayAtResize([]byte, []byte, terminalSizeRequest) []byte { return nil }
 
 func (b *Block) alternateScreen() bool { return b.vt.IsAltScreen() }
 
