@@ -368,7 +368,10 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 		label = batch.add("client.set_label", M{"label": name})
 	}
 	startup := fields(p, "preferred_session_id attach_session_ids")
-	startup["event_scope"] = "all"
+	// The desktop attaches every listed session. Its session subscriptions
+	// already include detailed pane events. Server-wide client presence
+	// would duplicate notifications for every CLI connection.
+	startup["event_scope"] = "session"
 	attached := batch.add("session.bootstrap", startup)
 	params := M{"server_actions": "all"}
 	if actions := list(p, "actions"); actions != nil {
@@ -393,7 +396,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 			return nil, attached.err
 		}
 		var err error
-		initial, err = d.call("session.attach_all", M{"event_scope": "all"})
+		initial, err = d.call("session.attach_all", M{"event_scope": "session"})
 		if err != nil {
 			return nil, err
 		}

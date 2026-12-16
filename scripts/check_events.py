@@ -68,6 +68,35 @@ class Trace:
         return cid
 
 
+def desktop_scope(server):
+    """Keep session discovery and pane events without global CLI presence."""
+    with endpoint(server) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+    ) as (send, until):
+        send("session.bootstrap", event_scope="session", attach_session_ids=[])
+
+        def through(kind):
+            while True:
+                outer = until(lambda m: m["type"] == "event")["payload"]
+                assert outer["type"] not in ("client_joined", "client_left"), outer["type"]
+                payload = outer["payload"]
+                assert payload.get("session", payload)["session_id"] == sid
+                if outer["type"] == kind or payload.get("event", {}).get("type") == kind:
+                    return
+
+        sid = json.loads(lab("new", "desktop", "--json", "--shell=none", "--", "/bin/cat"))["session_id"]
+        through("session_created")
+        send("session.attach", session_id=sid)
+        through("client_connected")
+        lab("session", "rename", sid, "renamed")
+        through("client_connected")
+        through("session_label_changed")
+        through("client_disconnected")
+        lab("kill", sid)
+        through("session_destroyed")
+        print(f"{Path(server).name} delivered desktop events without duplicate CLI presence.")
+
+
 def owner(bid, reason, **changes):
     return "block_owner_changed", dict(block_id=bid, reason=reason, **changes)
 
@@ -181,6 +210,7 @@ def exit_last(t):
 
 if __name__ == "__main__":
     for server in (REX, SAURUS):
+        desktop_scope(server)
         for case in (ownership, layout, exit_last):
             command = ("/bin/sh", "-c", "read line; sleep .4; exit 5") if case is exit_last else ("/bin/cat",)
             with endpoint(server) as lab, bridge(

@@ -125,6 +125,10 @@ func TestDesktopStartupRoundTrips(t *testing.T) {
 				if req["method"] != method {
 					t.Fatalf("expected %s, got %v", method, req["method"])
 				}
+				if (method == "session.bootstrap" || method == "session.attach_all") &&
+					str(obj(req, "payload"), "event_scope") != "session" {
+					t.Fatalf("%s should subscribe to session changes", method)
+				}
 				reply := M{"type": "response", "id": req["id"], "payload": payload}
 				if failure != nil {
 					reply["error"] = failure
