@@ -35,10 +35,14 @@ def wait_for(description, probe, seconds=8):
     raise TimeoutError(description)
 
 
-def desktop_copy(home, env, reference):
+def desktop_copy(home, env, reference, reuse=False):
     # A separate bundle ID prevents window restoration or shared defaults.
     name = "Rex Lab" if reference else "Saurus Lab"
     app = home / (name + ".app")
+    if reuse:
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        assert info["CFBundleIdentifier"].startswith("local.saurus.lab.") and info["LSEnvironment"] == env
+        return app
     origin = Path("/Applications/Rex.app") if reference else ROOT / "dist/Saurus.app"
     output("ditto", origin, app)
     info = app / "Contents/Info.plist"
@@ -52,7 +56,8 @@ def desktop_copy(home, env, reference):
 
 
 @contextmanager
-def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None):
+def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None,
+            reuse=False):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -60,11 +65,15 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
     env.update(REX_HOME=lab.address, CFFIXED_USER_HOME=str(root), XDG_RUNTIME_DIR=str(root),
                TMPDIR=str(root))
     if reference:
-        app = desktop_copy(root, env, True) if fresh else Path("/Applications/Rex.app")
+        app = desktop_copy(root, env, True, reuse) if fresh else Path("/Applications/Rex.app")
         for path in ("rex", "Library/Application Support/rex", ".local/state/rex", ".local/state/rex/run"):
             directory = root / path
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "server.sock").symlink_to(root / "server.sock")
+            link = directory / "server.sock"
+            if reuse:
+                assert link.is_symlink() and link.resolve() == (root / "server.sock").resolve()
+            else:
+                link.symlink_to(root / "server.sock")
         # Check discovery in this environment before launching a second Rex.
         sessions = json.loads(output(REX, "--autostart=false", "ls", "--json", cwd=root,
                                      env=dict(lab.env, **env)))["sessions"]
@@ -72,7 +81,7 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
         if [s["session_id"] for s in sessions] != [s["session_id"] for s in private]:
             raise RuntimeError("Rex default address does not point to the lab")
     else:
-        app = desktop_copy(root, env, False)
+        app = desktop_copy(root, env, False, reuse)
 
     executable = app / "Contents/MacOS" / ("Rex" if reference else "Saurus")
 
@@ -114,7 +123,8 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
     # This launch argument has no effect on the installed app or Rex.
     options = []
     if not reference and not fresh:
-        options = ["-preferences", '{ "general.client.remote_control" = "true"; }']
+        options = ["-didOpenWorkspace", "YES",
+                   "-preferences", '{ "general.client.remote_control" = "true"; }']
     if not reference and last_window:
         # Supply the saved selection as a launch argument for the disposable
         # profile. Leave the installed application's preferences untouched.

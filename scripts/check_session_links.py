@@ -49,6 +49,10 @@ def check(server, *, reference=False, remote=False, cold=False):
         prefix = "rex://session/" if reference else "saurus://session/"
         launch = prefix + session if cold else None
         app = local.home / ("Rex Lab.app" if reference else "Saurus Lab.app")
+        def local_sessions():
+            return {row["session_id"] for row in json.loads(local("ls", "--json"))["sessions"]}
+
+        before = local_sessions()
         with desktop(local, reference, fresh=True, launch_url=launch):
             if not reference:
                 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
@@ -69,6 +73,8 @@ def check(server, *, reference=False, remote=False, cold=False):
                 assert not owner(plain), "resolved a display name as a session ID"
                 send(prefix + session)
             wait_for("plain link", lambda: owner(plain))
+            if cold and not reference:
+                assert local_sessions() == before, "session link created an extra local session"
             # Both clients can keep a previously visited tab's grid. Start
             # on the other tab and observe the first one becoming owned.
             send(prefix + tab_session)
@@ -105,6 +111,7 @@ def check_folders():
                     subprocess.run(["/usr/bin/open", "-g", "-a", lab.home / "Saurus Lab.app", folder],
                                    check=True, timeout=5)
                 wait_for("Finder tab", lambda: len(windows()) >= count)
+                assert len(json.loads(lab("ls", "--json"))["sessions"]) == 1
                 assert len(windows()) == count
                 pane = windows()[-1]["focused_block_id"]
                 process = json.loads(lab("block", "call", "process", "-b", pane))
