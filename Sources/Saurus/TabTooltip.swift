@@ -81,26 +81,37 @@ struct TabTooltip {
   private var current: UUID?
   private var pending: Task<Void, Never>?
   private var warmUntil: ContinuousClock.Instant?
+  private var deadline: ContinuousClock.Instant?
 
-  func enter(_ id: UUID) {
-    let warm = visible != nil || warmUntil.map { .now < $0 } == true
+  func enter(_ id: UUID, at now: ContinuousClock.Instant = .now) {
+    let warm = visible != nil || warmUntil.map { now < $0 } == true
     pending?.cancel()
     current = id
+    // Count from entry even if another AppKit event delays the timer task.
+    let due = now + .milliseconds(warm ? 55 : 450)
+    deadline = due
     pending = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(warm ? 55 : 450))
+      try? await Task.sleep(until: due, clock: .continuous)
       guard !Task.isCancelled, self?.current == id else { return }
-      self?.visible = id
+      self?.revealIfDue(at: .now)
     }
   }
 
-  func leave(_ id: UUID) {
+  func revealIfDue(at now: ContinuousClock.Instant) {
+    guard let due = deadline, now >= due, let current else { return }
+    deadline = nil
+    visible = current
+  }
+
+  func leave(_ id: UUID, at now: ContinuousClock.Instant = .now) {
     if visible == id {
-      warmUntil = ContinuousClock.now + .milliseconds(350)
+      warmUntil = now + .milliseconds(350)
       visible = nil
     }
     if current == id {
       pending?.cancel()
       pending = nil
+      deadline = nil
       current = nil
     }
   }
@@ -109,6 +120,7 @@ struct TabTooltip {
     guard current != nil || visible != nil || warmUntil != nil else { return }
     pending?.cancel()
     pending = nil
+    deadline = nil
     current = nil
     if visible != nil { visible = nil }
     warmUntil = nil

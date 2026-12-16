@@ -83,27 +83,33 @@ private let splitPreview = previewTab(
   #expect(origin(.trailing, 10, 550) == CGPoint(x: 186, y: 462))
 }
 
-@Test @MainActor func tabTooltipDwellAndCancellation() async throws {
+@Test @MainActor func tabTooltipDwellAndCancellation() {
   let hover = TabTooltipHover()
   let first = UUID()
   let second = UUID()
-  hover.enter(first)
-  try await Task.sleep(for: .milliseconds(80))
+  let start = ContinuousClock.now
+  func at(_ ms: Int) -> ContinuousClock.Instant { start + .milliseconds(ms) }
+  hover.enter(first, at: start)
+  hover.revealIfDue(at: at(80))
   #expect(hover.visible == nil)
-  hover.leave(first)
-  hover.enter(second)
-  try await Task.sleep(for: .milliseconds(180))
+  hover.leave(first, at: at(80))
+  hover.enter(second, at: at(80))
+  hover.revealIfDue(at: at(529))
   #expect(hover.visible == nil)
-  try await Task.sleep(for: .milliseconds(400))
+  hover.revealIfDue(at: at(530))
   #expect(hover.visible == second)
-  hover.enter(first)
-  hover.leave(second)
-  try await Task.sleep(for: .milliseconds(130))
+  hover.enter(first, at: at(540))
+  hover.leave(second, at: at(541))
+  hover.revealIfDue(at: at(594))
+  #expect(hover.visible == nil)
+  hover.revealIfDue(at: at(595))
   #expect(hover.visible == first)
-  hover.leave(first)
-  hover.enter(second)
+  hover.leave(first, at: at(600))
+  hover.enter(second, at: at(950))
+  hover.revealIfDue(at: at(1399))
+  #expect(hover.visible == nil)
   hover.dismiss()
-  try await Task.sleep(for: .milliseconds(130))
+  hover.revealIfDue(at: at(1500))
   #expect(hover.visible == nil)
 }
 
