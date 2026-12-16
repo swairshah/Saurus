@@ -64,6 +64,27 @@ def check(exe):
                 send.finish(send.start("session.bootstrap", **options), error="bad_request")
         print(f"{Path(exe).name} passed empty startup, {len(cases)} selections and {len(invalid)} invalid requests.")
 
+        # One client stays online while the other's session list goes stale.
+        run(lab, "kill", ids[0])
+        fresh = json.loads(run(lab, "new", "fresh", "--shell=none", "--json", "--", "/bin/cat"))
+        live = [ids[1], ids[2], fresh["session_id"]]
+        with bridge(cli(lab), lab.env) as (first, read), bridge(cli(lab), lab.env) as (back, wait):
+            first("saurus.subscribe", label="Online", preferred_session_id=live[2])
+            assert read(lambda m: m["type"] == "state")["state"]["active_session_id"] == live[2]
+            back("saurus.subscribe", label="Returning", attach_session_ids=ids, preferred_session_id=ids[1])
+            state = wait(lambda m: m["type"] == "state")["state"]
+            assert state["active_session_id"] == ids[1]
+            assert [s["session_id"] for s in state["sessions"]] == live
+            assert all(s["windows"][0]["layers"][0]["blocks"] for s in state["sessions"])
+            run(lab, "session", "rename", "group1", "renamed")
+            changed = wait(lambda m: m["type"] == "state" and
+                           m["state"]["sessions"][0]["label"] == "renamed")
+            assert changed["state"]["active_session_id"] == ids[1]
+            assert first("saurus.state")["state"]["active_session_id"] == live[2]
+            back("session.focus_block", block_id=panes[2])
+            assert back("saurus.state")["state"]["active_session_id"] == ids[2]
+        print(f"{Path(exe).name} restored a stale directory without moving the other client's selection.")
+
 
 if __name__ == "__main__":
     check(SAURUS)

@@ -79,6 +79,17 @@ import Testing
     if turn == 2 { #expect(text.components(separatedBy: "typed-0-").count == 5) }
     #expect(ws.notice.isEmpty)
   }
+  // Measure reconnect separately so both switches above include releasing
+  // four old panes. Select the non-default session to catch silent fallback.
+  let second = try #require(h.sessions.first { $0.label == "second" })
+  ws.select(h, try #require(second.tab))
+  try await waitFor("focus before reconnect") { h.pendingTabFocus == nil }
+  h.detach("Reconnect test")
+  let reconnect = ContinuousClock.now
+  ws.connect(h)
+  try await waitFor("reconnect") { h.connected && h.sessions.count == 2 }
+  #expect(h.active == second.id)
+  print("Split reconnect in \(reconnect.duration(to: .now))")
 }
 
 // scripts/check_remote_latency.py keeps a narrower owner attached to this PTY.

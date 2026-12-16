@@ -129,6 +129,20 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.metadata = map[string]bool{}
 	d.refreshList = false
 	d.mu.Unlock()
+	// A bootstrap reply can include the selected view on first connect
+	// or several views on reconnect. In-flight events still win over it.
+	boot := map[string]M{}
+	if initial["attach_all"] != nil {
+		d.clientID = str(initial, "client_id")
+		for _, entry := range append(asMaps(initial, "attached_sessions"), obj(initial, "selected_session")) {
+			view := obj(entry, "view")
+			sid := str(view, "session_id")
+			if sid != "" && sid == str(obj(entry, "session"), "session_id") {
+				boot[sid] = view
+			}
+		}
+		initial = obj(initial, "attach_all")
+	}
 	if force || update {
 		m := initial
 		if m["sessions"] == nil || update {
@@ -164,7 +178,9 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	var views, metadata controlBatch
 	queries := map[string]*controlQuery{}
 	for _, sid := range d.sessions {
-		if !d.attached[sid] {
+		if boot[sid] != nil && !dirty[sid] && !update {
+			d.attached[sid], d.views[sid] = true, boot[sid]
+		} else if !d.attached[sid] {
 			queries[sid] = views.add("session.attach", M{"session_id": sid})
 		} else if force || dirty[sid] || update {
 			queries[sid] = views.add("session.view", M{"session_id": sid})
@@ -284,7 +300,9 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	if name := str(p, "label"); name != "" {
 		label = batch.add("client.set_label", M{"label": name})
 	}
-	attached := batch.add("session.attach_all", M{"event_scope": "all"})
+	startup := fields(p, "preferred_session_id attach_session_ids")
+	startup["event_scope"] = "all"
+	attached := batch.add("session.bootstrap", startup)
 	params := M{"server_actions": "all"}
 	if actions := list(p, "actions"); actions != nil {
 		params["actions"] = actions
@@ -296,14 +314,25 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	if label != nil && label.err != nil {
 		return nil, label.err
 	}
-	if attached.err != nil {
-		return nil, attached.err
-	}
 	if keys.err == nil {
 		d.readActions(keys.result)
 	}
-	// attach_all already returns the session directory on the control socket.
-	return d.snapshot(true, attached.result)
+	initial := attached.result
+	if attached.err != nil {
+		// Older public servers only support separate directory and view requests.
+		var failure *requestError
+		if !errors.As(attached.err, &failure) || !slices.Contains(
+			[]string{"not_supported", "not_found", "unknown_method", "bad_request"}, failure.code) {
+			return nil, attached.err
+		}
+		var err error
+		initial, err = d.call("session.attach_all", M{"event_scope": "all"})
+		if err != nil {
+			return nil, err
+		}
+	}
+	d.active = first(str(p, "preferred_session_id"), str(obj(obj(initial, "selected_session"), "session"), "session_id"))
+	return d.snapshot(true, initial)
 }
 
 func (d *publicDesktop) readActions(v M) {

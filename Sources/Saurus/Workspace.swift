@@ -334,14 +334,19 @@ final class Workspace: ObservableObject {
         ended: { [weak self, weak h, weak pipe] problem in
           if let self, let h, let pipe, h.bridge === pipe { self.disconnected(h, problem) }
         })
-      h.call(
-        "saurus.subscribe",
-        [
-          "label": option("general.client.label").nonempty ?? Host.currentName,
-          "remote_control": enabled("general.client.remote_control"),
-          "actions": h === local
-            ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
-        ])
+      var subscription: Object = [
+        "label": option("general.client.label").nonempty ?? Host.currentName,
+        "remote_control": enabled("general.client.remote_control"),
+        "actions": h === local
+          ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
+      ]
+      // After a disconnect the server can return fresh views for the known
+      // sessions with its directory. An empty ID list would select nothing.
+      if h !== local, !h.sessions.isEmpty {
+        subscription["attach_session_ids"] = h.sessions.map(\.id)
+        subscription["preferred_session_id"] = h.active.nonempty
+      }
+      h.call("saurus.subscribe", subscription)
     } catch { disconnected(h, error.localizedDescription) }
   }
   func disconnected(_ h: Host, _ issue: String) {

@@ -13,11 +13,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// The peer withholds all control replies until it has all requests. It
-// likewise waits to greet either pane until both tickets have arrived.
-func TestTerminalGroupIndependentGreetings(t *testing.T) {
+func testSocketPair(t *testing.T, protocol string) (*websocket.Conn, *websocket.Conn) {
+	t.Helper()
 	peers := make(chan *websocket.Conn, 1)
-	upgrader := websocket.Upgrader{Subprotocols: []string{dataProtocol}}
+	upgrader := websocket.Upgrader{Subprotocols: []string{protocol}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		peer, err := upgrader.Upgrade(w, req, nil)
 		if err != nil {
@@ -27,23 +26,26 @@ func TestTerminalGroupIndependentGreetings(t *testing.T) {
 		peers <- peer
 	}))
 	t.Cleanup(srv.Close)
-	pair := func() (*websocket.Conn, *websocket.Conn) {
-		dial := websocket.Dialer{Subprotocols: []string{dataProtocol}}
-		c, _, err := dial.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		peer := <-peers
-		peer.SetReadDeadline(time.Now().Add(4 * time.Second))
-		t.Cleanup(func() { c.Close(); peer.Close() })
-		return c, peer
+	dial := websocket.Dialer{Subprotocols: []string{protocol}}
+	c, _, err := dial.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	control, server := pair()
+	peer := <-peers
+	peer.SetReadDeadline(time.Now().Add(4 * time.Second))
+	t.Cleanup(func() { c.Close(); peer.Close() })
+	return c, peer
+}
+
+// The peer withholds all control replies until it has all requests. It
+// likewise waits to greet either pane until both tickets have arrived.
+func TestTerminalGroupIndependentGreetings(t *testing.T) {
+	control, server := testSocketPair(t, "rex.control.v1")
 	r := publicConnection(control, "")
 	var group []*terminalOpen
 	var data []*websocket.Conn
 	for _, name := range []string{"1", "2", "closed"} {
-		c, peer := pair()
+		c, peer := testSocketPair(t, dataProtocol)
 		dial := &terminalDial{ready: make(chan *websocket.Conn, 1), cancel: func() {}}
 		dial.ready <- c
 		data = append(data, peer)
@@ -97,5 +99,58 @@ func TestTerminalGroupIndependentGreetings(t *testing.T) {
 	}
 	if group[2].err == nil || group[2].stream != nil {
 		t.Fatal("accepted a rejected ticket")
+	}
+}
+
+func TestDesktopStartupRoundTrips(t *testing.T) {
+	for _, flavor := range []string{"current", "legacy"} {
+		t.Run(flavor, func(t *testing.T) {
+			conn, server := testSocketPair(t, "rex.control.v1")
+			d := &publicDesktop{publicClient: publicConnection(conn, "")}
+			sid := id("session")
+			session := M{"session_id": sid, "label": "project"}
+			directory := M{"sessions": []M{session}}
+			view := M{"session_id": sid, "windows": []M{}}
+			done := make(chan error, 1)
+			go func() {
+				_, err := d.subscribe(M{})
+				done <- err
+			}()
+			respond := func(method string, payload, failure M) {
+				t.Helper()
+				var req M
+				if err := server.ReadJSON(&req); err != nil {
+					t.Fatal(err)
+				}
+				if req["method"] != method {
+					t.Fatalf("expected %s, got %v", method, req["method"])
+				}
+				reply := M{"type": "response", "id": req["id"], "payload": payload}
+				if failure != nil {
+					reply["error"] = failure
+				}
+				if err := server.WriteJSON(reply); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if flavor == "current" {
+				respond("session.bootstrap", M{"attach_all": directory, "client_id": "test", "selected_session": M{"session": session, "view": view}}, nil)
+			} else {
+				respond("session.bootstrap", nil, M{"code": "not_supported", "message": "unknown method"})
+			}
+			respond("client.keymap", M{}, nil)
+			if flavor == "legacy" {
+				respond("session.attach_all", directory, nil)
+				respond("session.attach", M{"view": view, "client_id": "test"}, nil)
+			}
+			select {
+			case err := <-done:
+				if err != nil || d.active != sid || !d.attached[sid] || d.clientID != "test" || str(d.views[sid], "session_id") != sid {
+					t.Fatalf("bad startup result %v, active %q, client %q", err, d.active, d.clientID)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("extra round trip while opening a known session")
+			}
+		})
 	}
 }
