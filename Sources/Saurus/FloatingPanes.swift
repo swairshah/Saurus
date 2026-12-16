@@ -74,6 +74,69 @@ struct FloatingPlacement {
   }
 }
 
+enum FloatingToggle: Equatable {
+  case minimize([String])
+  case restore([String])
+
+  var restores: Bool {
+    if case .restore = self { return true }
+    return false
+  }
+
+  @MainActor func apply(on host: Host) {
+    switch self {
+    case .minimize(let ids):
+      for id in ids {
+        host.call("session.set_layer_state", ["layer_id": id, "state": "minimized"])
+      }
+    case .restore(let ids):
+      // Keep the stack in minimization order, focusing just the front window.
+      for id in ids {
+        let focus = id == ids.last
+        host.call("session.set_layer_state", ["layer_id": id, "state": "normal", "focus": focus])
+        if !focus { host.call("session.raise_layer", ["layer_id": id]) }
+      }
+    }
+  }
+}
+
+extension Tab {
+  // Keyboard navigation and minimization can change focus without a click.
+  // Do not undo an explicit reorder when focus itself hasn't changed.
+  var obscuredFocus: String? {
+    guard layers.count > 1, let layer = layers.first(where: { layer in
+      layer.floating && !layer.minimized && layer.blocks.contains { $0.id == focus }
+    }), layer.id != layers.last?.id else { return nil }
+    return layer.id
+  }
+
+  func floatingToggle(all: Bool, target: String? = nil) -> FloatingToggle? {
+    let visible = layers.filter { !$0.minimized && !$0.blocks.isEmpty }
+    let floats = visible.filter(\.floating)
+    if all {
+      if floats.isEmpty { return hiddenWindows.isEmpty ? nil : .restore(hiddenWindows) }
+      guard floats.count < visible.count else { return nil }
+      return .minimize(floats.map(\.id))
+    }
+    let id = target ?? focus
+    let source = floats.first { layer in layer.blocks.contains { $0.id == id } }
+    // Pressing the same shortcut again restores the window even if focus
+    // automatically fell back to another floating window. A title-bar
+    // button always acts on the window it belongs to.
+    if target == nil, source == nil || focusAfterMinimize == id, let last = hiddenWindows.last {
+      return .restore([last])
+    }
+    guard let source, visible.count > 1 else { return nil }
+    return .minimize([source.id])
+  }
+
+  var canToggleFloat: Bool {
+    guard zoom.isEmpty, let tiled = layers.first(where: { !$0.floating }),
+      !tiled.blocks.isEmpty else { return false }
+    return tiled.blocks.count > 1 || !tiled.blocks.contains { $0.id == focus }
+  }
+}
+
 extension Workspace {
   // A nil result means this is not a layout action. Local commands are
   // silent at an edge, but a remote client needs an explicit rejection.
@@ -83,12 +146,18 @@ extension Workspace {
     case "pane.move", "pane.move.left", "pane.move.right", "pane.move.up", "pane.move.down":
       let dir = args.text("direction").nonempty ?? String(name.split(separator: ".").last ?? "")
       return movePane(args.text("block_id").nonempty ?? block?.id ?? "", on: host, toward: dir)
-    case "pane.float", "pane.new_floating": break
+    case "pane.float", "pane.new_floating", "pane.minimize_floating", "pane.minimize_all_floating": break
     default: return nil
     }
     let h = host
     guard h.connected, let id = args.text("block_id").nonempty ?? block?.id,
       !h.closingBlocks.contains(id), let tab = h.tabContaining(id) else { return false }
+    if name == "pane.minimize_floating" || name == "pane.minimize_all_floating" {
+      guard let toggle = tab.floatingToggle(all: name == "pane.minimize_all_floating",
+                                           target: args.text("block_id").nonempty) else { return false }
+      toggle.apply(on: h)
+      return true
+    }
     let placement = FloatingPlacement(size: paneAreaSize)
     if name == "pane.new_floating" {
       guard let layout = terminalLayout(on: h, directory: directory(of: id, on: h))

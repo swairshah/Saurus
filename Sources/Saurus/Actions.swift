@@ -700,13 +700,6 @@ extension Workspace {
       for layer in w?.layers ?? [] {
         h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.pendingSplitRatios).moves)
       }
-    case "pane.minimize_floating", "pane.minimize_all_floating":
-      for layer in w?.layers ?? []
-      where layer.floating
-        && (name.contains("all") || layer.blocks.contains(where: { $0.id == key }))
-      {
-        h.call("session.set_layer_state", ["layer_id": layer.id, "minimized": true])
-      }
     case "pane.zoom": h.call("session.zoom_block", ["block_id": key])
     case "pane.close", "client.close":
       if !key.isEmpty {

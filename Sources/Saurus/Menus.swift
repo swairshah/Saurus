@@ -9,12 +9,20 @@ struct MenuSnapshot: Equatable {
   var searching = false
   var offersHosts = false
   var horizontal = false
+  var canFloat = false
+  var floatingWindow: FloatingToggle?
+  var allFloatingWindows: FloatingToggle?
   init() {}
   @MainActor init(_ ws: Workspace) {
     prefs = ws.prefs
     activity = ws.showsActivity
     offersHosts = ws.hosts.count > 1
     horizontal = ws.horizontal
+    if let tab = ws.tab, ws.host.connected {
+      canFloat = tab.canToggleFloat
+      floatingWindow = tab.floatingToggle(all: false)
+      allFloatingWindows = tab.floatingToggle(all: true)
+    }
     searching = ws.search
     keys = ws.shortcuts.shortcuts
   }
@@ -196,11 +204,13 @@ struct DesktopCommands: Commands {
       directional("Split", "pane.split")
       action("Split Best Fit", "pane.split.auto")
       Divider()
-      action("Float Pane", "pane.float")
+      action("Float Pane", "pane.float").disabled(!menu.canFloat)
       action("New Floating Pane", "pane.new_floating")
       action("Open Block…", "plugin.open")
-      action("Minimize Floating Window", "pane.minimize_floating")
-      action("Minimize All Floating Windows", "pane.minimize_all_floating")
+      action(menu.floatingWindow?.restores == true ? "Restore Floating Window" : "Minimize Floating Window",
+             "pane.minimize_floating").disabled(menu.floatingWindow == nil)
+      action(menu.allFloatingWindows?.restores == true ? "Restore All Floating Windows" : "Minimize All Floating Windows",
+             "pane.minimize_all_floating").disabled(menu.allFloatingWindows == nil)
       action("Zoom Pane", "pane.zoom")
       Divider()
       directional("Focus", "pane.focus")

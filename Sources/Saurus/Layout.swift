@@ -38,7 +38,10 @@ struct LayerView: View {
     return FloatingPlacement(size: total).frame(layer.bounds, move: delta, resize: resize)
   }
   func finishMove() {
-    defer { delta = .zero; resize = .zero }
+    defer {
+      delta = .zero
+      resize = .zero
+    }
     guard let bounds = FloatingPlacement(size: total).normalized(area) else { return }
     ws.host.pendingLayerBounds[layer.id] = nil
     ws.host.call("session.resize_layer", ["layer_id": layer.id, "bounds": bounds])
@@ -178,8 +181,11 @@ struct Pane: View {
     return ws.background
   }
   func activate() {
-    if !focused, let tab = ws.tab { ws.select(ws.host, tab, block: block.id) }
-    if layer.floating { ws.host.call("session.raise_layer", ["layer_id": layer.id]) }
+    if !focused, let tab = ws.tab {
+      ws.select(ws.host, tab, block: block.id)
+    } else if layer.floating, layer.id != ws.tab?.layers.last?.id {
+      ws.host.call("session.raise_layer", ["layer_id": layer.id])
+    }
   }
   var body: some View {
     VStack(spacing: 0) {
@@ -388,7 +394,7 @@ struct Pane: View {
         } else {
           IconButton("rectangle.on.rectangle", ws.shortcutHelp("Float Pane", "pane.float")) {
             ws.perform("pane.float", ["block_id": block.id])
-          }.disabled(ws.tab?.blocks.count == 1)
+          }.disabled(layer.blocks.count < 2 || ws.tab?.zoom.isEmpty != true)
         }
         IconButton(
           ws.tab?.zoom.isEmpty == false

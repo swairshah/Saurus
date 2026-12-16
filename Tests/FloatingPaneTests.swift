@@ -103,3 +103,40 @@ import Testing
   #expect(left.anchor == "left" && left.axis == "horizontal" && left.side == "before")
   #expect(layout.dock(FloatingPlacement.initial, onto: []) == nil)
 }
+
+@Test func floatingShortcutsRestoreTheLastMinimizedWindow() {
+  func snapshot(_ focus: String, _ hidden: Set<String>, after prior: Tab? = nil) -> Tab {
+    let layers: [Object] = ["tile", "one", "two"].map { id in
+      ["layer_id": id, "kind": id == "tile" ? "tiled" : "floating", "minimized": hidden.contains(id),
+       "blocks": [["block_id": id]]]
+    }
+    var tab = Tab(["layers": layers, "focused_block_id": focus])
+    tab.inheritPaneOrder(from: prior)
+    return tab
+  }
+
+  let start = snapshot("one", [])
+  #expect(start.canToggleFloat)
+  #expect(start.obscuredFocus == "one")
+  #expect(start.floatingToggle(all: false) == .minimize(["one"]))
+  let fallback = snapshot("two", ["one"], after: start)
+  let refresh = snapshot("two", ["one"], after: fallback)
+  #expect(refresh.obscuredFocus == nil)
+  #expect(refresh.floatingToggle(all: false) == .restore(["one"]))
+  #expect(refresh.floatingToggle(all: false, target: "two") == .minimize(["two"]))
+  #expect(refresh.floatingToggle(all: true) == .minimize(["two"]))
+  let tile = snapshot("tile", ["one"], after: refresh)
+  #expect(!tile.canToggleFloat)
+  #expect(tile.floatingToggle(all: false) == .restore(["one"]))
+  let changed = snapshot("two", ["one"], after: tile)
+  #expect(changed.floatingToggle(all: false) == .minimize(["two"]))
+  let hidden = snapshot("tile", ["two", "one"], after: changed)
+  #expect(hidden.floatingToggle(all: true) == .restore(["one", "two"]))
+  #expect(hidden.floatingToggle(all: false) == .restore(["two"]))
+  let restored = snapshot("tile", [], after: hidden)
+  #expect(restored.floatingToggle(all: false) == nil)
+  #expect(restored.floatingToggle(all: true) == .minimize(["one", "two"]))
+  let empty = Tab([:])
+  #expect(empty.floatingToggle(all: false) == nil)
+  #expect(empty.floatingToggle(all: true) == nil)
+}

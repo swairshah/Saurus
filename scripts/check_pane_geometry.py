@@ -106,14 +106,43 @@ def check(server, reference):
             api("block.close", session_id=sid, block_id=first)
             time.sleep(.2)
             action("pane.float", unavailable=True)
+            action("pane.minimize_floating", unavailable=True)
+            action("pane.minimize_all_floating", unavailable=True)
             action("pane.new_floating")
             initial = wait_for("first new window", lambda: bounds(1))
             assert [round(v, 5) for v in initial] == [.225, .2, .55, .6], initial
+            back = view()["focused_block_id"]
             action("pane.new_floating")
             second = wait_for("second new window", lambda: bounds(2))
             assert second[0] > initial[0] and second[1] > initial[1], (initial, second)
             assert second[2:] == initial[2:] and original == pid()
             print(label, "kept the final tile in place and cascaded two new floating terminals.", flush=True)
+            front = view()["focused_block_id"]
+            assert len({middle, back, front}) == 3
+
+            def toggle(name, focus, hidden):
+                def matches():
+                    window = view()
+                    minimized = {b["block_id"] for layer in window["layers"]
+                                 if layer.get("state") == "minimized" for b in layer["blocks"]}
+                    return window["focused_block_id"] == focus and minimized == hidden
+
+                action(name)
+                wait_for(name + " focus and visibility", matches)
+                if focus != middle:
+                    wait_for("focused window on top", lambda:
+                             view()["layers"][-1]["blocks"][0]["block_id"] == focus)
+                time.sleep(.12)
+
+            one, all_windows = "pane.minimize_floating", "pane.minimize_all_floating"
+            toggle(one, back, {front})
+            toggle(one, front, set())
+            toggle(all_windows, middle, {front, back})
+            toggle(one, front, {back})
+            toggle(all_windows, middle, {front, back})
+            toggle(all_windows, front, set())
+            assert original == pid() and lab("capture", "-b", middle, "--trim").strip() == "a"
+            print(label, "restored the last minimized window and toggled the group with focus intact.", flush=True)
 
 
 if __name__ == "__main__":

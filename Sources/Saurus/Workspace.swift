@@ -514,6 +514,11 @@ final class Workspace: ObservableObject {
       }
       let lostLastTab = h.reconcileSelection(
         previous: previous, defaultSession: s.text("active_session_id"), quick: isQuick)
+      if h === host, let tab, let prior = priorTabs[tab.id], prior.focus != tab.focus,
+        let raised = tab.obscuredFocus
+      {
+        h.call("session.raise_layer", ["layer_id": raised])
+      }
       let resume = lostLastTab && h === host && pendingTarget == nil
       if let target = pendingTarget, target.host == h.id {
         pendingTarget = nil
@@ -739,6 +744,9 @@ final class Workspace: ObservableObject {
         bridge.send("session.zoom_block", ["block_id": target, "zoom": zoomed], id: token)
       } else {
         bridge.send("session.focus_block", ["block_id": target], id: token)
+      }
+      if changedPane, let raised = h.sessions[i].tabs[j].obscuredFocus {
+        h.call("session.raise_layer", ["layer_id": raised])
       }
     } else if changedTab, h.supportsTabPreparation, let bridge = h.bridge {
       // Speculative probes are optional. The watch handles a closed or stale pane.

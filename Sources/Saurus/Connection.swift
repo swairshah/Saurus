@@ -91,10 +91,34 @@ struct Tab: Identifiable {
   let layers: [Layer]
   var blocks: [Block] { layers.flatMap(\.blocks) }
   private(set) var recentPanes: [String] = []
+  private(set) var hiddenWindows = [String]()
+  private(set) var focusAfterMinimize: String?
   mutating func inheritPaneOrder(from prior: Tab?) {
     let live = Set(blocks.map(\.id))
     recentPanes = (prior?.recentPanes ?? []).filter { live.contains($0) && $0 != focus }
     if live.contains(focus) { recentPanes.insert(focus, at: 0) }
+
+    // Raising the next focused window can change stacking order. Remember
+    // which window was actually minimized last, scoped to this tab.
+    let hidden = layers.filter(\.minimized)
+    guard !hidden.isEmpty else {
+      hiddenWindows = []
+      focusAfterMinimize = nil
+      return
+    }
+    let ids = Set(hidden.map(\.id))
+    hiddenWindows = (prior?.hiddenWindows ?? []).filter(ids.contains)
+    let existing = Set(hiddenWindows)
+    let added = hidden.filter { !existing.contains($0.id) }
+    hiddenWindows += added.map(\.id)
+    if let prior, prior.focus != focus {
+      focusAfterMinimize = added.contains { layer in
+        layer.blocks.contains { $0.id == prior.focus }
+      } ? focus : nil
+    } else {
+      focusAfterMinimize = prior?.hiddenWindows.last == hiddenWindows.last
+        ? prior?.focusAfterMinimize : nil
+    }
   }
   var iconBlocks: [Block] {
     let all = blocks
