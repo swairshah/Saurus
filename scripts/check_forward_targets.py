@@ -135,12 +135,18 @@ def check(server):
         blank, _, _ = listener(lab, 0, "blank")
         single, sid, ports = listener(lab, 1, "site")
         multiple, _, choices = listener(lab, 2, "several")
+        nested, child_sid, children = listener(lab, 1, "child", child=True)
+        def ready():
+            view = json.loads(lab("block", "call", "ports", "-b", nested))
+            return [str(p["port"]) for p in view["ports"]] == children
+        wait_until(ready)
         for client in (SAURUS, REX):
             cmd = [client, "-S", lab.address, "--autostart=false"]
             exercise(cmd, lab, lab.env, browser=client == SAURUS)
-            for target in (single, "site"):
+            for target in (single, "site", nested):
+                expected_sid, expected_port = (child_sid, children[0]) if target == nested else (sid, ports[0])
                 with forward(cmd, lab, lab.env, "open", "--url-only", target) as (url, port, row):
-                    assert row["session_id"] == sid and row["connect"] == "127.0.0.1:" + ports[0]
+                    assert row["session_id"] == expected_sid and row["connect"] == "127.0.0.1:" + expected_port
                     with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
                         assert conn.recv(8, socket.MSG_WAITALL) == b"block-ok"
             for target, extra, code in [(blank, [], 1), (multiple, [], 1), ("site", ["-s","blank"], 3),

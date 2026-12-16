@@ -1,12 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"image/color"
-	"net"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -129,63 +126,4 @@ func (b *Block) clipboardRead(a M) (M, error) {
 		return nil, e
 	}
 	return M{"id": c.id, "data": data, "total": len(c.text), "eof": off+len(data) == len(c.text)}, nil
-}
-
-// Query only processes of the selected terminal. There is no network scan or
-// bind. Report partial coverage when the foreground job has other children.
-func (b *Block) listeningPorts() M {
-	response := M{"ports": []M{}, "processes": []M{}, "status": "unsupported"}
-	if b.Exited {
-		return response
-	}
-	path, e := exec.LookPath("lsof")
-	if e != nil {
-		return response
-	}
-	pids := []string{strconv.Itoa(b.PID)}
-	if fg := b.foreground(); fg > 0 && fg != b.PID {
-		pids = append(pids, strconv.Itoa(fg))
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-	defer cancel()
-	out, e := exec.CommandContext(ctx, path, "-nP", "-a", "-p", strings.Join(pids, ","), "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output()
-	if e != nil && ctx.Err() != nil {
-		return response
-	}
-	ports, processes := []M{}, []M{}
-	now := time.Now().UTC()
-	seen := map[string]time.Time{}
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if len(line) <= 1 {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			pid, _ = strconv.Atoi(line[1:])
-		case 'c':
-			processes = append(processes, M{"pid": pid, "name": line[1:]})
-		case 'n':
-			host, p, e := net.SplitHostPort(line[1:])
-			if e != nil {
-				continue
-			}
-			if host == "*" {
-				host = "0.0.0.0"
-			}
-			port, e := strconv.Atoi(p)
-			if e != nil {
-				continue
-			}
-			key := fmt.Sprintf("%d/%s", pid, line)
-			since := b.ports[key]
-			if since.IsZero() {
-				since = now
-			}
-			seen[key] = since
-			ports = append(ports, M{"pid": pid, "port": port, "address": host, "protocol": "tcp", "first_seen_at": since})
-		}
-	}
-	b.ports = seen
-	return M{"ports": ports, "processes": processes, "status": "partial"}
 }

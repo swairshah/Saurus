@@ -1192,7 +1192,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 	case "clipboard_read":
 		return b.clipboardRead(a)
 	case "ports":
-		return b.listeningPorts(), nil
+		return d.listeningPorts(b), nil
 	case "set_theme":
 		t, e := parseTheme(a)
 		if e != nil {
