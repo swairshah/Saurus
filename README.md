@@ -146,7 +146,7 @@ Use **Settings → Notifications → Program activity → Done** to preview the 
 
 Choose **Mute Tab** in the tab’s context menu to silence its alerts and exclude it from the Dock count. You’ll still see its status on the icon. The mute follows that tab across windows and relaunches. Turn off **Animate blocked tabs** under **Program activity** to keep the indicators still. Priority Activity shows the program’s message under its name and session.
 
-When you close a pane, tab or session with work in progress, a blocked or failed task, a Done status or unread activity, Saurus lists the affected programs first. Click a program to visit its pane, press Return to close or Escape to cancel. A selection of tabs gets one confirmation. Saurus also checks for new output in hidden terminals it’s watching. Visiting the terminal clears that warning.
+When you close a pane, tab or session with work in progress, a blocked or failed task, a Done status or unread activity, Saurus lists the affected programs first. Click a program to visit its pane, press Return to close or Escape to cancel. A selection of tabs gets one confirmation. Saurus also warns about new output it received while a pane was hidden. Visiting the pane clears that warning. Plain output that’s still on the server won’t trigger a warning.
 
 To see macOS banners from tools that send OSC 9 or OSC 777, enable **Settings → Notifications → Show terminal notifications** and allow notifications in macOS. While Saurus is inactive, messages can come from any unmuted tab, including a background session on Rex Server. Click a banner to focus the reporting pane in its current window. Older Saurus helpers can only report messages from visible terminals.
 
@@ -578,7 +578,9 @@ When you select a terminal running a full-screen app such as Vim, Saurus asks th
 
 When you switch tabs, Saurus keeps recently visited terminals in the selected session up to date. A background pane can retain its terminal size. Only visible panes can send keystrokes or new size requests from their views.
 
-In other sessions, Saurus keeps short updates live. When a pane produces 8 KiB of background output, Saurus pauses its display stream. The program keeps running, and completion alerts still arrive. You can type while the screen refreshes. The available history after a refresh depends on the server’s snapshot. Older Saurus servers may continue streaming all output.
+When you leave a session on Rex Server, Saurus closes its terminal streams and keeps listening for status changes. Programs keep running and completion alerts still arrive. When you return, Saurus refreshes the visible panes first. You can type while the screen refreshes. The server’s snapshot determines how much history is available.
+
+If an image upload finishes after you switch sessions, Saurus sends the path to the original pane. It can refresh that pane without waiting for you to switch back. On Saurus Server, hidden sessions continue to receive short updates until a pane produces 8 KiB of output. Older servers may continue streaming all output.
 
 On Rex Server, Saurus prepares one paused pane per host when a job reports completion. This lets you see the last line as soon as you switch back if the snapshot is ready. Saurus waits for selection to download histories longer than 4,096 screen rows or of unknown length. If the job starts streaming again, Saurus buffers up to 8 KiB of additional output before discarding the preview. A later visit then gets a fresh screen.
 
@@ -588,7 +590,7 @@ On Rex Server, Saurus also reads up to 16 other terminals in the selected sessio
 
 During a size change on Rex Server, you can keep typing in a connected pane. When the two viewers have different sizes, Saurus can use the resize message on the existing connection to rebuild the screen locally. If the message is unavailable or the buffered output grows too large, it requests a fresh screen from the server. If Rex requests a new connection for a stalled terminal, Saurus reopens only that pane’s data stream. The other panes keep their connections. On servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
 
-To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Run `python3 scripts/check_session_traffic.py --reference` to compare the bytes received by the packaged Mac clients during a 512 KiB burst. These checks use temporary sockets and sessions. With the Python package `websocket-client` installed, `python3 scripts/check_terminal_stream.py` also compares the size, owner and theme messages that each server sends to two clients.
+To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Run `python3 scripts/check_session_traffic.py --reference` to compare open terminal connections and bytes received by both packaged Mac clients during a 512 KiB burst. These checks use temporary sockets and sessions. With the Python package `websocket-client` installed, `python3 scripts/check_terminal_stream.py` also compares the size, owner and theme messages that each server sends to two clients.
 
 ### Home server
 
