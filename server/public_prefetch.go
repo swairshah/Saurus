@@ -175,11 +175,19 @@ func (d *publicDesktop) noteCompletion(bid string, details M) {
 	prior := d.details[bid]
 	before, after := str(prior, "state"), str(details, "state")
 	started := str(details, "work_started")
-	newTurn := started != "" && started != str(prior, "work_started")
-	if prior == nil || before == after && !newTurn {
+	if prior == nil {
 		return
 	}
-	if after == "done" || after == "idle" && (newTurn || before == "working" || before == "running") {
+	// With a work marker the same turn can go from done to cleared.
+	// Otherwise only transitions in the visible status are meaningful.
+	if started != "" {
+		if started == str(prior, "work_started") {
+			return
+		}
+	} else if before == after {
+		return
+	}
+	if started != "" || after == "done" || after == "idle" && (before == "working" || before == "running") {
 		d.completedPane = bid
 		d.completedAt = time.Now()
 	} else if bid == d.completedPane {

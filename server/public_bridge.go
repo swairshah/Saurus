@@ -66,14 +66,25 @@ type paneInspection struct {
 
 // A whole agent turn can fit between two program_status reads. Retain
 // just the latest work report for each pane, never its message or title.
-type workReport struct{ id, at string }
+type workReport struct {
+	id, at             string
+	completed, cleared bool
+}
 
 // Called by the control reader under publicClient.mu.
 func (r *publicClient) trackWork(bid string, payload M) {
+	w, tracked := r.work[bid]
 	if ids := list(payload, "ids"); ids != nil {
 		for _, id := range ids {
-			if id == r.work[bid].id {
-				delete(r.work, bid)
+			if tracked && id == w.id {
+				// A prompt can clear a completed status in the same PTY
+				// write. Keep its marker, without resurrecting the status.
+				if w.completed {
+					w.cleared = true
+					r.work[bid] = w
+				} else {
+					delete(r.work, bid)
+				}
 				break
 			}
 		}
@@ -81,11 +92,19 @@ func (r *publicClient) trackWork(bid string, payload M) {
 	}
 	record := obj(payload, "record")
 	id := str(record, "id")
+	if w.cleared {
+		delete(r.work, bid)
+	}
 	switch str(record, "state") {
 	case "working", "running":
-		r.work[bid] = workReport{id, str(record, "updated_at")}
+		r.work[bid] = workReport{id: id, at: str(record, "updated_at")}
+	case "done", "idle":
+		if !w.cleared && w.finished(record) {
+			w.completed = true
+			r.work[bid] = w
+		}
 	case "blocked", "error":
-		if r.work[bid].id == id {
+		if w.id == id {
 			delete(r.work, bid)
 		}
 	}
@@ -172,6 +191,9 @@ func (info paneInspection) details() M {
 	result["title"] = info.title.result["title"]
 	result["title_owner"] = info.title.result["owner"]
 	records := asMaps(info.status.result, "records")
+	if len(records) == 0 && info.status.err == nil && info.work.cleared {
+		result["work_started"] = info.work.at
+	}
 	if len(records) > 0 {
 		result["status_count"] = len(records)
 		var rank int
@@ -188,6 +210,9 @@ func (info paneInspection) details() M {
 				result["progress"] = rec["progress"]
 				rank = order
 			}
+		}
+		if pid := num(obj(primary, "owner"), "pid", 0); pid > 0 {
+			result["status_pid"] = pid
 		}
 		if info.work.finished(primary) {
 			result["work_started"] = info.work.at
@@ -443,6 +468,7 @@ func (d *publicDesktop) prunePanes(blocks map[string]M) []string {
 			}
 			delete(d.details, bid)
 			delete(d.sizes, bid)
+			delete(d.work, bid)
 		}
 	}
 	return exits

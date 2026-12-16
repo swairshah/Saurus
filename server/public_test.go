@@ -213,8 +213,28 @@ func TestPublicWorkBetweenInspections(t *testing.T) {
 		t.Fatal("lost idle completion after an unrelated task cleared")
 	}
 	event("program_status_removed", M{"ids": []any{"job"}})
-	if len(c.work) != 0 {
-		t.Fatal("cleared task still active")
+	inspect := func() M {
+		return (paneInspection{
+			work: c.work["b"], process: &controlQuery{}, title: &controlQuery{}, status: &controlQuery{},
+		}).details()
+	}
+	if got := inspect(); got["work_started"] != start || got["state"] != nil || got["app"] != nil {
+		t.Fatalf("lost the completed turn or restored a cleared status: %v", got)
+	}
+	for _, state := range []string{"", "blocked", "error", "idle", "done"} {
+		event("program_status_changed", M{"id": "job", "record": work})
+		if state != "" {
+			end := M{"id": "job", "state": state, "updated_at": finish}
+			event("program_status_changed", M{"id": "job", "record": end})
+		}
+		event("program_status_removed", M{"ids": []any{"job"}})
+		if got := inspect(); (got["work_started"] == start) != (state == "done" || state == "idle") {
+			t.Fatalf("clearing after %q yielded %v", state, got)
+		}
+	}
+	event("program_status_changed", M{"id": "next", "record": M{"id": "next", "state": "error"}})
+	if got := inspect(); got["work_started"] != nil {
+		t.Fatalf("old completion survived a new task: %v", got)
 	}
 }
 

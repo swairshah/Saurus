@@ -44,6 +44,7 @@ type Block struct {
 	themes                          map[string]*terminalTheme
 	Progress                        *int   `json:"progress,omitempty"`
 	StatusApp                       string `json:"app,omitempty"`
+	StatusPID                       int    `json:"status_pid,omitempty"`
 	StatusTitle                     string `json:"status_title,omitempty"`
 	RecordCount                     int    `json:"status_count,omitempty"`
 	StatusRows                      []M    `json:"status_rows,omitempty"`
@@ -383,6 +384,7 @@ func (b *Block) summarize() {
 	b.Message = ""
 	b.Progress = nil
 	b.StatusApp = ""
+	b.StatusPID = 0
 	b.StatusTitle = ""
 	b.RecordCount = len(b.records)
 	b.StatusRows = nil
@@ -399,6 +401,7 @@ func (b *Block) summarize() {
 			newest = str(record, "updated_at")
 			b.StatusTitle = str(record, "title")
 			b.StatusApp = str(record, "app")
+			b.StatusPID, _ = obj(record, "owner")["pid"].(int)
 			b.Progress = nil
 			if n, yes := record["progress"].(int); yes {
 				b.Progress = &n

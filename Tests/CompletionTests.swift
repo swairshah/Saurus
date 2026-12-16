@@ -109,6 +109,19 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
   }
 }
 
+@Test func completionUsesStatusOwnerBetweenForegroundSamples() {
+  let shell = Block(["program": "zsh", "pid": 42])
+  let reported = Block(["program": "zsh", "app": "codex", "state": "working", "status_pid": 42])
+  let agent = Block(["program": "zsh", "app": "codex", "state": "working", "status_pid": 91])
+  #expect(!shell.finishes(reported))
+  #expect(shell.finishes(agent))
+  let nested = Block(["program": "zsh", "pid": 42, "foreground": ["name": "bash", "pid": 91]])
+  #expect(!nested.finishes(agent))
+  let cleared = Block(["program": "zsh", "pid": 42, "work_started": "turn"])
+  #expect(cleared.finishes(reported))
+  #expect(!cleared.finishes(cleared))
+}
+
 @Test @MainActor func completionSettingsReachOtherWindows() throws {
   let saved = UserDefaults.standard.object(forKey: "preferences")
   defer { UserDefaults.standard.set(saved, forKey: "preferences") }
@@ -256,11 +269,32 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
     #expect(!ws.tabUnread(host, finished))
     ws.select(host, home)
   }
+  // Distinguish a cancelled status on a persistent shell from an actual
+  // foreground agent returning to the shell.
+  host.terminal("write", ["data": "start\r"], block: agent)
+  try await waitFor("working in shell") { tab("agent")?.focused?.state == "working" }
+  host.terminal("write", ["data": "cancel\r"], block: agent)
+  try await waitFor("clear without completion") { tab("agent")?.focused?.title == "cancel" }
+  #expect(tones.count == 3)
+  #expect(!ws.tabUnread(host, done))
+  // The title is a barrier after a working, final, clear triple in one write.
+  for (i, command) in ["clear-done", "clear-idle"].enumerated() {
+    host.terminal("write", ["data": command + "\r"], block: agent)
+    try await waitFor(command) { tab("agent")?.focused?.title == command }
+    let finished = try #require(tab("agent"))
+    #expect(finished.focused?.state == "")
+    #expect(tones == Array(repeating: "success", count: i + 4))
+    #expect(ws.tabIndicator(host, finished) == .program("done"))
+    #expect(ws.trailingActivity(host, finished) == nil)
+    ws.select(host, finished)
+    #expect(!ws.tabUnread(host, finished))
+    ws.select(host, home)
+  }
   host.terminal("write", ["data": "exit\r"], block: agent)
   try await waitFor("agent exit") { !host.hasPane(agent) }
-  #expect(tones == ["success", "success", "success"])
+  #expect(tones.count == 5)
   host.terminal("write", ["data": "exit\r"], block: job)
   try await waitFor("successful terminal exit") { !host.hasPane(job) }
-  #expect(tones == ["success", "success", "success", "success"])
+  #expect(tones == Array(repeating: "success", count: 6))
   #expect(ws.unreadPanes.isEmpty)
 }

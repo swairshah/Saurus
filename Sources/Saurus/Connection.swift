@@ -15,6 +15,7 @@ extension String {
 struct Block: Identifiable {
   let id, session, window, program, title, label, cwd, state, message: String
   let app, iconName: String
+  let foregroundPID, statusPID: Int
   let programTitle: Bool
   let progress: Int?
   let statusCount: Int
@@ -55,6 +56,8 @@ struct Block: Identifiable {
     let identity = ProgramArtwork.identity(o)
     program = identity.program
     iconName = identity.icon
+    foregroundPID = o.object("foreground")["pid"] as? Int ?? o["pid"] as? Int ?? 0
+    statusPID = o["status_pid"] as? Int ?? 0
     title = identity.title
     programTitle = TerminalTitle.isProgramTitle(o, displayed: identity.title)
     let rawLabel = o.text("label")

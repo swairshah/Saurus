@@ -42,6 +42,10 @@ def completions(server):
             r"printf '\033]7501;state=done:app=codex\007'; "
             r"while read -r command; do case $command in "
             r"exit) break ;; repeat) printf '\033]7501;state=done:app=codex:msg=dXBkYXRlZA:progress=99\007' ;; "
+            r"start) printf '\033]7501;state=working:app=codex\007' ;; "
+            r"cancel) printf '\033]7501;state=clear\007\033]2;cancel\007' ;; "
+            r"clear-*) printf '\033]7501;state=working:app=codex\007\033]7501;state=%s:app=codex\007"
+            r"""\033]7501;state=clear\007\033]2;%s\007' "${command#clear-}" "$command" ;; """
             r"*) printf '\033]7501;state=working:app=codex\007\033]7501;state=%s:app=codex\007' "
             r'''"$command" ;; esac; done''')
         env = dict(lab.env, SAURUS_COMPLETION_LAB=lab.address,
@@ -53,7 +57,7 @@ def completions(server):
             text=True, timeout=45)
         assert result.returncode == 0 and "desktopCompletionEvents() passed" in result.stdout, (
             result.stdout[-2000:])
-        print(f"{Path(server).name} chimed once per job including two fast jobs and one clean exit.")
+        print(f"{Path(server).name} chimed once per job and clean exit, including immediate status clears. Cancellation stayed silent.")
 
 
 def mute_windows(server):

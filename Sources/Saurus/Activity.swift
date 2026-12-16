@@ -17,7 +17,10 @@ extension Block {
   // desktop receives its next snapshot. Repeated final reports for the
   // same task keep the same start marker.
   func completedNewWork(since prior: Block) -> Bool {
-    (state == "done" || state == "idle") && !workStarted.isEmpty && workStarted != prior.workStarted
+    // An empty status with a marker means a confirmed finish followed
+    // immediately by a clear. A clear alone has no marker.
+    (state.isEmpty || state == "done" || state == "idle")
+      && !workStarted.isEmpty && workStarted != prior.workStarted
   }
 
   func finishes(_ prior: Block) -> Bool {
@@ -28,6 +31,9 @@ extension Block {
     if state == "done" { return prior.state != state }
     if state == "idle" && prior.state == "working" { return true }
     // Some agents exit directly to the shell without a final OSC 7501.
+    // The status owner is known even when a fast agent exits between
+    // foreground samples. A shell clearing its own report is still running.
+    if prior.statusPID > 0 && prior.statusPID == foregroundPID { return false }
     return prior.isAgent && prior.state != "error" && state.isEmpty
       && ["bash", "zsh", "sh", "fish", "nu", "ksh", "dash", "tcsh"].contains(
         (program as NSString).lastPathComponent)

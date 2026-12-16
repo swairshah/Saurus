@@ -732,6 +732,7 @@ func (d *Server) save() error {
 			b.Progress = nil
 			b.StatusTitle = ""
 			b.StatusApp = ""
+			b.StatusPID = 0
 			b.RecordCount = 0
 			b.StatusRows = nil
 			b.Owner = ""

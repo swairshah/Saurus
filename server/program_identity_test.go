@@ -51,6 +51,26 @@ func TestForegroundNames(t *testing.T) {
 	}
 }
 
+func TestDesktopStatusOwner(t *testing.T) {
+	b := &Block{records: map[string]M{
+		"build":  {"id": "build", "state": "working", "owner": M{"pid": 87}},
+		"review": {"id": "review", "state": "blocked", "owner": M{"pid": 93}},
+	}}
+	b.summarize()
+	if b.StatusPID != 93 {
+		t.Fatalf("wrong reporting process: %v", b.StatusPID)
+	}
+	b.status("state=clear")
+	if b.StatusPID != 0 {
+		t.Fatal("retained status owner after clear")
+	}
+	info := paneInspection{process: &controlQuery{}, title: &controlQuery{},
+		status: &controlQuery{result: M{"records": []any{M{"state": "working", "owner": M{"pid": float64(87)}}}}}}
+	if got := info.details(); num(got, "status_pid", 0) != 87 {
+		t.Fatalf("no reporting process in public snapshot: %v", got)
+	}
+}
+
 func TestDesktopTaskRows(t *testing.T) {
 	f := setup(t)
 	id := f.create()

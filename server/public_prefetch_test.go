@@ -144,6 +144,16 @@ func TestCompletedSessionPrefetch(t *testing.T) {
 	if d.completedSession("main") != "" {
 		t.Fatal("a repeated report triggered another preview")
 	}
+	cleared := M{"work_started": "new"}
+	d.noteCompletion(bid, cleared)
+	if d.completedSession("main") != "" {
+		t.Fatal("clearing an acknowledged job restarted the preview")
+	}
+	d.details[bid] = cleared
+	d.noteCompletion(bid, M{"work_started": "later"})
+	if d.completedSession("main") != sid {
+		t.Fatal("lost completion cleared before the desktop refresh")
+	}
 	d.noteCompletion(bid, working)
 	if d.completedSession("main") != "" {
 		t.Fatal("kept buffering after work restarted")
