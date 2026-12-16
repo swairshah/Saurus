@@ -18,11 +18,18 @@ struct LayoutPart: Identifiable {
 
   static func collect(
     _ root: Object, size: CGSize = .zero, gap: CGFloat = 0,
-    pending: [String: Double] = [:]
+    pending: [String: Double] = [:], bounds: [CGFloat] = []
   ) -> [LayoutPart] {
     var parts = [LayoutPart]()
     let measured = size.width > 0 && size.height > 0
-    let area = measured ? size : CGSize(width: 1, height: 1)
+    let area: CGRect
+    if measured {
+      area = CGRect(origin: .zero, size: size)
+    } else if bounds.count == 4 {
+      area = CGRect(x: bounds[0], y: bounds[1], width: bounds[2], height: bounds[3])
+    } else {
+      area = CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
     let gap = measured ? gap : 0
     func visit(_ node: Object, _ frame: CGRect) -> CGSize {
       guard let id = node.text("split_id").nonempty else {
@@ -56,7 +63,7 @@ struct LayoutPart: Identifiable {
       return x ? CGSize(width: lo + gap + hi, height: max(a.height, b.height))
                : CGSize(width: max(a.width, b.width), height: lo + gap + hi)
     }
-    _ = visit(root, CGRect(origin: .zero, size: area))
+    _ = visit(root, area)
     return parts
   }
 
@@ -87,12 +94,13 @@ extension Tab {
   // Resolve a local shortcut against the displayed split tree before the
   // next keyDown. Session-scoped API requests still use the server's tab.
   func paneTarget(
-    from key: String, action: String, direction: String, wrap: Bool, pending: [String: Double] = [:]
+    from key: String, action: String, direction: String, wrap: Bool, pending: [String: Double] = [:],
+    pendingBounds: [String: [CGFloat]] = [:]
   ) -> String? {
     let sequential = action == "pane.focus_next" || action == "pane.focus_previous"
-    let panes = layers.filter { layer in
-      sequential || layer.blocks.contains { $0.id == key }
-    }.flatMap { LayoutPart.collect($0.layout, pending: pending) }.filter { !$0.split }
+    let panes = layers.filter { !$0.minimized }.flatMap { layer in
+      LayoutPart.collect(layer.layout, pending: pending, bounds: pendingBounds[layer.id] ?? layer.bounds)
+    }.filter { !$0.split }
     guard let i = panes.firstIndex(where: { $0.id == key }) else { return nil }
     if sequential {
       let next = i + (action == "pane.focus_next" ? 1 : -1)

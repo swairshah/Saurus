@@ -687,8 +687,8 @@ extension Workspace {
       if !fromAPI, let w, key == w.focus, h.connected,
         let target = w.paneTarget(
           from: key, action: name, direction: dir, wrap: a["wrap"] as? Bool ?? true,
-          pending: h.requestedRatios),
-        h.hasPane(target), !w.layers.contains(where: { $0.minimized && $0.blocks.contains { $0.id == target } })
+          pending: h.requestedRatios, pendingBounds: h.pendingLayerBounds.mapValues(\.bounds)),
+        h.hasPane(target)
       {
         guard target != key else { return }
         let previous = surface?.attachedPlatformView

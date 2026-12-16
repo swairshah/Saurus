@@ -240,3 +240,16 @@ func comparePaneMoves() throws {
     }
   }
 }
+
+@Test func floatingPaneFocusUsesVisibleAndPendingBounds() {
+  func layer(_ id: String, _ x: Double, hidden: Bool = false) -> Object {
+    ["kind": "floating", "layer_id": id, "bounds": [x, 0, 0.25, 0.5], "minimized": hidden,
+     "layout": leaf(id), "blocks": [leaf(id)]]
+  }
+  let tab = Tab(["layers": [layer("a", 0), layer("b", 0.25, hidden: true),
+                            layer("c", 0.5), layer("d", 0.75)]])
+  #expect(tab.paneTarget(from: "a", action: "pane.focus_next", direction: "", wrap: false) == "c")
+  #expect(tab.paneTarget(from: "a", action: "pane.focus", direction: "right", wrap: false) == "c")
+  #expect(tab.paneTarget(from: "a", action: "pane.focus", direction: "right", wrap: false,
+                         pendingBounds: ["d": [0.25, 0, 0.25, 0.5]]) == "d")
+}
