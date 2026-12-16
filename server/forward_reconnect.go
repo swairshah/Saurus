@@ -21,9 +21,43 @@ type forwardGroup struct {
 	reconnectToken string
 	blocks         map[string]forwardRequest
 	listeners      map[string]net.Listener
-	incoming       chan forwardRequest
-	online         atomic.Bool
+	attempt        atomic.Pointer[forwardAttempt]
+	queued         []forwardRequest
 	owners         map[string]bool
+}
+
+// The server may report restored listeners as active before welcome has
+// reached us. A local accept waits for that specific attempt to be ready.
+// If it fails, the socket cannot leak into a subsequent connection.
+type forwardAttempt struct {
+	incoming chan forwardRequest
+	done     chan struct{}
+}
+
+func (g *forwardGroup) beginAttempt() {
+	g.attempt.Store(&forwardAttempt{incoming: make(chan forwardRequest), done: make(chan struct{})})
+}
+
+func (g *forwardGroup) endAttempt() {
+	close(g.attempt.Swap(nil).done)
+	g.queued = nil
+}
+
+// A reverse listener can receive its first request between the welcome
+// and any of the ownership replies. Keep only the bounded connection refs.
+// The pump checks each ID against the final set of owned listeners.
+func (g *forwardGroup) rpc(c *websocket.Conn, method string, args M) (M, error) {
+	return rpcWithEvents(c, method, args, func(m M) {
+		outer := obj(obj(m, "payload"), "payload")
+		p := obj(obj(outer, "event"), "payload")
+		if len(g.queued) >= 128 || str(outer, "session_id") != g.sid || str(p, "name") != "connection_requested" {
+			return
+		}
+		key, ref := str(p, "block_id"), str(obj(p, "payload"), "ref")
+		if key != "" && ref != "" && len(key) <= 256 && len(ref) <= 256 {
+			g.queued = append(g.queued, forwardRequest{block: key, ref: ref})
+		}
+	})
 }
 
 func (g *forwardGroup) remove(id string) {
@@ -40,12 +74,15 @@ func (g *forwardGroup) accept(ctx context.Context, key string, l net.Listener) {
 		if err != nil {
 			return
 		}
-		if !g.online.Load() {
+		attempt := g.attempt.Load()
+		if attempt == nil {
 			conn.Close()
 			continue
 		}
 		select {
-		case g.incoming <- forwardRequest{block: key, ref: id("conn"), conn: conn}:
+		case attempt.incoming <- forwardRequest{block: key, ref: id("conn"), conn: conn}:
+		case <-attempt.done:
+			conn.Close()
 		case <-ctx.Done():
 			conn.Close()
 			return
@@ -55,9 +92,8 @@ func (g *forwardGroup) accept(ctx context.Context, key string, l net.Listener) {
 
 func (g *forwardGroup) run(ctx context.Context, c *websocket.Conn) error {
 	for {
-		g.online.Store(true)
 		err := g.pump(ctx, c)
-		g.online.Store(false)
+		g.endAttempt()
 		if err == nil || ctx.Err() != nil {
 			gracefulClose(c)
 		} else {
@@ -85,8 +121,10 @@ func (g *forwardGroup) reconnect(ctx context.Context) (*websocket.Conn, error) {
 			return nil, nil
 		case <-time.After(delay):
 		}
+		g.beginAttempt()
 		c, err := g.dial(ctx)
 		if err != nil {
+			g.endAttempt()
 			continue
 		}
 		stop := context.AfterFunc(ctx, func() { c.Close() })
@@ -99,6 +137,7 @@ func (g *forwardGroup) reconnect(ctx context.Context) (*websocket.Conn, error) {
 			c.SetWriteDeadline(time.Time{})
 			return c, nil
 		}
+		g.endAttempt()
 		c.Close()
 		if err == nil || ctx.Err() != nil {
 			return nil, nil
@@ -136,7 +175,7 @@ func (g *forwardGroup) dial(parent context.Context) (*websocket.Conn, error) {
 }
 
 func (g *forwardGroup) reclaim(c *websocket.Conn) error {
-	sessions, err := rpc(c, "session.list", M{})
+	sessions, err := g.rpc(c, "session.list", M{})
 	if err != nil {
 		return errForwardTransport
 	}
@@ -144,7 +183,7 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 		return exitStatus(3)
 	}
 	a := M{"session_id": g.sid}
-	attached, err := rpc(c, "session.attach", a)
+	attached, err := g.rpc(c, "session.attach", a)
 	if err != nil {
 		return errForwardTransport
 	}
@@ -152,10 +191,10 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 	if owner == "" || str(obj(attached, "view"), "session_id") != g.sid {
 		return fmt.Errorf("inconsistent forward session attachment")
 	}
-	if _, err := labelForwardClient(c); err != nil {
+	if _, err := g.labelForwardClient(c); err != nil {
 		return errForwardTransport
 	}
-	blocks, err := rpc(c, "session.list_blocks", a)
+	blocks, err := g.rpc(c, "session.list_blocks", a)
 	if err != nil {
 		return errForwardTransport
 	}
@@ -178,7 +217,7 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 			// The server has not observed the previous socket close yet.
 			return errForwardTransport
 		}
-		info, err := rpc(c, tunnel+".info", M{"session_id": g.sid, "block_id": key})
+		info, err := g.rpc(c, tunnel+".info", M{"session_id": g.sid, "block_id": key})
 		if err != nil {
 			return errForwardTransport
 		}
@@ -193,7 +232,7 @@ func (g *forwardGroup) reclaim(c *websocket.Conn) error {
 	}
 	// If the reply is lost, the next attempt can identify this owner too.
 	g.owners[owner] = true
-	reply, err := rpc(c, "session.own_block", M{"session_id": g.sid, "block_ids": keys, "mode": "request"})
+	reply, err := g.rpc(c, "session.own_block", M{"session_id": g.sid, "block_ids": keys, "mode": "request"})
 	if err != nil {
 		return errForwardTransport
 	}

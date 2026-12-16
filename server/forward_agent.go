@@ -105,8 +105,8 @@ func sshAgentForward(host, sid, path string) error {
 // The server has one agent listener per session. Keep the disconnected
 // block on restart, replace a live one, and leave unrelated forwards alone.
 // The dial path always comes from this invocation, never from the server.
-func agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
-	view, err := rpc(c, "session.list_blocks", M{"session_id": sid})
+func (g *forwardGroup) agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
+	view, err := g.rpc(c, "session.list_blocks", M{"session_id": sid})
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +116,7 @@ func agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
 		}
 		key := str(b, "block_id")
 		args := M{"session_id": sid, "block_id": key}
-		info, err := rpc(c, tunnel+".info", args)
+		info, err := g.rpc(c, tunnel+".info", args)
 		if err != nil {
 			return "", err
 		}
@@ -126,7 +126,7 @@ func agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
 		// Agent forwards are unique per session. The reference keeps the
 		// initial client_target in the metadata even if the socket changes.
 		if str(b, "owner") == "" {
-			reply, err := rpc(c, "session.own_block", M{"session_id": sid, "block_ids": []string{key}, "mode": "request"})
+			reply, err := g.rpc(c, "session.own_block", M{"session_id": sid, "block_ids": []string{key}, "mode": "request"})
 			if err != nil {
 				return "", err
 			}
@@ -135,11 +135,11 @@ func agentBlock(c *websocket.Conn, sid, owner, path string) (string, error) {
 			}
 			return key, nil
 		}
-		if _, err := rpc(c, "block.close", args); err != nil {
+		if _, err := g.rpc(c, "block.close", args); err != nil {
 			return "", err
 		}
 	}
-	created, err := rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd -R ssh-agent:" + path,
+	created, err := g.rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd -R ssh-agent:" + path,
 		"flavor": tunnel + ".listen", "options": M{"ssh_agent": true, "client_target": path}})
 	if err != nil {
 		return "", err

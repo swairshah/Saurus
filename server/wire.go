@@ -697,6 +697,10 @@ func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecove
 	return nil
 }
 func rpc(c *websocket.Conn, method string, args M) (M, error) {
+	return rpcWithEvents(c, method, args, nil)
+}
+
+func rpcWithEvents(c *websocket.Conn, method string, args M, event func(M)) (M, error) {
 	if err := c.WriteJSON(M{"type": "request", "id": "1", "method": method, "payload": args}); err != nil {
 		return nil, err
 	}
@@ -713,6 +717,9 @@ func rpc(c *websocket.Conn, method string, args M) (M, error) {
 			}
 		}
 		if str(msg, "type") != "response" {
+			if event != nil && str(msg, "type") == "event" {
+				event(msg)
+			}
 			continue
 		}
 		if v := str(obj(msg, "error"), "message"); v != "" {

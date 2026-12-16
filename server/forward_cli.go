@@ -184,21 +184,21 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 	if sid == "" || owner == "" {
 		return fmt.Errorf("missing session or client ID for forward")
 	}
-	label, e := labelForwardClient(c)
-	if e != nil {
-		return e
-	}
 	g := &forwardGroup{
 		reconnectToken: reconnectToken,
 		host:           host, sid: sid, blocks: map[string]forwardRequest{}, listeners: map[string]net.Listener{},
-		incoming: make(chan forwardRequest), owners: map[string]bool{owner: true},
+		owners: map[string]bool{owner: true},
+	}
+	label, e := g.labelForwardClient(c)
+	if e != nil {
+		return e
 	}
 	if agent != "" {
 		dial, err := agentDialPath(agent, sid)
 		if err != nil {
 			return err
 		}
-		key, err := agentBlock(c, sid, owner, agent)
+		key, err := g.agentBlock(c, sid, owner, agent)
 		if err != nil {
 			return err
 		}
@@ -211,6 +211,7 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 				stop()
 			}()
 		}
+		g.beginAttempt()
 		return g.run(ctx, c)
 	}
 	available, e := idleForwards(c, sid, label)
@@ -255,7 +256,7 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 			delete(available, mapping)
 			reuse = append(reuse, k)
 		} else {
-			res, err := rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd " + kind + " " + spec.spec, "flavor": flavor, "options": opts})
+			res, err := g.rpc(c, "session.new_block", M{"session_id": sid, "label": "fwd " + kind + " " + spec.spec, "flavor": flavor, "options": opts})
 			if err != nil {
 				if l != nil {
 					l.Close()
@@ -274,7 +275,7 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 	}
 	// Only claim previous blocks after the entire group is ready.
 	if len(reuse) != 0 {
-		reply, err := rpc(c, "session.own_block", M{"session_id": sid, "block_ids": reuse, "mode": "request"})
+		reply, err := g.rpc(c, "session.own_block", M{"session_id": sid, "block_ids": reuse, "mode": "request"})
 		if err != nil {
 			return err
 		}
@@ -292,7 +293,7 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 			if l := g.listeners[key]; l != nil {
 				address = l.Addr().String()
 			} else {
-				info, err := rpc(c, tunnel+".info", M{"session_id": sid, "block_id": key})
+				info, err := g.rpc(c, tunnel+".info", M{"session_id": sid, "block_id": key})
 				if err != nil {
 					return err
 				}
@@ -318,7 +319,7 @@ func forwardCLI(parent context.Context, c *websocket.Conn, host, sid string, spe
 		}
 	}
 	ready = true
-	g.online.Store(true)
+	g.beginAttempt()
 	for key, l := range g.listeners {
 		go g.accept(ctx, key, l)
 	}
@@ -365,12 +366,22 @@ func (g *forwardGroup) pump(parent context.Context, c *websocket.Conn) error {
 		pending[key] = r
 		return c.WriteJSON(M{"id": key, "type": "request", "method": "data.connect", "payload": M{"session_id": sid, "block_id": r.block, "data_ref_id": r.ref, "subprotocol": byteProtocol}})
 	}
+	for _, q := range g.queued {
+		if r, ok := blocks[q.block]; ok && g.listeners[q.block] == nil {
+			r.ref = q.ref
+			if err := request(r); err != nil {
+				return errForwardTransport
+			}
+		}
+	}
+	g.queued = nil
+	incoming := g.attempt.Load().incoming
 	for len(blocks) > 0 {
 		select {
 		case <-ctx.Done():
 			closeForwardBlocks(c, sid, blocks, msgs)
 			return nil
-		case r := <-g.incoming:
+		case r := <-incoming:
 			if _, ok := blocks[r.block]; !ok {
 				r.conn.Close()
 				continue

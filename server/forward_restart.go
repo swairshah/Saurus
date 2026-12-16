@@ -9,13 +9,13 @@ import (
 
 // A forwarding helper publishes the short hostname used by Rex. The label
 // helps select a previous helper. The server still decides who may own it.
-func labelForwardClient(c *websocket.Conn) (string, error) {
+func (g *forwardGroup) labelForwardClient(c *websocket.Conn) (string, error) {
 	name, err := os.Hostname()
 	if err != nil {
 		return "", err
 	}
 	label, _, _ := strings.Cut(name, ".")
-	_, err = rpc(c, "client.set_label", M{"label": label})
+	_, err = g.rpc(c, "client.set_label", M{"label": label})
 	return label, err
 }
 

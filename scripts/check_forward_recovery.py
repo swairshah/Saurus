@@ -184,14 +184,30 @@ def recover(client, server):
         wait_for(lab, proc, lambda r: len(r) == 2 and all(b["state"] == "away" for b in r))
         # Keep the server unreachable through at least the first retry.
         time.sleep(.4)
-        assert cleanup.enter_context(delayed(lab, .002)) == address
+        # Both listeners can be active on the server while the Mac is still
+        # receiving its welcome and checking ownership. Exercise that window.
+        rtt = .12 if client == SAURUS else .002
+        assert cleanup.enter_context(delayed(lab, rtt)) == address
         again = wait_for(lab, proc, lambda r: len(r) == 2 and all(b["state"] == "active" for b in r))
         assert {b["block_id"]: b["listen"] for b in again} == original
         assert {b["client"] for b in again} == {b["client"] for b in data}
         assert all(b["client"] == data[0]["client"] for b in again)
         with ExitStack() as active:
-            for addr in original.values():
-                pair(dest, addr, active)
+            # Open both directions before waiting for either stream to avoid
+            # hiding an early connection_requested event behind the first echo.
+            incoming = {}
+            for row in again:
+                host, port = row["listen"].rsplit(":", 1)
+                src = active.enter_context(socket.create_connection((host, int(port)), timeout=4))
+                direction = row["direction"][:1].encode()
+                incoming[direction] = src
+                src.sendall(direction)
+            for _ in again:
+                dst = active.enter_context(dest.accept()[0])
+                dst.settimeout(4)
+                direction = dst.recv(1)
+                dst.sendall(b"ok")
+                assert incoming.pop(direction).recv(2, socket.MSG_WAITALL) == b"ok"
         lab("forward", "close", "-s", "links", again[0]["block_id"])
         left, = wait_for(lab, proc, lambda r: len(r) == 1)
         assert left["block_id"] == again[1]["block_id"]
