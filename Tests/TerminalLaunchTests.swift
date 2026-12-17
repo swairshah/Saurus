@@ -1,4 +1,6 @@
 import AppKit
+import GhosttyTerminal
+import SwiftUI
 import Testing
 
 @testable import Saurus
@@ -109,6 +111,52 @@ import Testing
   h.terminalLaunch = TerminalLaunchInput()
   h.detach("Disconnected")
   #expect(h.terminalLaunch == nil)
+}
+
+@Test @MainActor func parkedTerminalDeliversKeysWhenItsViewReturns() async throws {
+  let ws = activityFixture()
+  let h = ws.local
+  let id = try #require(ws.block?.id)
+  h.bridge = Bridge("")
+  h.watch([id], controller: ws.controller, workspace: ws)
+  let pane = try #require(h.surfaces[id])
+  let window = CursorTestWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 600, height: 300),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  ws.window = window
+  let root = NSHostingView(rootView: TerminalSurfaceView(context: pane.state))
+  window.contentView = root
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+    window.close()
+  }
+  root.layoutSubtreeIfNeeded()
+  for _ in 0..<100 where pane.state.surfaceSize == nil {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  let view = try #require(pane.state.attachedPlatformView)
+  pane.ready = true
+  window.contentView = nil
+  try #require(view.window == nil)
+  let hold = h.holdTerminalInput(for: id)
+  ws.focus()
+  // The first focus attempt runs before AppKit returns the existing
+  // NSView. Its grid is already measured and won't trigger a new mount.
+  try await Task.sleep(for: .milliseconds(30))
+  try #require(ws.sendPaneKey(["key": "e"]))
+  try #require(h.terminalLaunch === hold && hold.events.count == 1)
+  window.contentView = root
+  for _ in 0..<100 where h.terminalLaunch != nil {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(h.terminalLaunch == nil)
+  #expect(window.firstResponder === view)
+  #expect(ws.notice.isEmpty)
 }
 
 @Test @MainActor func terminalLaunchDiscardsOverflow() throws {

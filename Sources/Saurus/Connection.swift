@@ -809,6 +809,11 @@ final class Host: Identifiable {
     for id in ids where surfaces[id] == nil {
       surfaces[id] = Surface(id, bridge: bridge, controller: controller, fontSize: fontOverrides[id])
       surfaces[id]?.output.enabled = !closingBlocks.contains(id)
+      surfaces[id]?.onReattach = { [weak self, weak workspace] in
+        guard let self, self.terminalLaunch?.pane == id, workspace?.host === self,
+          workspace?.block?.id == id else { return }
+        workspace?.focus()
+      }
       surfaces[id]?.linkSource = { [weak self, weak workspace] in
         guard let self, let workspace, let b = self.tab?.blocks.first(where: { $0.id == id }) else {
           return nil
@@ -1104,6 +1109,9 @@ final class AccessibleTerminal: TerminalInputView {
     focusSurface = nil
     syncInitialFocus()
     linkSurface?.display.moved(to: window)
+    // SwiftUI can return a parked view after the selection's focus pass.
+    // It already has a grid, so no initial resize will drain held keys.
+    if window != nil, let pane = linkSurface, pane.ready { pane.onReattach?() }
     selectionCorners.update(self)
   }
   var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
@@ -1286,6 +1294,7 @@ final class Surface {
   private var measurements: AnyCancellable?
   private var focusChanges: AnyCancellable?
   var reportFocus: ((Bool) -> Void)?
+  var onReattach: (() -> Void)?
   let display = TerminalDisplay()
   var selectionBackground: CGColor?
   var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
