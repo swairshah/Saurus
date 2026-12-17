@@ -31,6 +31,23 @@ struct AgentSkill: Identifiable, Decodable {
   }
 }
 
+struct BackgroundPlugins: Decodable {
+  let configured, enabled: Bool
+  let state: String
+  let error: String?
+
+  var canChange: Bool { enabled || (configured && state != "external") }
+  var summary: String {
+    switch state {
+    case "running": return "Running with Saurus Server"
+    case "starting": return "Starting…"
+    case "retrying": return "Waiting to restart"
+    case "external": return "A separate rexd process is running."
+    default: return configured ? "Off" : "Run saurus rexd setup on this Mac first."
+    }
+  }
+}
+
 @MainActor final class AgentSetup: ObservableObject {
   struct Report: Decodable {
     struct Step: Decodable {
@@ -49,18 +66,25 @@ struct AgentSkill: Identifiable, Decodable {
   @Published var pending: Preview?
   @Published var busy = false
   @Published var notice = ""
+  @Published var plugins: BackgroundPlugins?
+  @Published var pluginIssue = ""
+  @Published var updatingPlugins = false
   var enabled: Bool { agents.contains(where: \.installed) }
   var names: Bool { agents.contains(where: \.names) }
   var detected: [String] { agents.filter(\.detected).map(\.id) }
 
-  // The same helper implements CLI and GUI edits. All writes first go
-  // through a dry run and use the exact list of agents the user reviewed.
-  private func call(_ args: [String]) async throws -> Report {
-    let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
+  private let executable: URL
+
+  init(executable: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")) {
+    self.executable = executable
+  }
+
+  private func invoke<T: Decodable>(_ args: [String], as type: T.Type) async throws -> T {
+    let executable = self.executable
     return try await Task.detached(priority: .userInitiated) {
       let task = Process()
       task.executableURL = executable
-      task.arguments = ["skill"] + args + ["--json"]
+      task.arguments = args + ["--json"]
       let pipe = Pipe()
       task.standardOutput = pipe
       task.standardError = pipe
@@ -77,8 +101,32 @@ struct AgentSkill: Identifiable, Decodable {
       }
       let decoder = JSONDecoder()
       decoder.keyDecodingStrategy = .convertFromSnakeCase
-      return try decoder.decode(Report.self, from: data)
+      return try decoder.decode(type, from: data)
     }.value
+  }
+
+  private func call(_ args: [String]) async throws -> Report {
+    try await invoke(["skill"] + args, as: Report.self)
+  }
+
+  func updatePlugins(enabled: Bool? = nil) async {
+    guard !updatingPlugins else { return }
+    updatingPlugins = true
+    defer { updatingPlugins = false }
+    pluginIssue = ""
+    do {
+      let operation = enabled.map { $0 ? "on" : "off" } ?? "status"
+      plugins = try await invoke(["rexd", "background", operation], as: BackgroundPlugins.self)
+      for _ in 0..<6 where plugins?.state == "starting" {
+        try await Task.sleep(for: .milliseconds(300))
+        plugins = try await invoke(["rexd", "background", "status"], as: BackgroundPlugins.self)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      if enabled == nil { plugins = nil }
+      pluginIssue = error.localizedDescription
+    }
   }
   func refresh() async {
     guard !busy else { return }
@@ -184,8 +232,36 @@ extension Preferences {
             .font(.caption).foregroundStyle(.secondary)
         }
       }
+      Section("Background Plugins") {
+        if ws.usesRex {
+          Text("Switch This Mac to Saurus Server to manage background plugins.")
+        } else {
+          Toggle(
+            "Run rexd with Saurus Server",
+            isOn: Binding(
+              get: { setup.plugins?.enabled == true },
+              set: { on in Task { await setup.updatePlugins(enabled: on) } }))
+          .disabled(setup.plugins?.canChange != true || setup.updatingPlugins)
+          HStack {
+            Text(setup.plugins?.summary ?? (setup.updatingPlugins ? "Checking Saurus Server…" : "Unavailable"))
+              .textSelection(.enabled)
+            Spacer()
+            if setup.updatingPlugins {
+              ProgressView().controlSize(.small)
+            } else {
+              Button("Refresh") { Task { await setup.updatePlugins() } }
+            }
+          }
+          if let issue = setup.pluginIssue.nonempty ?? setup.plugins?.error {
+            Text(issue).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+          }
+          Text("Run installed Lua scripts in the background, including rex-stack checkpoints and resume. Enable only plugins you trust.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
     }.formStyle(.grouped).scrollContentBackground(.hidden).disabled(setup.busy)
       .task { await setup.refresh() }
+      .task(id: ws.usesRex) { if !ws.usesRex { await setup.updatePlugins() } }
       .alert(
         "Update agent integrations?",
         isPresented: Binding(

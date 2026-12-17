@@ -3,6 +3,34 @@ import Testing
 
 @testable import Saurus
 
+@Test func pluginOwnershipControlsTheToggle() {
+  func canChange(_ state: String, configured: Bool = true, enabled: Bool = false) -> Bool {
+    BackgroundPlugins(configured: configured, enabled: enabled, state: state, error: nil).canChange
+  }
+  #expect(!canChange("off", configured: false))
+  #expect(canChange("off"))
+  #expect(!canChange("external"))
+  #expect(canChange("running", enabled: true))
+  #expect(canChange("retrying", configured: false, enabled: true))
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REXD_BACKGROUND"] != nil))
+@MainActor func desktopBackgroundPlugins() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let path = try #require(env["SAURUS_REXD_BACKGROUND"])
+  let setup = AgentSetup(executable: URL(fileURLWithPath: path))
+  await setup.updatePlugins()
+  try #require(setup.plugins?.state == "off", "\(setup.pluginIssue)")
+  #expect(setup.plugins?.canChange == true)
+  await setup.updatePlugins(enabled: true)
+  #expect(setup.plugins?.state == "running", "\(setup.pluginIssue)")
+  #expect(setup.plugins?.enabled == true)
+  await setup.updatePlugins(enabled: false)
+  #expect(setup.plugins?.state == "off")
+  #expect(setup.plugins?.enabled == false)
+  #expect(setup.pluginIssue.isEmpty)
+}
+
 @Test func settingsNavigation() {
   for page in PageHistory.pages {
     let address = page.lowercased().replacingOccurrences(of: " ", with: "_")
