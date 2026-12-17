@@ -3,6 +3,13 @@ import Testing
 
 @testable import Saurus
 
+// Keep the test app in the background while switching the receiving
+// window between active and inactive keyboard contexts.
+@MainActor private final class ListActionWindow: NSWindow {
+  var active = true
+  override var isKeyWindow: Bool { active }
+}
+
 @Test @MainActor func remoteControlIsOptIn() {
   _ = NSApplication.shared
   let ws = Workspace()
@@ -17,6 +24,10 @@ import Testing
       "requester": ["client_id": requester],
     ], host)
   }
+  let window = ListActionWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  ws.window = window
   ws.openCommands()
   let start = ws.paletteStep
   request("", from: local)
@@ -35,6 +46,9 @@ import Testing
   request("this-window", from: local)
   request("other-client", from: local)
   #expect(ws.paletteStep == start + 2)
+  request("after-reconnect", from: local)
+  #expect(ws.paletteStep == start + 3)
+  window.active = false
   request("after-reconnect", from: local)
   #expect(ws.paletteStep == start + 3)
 }
@@ -266,7 +280,7 @@ import Testing
   ws.openCommands()
   let commands = try #require(ws.palette).choices.map(\.id)
   #expect(Set(commands).isDisjoint(with: disabled))
-  #expect(ws.commandAvailable("client.list.next"))
+  #expect(!ws.commandAvailable("client.list.next"))
   ws.dismiss()
   local.sessions.append(pickerSession("build", count: 2))
   ws.refresh()
@@ -278,7 +292,8 @@ import Testing
   #expect(local.session?.id == "build")
   #expect(ws.commandAvailable("client.tab.move.forward"))
   #expect(ws.commandAvailable("client.tab.move.backward"))
-  ws.tabSelection = try #require(TabSelection(local, through: "build-1"))
+  let selection = try #require(TabSelection(local, through: "build-1"))
+  ws.tabSelection = selection
   #expect(!ws.commandAvailable("client.tab.move.backward"))
   #expect(!ws.commandAvailable("client.tab.close_others"))
   #expect(ws.commandAvailable("client.tab.move.backward", args: [:]))

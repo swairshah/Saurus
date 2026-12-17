@@ -53,6 +53,14 @@ def check(reference):
                 "client.find.next", "client.find.previous", "client.notice.dismiss",
             ]:
                 perform(name, False)
+            # The comparison apps launch hidden, so an open list must not
+            # claim to own the keyboard selection.
+            for picker in ["client.palette.toggle", "session.switch"]:
+                perform(picker)
+                time.sleep(.3)
+                perform("client.list.next", False)
+                perform("client.list.previous", False)
+                perform("client.palette.toggle")
             perform("client.tab.move", False, direction="forward")
             for index in [1, -1, 2, 9]:
                 perform("client.tab.goto", index in (1, -1), index=index)

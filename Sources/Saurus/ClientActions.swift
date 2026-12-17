@@ -138,6 +138,9 @@ extension Workspace {
       }
       return session.tabs.count > 1
     case "client.list.next", "client.list.previous":
+      // A background window can retain its palette. Only the key window
+      // owns the highlighted row for client.perform.
+      guard window?.isKeyWindow == true else { return false }
       return palette?.listMode != nil || palette?.pathPicker != nil || activityPopup != nil
         || palette?.choices.isEmpty == false
     case "client.notice.dismiss": return !notice.isEmpty
