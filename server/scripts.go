@@ -182,24 +182,29 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 
 func (d *Server) setScript(peer *Peer, p M) (M, error) {
 	scripts := list(p, "scripts")
-	r := newRuntime(d)
-	defer r.finishWork()
+	r := newClientRuntime(d)
+	installed := false
+	defer func() {
+		if !installed {
+			r.cancel()
+			r.L.Close()
+		}
+	}()
 	r.loading = true
 	for i, val := range scripts {
 		src, _ := val.(M)
-		chunk, e := r.L.Load(strings.NewReader(str(src, "source")), first(str(src, "name"), fmt.Sprintf("script-%d", i+1)))
+		name := first(str(src, "name"), fmt.Sprintf("script-%d", i+1))
+		chunk, e := r.L.Load(strings.NewReader(str(src, "source")), name)
 		if e == nil {
 			e = r.L.CallByParam(lua.P{Fn: chunk, Protect: true, NRet: 0})
 		}
 		if e != nil {
-			r.L.Close()
-			return nil, e
+			return nil, badRequest(fmt.Sprintf("client script request: %s: %v", name, e))
 		}
 	}
 	r.loading = false
 	meta, e := r.invoke("_metadata")
 	if e != nil {
-		r.L.Close()
 		return nil, e
 	}
 	r.meta, _ = meta.(M)
@@ -218,6 +223,7 @@ func (d *Server) setScript(peer *Peer, p M) (M, error) {
 		peer.script.cancel()
 	}
 	peer.script = r
+	installed = true
 	d.Unlock()
 	result := M{}
 	if len(keys) > 0 {
@@ -352,7 +358,8 @@ func (r *Runtime) keyFunction(peer *Peer, ctx M, path string, event M, routes ac
 	defer func() { r.peer = nil }()
 	defer r.beginAction("__key_"+path, peer)()
 	r.frame.routes = routes
-	r.invoke("_context", ctx)
+	// A key handler gets its scope through the first callback argument.
+	r.invoke("_context", ctx, nil, true)
 	result, err := r.invoke("_dispatch_key", path, event)
 	if r.root.Context().Err() != nil {
 		return false, &requestError{"conflict", "configuration reloaded during key handler", 409}

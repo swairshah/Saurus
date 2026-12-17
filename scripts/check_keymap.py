@@ -53,7 +53,9 @@ local function add(s) calls=calls..s end
 rex.bind("d","client.tab.new")
 local stored=rex.bindings()[1]
 rex.bind("b",function() add("original ") return true end)
-rex.bind("b",function()
+rex.bind("b",function(ctx)
+  assert(ctx.session_id and ctx.block_id)
+  assert(rex.args==nil and rex.session_id==nil and rex.block_id==nil and rex.client_id==nil)
   add("clear ")
   assert(rex.unbind("b")==2)
   rex.bind("b",function()
@@ -89,6 +91,45 @@ rex.after(.01,function() check(); print("timer checked") end)
         output = subprocess.run(cmd, env=lab.env, cwd=lab.home, capture_output=True, timeout=8)
         assert output.returncode == 0 and output.stdout.strip() == b"timer checked", output
         print(os.path.basename(server), "passed callback replacement, queue and declaration checks.")
+
+
+def client_scripts(server):
+    """A failed replacement leaves the connection's last good key script active."""
+    source = """
+local function check()
+  for _,k in ipairs({"io","os","package","require","load","loadfile","loadstring","dofile",
+      "module","debug","coroutine","channel","newproxy","print","collectgarbage","_printregs"}) do
+    assert(_G[k]==nil,k)
+  end
+  assert(rex.exec==nil and rex.ui==nil and rex.plugin==nil)
+  assert(rex.args==nil and rex.session_id==nil and rex.block_id==nil and rex.client_id==nil)
+  assert(math.floor(1.5)==1 and string.upper(table.concat({"a","b"}))=="AB")
+  assert(rex.json.decode('{"ok":true}').ok)
+end
+check()
+rex.bind("ctrl+g", function(ctx)
+  assert(ctx.session_id and ctx.block_id)
+  check()
+  return true
+end)
+"""
+    with endpoint(server) as lab:
+        lab("new", "client-keys", "--shell=none", "--", "/bin/cat")
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env, raw=True) as (send, _):
+            sid = send("session.list")["sessions"][0]["session_id"]
+            send("session.attach", session_id=sid)
+            result = send("client.set_script", scripts=[dict(name="keys.lua", source=source)])
+            assert result["bindings"] == ["ctrl+g"], result
+            for invalid in ['error("broken")', 'rex.bind("n",']:
+                token = send.start("client.set_script", scripts=[dict(name="bad.lua", source=invalid)])
+                error = send.finish(token, error="bad_request")
+                assert error["message"].startswith("client script request: bad.lua: "), error
+                key = dict(key="key_g", mods="ctrl", action="press")
+                assert send("client.key", session_id=sid, key=key)["handled"]
+            send("client.set_script", scripts=[])
+            assert not send("client.key", session_id=sid, key=key)["handled"]
+    print(os.path.basename(server), "passed client script libraries and failed replacements.")
 
 
 def action_shape(value):
@@ -359,9 +400,11 @@ rex.bind("a>>b","a")"""
 
 
 if __name__ == "__main__":
+    client_scripts(SAURUS)
     live_callbacks(SAURUS)
     local = compare(SAURUS)
     if os.access(REX, os.X_OK):
+        client_scripts(REX)
         live_callbacks(REX)
         reference = compare(REX)
         assert reference == local, (reference, local)

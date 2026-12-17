@@ -184,6 +184,76 @@ func (r *Runtime) register(name string, f lua.LGFunction) {
 func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, "") }
 func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
+	r := bootstrapRuntime(d, L, fileRuntime)
+	// Only a file opened by this process supplies a module root. In
+	// particular, script names in RPC payloads are display names, not paths.
+	pkg := L.GetGlobal("package").(*lua.LTable)
+	path := ""
+	if file != "" {
+		dir := filepath.Dir(file)
+		path = filepath.Join(dir, "?.lua") + ";" + filepath.Join(dir, "?", "init.lua")
+	}
+	pkg.RawSetString("path", lua.LString(path))
+	// Leave Lua's preload, file loader and module cache intact. The last
+	// loader contributes a hint to require's diagnostic on a miss.
+	pkg.RawGetString("loaders").(*lua.LTable).Append(L.NewFunction(func(L *lua.LState) int {
+		if pkg.RawGetString("path") == lua.LString("") {
+			L.Push(lua.LString("package.path is empty. Run a Lua file or set package.path explicitly to load modules from disk."))
+		} else {
+			L.Push(lua.LString("Only package.path is searched. Add other module directories there explicitly."))
+		}
+		return 1
+	}))
+	return r
+}
+
+// Per-client key scripts arrive over the wire. They use a smaller set of
+// libraries than the server configuration and the CLI's Lua interpreter.
+func newClientRuntime(d *Server) *Runtime {
+	L := lua.NewState(lua.Options{SkipOpenLibs: true})
+	lua.OpenBase(L)
+	L.Pop(1)
+	globals := L.Get(lua.GlobalsIndex).(*lua.LTable)
+	globals.ForEach(func(k, _ lua.LValue) {
+		switch k.String() {
+		case "_G", "_VERSION", "_GOPHER_LUA_VERSION", "assert", "error", "getfenv", "getmetatable",
+			"ipairs", "next", "pairs", "pcall", "rawequal", "rawget", "rawset", "select",
+			"setfenv", "setmetatable", "tonumber", "tostring", "type", "unpack", "xpcall":
+		default:
+			globals.RawSet(k, lua.LNil)
+		}
+	})
+	for _, open := range []lua.LGFunction{lua.OpenString, lua.OpenTable, lua.OpenMath} {
+		L.Pop(open(L))
+	}
+	return bootstrapRuntime(d, L, clientRuntime)
+}
+
+// Attribute declarations to the script calling rex.bind, rex.action, etc.
+// This also works in key scripts, which have no debug library.
+func luaSource(L *lua.LState) int {
+	at, ok := L.GetStack(2)
+	if !ok {
+		return push(L, "init.lua", nil)
+	}
+	if _, err := L.GetInfo("Sl", at, lua.LNil); err != nil {
+		return push(L, "init.lua", nil)
+	}
+	file := strings.TrimPrefix(at.Source, "@")
+	if !L.OptBool(1, false) {
+		file = filepath.Base(file)
+	}
+	return push(L, fmt.Sprintf("%s:%d", file, at.CurrentLine), nil)
+}
+
+type runtimeKind int
+
+const (
+	fileRuntime runtimeKind = iota
+	clientRuntime
+)
+
+func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 	// All action threads inherit this configuration's lifetime. Canceling
 	// it interrupts Lua instructions as well as parked prompts and jobs.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -192,6 +262,7 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	r.api = L.NewTable()
 	L.Get(lua.GlobalsIndex).(*lua.LTable).ForEach(r.api.RawSet)
 	register := r.register
+	register("_source", luaSource)
 	register("_encode", encodeLua)
 	register("_block_handle", r.luaBlockHandle)
 	register("_setting", r.setResume)
@@ -233,36 +304,26 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 		result, e := d.call(r.peer, method, table(L, 2))
 		return push(L, result, e)
 	})
-	register("_exec", func(L *lua.LState) int { return r.runProcess(L, false, false) })
-	register("_start", func(L *lua.LState) int { return r.runProcess(L, true, false) })
-	register("_session_exec", func(L *lua.LState) int { return r.runProcess(L, false, true) })
-	register("_prompt", r.promptLua)
+	if kind == fileRuntime {
+		register("_exec", func(L *lua.LState) int { return r.runProcess(L, false, false) })
+		register("_start", func(L *lua.LState) int { return r.runProcess(L, true, false) })
+		register("_session_exec", func(L *lua.LState) int { return r.runProcess(L, false, true) })
+		register("_prompt", r.promptLua)
+	}
 	if e := r.loadLibrary(bootstrap, "rex.lua"); e != nil {
 		panic(e)
 	}
-	L.SetGlobal("rex", r.api.RawGetString("rex"))
-	L.SetGlobal("saurus", r.api.RawGetString("rex"))
-	// Only a file opened by this process supplies a module root. In
-	// particular, script names in RPC payloads are display names, not paths.
-	pkg := L.GetGlobal("package").(*lua.LTable)
-	path := ""
-	if file != "" {
-		dir := filepath.Dir(file)
-		path = filepath.Join(dir, "?.lua") + ";" + filepath.Join(dir, "?", "init.lua")
-	}
-	pkg.RawSetString("path", lua.LString(path))
-	// Leave Lua's preload, file loader and module cache intact. The last
-	// loader contributes a hint to require's diagnostic on a miss.
-	pkg.RawGetString("loaders").(*lua.LTable).Append(L.NewFunction(func(L *lua.LState) int {
-		if pkg.RawGetString("path") == lua.LString("") {
-			L.Push(lua.LString("package.path is empty. Run a Lua file or set package.path explicitly to load modules from disk."))
-		} else {
-			L.Push(lua.LString("Only package.path is searched. Add other module directories there explicitly."))
+	api := r.api.RawGetString("rex").(*lua.LTable)
+	if kind == clientRuntime {
+		for _, name := range []string{"args", "exec", "ui", "plugin"} {
+			api.RawSetString(name, lua.LNil)
 		}
-		return 1
-	}))
+	}
+	L.SetGlobal("rex", api)
+	L.SetGlobal("saurus", api)
 	return r
 }
+
 func (d *Server) reload() error {
 	file, err := filepath.Abs(configPath())
 	if err != nil {

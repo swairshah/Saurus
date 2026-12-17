@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,35 @@ func TestCallbackPayloadAndUnboundKey(t *testing.T) {
 	if _, err = keyEvent(M{"key": "key_z"}, M{}, []any{"ctrl+f>z"}); err == nil {
 		t.Fatal("accepted multiple strokes in a prefix element")
 	}
+}
+
+func TestClientScriptEnvironment(t *testing.T) {
+	f := setup(t)
+	key := f.create()
+	source := `
+	  assert(saurus==rex and rex.exec==nil and rex.ui==nil and rex.plugin==nil)
+	  assert(io==nil and os==nil and debug==nil and package==nil and require==nil)
+	  assert(loadfile==nil and loadstring==nil and dofile==nil and print==nil)
+	  assert(_source==nil and _rpc==nil and _exec==nil)
+	  rex.bind("b",function(ctx)
+	    assert(ctx.block_id and not rex.block_id and not rex.args)
+	    return true
+	  end)
+	`
+	f.call("client.set_script", M{"scripts": []M{{"name": "good.lua", "source": source}}})
+	_, err := f.d.setScript(f.p, M{"scripts": []any{
+		M{"name": "partial.lua", "source": `rex.bind("c",function() return true end)`},
+		M{"name": "broken.lua", "source": `error("failed")`},
+	}})
+	re, ok := err.(*requestError)
+	if !ok || re.code != "bad_request" || !strings.Contains(re.message, "broken.lua:1: failed") {
+		t.Fatalf("unexpected script error: %v", err)
+	}
+	got := f.call("client.key", M{"block_id": key, "key": M{"key": "key_b", "action": "press"}})
+	if !flag(got, "handled", false) {
+		t.Fatal("failed replacement lost the original binding", got)
+	}
+	f.call("client.set_script", M{})
 }
 
 func TestLiveBindingChanges(t *testing.T) {

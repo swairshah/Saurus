@@ -18,24 +18,23 @@ function _keys()
 end
 local ctx, queue = {}, {}
 rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
-function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
-function os.execute() error("os.execute is unavailable, use rex.exec instead",2) end
+if io then
+  function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
+end
+if os then
+  function os.execute() error("os.execute is unavailable, use rex.exec instead",2) end
+end
 function _context(c, args, contextOnly)
   ctx, queue = c, {}
-  -- Configured actions called from the CLI receive their inputs through
-  -- run(ctx,args). Script globals belong to the script that called them.
+  -- Key handlers and configured actions called from the CLI receive their
+  -- inputs through callback arguments. Script globals belong to the caller.
   if contextOnly then
     rex.session_id, rex.block_id, rex.client_id, rex.args = nil,nil,nil,nil
     return
   end
   rex.session_id, rex.block_id, rex.client_id, rex.args = c.session_id, c.block_id, c.client_id, args or {}
 end
-local function source(full)
-  local info=debug.getinfo(3,"Sl")
-  if not info then return "init.lua" end
-  local file=(info.source or "init.lua"):gsub("^@","")
-  return (full and file or file:match("[^/]+$"))..":"..tostring(info.currentline)
-end
+local source = _source
 local plugins = {}
 function _plugins() return plugins end
 function rex.plugin(p)
