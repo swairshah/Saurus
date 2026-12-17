@@ -78,6 +78,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_terminfo.py
   python3 scripts/check_open.py
   python3 scripts/check_lua.py
+  python3 scripts/check_lua_config.py
   python3 scripts/check_lua_blocks.py
   python3 scripts/check_lua_methods.py
   python3 scripts/check_events.py

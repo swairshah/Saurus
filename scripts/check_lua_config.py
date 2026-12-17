@@ -61,8 +61,26 @@ rex.action{name="bad",run=function()end}
 """
 
 
+def check_failed_load(server, lab):
+    fixture = lab.home / "partial.lua"
+    reports = []
+    for code in ("""rex.action{name="demo",title="Demo",run=function() end}
+rex.bind("ctrl+d","demo")
+rex.set("resume.defaults",false)
+error("failed: too\\n many rows")""", "syntax error"):
+        fixture.write_text(code)
+        run = subprocess.run([server, "config", "check", str(fixture), "--json"],
+                             env=lab.env, cwd=lab.home, text=True, capture_output=True, timeout=10)
+        report = json.loads(run.stdout)
+        assert run.returncode == 1 and report["settings_incomplete"], report
+        assert report["actions"] == [] and report["diagnostics"][0]["source"].startswith("partial.lua:")
+        reports.append({k: report[k] for k in ("bindings", "actions", "settings", "diagnostics")})
+    return reports
+
+
 def check(server):
     with endpoint(server) as lab:
+        failures = check_failed_load(server, lab)
         path = lab.home / "init.lua"
         path.write_text(CONFIG)
         report = subprocess.run([server, "config", "check", str(path), "--json"], env=lab.env,
@@ -90,7 +108,8 @@ def check(server):
             assert call("client.action", action="calls")["result"] == 1
             print(Path(server).name, "kept valid shortcuts, binding snapshots and six-stroke dispatch.")
             result.pop("config")
-            return ({k: parsed[k] for k in ["actions", "bindings", "removals", "modes", "diagnostics"]}, result)
+            return ({k: parsed[k] for k in ["actions", "bindings", "removals", "modes", "diagnostics"]},
+                    result, {"failed_loads": failures})
 
 
 if __name__ == "__main__":

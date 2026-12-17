@@ -6,8 +6,39 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	lua "github.com/yuin/gopher-lua"
+	"github.com/yuin/gopher-lua/parse"
 )
+
+// Keep a failing module's path in the message so tools can identify it.
+// Errors in the entry file have a separate source, like declaration errors.
+func configFailure(file string, err error) M {
+	result := M{"severity": "error", "message": strings.TrimSpace(err.Error())}
+	api, ok := err.(*lua.ApiError)
+	if !ok {
+		return result
+	}
+	if problem, ok := api.Cause.(*parse.Error); ok {
+		if problem.Pos.Line > 0 {
+			result["source"] = fmt.Sprintf("%s:%d", filepath.Base(file), problem.Pos.Line)
+			result["message"] = fmt.Sprintf("%s near '%s'", problem.Message, problem.Token)
+		}
+		return result
+	}
+	message := api.Object.String()
+	if rest, ok := strings.CutPrefix(message, file+":"); ok {
+		line, detail, found := strings.Cut(rest, ": ")
+		if n, e := strconv.Atoi(line); found && e == nil && n > 0 {
+			result["source"] = filepath.Base(file) + ":" + line
+			message = detail
+		}
+	}
+	result["message"] = strings.Join(strings.Fields(message), " ")
+	return result
+}
 
 // Load trusted Lua using the same runtime as reload, but with no connection,
 // active session, or reference to the running server's configuration.
@@ -36,8 +67,20 @@ func configReport(file string) (M, error) {
 	if err == nil {
 		err = keysErr
 	}
+	// A failed load retains counts and partial settings for diagnosis, but
+	// none of its actions can be installed. Recoverable declarations differ.
 	if err != nil {
-		diagnostics = append(diagnostics, M{"severity": "error", "message": err.Error()})
+		diagnostics = append(diagnostics, configFailure(file, err))
+	} else {
+		for _, entry := range asMaps(r.keys, "actions") {
+			name := str(entry, "name")
+			spec := maps.Clone(obj(obj(r.meta, "actions"), name))
+			if spec == nil {
+				continue
+			}
+			spec["name"], spec["source"], spec["kind"] = name, entry["source"], "lua"
+			actions = append(actions, spec)
+		}
 	}
 	binds, removals := 0, 0
 	modes := maps.Clone(obj(r.meta, "modes"))
@@ -53,15 +96,6 @@ func configReport(file string) (M, error) {
 				modes[name] = true
 			}
 		}
-	}
-	for _, entry := range asMaps(r.keys, "actions") {
-		name := str(entry, "name")
-		spec := maps.Clone(obj(obj(r.meta, "actions"), name))
-		if spec == nil {
-			continue
-		}
-		spec["name"], spec["source"], spec["kind"] = name, entry["source"], "lua"
-		actions = append(actions, spec)
 	}
 	settings, removed := r.resume.settings, r.resume.removed
 	rules, omitted := r.resume.active, r.resume.omitted
@@ -97,6 +131,9 @@ func checkConfig(file string, asJSON bool) error {
 	}
 	settings := slices.DeleteFunc(slices.Clone(report["settings"].([]M)), func(row M) bool { return strings.HasPrefix(str(row, "key"), "resume.trust.") })
 	fmt.Printf("path: %s\nexists: %s\nbindings: %v\nremovals: %v\nmodes: %v\nactions: %d\nsettings: %d\n", str(report, "path"), map[bool]string{true: "yes", false: "no"}[flag(report, "exists", false)], report["bindings"], report["removals"], report["modes"], len(report["actions"].([]M)), len(settings))
+	if flag(report, "settings_incomplete", false) {
+		fmt.Println("  Loading stopped early. Only settings read before the error are shown.")
+	}
 	for _, s := range settings {
 		fmt.Printf("  %s = %s (%s)\n", s["key"], encoded(s["value"]), s["source"])
 	}
@@ -107,7 +144,11 @@ func checkConfig(file string, asJSON bool) error {
 		}
 	}
 	for _, d := range report["diagnostics"].([]M) {
-		fmt.Printf("%s %s: %s\n", d["severity"], str(d, "source"), d["message"])
+		where := str(d, "source")
+		if where != "" {
+			where = " " + where
+		}
+		fmt.Printf("%s%s: %s\n", d["severity"], where, d["message"])
 	}
 	return err
 }

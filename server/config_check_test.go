@@ -47,6 +47,26 @@ rex.set("unknown",42)`
 	}
 }
 
+func TestConfigReportAfterFailedLoad(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "my config.lua")
+	const code = `rex.action{name="demo",title="Demo",run=function() end}
+rex.bind("ctrl+d","demo")
+rex.set("resume.defaults",false)
+error("failed: too\n many rows")`
+	if err := os.WriteFile(file, []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(file)
+	if err == nil || report["settings_incomplete"] != true || report["bindings"] != 1 ||
+		len(report["settings"].([]M)) != 1 || len(report["actions"].([]M)) != 0 {
+		t.Fatal(report, err)
+	}
+	want := []M{{"severity": "error", "source": "my config.lua:4", "message": "failed: too many rows"}}
+	if !reflect.DeepEqual(report["diagnostics"], want) {
+		t.Fatal(report["diagnostics"])
+	}
+}
+
 func TestConfigSourcesIdentifyLinkedLuaModules(t *testing.T) {
 	dir := t.TempDir()
 	entry := filepath.Join(dir, "init.lua")

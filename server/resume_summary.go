@@ -30,6 +30,9 @@ func commandSummary(words []any) string {
 func printRules(report M) {
 	active := report["resume_rules"].([]M)
 	fmt.Printf("resume rules: %d\n", len(active))
+	if flag(report, "settings_incomplete", false) {
+		fmt.Println("  These rules cannot grant trust until the configuration loads successfully.")
+	}
 	for _, entry := range active {
 		name, source := str(entry, "name"), str(entry, "source")
 		if flag(entry, "built_in", false) {
