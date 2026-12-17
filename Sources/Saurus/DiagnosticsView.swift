@@ -6,13 +6,16 @@ struct DiagnosticsView: View {
   private let selection = Color(red: 0.89, green: 0.32, blue: 0.17)
   @State private var expanded = Set<UUID>()
   private var section: DiagnosticSection { model.section ?? .server }
+  private func title(_ page: DiagnosticSection) -> String {
+    page == .server && model.usesRex ? LocalServer.rex.title : page.rawValue
+  }
   private var status: Object { model.status }
   var body: some View {
     NavigationSplitView {
       List(DiagnosticSection.allCases, selection: $model.section) { page in
         let ink = section == page ? Color.black.opacity(0.85) : Color.primary.opacity(0.88)
         Label {
-          Text(page.rawValue).lineLimit(1).minimumScaleFactor(0.9).foregroundStyle(ink)
+          Text(title(page)).lineLimit(1).minimumScaleFactor(0.9).foregroundStyle(ink)
         } icon: {
           Image(systemName: page.icon).symbolRenderingMode(.monochrome).foregroundStyle(ink)
         }.tag(page)
@@ -33,12 +36,12 @@ struct DiagnosticsView: View {
         }
       }.scrollContentBackground(.hidden)
         .background(scheme == .dark ? Color(white: 0.071) : Color(nsColor: .windowBackgroundColor))
-        .navigationTitle(section.rawValue).navigationSubtitle("Diagnostics")
+        .navigationTitle(title(section)).navigationSubtitle("Diagnostics")
         .inspector(isPresented: $model.inspect) {
           inspector.inspectorColumnWidth(min: 205, ideal: 280, max: 380)
         }
         .toolbar {
-          if section == .server {
+          if section == .server && !model.usesRex {
             ToolbarItemGroup(placement: .primaryAction) {
               Button {
                 toggleServer()
@@ -136,13 +139,16 @@ struct DiagnosticsView: View {
           HStack {
             indicator(
               model.isRunning,
-              model.isRunning ? "Saurus Server is running" : "Saurus Server is stopped")
+              model.usesRex ? (model.isRunning ? "Connected to Rex Server" : "Rex Server is offline")
+                : (model.isRunning ? "Saurus Server is running" : "Saurus Server is stopped"))
             Spacer()
-            Button(model.isRunning ? "Stop Server" : "Start Server") { toggleServer() }
-              .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(nil)
+            if !model.usesRex {
+              Button(model.isRunning ? "Stop Server" : "Start Server") { toggleServer() }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(nil)
+            }
           }.padding(.horizontal, 10).frame(height: 46).background(
             .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-          Text("Live Logs").fontWeight(.semibold).padding(.leading, 10).padding(.top, 30).padding(
+          Text(model.usesRex ? "Saurus Server Logs" : "Live Logs").fontWeight(.semibold).padding(.leading, 10).padding(.top, 30).padding(
             .bottom, 12
           ).accessibilityAddTraits(.isHeader)
           ScrollViewReader { proxy in
@@ -274,11 +280,11 @@ struct DiagnosticsView: View {
       case .server:
         Section("Shared Server") {
           value("PID", status["pid"].map { String(describing: $0) } ?? "–")
-          value("Endpoint", status.text("endpoint"))
+          value("Endpoint", status.text("endpoint").nonempty ?? model.workspace?.local.address ?? "")
           value("Started", status.text("started_at"))
         }
         Section("Server Build") {
-          value("Version", status.text("version"))
+          value("Version", status.text("version").nonempty ?? model.workspace?.local.serverBuild?.label ?? "")
           value("API", status["api_revision"].map { String(describing: $0) } ?? "–")
         }
       case .api:

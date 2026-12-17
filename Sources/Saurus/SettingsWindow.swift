@@ -239,7 +239,8 @@ struct Preferences: View {
     let showUpdates = matches(
       "App Version Software Update Check for Updates Update Channel Automatic Updates Download Install Stable Preview Snapshot"
     )
-    let showNetwork = matches(
+    let showServer = matches("Local server This Mac Rex Server Saurus Server Automatic startup")
+    let showNetwork = !ws.usesRex && matches(
       "Built-in Tailscale Device name Sign in Pairing QR code Allow tailnet members")
     let showOutbound = matches(TailnetPolicy.title + " outbound remote host magicdns ts.net")
     let showOrigins = matches(
@@ -271,8 +272,9 @@ struct Preferences: View {
       if !pages.isEmpty {
         Section("Settings") { ForEach(pages, id: \.self) { page in link(page, page) } }
       }
-      if showNetwork || showOutbound || showAPI || showOrigins {
+      if showServer || showNetwork || showOutbound || showAPI || showOrigins {
         Section("Server") {
+          if showServer { link("Local server", "Server") }
           if showNetwork { link("Built-in Tailscale", "Server") }
           if showOutbound { link(TailnetPolicy.title, "Developer") }
           if showAPI { link("Local API URL", "Developer") }
@@ -311,7 +313,7 @@ struct Preferences: View {
           }
         }
       }
-      if !showUpdates && !showNetwork && !showOutbound && !showAPI && !showOrigins && pages.isEmpty
+      if !showUpdates && !showServer && !showNetwork && !showOutbound && !showAPI && !showOrigins && pages.isEmpty
         && hits.isEmpty
         && themes.isEmpty && shortcuts.isEmpty
       {

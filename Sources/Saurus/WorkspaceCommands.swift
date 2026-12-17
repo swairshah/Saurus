@@ -109,7 +109,8 @@ extension Workspace {
     case "client.host.forward_port": forwardPort(a, manager: .shared)
     case "client.host.close_port_forward": closeForward(manager: .shared)
     case "client.onboarding": welcome()
-    case "client.pair_device": showingPairDevice = true
+    case "client.pair_device":
+      if usesRex { show("Manage Rex Server in Rex.") } else { showingPairDevice = true }
     case "client.window.new": openWorkspaceWindow?(newWindowTarget)
     case "client.tab.move_to_new_window": moveToNewWindow(h, wid)
     case "client.window.close": window?.performClose(nil)

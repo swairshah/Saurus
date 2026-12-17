@@ -86,6 +86,7 @@ struct DiagnosticLog: Sendable {
   private var lastQuery = Date.distantPast
   var hosts: [Host] { workspace?.hosts ?? [] }
   var host: Host? { hosts.first(where: { $0.id == hostID }) }
+  var usesRex: Bool { workspace?.usesRex == true }
   var isRunning: Bool { workspace?.local.connected == true }
   var executable: URL {
     Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
@@ -145,7 +146,7 @@ struct DiagnosticLog: Sendable {
     }.value
   }
   func stopServer() {
-    guard let ws = workspace, ws.local.connected else { return }
+    guard let ws = workspace, !ws.usesRex, ws.local.connected else { return }
     let alert = NSAlert()
     alert.messageText = "Stop Saurus Server on this Mac?"
     alert.informativeText =

@@ -33,9 +33,17 @@ enum SaurusEntryPoint {
 
 struct SaurusApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) var app
+  @State private var localServer = LocalServerLaunch.current.immediate
   var body: some Scene {
     WindowGroup("Saurus", id: "workspace", for: WindowTarget.self) { $target in
-      RootView(target: target)
+      Group {
+        if let localServer {
+          RootView(target: target, localServer: localServer)
+        } else {
+          ProgressView("Checking Rex Server…")
+            .task { localServer = await LocalServerLaunch.current.result }
+        }
+      }
         .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         .onOpenURL { url in
           // A cold launch into a folder or session already has a destination.
@@ -203,8 +211,10 @@ struct WindowRef: NSViewRepresentable {
 }
 struct RootView: View {
   @StateObject var ws: Workspace
-  init(ws: Workspace? = nil, target: WindowTarget? = nil) {
-    _ws = StateObject(wrappedValue: ws ?? Workspace(target: target ?? HostPreferences().lastWindow))
+  init(ws: Workspace? = nil, target: WindowTarget? = nil, localServer: LocalServer = .saurus) {
+    let preferences = HostPreferences(localServer: localServer)
+    _ws = StateObject(wrappedValue: ws ?? Workspace(
+      target: target ?? preferences.lastWindow, hostPreferences: preferences))
   }
   @Environment(\.openWindow) var openWindow
   @State private var hoverToolbar = false

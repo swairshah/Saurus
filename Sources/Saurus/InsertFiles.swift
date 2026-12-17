@@ -11,6 +11,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
   let session: String
   let block: String
   private let generation: UInt64
+  private let local: Bool
   private let address: String
   private var directory: URL?
   var confirmUpload: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
@@ -18,6 +19,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     workspace = ws
     host = h
     generation = h.connectionGeneration
+    local = h === ws.local
     address = h.activeAddress
     session = sid
     block = bid
@@ -25,7 +27,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
 
   func paste(_ board: NSPasteboard, drop: Bool = false) -> Bool {
     if board.types?.contains(.fileURL) == true {
-      guard !address.isEmpty else { return false }
+      guard !local else { return false }
       guard
         let urls = board.readObjects(
           forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -41,11 +43,11 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       guard let image = try ClipboardImage.read(board) else { return false }
       let fm = FileManager.default
       let root =
-        address.isEmpty
+        local
         ? try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
           .appendingPathComponent("Saurus/Clipboard", isDirectory: true)
         : fm.temporaryDirectory
-      if address.isEmpty {
+      if local {
         try fm.createDirectory(
           at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       }
@@ -81,7 +83,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       panel.allowsMultipleSelection = true
       panel.canChooseDirectories = false
       panel.title = "Insert File"
-      panel.prompt = host.address.isEmpty ? "Insert" : "Upload to \(host.label)"
+      panel.prompt = local ? "Insert" : "Upload to \(host.label)"
       panel.beginSheetModal(for: window) { [self] response in
         if response == .OK { submit(panel.urls) }
         workspace?.focus()
@@ -156,7 +158,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       ws.show("Choose up to 128 files without control characters in their names.")
       return
     }
-    guard !h.address.isEmpty else {
+    guard !local else {
       h.terminal("write", ["data": quoted.joined(separator: " ")], block: block)
       ws.focus()
       return

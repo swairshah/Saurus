@@ -43,6 +43,18 @@ Open Saurus from Applications or run `open -a Saurus`. With the CLI installed, r
 
 The app and CLI share your local server by default. To run the server as a user service, use `brew services start swairshah/tap/saurus-server` before opening the app or starting sessions. If a server is already running, leave it in place until you can end its sessions. Use `brew upgrade --cask swairshah/tap/saurus` and `brew upgrade swairshah/tap/saurus-server` for updates.
 
+### Choose the local server
+
+**Settings → Server → Local server** controls which server appears as **This Mac**. Quit and reopen Saurus to apply a change. All windows and Quick Terminal use the same choice.
+
+- **Saurus Server** is the default. It starts on demand.
+- **Automatic** checks for a running Rex Server on this Mac at launch and falls back to Saurus Server if Rex is unavailable.
+- **Rex Server** waits for Rex to start. Manage its lifecycle in Rex.
+
+Switching leaves sessions on their original server. Each server remembers its own last selected tab. To see both at once, keep Saurus Server selected and use **Remote Hosts → Add Remote Host → Use Rex on This Mac**.
+
+The choice applies to the app. The standalone CLI still uses Saurus Server by default. To list local Rex sessions, run `saurus -S "$HOME/Library/Application Support/rex/server.sock" ls`. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.
+
 ### From source
 
 Open **dist/Saurus.app** on this Mac. The local server starts on demand. The CLI lives in the bundle and is linked as **dist/saurus**.

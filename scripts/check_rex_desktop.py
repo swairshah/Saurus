@@ -57,13 +57,17 @@ def desktop_copy(home, env, reference, reuse=False):
 
 @contextmanager
 def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None,
-            reuse=False, test_actions=False):
+            reuse=False, test_actions=False, local_choice=None):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
                                    "SAURUS_SOCKET")}
     env.update(REX_HOME=lab.address, CFFIXED_USER_HOME=str(root), XDG_RUNTIME_DIR=str(root),
                TMPDIR=str(root))
+    if local_choice is not None:
+        assert not reference and not last_window and root.name.startswith("saurus-compare.")
+        # Resolve the two standard sockets inside the disposable home.
+        env.update(SAURUS_SOCKET="", SAURUS_HOME="")
     if reference:
         app = desktop_copy(root, env, True, reuse) if fresh else Path("/Applications/Rex.app")
         for path in ("rex", "Library/Application Support/rex", ".local/state/rex", ".local/state/rex/run"):
@@ -128,6 +132,8 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
     if not reference and not fresh:
         options = ["-didOpenWorkspace", "YES",
                    "-preferences", '{ "general.client.remote_control" = "true"; }']
+    if local_choice:
+        options.extend(["-localServerChoice", local_choice])
     if not reference and last_window:
         # Supply the saved selection as a launch argument for the disposable
         # profile. Leave the installed application's preferences untouched.

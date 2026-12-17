@@ -24,15 +24,30 @@ struct ServerPanel: View {
   var body: some View {
     Form {
       Section("This Mac") {
-        LabeledContent("Server", value: ws.local.connected ? "Running" : "Offline")
+        LocalServerPicker()
+        LabeledContent(
+          ws.local.connected ? "Connected to" : "Waiting for",
+          value: ws.hostPreferences.localServer.title)
         LabeledContent("Sessions", value: "\(ws.local.sessions.count)")
         Button("Copy Server Address") { copy(settings.policy.endpoint) }
           .disabled(!ws.local.connected || settings.policy.endpoint.isEmpty)
-        Button("Pair Device with QR Code…") { showAddress = true }
-          .sheet(isPresented: $showAddress) { PairDeviceSheet(ws: ws, settings: settings) }
-        Button("Restart Server…") { ws.restartLocal() }
+        if ws.usesRex {
+          Text("Manage Rex Server in Rex. The saurus CLI still defaults to Saurus Server.")
+            .font(.callout).foregroundStyle(.secondary)
+        } else {
+          Button("Pair Device with QR Code…") { showAddress = true }
+            .sheet(isPresented: $showAddress) { PairDeviceSheet(ws: ws, settings: settings) }
+          Button("Restart Server…") { ws.restartLocal() }
+        }
       }
       ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))
+      if !ws.usesRex { sharing }
+    }.formStyle(.grouped)
+      .task { await settings.watch(ws.local) }
+  }
+
+  @ViewBuilder private var sharing: some View {
+    Group {
       Section("Built-in Tailscale") {
         let state = tail.text("state")
         LabeledContent("Status", value: state.replacingOccurrences(of: "_", with: " ").capitalized)
@@ -122,22 +137,20 @@ struct ServerPanel: View {
           }
         }
       }
-    }.formStyle(.grouped)
-      .confirmationDialog(
-        "Remove this device’s pairing?",
-        isPresented: Binding(
-          get: { !confirmRemoval.isEmpty }, set: { if !$0 { confirmRemoval = "" } })
-      ) {
-        Button("Remove", role: .destructive) {
-          send("pairing.remove", ["device_id": confirmRemoval])
-          confirmRemoval = ""
-        }
-        Button("Cancel", role: .cancel) {}
+    }.confirmationDialog(
+      "Remove this device’s pairing?",
+      isPresented: Binding(
+        get: { !confirmRemoval.isEmpty }, set: { if !$0 { confirmRemoval = "" } })
+    ) {
+      Button("Remove", role: .destructive) {
+        send("pairing.remove", ["device_id": confirmRemoval])
+        confirmRemoval = ""
       }
-      .onChange(of: tail.text("dns_name"), initial: true) { _, dns in
-        if let first = dns.split(separator: ".").first, name == "saurus" { name = String(first) }
-      }
-      .task { await settings.watch(ws.local) }
+      Button("Cancel", role: .cancel) {}
+    }
+    .onChange(of: tail.text("dns_name"), initial: true) { _, dns in
+      if let first = dns.split(separator: ".").first, name == "saurus" { name = String(first) }
+    }
   }
 }
 extension Dictionary where Key == String, Value == Any {

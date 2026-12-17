@@ -79,6 +79,10 @@ extension Workspace {
   }
 
   func restartLocal() {
+    guard !usesRex else {
+      show("Manage Rex Server in Rex.")
+      return
+    }
     let alert = NSAlert()
     alert.messageText = "Restart Saurus Server on this Mac?"
     alert.informativeText =

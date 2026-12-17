@@ -71,7 +71,7 @@ struct HostEditor: View {
     HStack(spacing: 10) {
       Text("Host Details").fontWeight(.semibold)
       Spacer()
-      if !draft.editing
+      if !draft.editing && !ws.usesRex
         && FileManager.default.fileExists(atPath: HostEndpoint.localRexPath)
       {
         Button("Use Rex on This Mac") {

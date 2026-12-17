@@ -58,9 +58,11 @@ struct ServerVersion {
   var connected: Bool
   var running: ServerBuild?
   var included: ServerBuild? = .included
+  var server: LocalServer = .saurus
 
   var source: String {
     guard connected else { return "Offline" }
+    if server == .rex { return "External server" }
     guard let running, let included else { return "Build unavailable" }
     if running.version != included.version
       || (!running.revision.isEmpty && !included.revision.isEmpty
@@ -80,12 +82,12 @@ struct ServerVersion {
       ? "Compatible · API \(min(a.upperBound, b.upperBound))" : "Incompatible API versions"
   }
   var headline: String {
-    "Saurus Server" + (connected && running != nil ? " " + (running?.label ?? "") : "")
+    server.title + (connected && running != nil ? " " + (running?.label ?? "") : "")
   }
   var summary: String { connected ? "\(source) · \(compatibility)" : source }
   @MainActor var report: String {
     let app = Updates.shared
-    var lines = ["Saurus \(app.installed) (\(app.installedBuild))", "Saurus Server"]
+    var lines = ["Saurus \(app.installed) (\(app.installedBuild))", server.title]
     if connected, let running { lines.append("Running \(running.details)") }
     if let included { lines.append("Included \(included.details)") }
     lines.append(summary)
@@ -95,7 +97,7 @@ struct ServerVersion {
 
 extension Workspace {
   var serverVersion: ServerVersion {
-    ServerVersion(connected: local.connected, running: local.serverBuild)
+    ServerVersion(connected: local.connected, running: local.serverBuild, server: hostPreferences.localServer)
   }
   func readServerVersion() {
     guard let bridge = local.bridge else { return }
@@ -119,7 +121,7 @@ struct ServerVersionSection: View {
       build(
         "Running", version.connected ? version.running : nil,
         placeholder: version.connected ? "Unavailable" : "Offline")
-      build("Included", version.included, placeholder: "Unavailable")
+      build(version.server == .rex ? "Included Saurus Server" : "Included", version.included, placeholder: "Unavailable")
       if version.connected {
         LabeledContent("Build", value: version.source)
         LabeledContent("Compatibility", value: version.compatibility)

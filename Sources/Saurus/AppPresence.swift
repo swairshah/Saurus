@@ -19,6 +19,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
   private var pressure: DispatchSourceMemoryPressure?
   private(set) var serverPaused = false
   func stopLocalServer(from ws: Workspace) {
+    guard !ws.usesRex else { return }
     serverPaused = true
     ws.local.call("server.stop")
   }
@@ -259,7 +260,7 @@ final class AppPresence: NSObject, NSMenuDelegate {
     if let version {
       item(version.headline, #selector(serverSettings))
       menu.addItem(withTitle: version.summary, action: nil, keyEquivalent: "").isEnabled = false
-      item("Pair Device with QR Code…", #selector(pairDevice))
+      if version.server == .saurus { item("Pair Device with QR Code…", #selector(pairDevice)) }
       menu.addItem(.separator())
     }
     item("Settings…", #selector(settings))

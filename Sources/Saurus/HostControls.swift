@@ -4,17 +4,20 @@ import SwiftUI
 // These choices belong to the Mac. Editing them leaves the server's shared records alone.
 struct HostPreferences {
   private let defaults: UserDefaults
-  init(_ defaults: UserDefaults = .standard) {
+  let localServer: LocalServer
+  init(_ defaults: UserDefaults = .standard, localServer: LocalServer = .saurus) {
     self.defaults = defaults
+    self.localServer = localServer
   }
+  private var workspaceProfile: String { localServer == .rex ? HostEndpoint.localRex : profile }
   var lastWindow: WindowTarget? {
-    guard let saved = defaults.stringArray(forKey: "lastWorkspace." + profile), saved.count == 3,
+    guard let saved = defaults.stringArray(forKey: "lastWorkspace." + workspaceProfile), saved.count == 3,
       !saved[0].isEmpty, !saved[1].isEmpty else { return nil }
     return WindowTarget(id: UUID(), host: saved[0], tab: saved[2], session: saved[1])
   }
   func rememberWindow(_ target: WindowTarget) {
     guard let session = target.session else { return }
-    defaults.set([target.host, session, target.tab], forKey: "lastWorkspace." + profile)
+    defaults.set([target.host, session, target.tab], forKey: "lastWorkspace." + workspaceProfile)
   }
   // This belongs to the Mac app, not a particular server. Two windows can
   // connect together, and a server can already have another client's guide.
@@ -284,11 +287,11 @@ extension HostPreferences {
     return env["SAURUS_SOCKET"] ?? env["SAURUS_HOME"] ?? "default"
   }
   var mutedTabs: [String: Set<String>] {
-    let stored = defaults.dictionary(forKey: "mutedTabs." + profile) as? [String: [String]]
+    let stored = defaults.dictionary(forKey: "mutedTabs." + workspaceProfile) as? [String: [String]]
     return (stored ?? [:]).mapValues(Set.init)
   }
   func saveMutedTabs(_ tabs: [String: Set<String>]) {
-    defaults.set(tabs.mapValues { $0.sorted() }, forKey: "mutedTabs." + profile)
+    defaults.set(tabs.mapValues { $0.sorted() }, forKey: "mutedTabs." + workspaceProfile)
   }
 
   var macHosts: [Object] {
@@ -358,6 +361,9 @@ extension Workspace {
 
   func saveHost(_ draft: HostDraft, ports: [Int]) async throws {
     guard draft.valid else { throw HostSaveFailure("Enter a valid host name and URL.") }
+    if usesRex && draft.endpoints.contains(where: HostEndpoint.isLocalRex) {
+      throw HostSaveFailure("Rex Server is already connected as This Mac.")
+    }
     let id = draft.original.text("id")
     let current = hosts.first { $0.id == id }
     if draft.editing {

@@ -33,7 +33,7 @@ extension Workspace {
     isQuick = true
     sidebar = false
     horizontal = false
-    if !source.address.isEmpty {
+    if source.id != local.id && !source.address.isEmpty {
       host = Host(source.id, source.label, source.activeAddress)
       host.record = source.record
       host.homeToken = source.homeToken
@@ -164,7 +164,7 @@ extension Workspace {
       w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
       w.titleVisibility = .hidden
       w.titlebarAppearsTransparent = true
-      let model = Workspace()
+      let model = Workspace(hostPreferences: source.hostPreferences)
       model.configureQuickHost(host)
       w.model = model
       workspace = model

@@ -51,7 +51,8 @@ final class Workspace: ObservableObject {
   let controller = TerminalController()
   let preview = TerminalPreview()
   let tabTooltip = TabTooltipHover()
-  let local = Host("local", "This Mac", "")
+  let local: Host
+  var usesRex: Bool { hostPreferences.localServer == .rex }
   var hosts: [Host] = []
   @Published var homeList = HomeDirectory()
   @Published var homeBusy = false
@@ -221,6 +222,7 @@ final class Workspace: ObservableObject {
   ) {
     self.helperURL = helperURL
     self.hostPreferences = hostPreferences
+    local = Host("local", "This Mac", hostPreferences.localServer.address)
     mutedByHost = hostPreferences.mutedTabs
     hostFilter = hostPreferences.sidebarFilter
     pendingTarget = target
@@ -333,7 +335,7 @@ final class Workspace: ObservableObject {
   }
   func start(offerOnboarding: Bool = false) {
     guard monitor == nil else { return }
-    self.offerOnboarding = offerOnboarding && !isQuick && pendingTarget == nil
+    self.offerOnboarding = offerOnboarding && !usesRex && !isQuick && pendingTarget == nil
     signal(SIGPIPE, SIG_IGN)
     installEventMonitor()
     connect(local)
@@ -396,6 +398,10 @@ final class Workspace: ObservableObject {
   }
   func connect(_ h: Host) {
     guard h.bridge == nil else { return }
+    if h === local && usesRex && !LocalServerLaunch.privateSocket(HostEndpoint.localRexPath) {
+      disconnected(h, "Rex Server is offline. Start it in Rex or change the local server in Settings.")
+      return
+    }
     if (h === local && AppPresence.shared.serverPaused)
       || (h !== local && hostPreferences.paused.contains(h.id))
     {
@@ -430,7 +436,7 @@ final class Workspace: ObservableObject {
       ]
       // Only the selected remote needs a display while the sidebar loads.
       // All other hosts stay on their control connections until selection.
-      if h !== local && (h === host || pendingTarget?.host == h.id) {
+      if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {
         let target = pendingTarget?.host == h.id ? pendingTarget : nil
         subscription["prepare_selected"] = true
         subscription["startup_window_id"] = target?.tab ?? h.tab?.id
@@ -650,6 +656,7 @@ final class Workspace: ObservableObject {
       let address = HostEndpoint.normalized(spec.text("address"))
       guard !id.isEmpty, !address.isEmpty, !next.contains(where: { $0.id == id }) else { continue }
       let endpoints = (spec["endpoints"] as? [String] ?? [address]).map(HostEndpoint.normalized)
+      if usesRex && endpoints.contains(where: HostEndpoint.isLocalRex) { continue }
       var record =
         spec["record"] as? Object ?? [
           "id": id, "label": spec.text("label"), "endpoints": endpoints,
