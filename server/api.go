@@ -267,6 +267,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		changes := ownershipChanges{}
 		desired := map[string]*Block{}
 		selected := str(p, "prefetch_session_id")
+		taking := list(p, "take_blocks")
 		deferBackground := flag(p, "defer_background", false)
 		preview := str(p, "completion_preview")
 		background := backgroundPanes{}
@@ -274,11 +275,12 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			k, _ := v.(string)
 			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal && desired[k] == nil {
 				desired[k] = b
-				// A full-screen app patches absolute cells on the owner's grid.
-				// Only the foreground viewer may change that grid on handoff.
+				// Switching tabs selects the whole visible split. Other
+				// activations only need to take a full-screen program's grid.
 				size := b.desired[peer.ID]
-				take := k == str(p, "interactive") && size.cols > 0 && size.rows > 0 &&
-					b.Owner != peer.ID && b.alternateScreen()
+				tab := b.Session == selected && size.measured() && slices.Contains(taking, any(k))
+				take := b.Owner != peer.ID && (tab || k == str(p, "interactive") &&
+					size.cols > 0 && size.rows > 0 && b.alternateScreen())
 				reset := peer.watch[k] != b || take
 				if reset {
 					d.setOwnership(peer, b, true, !take, changes)

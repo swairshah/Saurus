@@ -159,6 +159,10 @@ func (d *publicDesktop) liveSelection(method string, p M, mounting *mountBatch) 
 		s := d.streams[bid]
 		return s != nil && d.background[bid].session == "" && first(str(p, "session_id"), s.sid) == s.sid
 	case "saurus.watch":
+		if len(list(p, "take_blocks")) > 0 {
+			// The tab's claim must be on the wire before its first key.
+			return false
+		}
 		bid := str(p, "interactive")
 		sid := str(p, "prefetch_session_id")
 		if d.streams[bid] == nil {

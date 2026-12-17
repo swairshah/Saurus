@@ -759,7 +759,13 @@ final class Host: Identifiable {
     subscribeReadyPanes()
   }
 
-  func watch(_ ids: Set<String>, controller: TerminalController, workspace: Workspace) {
+  // An explicit tab change takes the grid of each visible pane once, as
+  // its view reports a usable size. Restoring a window remains passive.
+  private var pendingTabGrids = Set<String>()
+  func watch(
+    _ ids: Set<String>, controller: TerminalController, workspace: Workspace,
+    selectingTab: Bool = false
+  ) {
     unseenOutput.subtract(ids)
     self.workspace = workspace
     if let requested = explicitSelection {
@@ -781,6 +787,11 @@ final class Host: Identifiable {
       }
     }
     let changed = visible != visibleTabAddress
+    if changed {
+      pendingTabGrids = selectingTab ? ids : []
+    } else {
+      pendingTabGrids.formIntersection(ids)
+    }
     includeParkedPanes(beside: visible, in: &next)
     guard changed || watching != ids || placement != next else { return }
     splitMountDeadline?.cancel()
@@ -872,6 +883,11 @@ final class Host: Identifiable {
     if !usesPublicBridge { request["defer_background"] = true }
     if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
+      let taking = pendingTabGrids.intersection(ready)
+      if !taking.isEmpty {
+        request["take_blocks"] = Array(taking)
+        pendingTabGrids.subtract(taking)
+      }
       if let token = applyPreview(for: session.id) { request["completion_preview"] = token }
     }
     if !sizes.isEmpty {

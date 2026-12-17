@@ -306,6 +306,47 @@ func TestDesktopWatchMeasurements(t *testing.T) {
 	}
 }
 
+func TestDesktopSelectSharedTab(t *testing.T) {
+	f := setup(t)
+	a := f.create()
+	b := str(f.call("session.new_split", M{"anchor_id": a, "layout": leaf("/bin/cat")}), "block_id")
+	other := str(f.call("session.create", M{"label": "other", "layout": leaf("/bin/cat")}), "block_id")
+	sid := f.d.blocks[a].Session
+	g := fixture{t, f.d, &Peer{ID: "client:viewer", Info: M{}, watch: map[string]*Block{}, out: make(chan []byte, 100)}}
+	f.call("saurus.subscribe", M{})
+	g.call("saurus.subscribe", M{})
+	panes := []any{a, b, other}
+	f.call("saurus.watch", M{"blocks": panes})
+	grid := func(cols float64) M {
+		return M{"cols": cols, "rows": 31.0, "cell_width_px": 9.0, "cell_height_px": 20.0}
+	}
+	watch := M{"blocks": panes, "prefetch_session_id": sid, "interactive": a,
+		"sizes": M{a: grid(71), other: grid(112)}}
+	check := func(bid, owner string, cols int) {
+		t.Helper()
+		if pane := f.d.blocks[bid]; pane.Owner != owner || pane.Cols != cols {
+			t.Fatalf("block %s: expected %s at %d, got %s at %d", bid, owner, cols, pane.Owner, pane.Cols)
+		}
+	}
+	// Opening a viewer and reactivating it preserve the other client's shell.
+	g.call("saurus.watch", watch)
+	check(a, f.p.ID, 80)
+	// Only measured panes in this session can take the grid.
+	watch["take_blocks"] = panes
+	delete(watch, "sizes")
+	g.call("saurus.watch", watch)
+	check(a, g.p.ID, 71)
+	check(b, f.p.ID, 80)
+	check(other, f.p.ID, 80)
+	watch["sizes"] = M{b: grid(72)}
+	watch["take_blocks"] = []any{b}
+	g.call("saurus.watch", watch)
+	check(b, g.p.ID, 72)
+	g.call("saurus.watch", M{})
+	check(a, f.p.ID, 71)
+	check(b, f.p.ID, 72)
+}
+
 func TestDesktopHandOff(t *testing.T) {
 	f := setup(t)
 	a := f.create()

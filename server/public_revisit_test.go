@@ -4,11 +4,56 @@ import (
 	"context"
 	"encoding/base64"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestSelectRetainedSplitBeforeRestoringDisplay(t *testing.T) {
+	control, peer := testSocketPair(t, controlProtocol)
+	const sid = "session:project"
+	grid := terminalSizeRequest{cols: 91, rows: 32, width: 9, height: 18}
+	d := &publicDesktop{
+		publicClient: publicConnection(control, ""), orderedWrites: true,
+		watched: map[string]bool{}, sizes: map[string]terminalSizeRequest{},
+		streams: map[string]*terminalStream{}, background: backgroundPanes{},
+	}
+	d.attached[sid] = true
+	var blocks, ids []any
+	for _, bid := range []string{"left", "right", "hidden", "unmeasured"} {
+		ids = append(ids, bid)
+		blocks = append(blocks, M{"block_id": bid, "creator_name": terminal})
+		d.watched[bid] = true
+		d.streams[bid] = &terminalStream{sid: sid}
+		d.sizes[bid] = grid
+	}
+	delete(d.sizes, "unmeasured")
+	delete(d.streams, "right")
+	d.background["right"] = backgroundPane{session: sid, paused: true}
+	d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": blocks}}}}}
+	watch := M{"blocks": ids, "visible_blocks": []any{"left", "right", "unmeasured"},
+		"interactive": "left", "prefetch_session_id": sid, "take_blocks": ids}
+	if d.liveSelection("saurus.watch", watch, nil) {
+		t.Fatal("input could overtake the tab selection")
+	}
+	handoff, mount, err := d.watch(watch)
+	if err != nil || handoff != nil || mount == nil || mount.display == nil || mount.restoringSession("right") != sid {
+		t.Fatalf("expected a cancellable restore without blocking on ownership: %v", err)
+	}
+	defer mount.display.cancel()
+	var msg M
+	if err := peer.ReadJSON(&msg); err != nil {
+		t.Fatal(err)
+	}
+	args := obj(msg, "payload")
+	taken := list(args, "block_ids")
+	if msg["method"] != "session.own_block" || args["session_id"] != sid || args["mode"] != "take" ||
+		len(taken) != 2 || !slices.Contains(taken, any("left")) || !slices.Contains(taken, any("right")) {
+		t.Fatalf("expected the two visible, measured panes in a single claim, got %v", msg)
+	}
+}
 
 func TestReplaceOnlyParkedDisplays(t *testing.T) {
 	const sid, bid = "session:second", "block:second"

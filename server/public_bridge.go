@@ -1032,7 +1032,7 @@ func (d *publicDesktop) canTypeDuringOpen(opens []*terminalOpen, selected string
 		return false
 	}
 	for _, o := range opens {
-		if selected != "" && selected != o.sid || (o.mode != "request" && o.mode != "interactive") ||
+		if selected != "" && selected != o.sid || (o.mode != "request" && o.mode != "interactive" && o.mode != "take") ||
 			o.resize == nil || !d.measuredTerminal(o.sid, o.bid) {
 			return false
 		}
@@ -1091,6 +1091,8 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	}
 	selected := str(p, "prefetch_session_id")
 	visible := list(p, "visible_blocks")
+	taking := list(p, "take_blocks")
+	var retained []string
 	background := backgroundPanes{}
 	var planned []*terminalOpen
 	for bid := range desired {
@@ -1119,6 +1121,14 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 		size := d.sizes[bid]
 		interactive := bid == str(p, "interactive") && size.cols > 0 && size.rows > 0
+		take := selected != "" && slices.Contains(taking, any(bid)) &&
+			slices.Contains(visible, any(bid)) && d.measuredTerminal(selected, bid)
+		if take && (prior != nil && prior.sid == selected || parked.paused && parked.session == selected && resize == nil) {
+			// Retained views already have an agreed size. Claim them in
+			// one request, independently of cancellable display restores.
+			retained = append(retained, bid)
+			interactive = false
+		}
 		if prior != nil && !interactive {
 			continue
 		}
@@ -1137,7 +1147,9 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			continue
 		}
 		background.retain(d.background, selected, sid, bid)
-		if interactive {
+		if take && resize != nil {
+			mode = "take"
+		} else if interactive {
 			mode = "interactive"
 		} else if parked.paused && parked.session == sid {
 			// The existing control connection still owns the grid or is
@@ -1145,6 +1157,15 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			mode = ""
 		}
 		planned = append(planned, &terminalOpen{sid: sid, bid: bid, mode: mode, resize: resize, clientID: d.clientID})
+	}
+	if len(retained) > 0 {
+		// Send before the next key, even if a new selection supersedes the
+		// pending display. The desktop loop drains the independent reply.
+		if _, err := d.sendControl("desktop:take:", "session.own_block", M{
+			"session_id": selected, "block_ids": retained, "mode": "take",
+		}); err != nil {
+			return nil, nil, err
+		}
 	}
 	// Send separate releases together. A stale block ID must not prevent
 	// the remaining blocks in its session from relinquishing ownership.
@@ -1196,7 +1217,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 						continue
 					}
 					mode := "request"
-					if o.mode == "interactive" && alternate {
+					if o.mode == "take" || o.mode == "interactive" && alternate {
 						mode = "take"
 					}
 					o.stream = stream
@@ -1281,7 +1302,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		for _, o := range group {
 			if q := d.takeUpgrade(o); q != nil && len(opens) == 1 && firstErr == nil && handoff == nil &&
 				str(q.params, "session_id") == o.sid && str(q.params, "block_id") == o.bid &&
-				(o.mode == "interactive" || o.mode == "request") && o.resize != nil && d.sizes[o.bid].measured() {
+				(o.mode == "interactive" || o.mode == "request" || o.mode == "take") && o.resize != nil && d.sizes[o.bid].measured() {
 				o.ticket = q
 			}
 		}
@@ -1683,6 +1704,13 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		case m := <-d.desktop:
 			if str(m, "type") == "response" {
 				id := str(m, "id")
+				if strings.HasPrefix(id, "desktop:take:") {
+					if m["error"] != nil {
+						// A close or transfer raced the selection.
+						d.signal()
+					}
+					continue
+				}
 				if d.prefetchReply(id, m) {
 					continue
 				}

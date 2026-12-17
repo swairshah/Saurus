@@ -753,7 +753,7 @@ final class Workspace: ObservableObject {
     }
     hosts = hostPreferences.sorted(next)
   }
-  func refresh() {
+  func refresh(selectingTab: Bool = false) {
     if let range = tabSelection, !range.matches(host) { tabSelection = nil }
     let active = tab
     let panes = active.map { $0.layers.flatMap($0.displayedPanes(in:)) } ?? []
@@ -762,7 +762,7 @@ final class Workspace: ObservableObject {
       let next: Set<String> = h === host ? ids : []
       let added = next.subtracting(h.surfaces.keys)
       h.watchGuides(h === host ? panes : [])
-      h.watch(next, controller: controller, workspace: self)
+      h.watch(next, controller: controller, workspace: self, selectingTab: selectingTab && h === host)
       sendTheme(h, to: added)
     }
     for pane in panes { host.surfaces[pane.id]?.display.setExited(pane.exited) }
@@ -902,7 +902,7 @@ final class Workspace: ObservableObject {
       h.routes[token] = { _ in }
       bridge.send("saurus.prepare_tab", ["block_id": target], id: token)
     }
-    refresh()
+    refresh(selectingTab: changedTab)
     // SwiftUI replaces the tab's native view on the next turn. Until then
     // the responder still belongs to the previous tab, even when reusing a view.
     if changedTab, let window, h.watching.contains(target), let pane = h.surfaces[target],
