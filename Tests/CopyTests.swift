@@ -292,6 +292,61 @@ import Testing
   }
 }
 
+@Test func copyWrapKeepsGraphemesAtEveryColumn() {
+  let inputs = [
+    "", "\n\r\n\n", "a\r\nb\r\nc\r", "hello   world", "☕︎e\u{301}1️⃣X👨‍👩‍👧‍👦y", "x🇯🇵🇮🇳x",
+    "a\u{0301}\u{0308}b☝🏽cd", "अक्षर नमस्ते\nதமிழ்", "λ界a界", "build › ./app\n✅",
+  ]
+  for text in inputs {
+    let logical = text.split(
+      omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }
+    ).map(String.init)
+    var b = CopyBuffer(text)
+    #expect(b.source == logical)
+    for width in 1...16 {
+      var expected = [String]()
+      for line in logical {
+        var row = ""
+        var cells = 0
+        for c in line {
+          let n = TerminalCells.width(c)
+          if cells > 0 && cells + n > width {
+            expected.append(row)
+            row = ""
+            cells = 0
+          }
+          row.append(c)
+          cells += n
+        }
+        expected.append(row)
+      }
+      b.resize(columns: width, rows: 5)
+      #expect(b.lines == expected)
+    }
+  }
+}
+
+@Test func copyLargeHistorySurvivesReflow() {
+  let row = "    11:31:12    /src/components/long-path-to-build-output/symbols+build.log [complete]  some more text "
+  let count = 20_000
+  let text = Array(repeating: row + row, count: count).joined(separator: "\n")
+  let start = ContinuousClock.now
+  var b = CopyBuffer(text, columns: 120)
+  let opened = ContinuousClock.now
+  #expect(b.lines.count == count * 2)
+  b.move("history_top")
+  b.toggle("line")
+  b.move("history_bottom")
+  b.resize(columns: 52, rows: 34)
+  let resized = ContinuousClock.now
+  #expect(b.lines.count == count * 4)
+  // The cursor stays on the first character of the original last visual row.
+  #expect(b.cursor == .init(row: b.lines.count - 2, col: 16))
+  b.move("history_bottom")
+  #expect(b.selected.utf8.elementsEqual((text + "\n").utf8))
+  print("Copy 20,000 lines opened in \(start.duration(to: opened)), resized in \(opened.duration(to: resized))")
+}
+
 @Test func copyResizePreservesReversedSelectionAndHardBreaks() {
   var b = CopyBuffer("head\r\n012界👩‍💻e\u{301}z\n\nabcdef\n", columns: 20)
   b.move("history_top")

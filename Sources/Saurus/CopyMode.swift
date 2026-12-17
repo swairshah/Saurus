@@ -94,13 +94,27 @@ struct CopyBuffer {
   private var desiredColumn: Int?
   private var insertionPoint: Point?
   init(_ text: String, columns: Int = 0) {
-    source = text.split(
-      omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }
-    ).map(String.init)
+    source = Self.logicalLines(text)
     self.columns = columns
     cursor = Point(row: 0, col: 0)
     wrap()
     cursor.row = lines.count - 1
+  }
+  // Hard line breaks are ASCII bytes even in Unicode terminal output.
+  // Splitting before decoding avoids walking every grapheme in scrollback.
+  private static func logicalLines(_ text: String) -> [String] {
+    var text = text
+    return text.withUTF8 { bytes in
+      var lines = [String]()
+      var start = 0
+      for i in bytes.indices where bytes[i] == 10 {
+        let end = i > start && bytes[i - 1] == 13 ? i - 1 : i
+        lines.append(String(decoding: bytes[start..<end], as: UTF8.self))
+        start = i + 1
+      }
+      lines.append(String(decoding: bytes[start...], as: UTF8.self))
+      return lines
+    }
   }
   private mutating func wrap() {
     lines.removeAll(keepingCapacity: true)
@@ -111,19 +125,37 @@ struct CopyBuffer {
         lines.append(line)
         continue
       }
-      var start = line.startIndex
-      var cells = 0
-      for (col, i) in line.indices.enumerated() {
-        let width = TerminalCells.width(line[i])
-        if cells > 0 && cells + width > columns {
-          lines.append(String(line[start..<i]))
-          starts.append(Point(row: row, col: col))
-          start = i
-          cells = 0
+      var storage = line
+      storage.withUTF8 { bytes in
+        var start = 0
+        var i = 0
+        var col = 0
+        var cells = 0
+        while i < bytes.count {
+          // An ASCII base can still start a cluster ("e" + acute, "1" +
+          // keycap). Check the following byte before skipping segmentation.
+          let width: Int
+          let length: Int
+          if bytes[i] < 128 && (i + 1 == bytes.count || bytes[i + 1] < 128) {
+            width = 1
+            length = 1
+          } else {
+            let c = line[line.utf8.index(line.startIndex, offsetBy: i)]
+            width = TerminalCells.width(c)
+            length = c.utf8.count
+          }
+          if cells > 0 && cells + width > columns {
+            lines.append(String(decoding: bytes[start..<i], as: UTF8.self))
+            starts.append(Point(row: row, col: col))
+            start = i
+            cells = 0
+          }
+          cells += width
+          col += 1
+          i += length
         }
-        cells += width
+        lines.append(String(decoding: bytes[start...], as: UTF8.self))
       }
-      lines.append(String(line[start...]))
     }
   }
   private func logical(_ point: Point) -> Point {
