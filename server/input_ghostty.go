@@ -207,6 +207,9 @@ func (g *ghostScreen) encodeEvent(key C.GhosttyKey, mods int, base rune, value s
 }
 
 func (g *ghostScreen) paste(text string) ([]byte, error) {
+	if text == "" {
+		return nil, nil
+	}
 	bracketed, _ := g.mode(2004)
 	data := append([]byte(text), 0)
 	result := make([]byte, len(text)+12)

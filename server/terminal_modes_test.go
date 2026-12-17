@@ -56,6 +56,9 @@ func TestTerminalModes(t *testing.T) {
 	check("cursor_visible", true)
 	check("insert", false)
 	check("bracketed_paste", true)
+	if data, err := b.ghost.paste(""); err != nil || len(data) != 0 {
+		t.Fatalf("empty paste emitted bracket markers: %q, %v", data, err)
+	}
 	write("\x1b[?25")
 	write("r")
 	check("cursor_visible", false)

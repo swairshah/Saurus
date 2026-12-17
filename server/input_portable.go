@@ -13,6 +13,9 @@ import (
 // Keep the portable server's paste framing and control byte substitutions
 // aligned with Ghostty. Raw writes remain byte-for-byte.
 func (g *ghostScreen) paste(text string) ([]byte, error) {
+	if text == "" {
+		return nil, nil
+	}
 	bracketed, _ := g.mode(2004)
 	data := []byte(text)
 	for i, c := range data {
