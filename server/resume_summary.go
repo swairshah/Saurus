@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -131,4 +132,44 @@ func printRules(report M) {
 		}
 		fmt.Printf("    %s off because resume.defaults is false at %s\n", names, offAt)
 	}
+}
+
+// The local restart review needs pane identity and eligibility, never a
+// launch command, transcript path, environment, prompt or conversation ID.
+// Read the same decisions used by save() in session order under the lock.
+func (d *Server) restorePreview() M {
+	rows := []M{}
+	enabled := !d.opts.noRestore && os.Geteuid() != 0
+	for _, session := range d.Sessions {
+		for _, b := range session.allBlocks() {
+			if b.Creator != terminal || b.closed || b.held || b.Exited {
+				continue
+			}
+			name := str(b.resumeView, "program")
+			if name == "" {
+				switch b.StatusApp {
+				case "claude-code":
+					name = "claude"
+				case "codex", "pi":
+					name = b.StatusApp
+				default:
+					continue
+				}
+			}
+			ready := enabled && d.configError == "" && b.restart != nil
+			row := M{"block_id": b.ID, "session_id": session.ID, "program": name, "ready": ready}
+			if !ready {
+				switch {
+				case !enabled:
+					row["reason"] = "disabled"
+				case d.configError != "":
+					row["reason"] = "config_error"
+				default:
+					row["reason"] = first(str(b.resumeView, "untrusted_reason"), "no_report")
+				}
+			}
+			rows = append(rows, row)
+		}
+	}
+	return M{"enabled": enabled, "records": rows}
 }

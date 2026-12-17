@@ -230,3 +230,48 @@ func TestResumeRelativeLaunchUsesRunningExecutable(t *testing.T) {
 		t.Fatal("allowed a relative stored executable")
 	}
 }
+
+func TestLocalProgramRestorePreview(t *testing.T) {
+	f := setup(t)
+	f.d.Lock()
+	defer f.d.Unlock()
+	ready := &Block{ID: "claude", Creator: terminal, resumeView: M{"program": "claude", "command": "secret"},
+		restart: &savedProgram{Command: []string{"claude", "--resume", "secret"}}}
+	denied := &Block{ID: "pi", Creator: terminal, resumeView: M{"program": "pi", "untrusted_reason": "no_rule", "env": "secret"}}
+	pending := &Block{ID: "codex", Creator: terminal, StatusApp: "codex", Message: "secret"}
+	f.d.Sessions = []*Session{{ID: "work", Detached: []*Block{
+		ready, denied, pending, {Creator: terminal, StatusApp: "codex", Exited: true}, {Creator: terminal},
+	}}}
+	defer func() { f.d.Sessions = nil }()
+	local := &Peer{local: M{"uid": os.Getuid()}}
+	for _, test := range []struct {
+		peer   *Peer
+		method string
+	}{
+		{local, "server.status"},
+		{&Peer{local: M{}, origin: "https://app.example"}, "saurus.status"},
+		{&Peer{remote: &transportPeer{}}, "saurus.status"},
+	} {
+		result, err := f.d.request(test.peer, test.method, M{})
+		if err != nil || result.(M)["program_restore"] != nil {
+			t.Fatal("restore preview outside the local desktop status", err)
+		}
+	}
+	result, err := f.d.request(local, "saurus.status", M{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := obj(result.(M), "program_restore")
+	rows := preview["records"].([]M)
+	if len(rows) != 3 || strings.Contains(string(encoded(preview)), "secret") {
+		t.Fatal(rows)
+	}
+	if os.Geteuid() != 0 && (!flag(rows[0], "ready", false) || rows[1]["reason"] != "no_rule" || rows[2]["reason"] != "no_report") {
+		t.Fatal(rows)
+	}
+	f.d.opts.noRestore = true
+	disabled := f.d.restorePreview()
+	if flag(disabled, "enabled", true) || disabled["records"].([]M)[0]["reason"] != "disabled" {
+		t.Fatal(disabled)
+	}
+}

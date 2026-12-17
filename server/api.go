@@ -372,6 +372,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			status["pairing"] = pair
 		}
 		if method == "saurus.status" && peer.remote == nil {
+			if peer.local != nil && peer.origin == "" {
+				status["program_restore"] = d.restorePreview()
+			}
 			if len(d.plugins) > 0 {
 				status["plugins"] = d.pluginStatus()
 			}

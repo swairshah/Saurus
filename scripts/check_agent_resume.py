@@ -194,6 +194,20 @@ def check(exe, agent, home, model):
                 wait_for("new conversation", lambda: any(r["command"][2] != old for r in record(lab, bid)))
                 wait_for("new prompt", ready)
             original, conversation = turn(FIRST)
+        if exe == SAURUS:
+            def preview():
+                return json.loads(lab("server", "status", "--json"))["program_restore"]["records"]
+
+            entry = dict(block_id=bid, session_id=info["session_id"], program=agent, ready=True)
+            assert preview() == [entry], preview()
+            # Change Lua policy while the agent is still running. Session
+            # IDs, commands and retained environment stay out of the UI.
+            (home / "init.lua").write_text(f'rex.set("resume.trust.{agent}", false)\n')
+            assert not json.loads(lab("config", "reload", "--json"))["diagnostics"]
+            assert preview() == [dict(entry, ready=False, reason="no_rule")], preview()
+            (home / "init.lua").write_text("")
+            assert not json.loads(lab("config", "reload", "--json"))["diagnostics"]
+            assert preview() == [entry]
     if exe == SAURUS:
         saved = (home / "state/state.json").read_text()
         assert conversation in saved
