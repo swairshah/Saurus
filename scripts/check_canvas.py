@@ -53,22 +53,33 @@ def check(exe):
             print(f"{exe.split('/')[-1]} provided a color preview without changing ownership or dimensions.")
 
 
-def native(exe):
+def native(exe, *, dense=False):
     """Run CanvasSampler on unowned terminals, including a paged legacy capture."""
     meter = Meter()
     with endpoint(exe) as lab, delayed(lab, 0, meter=meter) as address:
         script = r"""
 import sys
 sys.stdout.write(("界" * 34 + "\n") * int(sys.argv[1]))
-sys.stdout.write("\x1b[31m" + "".join("line%03d\n" % i for i in range(80)))
+sys.stdout.write("\x1b[31m" + "".join("line%03d\n" % i for i in range(61)))
+if sys.argv[2] == "dense":
+    # Exercise the full-page fallback. Even after dropping history the
+    # active rows exceed the sampler's initial 64 KiB suffix.
+    for y in range(19):
+        for x in range(79):
+            sys.stdout.write("\x1b[38;2;%d;150;177;48;2;%d;214;232;4;1mX" % (170+x, 200-x))
+        sys.stdout.write("\n")
+    sys.stdout.write("\x1b[0m")
+else:
+    sys.stdout.write("".join("line%03d\n" % i for i in range(61,80)))
 sys.stdout.write("last界\n\n\n\x1b[0m\x1b]2;done\x07")
 sys.stdout.flush()
 sys.stdin.readline()
 """
         blocks = []
-        for name, lines in (("short", 0), ("paged", 16000)):
+        cases = (("medium", 310), ("dense", 0)) if dense else (("short", 0), ("paged", 16000))
+        for name, lines in cases:
             session = json.loads(lab("new", name, "--shell=none", "--json", "--",
-                                     sys.executable, "-I", "-u", "-c", script, str(lines)))
+                                     sys.executable, "-I", "-u", "-c", script, str(lines), name))
             bid = session["initial_windows"][0]["block_ids"][0]
             wait_for("terminal fixture", lambda: "done" in lab("block", "call", "title", "-b", bid))
             blocks.append(bid)
@@ -87,7 +98,9 @@ sys.stdin.readline()
         assert sizes() == before
         revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
         # Include setup traffic but rule out downloading the entire scrollback.
-        assert meter.bytes < 256 * 1024, meter.bytes
+        # Dense screens need a second, larger suffix when the first starts
+        # inside the live rows. Their bound covers both replies.
+        assert meter.bytes < (512 if dense else 256) * 1024, meter.bytes
         print(exe.split("/")[-1], "API", revision, "showed the live rows, colors and blank lines on both terminals.",
               meter.bytes, "bytes including connection setup.")
 
@@ -101,3 +114,4 @@ if __name__ == "__main__":
         check(app)
         if args.native:
             native(app)
+            native(app, dense=True)
