@@ -9,6 +9,7 @@ import threading
 import time
 
 from check_remote_latency import delayed
+from check_session_traffic import Meter
 from compare import ROOT, REX, SAURUS, endpoint
 from reverse import bridge
 
@@ -50,7 +51,8 @@ def input_during_copy():
 
 
 def check(exe):
-    with endpoint(exe) as lab, delayed(lab, 0.120) as address:
+    meter = Meter()
+    with endpoint(exe) as lab, delayed(lab, 0.120, meter=meter) as address:
         # Write only after attach, so this exercises live output instead of a
         # server's replay limit. Keep the last prompt on the active line.
         lab("new", "copy", "--shell=none", "--", "/bin/sh", "-c",
@@ -83,7 +85,9 @@ sys.stdin.readline()
             ["swift", "test", "--disable-xctest", "--skip-build", "--filter", "desktopCopyViewport"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=60)
-        print(Path(exe).name, result.stdout, flush=True)
+        revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
+        print(Path(exe).name, "API", revision, result.stdout, flush=True)
+        print(meter.bytes - meter.data()[1], "bytes of control traffic including setup", flush=True)
         assert not result.returncode and "desktopCopyViewport() passed" in result.stdout
 
 

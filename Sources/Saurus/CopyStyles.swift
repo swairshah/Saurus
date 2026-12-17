@@ -25,7 +25,8 @@ struct CopySample {
   let starts: [CopyBuffer.Point]
   let columns: Int
   let screenOffset: Int?
-  static let limit = 512 * 1024
+  let rowsBelow: Int
+  var region: VTRegion { VTRegion(rows: lines.count, above: screenOffset, below: rowsBelow) }
 
   var coverage: ClosedRange<CopyBuffer.Point> {
     let last = starts[starts.count - 1]
@@ -41,7 +42,8 @@ struct CopySample {
       "from": ["tag": tag, "x": 0, "y": offset] as Object,
       "to": ["tag": tag, "x": columns - 1, "y": offset + lines.count - 1] as Object,
     ]
-    return ["area": area, "format": "vt", "trim": true, "max_bytes": Self.limit]
+    let budget = min(VTRead.limit, max(32 * 1024, lines.count * columns * 8))
+    return ["area": area, "format": "vt", "trim": true, "max_bytes": budget]
   }
 
   func decode(_ vt: String) -> CopyStyles? {
@@ -50,7 +52,7 @@ struct CopySample {
       while value.last == " " { value.removeLast() }
       return value
     }
-    guard vt.utf8.count <= Self.limit else { return nil }
+    guard vt.utf8.count <= VTRead.limit else { return nil }
     var grid = CanvasScreen()
     grid.columns = columns
     grid.rows = lines.count
@@ -84,7 +86,7 @@ extension Workspace {
   // Keep room for a jump before the opening frame arrives. When both
   // requests are busy, their completions pick up only the latest viewport.
   func sampleCopyStyles(neighbors: Bool = true) {
-    guard let snapshot = copyBuffer, let blockID = block?.id, let bridge = host.bridge,
+    guard let snapshot = copyBuffer, let blockID = block?.id, host.bridge != nil,
       snapshot.pendingStyles.count < 2, snapshot.needsStyles(snapshot.sample.coverage)
     else { return }
     let sample = snapshot.sample(neighbors: neighbors)
@@ -111,21 +113,22 @@ extension Workspace {
         self.sampleCopyStyles(neighbors: false)
       }
     }
-    owner.routes[key] = { [weak self] msg in
-      guard self?.copyBuffer?.snapshotID == viewport.id else { return }
-      let payload = msg.object("payload")
-      guard payload["eof"] as? Bool != false, payload["id"] == nil,
-        let content = payload["content"] as? String
-      else { finish(nil); return }
+    let read = VTRead(
+      host: owner, block: blockID, region: sample.region,
+      current: { [weak self, weak owner] in
+        guard let self, let owner else { return false }
+        return self.host === owner && owner.connectionGeneration == connection
+          && self.block?.id == blockID && self.copyBuffer?.snapshotID == viewport.id
+          && self.copyBuffer?.pendingStyles[key] != nil
+      }
+    ) { content in
+      guard let content else { return finish(nil) }
       Task { @MainActor in
         let styles = await Task.detached(priority: .userInitiated) { sample.decode(content) }.value
         finish(styles)
       }
     }
-    bridge.send("block.method", ["block_id": blockID, "method": "format", "args": args], id: key)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak owner] in
-      if owner?.routes.removeValue(forKey: key) != nil { finish(nil) }
-    }
+    read.start(args, key: key)
   }
 }
 

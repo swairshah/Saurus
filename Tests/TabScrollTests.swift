@@ -639,6 +639,7 @@ private struct ScrollTestTabs: View {
     ws.copyBuffer?.spans(last).first?.style.ink == .rgb(0x0c2238)
       && ws.copyBuffer?.spans(first).first?.style.ink == .index(1)
   }
+  let midStart = ProcessInfo.processInfo.systemUptime
   ws.copyBuffer?.top = middle
   ws.copyBuffer?.cursor = .init(row: middle, col: 0)
   try press("v", 9, .shift)
@@ -647,6 +648,8 @@ private struct ScrollTestTabs: View {
   try await wait("middle of colored scrollback") {
     ws.copyBuffer?.spans(middle).first?.style.ink == .index(3)
   }
+  let elapsed = ProcessInfo.processInfo.systemUptime - midStart
+  print("Middle page in \(Int(elapsed * 1000)) ms")
   #expect(ws.copyBuffer?.selected == selected)
   #expect(ws.copyBuffer?.spans(middle + 1).first?.style.ink == .index(1))
   try press("q", 12)

@@ -35,7 +35,7 @@ struct CopyBuffer {
     let active = visible.upperBound == lines.count && range == visible
     return CopySample(
       lines: Array(lines[range]), starts: Array(starts[range]), columns: columns,
-      screenOffset: active ? nil : range.lowerBound)
+      screenOffset: active ? nil : range.lowerBound, rowsBelow: lines.count - range.upperBound)
   }
   func spans(_ row: Int) -> [CopyStyles.Span] {
     let start = starts[row]
