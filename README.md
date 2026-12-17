@@ -256,6 +256,8 @@ Choose a trail under **Cursor shader**, then click either line in the editor pre
 
 Programs can request a steady cursor or change its color. **Force style** locks the shape while letting the program control blinking and color. Set **Blink speed** to **Off** for a steady cursor everywhere. An exited process leaves its final output visible with no cursor.
 
+When you send a key with a shortcut, the pane clears its selection, scrolls back to the live prompt and restarts the blink cycle. This works even when the program doesn't echo input. Typing the first part of a key sequence leaves your selection in place.
+
 To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
 New profiles follow macOS with **Merino Light** and **Merino Dark**. Existing profiles keep their saved choices. **Change Theme** searches light and dark themes together. Picking a dark theme while using a light one switches to dark mode and remembers your light theme. Select **System** to follow macOS again.
