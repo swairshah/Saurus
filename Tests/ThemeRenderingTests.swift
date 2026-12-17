@@ -282,3 +282,45 @@ import Testing
     #expect(Workspace.affectsSurface(key))
   }
 }
+
+@Test @MainActor func serverSettingsFollowTheWindowTheme() async throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = ["interface.appearance.tint": "true"]
+  ws.dayTheme = "Buttercream Diner"
+  ws.nightTheme = "Charcoal Atelier"
+  ws.dark = false
+  let view = NSHostingView(
+    rootView: Preferences(ws: ws, section: "Server").frame(width: 740, height: 520))
+  let frame = CGRect(x: 0, y: 0, width: 740, height: 520)
+  let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = view
+  window.orderBack(nil)
+  defer { window.close() }
+
+  for dark in [false, true] {
+    ws.dark = dark
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    try await Task.sleep(for: .milliseconds(140))
+    view.layoutSubtreeIfNeeded()
+    let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: image)
+    func pixel(_ x: Int, _ y: Int) throws -> NSColor {
+      try #require(image.colorAt(x: x * image.pixelsWide / 740, y: y * image.pixelsHigh / 520))
+    }
+    // The native grouped form must let the window color show through its
+    // margins, from the title bar all the way to the bottom of the page.
+    let header = try pixel(670, 26)
+    for y in [65, 160, 320, 500] {
+      #expect(try pixel(224, y) == header, "\(ws.theme) margin at y=\(y)")
+    }
+    if let folder = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] {
+      let file = dark ? "Server-dark.png" : "Server-light.png"
+      try image.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+    }
+  }
+}

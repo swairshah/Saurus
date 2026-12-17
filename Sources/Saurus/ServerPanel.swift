@@ -42,7 +42,7 @@ struct ServerPanel: View {
       }
       ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))
       if !ws.usesRex { sharing }
-    }.formStyle(.grouped)
+    }.formStyle(.grouped).scrollContentBackground(.hidden)
       .task { await settings.watch(ws.local) }
   }
 
