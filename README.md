@@ -234,9 +234,24 @@ Enable **Settings → Developer → New quick switcher** to search sessions, pan
 
 Each Mac window remembers its own tab. You can keep typing there while another client switches tabs or opens a new one. If someone closes your tab, Saurus selects a surviving tab. When you move the selected tab to another session, the window follows it.
 
-**Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions inside Saurus and ignore prompt text. SessionStart also reports the conversation ID to the local Saurus Server for [session restore](#restoring-foreground-programs). Some clients require separate trust approval before running hooks.
+### Coding agents
 
-Use `saurus skill status`, `saurus skill show` and `saurus skill setup --agent codex --dry-run` to inspect changes. Repeat `--agent` to select several tools. Omit `--dry-run` to apply and add `--session-naming` to include naming instructions. Use `saurus skill remove --agent codex` to remove managed entries. `--project` targets the repository root, skips project Codex hooks and uses Claude's local settings. Edited skills are preserved unless setup explicitly uses `--force`. JSON hook files are reformatted when changes are applied.
+Open **Settings → Integrations → Coding Agents** to preview the files Saurus will change. Choose **Install…** for a new integration or **Update…** to refresh an older Saurus guide. In source builds after 0.4.0, the guide explains how to locate a pane, use another host, and run a Lua action. Try asking an agent to list your actions and open a worker split beside its own pane.
+
+- **[Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://developers.openai.com/codex/hooks/)** get the pane, tab and session IDs from the local server at startup. The hooks ignore prompt text and report the conversation ID to the local server for [session restore](#restoring-foreground-programs). Review pending hooks with `/hooks` in Codex. A sandbox can still block terminal commands. Review [Codex socket permissions](https://developers.openai.com/codex/config-reference/) before granting access. Access to the Saurus socket allows control of other sessions on that server.
+- **[Pi](https://docs.pi.dev/latest/skills) and [OpenCode](https://opencode.ai/docs/skills/)** can load the shared guide. In Pi, use `/skill:saurus`. In OpenCode, ask it to load the Saurus skill.
+- **[Antigravity CLI](https://antigravity.google/docs/hooks/?tab=cli)** gets a startup reminder to check the current pane with `saurus whoami --json`. This keeps an old pane ID out of conversations that resume elsewhere. The hook lives in `~/.gemini/config/hooks.json` for your account or `.agents/hooks.json` for a project.
+
+Claude Code has a separate guide. Codex, Pi, OpenCode and Antigravity CLI share `~/.agents/skills/saurus`. Removing it affects all four. Run setup on the machine where the agent runs.
+
+```sh
+saurus skill status
+saurus skill show
+saurus skill setup --agent claude --agent codex --dry-run
+saurus skill setup --agent agy --project --dry-run
+```
+
+Omit `--dry-run` to apply changes. Add `--session-naming` to let agents name unnamed sessions. Use `saurus skill remove --agent codex` to remove managed entries. Project setup targets the repository root, skips Codex hooks and uses Claude’s local settings. Setup preserves edited guides unless you pass `--force`. Applying changes reformats hook JSON files.
 
 ### Terminal settings
 
