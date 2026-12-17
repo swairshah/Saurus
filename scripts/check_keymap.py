@@ -93,6 +93,42 @@ rex.after(.01,function() check(); print("timer checked") end)
         print(os.path.basename(server), "passed callback replacement, queue and declaration checks.")
 
 
+def forwarded_callbacks(server):
+    """Removing a named action must not unregister a Lua function with the same key."""
+    source = """local function consume(_, ev)
+  return ev.keybinding == "ctrl+g" or (ev.keybinding == "x" and ev.prefix[1] == "ctrl+p")
+end
+rex.bind("ctrl+g", consume)
+rex.bind("ctrl+g", "client.key.forward")
+rex.unbind("ctrl+g", "client.key.forward")
+rex.bind("ctrl+p>x", consume, {unused=1})
+rex.bind("ctrl+p>x", function() return false end, {unused=2})
+rex.unbind("ctrl+p>x", "client.key.forward")
+rex.bind("ctrl+r", consume)
+rex.unbind("ctrl+r", consume)
+"""
+    with endpoint(server) as lab:
+        sid = json.loads(lab("new", "callbacks", "--json", "--shell=none", "--", "/bin/cat"))["session_id"]
+        cli = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cli, lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+            for client in (False, True):
+                (lab.home / "init.lua").write_text("" if client else source)
+                send("server.config_reload")
+                if client:
+                    installed = send("client.set_script", scripts=[dict(name="keys.lua", source=source)])
+                    assert installed == {"bindings": ["ctrl+g"]}, installed
+                rows = send("client.keymap", server_actions="none")["bindings"]
+                assert [r["keys"] for r in rows] == [["ctrl+p", "x"], ["ctrl+g"]], rows
+                assert all("args" not in r and r["action"] == "client.key.forward" for r in rows)
+                for key, prefix in [("g", []), ("x", ["ctrl+p"])]:
+                    payload = dict(key="key_" + key, action="press")
+                    if not prefix:
+                        payload["mods"] = "ctrl"
+                    assert send("client.key", session_id=sid, key=payload, prefix=prefix)["handled"]
+    print(os.path.basename(server), "preserved Lua callbacks across targeted forwarding removals.")
+
+
 def client_scripts(server):
     """A failed replacement leaves the connection's last good key script active."""
     source = """
@@ -400,10 +436,12 @@ rex.bind("a>>b","a")"""
 
 
 if __name__ == "__main__":
+    forwarded_callbacks(SAURUS)
     client_scripts(SAURUS)
     live_callbacks(SAURUS)
     local = compare(SAURUS)
     if os.access(REX, os.X_OK):
+        forwarded_callbacks(REX)
         client_scripts(REX)
         live_callbacks(REX)
         reference = compare(REX)

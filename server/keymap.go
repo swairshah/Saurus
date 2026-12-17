@@ -15,37 +15,51 @@ func (r *Runtime) readKeys() error {
 	r.keys, _ = v.(M)
 	r.argChecks = r.bindingValidators()
 	r.keyPaths = make(map[string]bool)
-	// Named definitions with identical arguments share their first row.
-	// Lua callbacks stay independent, but use one forwarding row at the
-	// position of the most recently registered function for that path.
-	type identity struct{ mode, key, action, args string }
-	visible := map[identity]M{}
+	// Lua has already marked removed definitions as skipped. Remaining
+	// unbind operations apply to lower layers (such as client defaults),
+	// never to the surviving functions in the same file.
+	var lower, bindings []any
+	forward := map[string]M{}
 	for _, step := range asMaps(r.keys, "steps") {
-		id := identity{str(step, "mode"), str(step, "key"), str(step, "action"), string(encoded(step["args"]))}
 		switch str(step, "op") {
-		case "remove":
-			for prev := range visible {
-				if prev.mode == id.mode && (id.key == "" || prev.key == id.key) && (id.action == "" || prev.action == id.action) {
-					delete(visible, prev)
-					if prev.mode == "" && prev.action == "client.key.forward" {
-						delete(r.keyPaths, prev.key)
-					}
-				}
-			}
+		case "mode", "remove":
+			lower = append(lower, step)
+			continue
 		case "bind":
-			old := visible[id]
 			if flag(step, "handler", false) {
-				r.keyPaths[id.key] = true
-				if old != nil {
+				// Multiple callbacks run in reverse registration order, but
+				// advertise a single forwarding row at the last callback.
+				key := str(step, "key")
+				if old := forward[key]; old != nil {
 					old["op"] = "skip"
 				}
-			} else if old != nil {
-				step["op"] = "duplicate"
-				step["previous"] = old["source"]
-				continue
+				delete(step, "args")
+				forward[key] = step
+				r.keyPaths[key] = true
 			}
+		}
+		bindings = append(bindings, step)
+	}
+	type identity struct{ mode, key, action, args string }
+	visible := map[identity]M{}
+	for _, raw := range bindings {
+		step := raw.(M)
+		if str(step, "op") != "bind" {
+			continue
+		}
+		id := identity{str(step, "mode"), str(step, "key"), str(step, "action"), string(encoded(step["args"]))}
+		if old := visible[id]; old != nil {
+			step["op"] = "duplicate"
+			step["previous"] = old["source"]
+			if flag(step, "handler", false) {
+				old["handler"] = true
+			}
+		} else {
 			visible[id] = step
 		}
+	}
+	if len(lower) > 0 {
+		r.keys["steps"] = append(lower, bindings...)
 	}
 	if r.meta != nil {
 		r.meta["key_steps"] = r.keys["steps"]

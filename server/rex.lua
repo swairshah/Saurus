@@ -225,20 +225,28 @@ local function path(b) return b.mode and b.mode.."/"..b.key or b.key end
 local function refreshBinding(key)
   local action="__key_"..key
   actions[action]=nil
+  local latest
   for i=#bindings,1,-1 do
     local b=bindings[i]
     if path(b)==key then
+      latest=latest or b
+      -- The desktop routes callbacks for remote panes through __key_.
+      -- A named forward can share this row with an earlier function.
       if b.fn then
         actions[action]=function(c,ev)
           ev.keybinding=ev.keybinding or key:match("[^>]+$")
           return _dispatch_key(key,ev).handled
         end
+        break
       end
-      meta.bindings[key]={key=key,action=b.action or action,args=b.args,source=b.source}
-      return
+      if b.action~="client.key.forward" then break end
     end
   end
-  meta.bindings[key]={action="",key=key}
+  if latest then
+    meta.bindings[key]={key=key,action=latest.action or action,args=latest.args,source=latest.source}
+  else
+    meta.bindings[key]={action="",key=key}
+  end
 end
 function rex.bind(key, action, args)
   if type(action)~="function" then loadOnly("bind") end
