@@ -29,6 +29,24 @@ private final class InputBytes: @unchecked Sendable {
   func read() -> Data { lock.withLock { data } }
 }
 
+// Ghostty's text client reads NSApp.currentEvent while interpreting a key.
+// Keep this synchronous and restore it before allowing other tests to run.
+@MainActor private func terminalKeystroke(
+  _ window: NSWindow, _ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags,
+  deliver: (NSEvent) -> Void
+) throws {
+  for type in [NSEvent.EventType.keyDown, .keyUp] {
+    let event = try #require(NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: text,
+      charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+    let saved = NSApp.currentEvent
+    NSApp.setValue(event, forKey: "currentEvent")
+    defer { NSApp.setValue(saved, forKey: "currentEvent") }
+    deliver(event)
+  }
+}
+
 @Test @MainActor func terminalComposedText() async throws {
   _ = NSApplication.shared
   let view = CompositionView(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
@@ -51,15 +69,8 @@ private final class InputBytes: @unchecked Sendable {
            interpret: @escaping (CompositionView) -> Void) throws {
     view.interpret = { [unowned view] _ in interpret(view) }
     defer { view.interpret = nil }
-    for type in [NSEvent.EventType.keyDown, .keyUp] {
-      let event = try #require(NSEvent.keyEvent(
-        with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, characters: text,
-        charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
-      let saved = NSApp.currentEvent
-      NSApp.setValue(event, forKey: "currentEvent")
-      defer { NSApp.setValue(saved, forKey: "currentEvent") }
-      if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
+    try terminalKeystroke(window, code, text, flags) { event in
+      if event.type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
     }
   }
 
@@ -94,7 +105,7 @@ private final class InputBytes: @unchecked Sendable {
     session.receive("\u{1b}[5n")
     try #require(session.waitForPendingOutput())
     for _ in 0..<150 {
-      if bytes.read().suffix(4) == Data("\u{1b}[0n".utf8) { break }
+      if bytes.read().dropFirst(start).suffix(4) == Data("\u{1b}[0n".utf8) { break }
       try await Task.sleep(for: .milliseconds(5))
     }
     let sent = String(decoding: bytes.read().dropFirst(start), as: UTF8.self)
@@ -194,4 +205,51 @@ private final class InputBytes: @unchecked Sendable {
   #expect(view.sendKey(x))
   #expect(view.paste(text: "end"))
   try await wait("delivery") { surface.session.readViewportText()?.contains("DONE") == true }
+}
+@Test @MainActor func macKeypadEnterAndNavigation() async throws {
+  _ = NSApplication.shared
+  let view = AccessibleTerminal(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
+  let bytes = InputBytes()
+  let session = InMemoryTerminalSession(write: { bytes.append($0) }, resize: { _ in })
+  view.session = session
+  view.controller = TerminalController()
+  view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+  let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
+  window.contentView = view
+  defer { window.contentView = nil }
+  try #require(window.makeFirstResponder(view))
+
+  // Compare with the same physical presses and releases on a Rex Server PTY.
+  let keys: [(UInt16, String, NSEvent.ModifierFlags)] = [
+    (76, "\u{3}", [.shift, .numericPad]), (76, "\u{3}", .numericPad),
+    (123, "\u{f702}", [.shift, .function, .numericPad]), (126, "\u{f700}", [.function, .numericPad]),
+    (125, "\u{f701}", [.control, .function, .numericPad]), (82, "0", .numericPad), (69, "+", .numericPad),
+  ]
+  let csi = "\u{1b}["
+  let arrows = csi + "1;2D" + csi + "A" + csi + "1;5B"
+  let cases = [
+    (0, "\r\r" + arrows + "0+"),
+    (1, csi + "57414;2u" + csi + "57414u" + arrows + "0+"),
+    (31, [
+      "57414;2u", "57414;2:3u", "57414u", "57414;1:3u",
+      "1;2:1D", "1;2:3D", "1;1:1A", "1;1:3A", "1;5:1B", "1;5:3B",
+      "57399;;48u", "57399::48;1:3u", "57413;;43u", "57413::43;1:3u",
+    ].map { csi + $0 }.joined()),
+  ]
+  for (mode, expected) in cases {
+    session.receive("\(csi)=\(mode)u")
+    try #require(session.waitForPendingOutput())
+    let start = bytes.read().count
+    for (code, text, flags) in keys {
+      try terminalKeystroke(window, code, text, flags, deliver: window.sendEvent)
+    }
+    session.receive(csi + "5n")
+    try #require(session.waitForPendingOutput())
+    for _ in 0..<150 {
+      if bytes.read().dropFirst(start).suffix(4) == Data("\u{1b}[0n".utf8) { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let sent = String(decoding: bytes.read().dropFirst(start), as: UTF8.self)
+    #expect(sent == expected + csi + "0n", "flags \(mode) sent \(sent.debugDescription)")
+  }
 }

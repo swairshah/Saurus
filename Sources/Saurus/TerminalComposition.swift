@@ -27,6 +27,19 @@ import GhosttyTerminal
     }
   }
 
+  // AppKit labels both navigation keys and the keypad with .numericPad.
+  // Ghostty treats that bit as Num Lock and adds 128 to the Kitty modifier.
+  // Preserve the hardware code, which already identifies every keypad key.
+  private func terminalEvent(_ event: NSEvent) -> NSEvent {
+    guard event.modifierFlags.contains(.numericPad) else { return event }
+    return NSEvent.keyEvent(
+      with: event.type, location: event.locationInWindow,
+      modifierFlags: event.modifierFlags.subtracting(.numericPad),
+      timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+      characters: event.characters ?? "", charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+      isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+  }
+
   override func keyDown(with event: NSEvent) {
     if !event.isARepeat { inputMethodKeys.remove(event.keyCode) }
     let marked = hasMarkedText()
@@ -38,14 +51,14 @@ import GhosttyTerminal
     let previous = collectingKeyText
     collectingKeyText = !marked
     defer { collectingKeyText = previous }
-    super.keyDown(with: event)
+    super.keyDown(with: terminalEvent(event))
     if marked || hasMarkedText() { inputMethodKeys.insert(event.keyCode) }
   }
 
   override func keyUp(with event: NSEvent) {
     // Avoid an orphan Kitty release for every intermediate keystroke, even
     // if the marked string was committed or cancelled before the key came up.
-    if inputMethodKeys.remove(event.keyCode) == nil { super.keyUp(with: event) }
+    if inputMethodKeys.remove(event.keyCode) == nil { super.keyUp(with: terminalEvent(event)) }
   }
 
   override func insertText(_ string: Any, replacementRange: NSRange) {
