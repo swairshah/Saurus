@@ -135,8 +135,36 @@ def check_commands(server):
         print(f"{Path(server).name} preserved focus on background moves and followed the selected tab.")
 
 
+def check_picker(server):
+    with endpoint(server) as lab:
+        for label in ("source", "destination"):
+            lab("new", label, "--shell=none", "--", "/bin/cat")
+
+        def windows(label):
+            return json.loads(lab("session", "inspect", label, "--json")).get("windows") or []
+
+        src = windows("source")[0]
+        first = windows("destination")[0]
+        env = dict(lab.env, SAURUS_PICKER_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_REORDER_ADDRESS=lab.address)
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopSessionPicker"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=55,
+        )
+        assert run.returncode == 0 and "desktopSessionPicker() passed" in run.stdout, run.stdout[-2000:]
+        dest = windows("destination")
+        assert [w["window_id"] for w in dest] == [first["window_id"], src["window_id"]]
+        assert dest[-1]["focused_block_id"] == src["focused_block_id"]
+        assert len(windows("source")) == 1 and windows("source")[0]["window_id"] != src["window_id"]
+        for label in ("new-project", "second-project"):
+            assert len(windows(label)) == 1
+        print(f"{Path(server).name} moved the last live tab, reopened its empty session and created two named sessions.")
+
+
 if __name__ == "__main__":
     for binary in (SAURUS, REX):
         check(binary)
         check_long(binary)
         check_commands(binary)
+        check_picker(binary)

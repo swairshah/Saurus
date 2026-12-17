@@ -41,6 +41,19 @@ struct ActionSearch: Decodable {
     if name.contains(needle) { return 2 }
     return tokens.allSatisfy { name.contains($0) } ? 3 : 4
   }
+
+  // Session initials need not be contiguous. Prefer compact matches near
+  // the start of a name, after all direct substring and word matches.
+  static func fuzzyCost(_ query: String, in title: String) -> Int? {
+    var remaining = title.lowercased()[...]
+    var cost = 0
+    for character in query where !character.isWhitespace {
+      guard let hit = remaining.firstIndex(of: character) else { return nil }
+      cost += remaining.distance(from: remaining.startIndex, to: hit)
+      remaining = remaining[remaining.index(after: hit)...]
+    }
+    return cost
+  }
 }
 
 extension Preference {

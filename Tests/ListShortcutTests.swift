@@ -84,11 +84,9 @@ import Testing
       ["op": "bind", "keys": ["j"], "mode": "switcher", "action": "client.list.next"]
     ]
   ]
-  var chosen = -1
+  ws.local.sessions = (0...3).map { pickerSession("Session \($0)") }
+  ws.local.active = "Session 0"
   ws.perform("session.switch")
-  ws.palette?.choices = (0...3).map { index in
-    Choice(id: String(index), title: "Session \(index)") { chosen = index }
-  }
   let palette = try #require(ws.palette)
   let view = NSHostingView(
     rootView: PaletteView(ws: ws, model: palette).frame(width: 730, height: 460))
@@ -122,5 +120,5 @@ import Testing
   #expect(
     delegate.control(
       field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
-  #expect(chosen == 2 && ws.palette == nil)
+  #expect(ws.local.active == "Session 2" && ws.palette == nil)
 }

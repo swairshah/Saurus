@@ -9,6 +9,8 @@ struct CommandResults {
       case command(String)
       case session(String, String)
       case tab(String, String)
+      case createSession(String)
+      case moveTab
     }
     let id: ID
     let title: String
@@ -19,9 +21,22 @@ struct CommandResults {
     var block: Block?
     var current = false
     var unread = false
+    var transfer: SessionPicker.Transfer?
     var height: CGFloat { block == nil ? 28 : 42 }
+    var isNewSession: Bool {
+      if case .createSession = id { return true }
+      return false
+    }
 
-    @MainActor func open(in ws: Workspace) {
+    @MainActor func open(in ws: Workspace, query: String = "") {
+      if id == .moveTab, let transfer, transfer.isCurrent(in: ws) {
+        ws.openSessions(SessionPicker(transfer: transfer, parent: .init(text: query, selection: id)))
+        return
+      }
+      if id == .command("session.switch"), !ws.enabled("developer.experimental.new_quick_switcher") {
+        ws.openSessions(SessionPicker(parent: .init(text: query, selection: id)))
+        return
+      }
       if let choice { choice.run(); return }
       guard let host, host.connected, ws.hosts.contains(where: { $0 === host }) else { return }
       // Resolve the live selection again. A second client may have closed,
@@ -30,19 +45,31 @@ struct CommandResults {
       switch id {
       case .session(_, let sid):
         guard let session = sessions.first(where: { $0.id == sid }) else { return }
-        if let tab = session.tab { ws.visitTab(host, tab) } else { ws.newTab(host, session) }
+        if let transfer {
+          transfer.move(in: ws, to: sid)
+        } else if let tab = session.tab {
+          ws.visitTab(host, tab)
+        } else {
+          ws.collapsed.remove(host.id)
+          ws.newTab(host, session)
+        }
       case .tab(_, let wid):
         guard let tab = sessions.lazy.compactMap({ $0.tabs.first { $0.id == wid } }).first else { return }
         ws.visitTab(host, tab)
-      case .command: break
+      case .createSession(let name):
+        guard ws.host === host else { return }
+        ws.newSession(host, name)
+      case .command, .moveTab: break
       }
     }
   }
 
   let rows: [Row]
+  var pinned: Row? { rows.last?.isNewSession == true && rows.count > 1 ? rows.last : nil }
+  var scrolling: ArraySlice<Row> { rows.dropLast(pinned == nil ? 0 : 1) }
   var listHeight: CGFloat {
-    if rows.isEmpty { return 52 }
-    return rows.reduce(CGFloat(10)) { $0 + $1.height + ($1.heading == nil ? 0 : 34) }
+    if rows.isEmpty { return 48 }
+    return scrolling.reduce(CGFloat(pinned == nil ? 10 : 9)) { $0 + $1.height + ($1.heading == nil ? 0 : 34) }
   }
 
   // Match the order of the window's most common commands before a search.
@@ -90,6 +117,10 @@ struct CommandResults {
   }
 
   @MainActor init(_ ws: Workspace, model: Palette, query: String) {
+    if let picker = model.sessionPicker {
+      rows = picker.rows(in: ws, query: query)
+      return
+    }
     let tokens = query.lowercased().split(whereSeparator: \.isWhitespace)
     var results = [Row]()
     func append(_ group: [Row], _ heading: Section) {
@@ -144,13 +175,31 @@ struct CommandResults {
       Row(id: .command(choice.id), title: choice.title, choice: choice,
           unread: choice.id == "session.switch" && unread)
     }
+    func withTransfer(_ commands: [Row]) -> [Row] {
+      let title = "Move Tab to Session…"
+      guard ActionSearch.matches(tokens, in: title + " transfer window"),
+        let transfer = SessionPicker.Transfer(ws) else { return commands }
+      var result = commands
+      let index: Int
+      if tokens.isEmpty {
+        index = result.firstIndex { $0.id == .command("client.tab.move_to_new_window") }
+          .map { $0 + 1 } ?? result.endIndex
+      } else {
+        let needle = tokens.joined(separator: " ")
+        let rank = ActionSearch.rank(title, needle: needle, tokens: tokens)
+        index = result.firstIndex { ActionSearch.rank($0.title, needle: needle, tokens: tokens) > rank }
+          ?? result.endIndex
+      }
+      result.insert(Row(id: .moveTab, title: title, transfer: transfer), at: index)
+      return result
+    }
     if tokens.isEmpty {
-      append(matches.map(command), .commands)
+      append(withTransfer(matches.map(command)), .commands)
     } else {
       func pane(_ choice: Choice) -> Bool {
         choice.detail == "Pane" && choice.id != "pane.go_to_directory"
       }
-      let general = matches.filter { !pane($0) }.map(command)
+      let general = withTransfer(matches.filter { !pane($0) }.map(command))
       let contextual = matches.filter(pane).map(command)
       if let first = matches.first, pane(first) {
         append(contextual, .pane)

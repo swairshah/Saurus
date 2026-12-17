@@ -3,7 +3,13 @@ import SwiftUI
 struct CommandPaletteView: View {
   @ObservedObject var ws: Workspace
   let model: Palette
-  @State private var query = ""
+  private var query: String { ws.palette?.id == model.id ? ws.palette?.text ?? "" : model.text }
+  private var searchText: Binding<String> {
+    Binding(get: { query }, set: { value in
+      guard ws.palette?.id == model.id else { return }
+      ws.palette?.text = value
+    })
+  }
   @State private var selected: CommandResults.Row.ID?
   @State private var editing: Choice?
 
@@ -17,37 +23,23 @@ struct CommandPaletteView: View {
   var body: some View {
     let results = CommandResults(ws, model: model, query: query)
     let rows = results.rows
-    let index = rows.firstIndex { $0.id == selected } ?? 0
+    let defaultID = model.sessionPicker != nil && query.isEmpty ? rows.first(where: \.current)?.id : nil
+    let index = rows.firstIndex { $0.id == (selected ?? defaultID) } ?? 0
     let current = rows.isEmpty ? nil : rows[index]
     let keys = ws.shortcuts.shortcuts
     GeometryReader { geometry in
       let top = min(76, geometry.size.height * 0.13)
       let limit = min(500, geometry.size.height - top - 12)
+      let bottom: CGFloat = model.editsShortcuts ? 35 : (results.pinned == nil ? 0 : 39)
       VStack(spacing: 0) {
-        HStack(spacing: 7) {
-          Image(systemName: "magnifyingglass").foregroundStyle(ws.ink.opacity(0.7))
-          SearchInput(
-            text: $query, placeholder: model.title, submit: { choose(current) },
-            step: { move($0, from: index, rows: rows) },
-            ink: NSColor(textColor), accent: NSColor(ws.themeAccent), fontSize: 13
-          )
-          .frame(height: 22)
-          if !query.isEmpty {
-            Button { query = "" } label: {
-              Image(systemName: "xmark.circle.fill").foregroundStyle(ws.ink.opacity(0.6))
-            }.buttonStyle(.plain).accessibilityLabel("Clear")
-          }
-        }
-        .padding(.horizontal, 10).frame(height: 30)
-        .background(ws.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-        .padding(5)
+        searchField(current, index: index, rows: rows)
         if rows.isEmpty {
-          Text("No Results").foregroundStyle(ws.ink.opacity(0.56)).frame(height: 52)
+          Text("No Results").foregroundStyle(ws.ink.opacity(0.56)).frame(height: results.listHeight)
         } else {
           ScrollViewReader { proxy in
             ScrollView {
               LazyVStack(spacing: 0) {
-                ForEach(rows) { row in
+                ForEach(results.scrolling) { row in
                   VStack(spacing: 0) {
                     if let heading = row.heading {
                       Text(heading.rawValue).font(.system(size: 12, weight: .semibold))
@@ -55,34 +47,36 @@ struct CommandPaletteView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                         .padding(.top, 6).accessibilityAddTraits(.isHeader)
                     }
-                    let key = row.choice.flatMap { keys[$0.id] } ?? ""
-                    result(row, selected: current?.id == row.id, shortcut: pretty(key))
+                    let key = row.isNewSession ? keys["session.new"] : row.choice.flatMap { keys[$0.id] }
+                    result(row, selected: current?.id == row.id, shortcut: pretty(key ?? ""))
                   }.id(row.id)
                 }
               }.padding(5)
             }
-            .frame(height: min(results.listHeight, max(40, limit - 75)))
+            .frame(height: min(results.listHeight, max(40, limit - 40 - bottom)))
             .accessibilityLabel("Commands")
-            .onChange(of: selected) { _, id in
-              if let id { proxy.scrollTo(id) }
-            }
-            .onChange(of: query) { _, _ in
-              selected = nil
-              if let first = rows.first { proxy.scrollTo(first.id, anchor: .top) }
+            .onChange(of: current?.id, initial: true) { _, id in
+              if let id, id != results.pinned?.id { proxy.scrollTo(id) }
             }
           }
         }
-        Divider()
-        HStack(spacing: 16) {
-          Spacer(minLength: 0)
-          Button { editing = current?.choice } label: {
-            hint("Change Keybinding", "⌘↩")
-          }.disabled(current?.choice == nil)
-          Button { choose(current) } label: {
-            hint("Action", "↩")
-          }.disabled(current == nil)
-        }.padding(.horizontal, 15).frame(height: 34)
-          .buttonStyle(.plain).foregroundStyle(ws.ink.opacity(0.64))
+        if let create = results.pinned {
+          Divider()
+          result(create, selected: current?.id == create.id, shortcut: pretty(keys["session.new"] ?? ""))
+            .padding(5)
+        } else if model.editsShortcuts {
+          Divider()
+          HStack(spacing: 16) {
+            Spacer(minLength: 0)
+            Button { editing = current?.choice } label: {
+              hint("Change Keybinding", "⌘↩")
+            }.disabled(current?.choice == nil)
+            Button { choose(current) } label: {
+              hint("Action", "↩")
+            }.disabled(current == nil)
+          }.padding(.horizontal, 15).frame(height: 34)
+            .buttonStyle(.plain).foregroundStyle(ws.ink.opacity(0.64))
+        }
       }
       .font(.system(size: 13)).foregroundStyle(ws.ink)
       .frame(width: max(1, min(330, geometry.size.width - 20)))
@@ -94,7 +88,8 @@ struct CommandPaletteView: View {
       .overlay(RoundedRectangle(cornerRadius: 15).stroke(ws.ink.opacity(0.13), lineWidth: 0.8))
       .padding(.top, top).frame(maxWidth: .infinity)
     }
-    .onAppear { query = model.text }
+    .onAppear { selected = model.commandSelection }
+    .onChange(of: query) { _, _ in selected = nil }
     .onChange(of: ws.paletteStep) { before, after in
       move(after - before, from: index, rows: rows)
     }
@@ -102,6 +97,33 @@ struct CommandPaletteView: View {
       if ws.palette?.id == model.id { editing = current?.choice }
     }
     .sheet(item: $editing) { choice in ShortcutSheet(ws: ws, choice: choice) }
+  }
+
+  private func searchField(_ current: CommandResults.Row?, index: Int, rows: [CommandResults.Row]) -> some View {
+    HStack(spacing: 6) {
+      if let prefix = model.sessionPicker?.prefix {
+        Text(prefix).font(.system(size: 12, weight: .medium)).foregroundStyle(textColor)
+          .lineLimit(1).padding(.horizontal, 7).frame(height: 20)
+          .background(ws.ink.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
+      } else {
+        Image(systemName: "magnifyingglass").foregroundStyle(ws.ink.opacity(0.7)).padding(.leading, 5)
+      }
+      SearchInput(
+        text: searchText, placeholder: model.title, submit: { choose(current) },
+        step: { move($0, from: index, rows: rows) },
+        ink: NSColor(textColor), accent: NSColor(ws.themeAccent), fontSize: 13
+      )
+      .frame(minWidth: 35, maxWidth: .infinity, minHeight: 22, maxHeight: 22)
+      .accessibilityLabel("Command Palette Search")
+      if !query.isEmpty {
+        Button { searchText.wrappedValue = "" } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(ws.ink.opacity(0.6))
+        }.buttonStyle(.plain).accessibilityLabel("Clear")
+      }
+    }
+    .padding(.leading, 5).padding(.trailing, 10).frame(height: 30)
+    .background(ws.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    .padding(5)
   }
 
   private func hint(_ title: String, _ key: String) -> some View {
@@ -114,13 +136,14 @@ struct CommandPaletteView: View {
 
   private func move(_ delta: Int, from index: Int, rows: [CommandResults.Row]) {
     guard !rows.isEmpty else { return }
-    selected = rows[min(rows.count - 1, max(0, index + delta))].id
+    selected = rows[((index + delta) % rows.count + rows.count) % rows.count].id
   }
 
   private func choose(_ row: CommandResults.Row?) {
     guard let row, ws.palette?.id == model.id else { return }
+    let filter = query
     ws.dismiss(cancel: false)
-    row.open(in: ws)
+    row.open(in: ws, query: filter)
   }
 
   private func result(_ row: CommandResults.Row, selected: Bool, shortcut: String) -> some View {
@@ -128,7 +151,8 @@ struct CommandPaletteView: View {
     let preference = row.choice.flatMap { item in preferences.first { $0.action == item.id } }
     let disclosure = preference.map { !$0.toggle }
       ?? (row.choice?.title.hasSuffix("…") == true || row.choice?.id == "session.rename"
-        || row.choice?.id == "client.tab.rename" || row.choice?.id == "client.host.switch")
+        || row.choice?.id == "client.tab.rename" || row.choice?.id == "client.host.switch"
+        || row.id == .moveTab)
     return Button { choose(row) } label: {
       HStack(spacing: 9) {
         if let block = row.block {
@@ -139,7 +163,7 @@ struct CommandPaletteView: View {
         }
         VStack(alignment: .leading, spacing: 1) {
           HStack(spacing: 5) {
-            marked(row.title, selected: selected)
+            marked(row.title, selected: selected || row.isNewSession)
               .font(.system(size: 13))
             if row.unread && row.block == nil { badge }
           }

@@ -67,7 +67,8 @@ extension WorkspaceInteractionTests {
       let bounds = ws.palette?.card ?? ws.activityCard
       let card = try #require(bounds.view, "mounted card for \(name)")
       let rect = card.convert(card.bounds, to: nil)
-      #expect((name == "client.palette.toggle" ? rect.width == 330 : rect.width > 500) && !rect.contains(outside))
+      let compact = name == "client.palette.toggle" || name == "session.switch"
+      #expect((compact ? rect.width == 330 : rect.width > 500) && !rect.contains(outside))
       let before = clicks
       try await click(CGPoint(x: rect.minX + 15, y: rect.maxY - 23))
       #expect(clicks == before && (ws.palette != nil || ws.activityPopup != nil), "inside \(name)")

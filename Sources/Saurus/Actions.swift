@@ -167,6 +167,26 @@ extension Workspace {
     }
     if palette != nil {
       let action = shortcuts.overlayAction(key, physical: physical)
+      if let model = palette, let picker = model.sessionPicker {
+        if key == "escape" {
+          if !model.text.isEmpty { palette?.text = "" }
+          else if let parent = picker.parent { openCommands(restoring: parent) }
+          else { dismiss() }
+          return true
+        }
+        if action == "session.new", picker.transfer == nil,
+          !event.modifierFlags.intersection([.command, .control, .function]).isEmpty {
+          if !event.isARepeat, let create = picker.rows(in: self, query: model.text).last, create.isNewSession {
+            dismiss(cancel: false)
+            create.open(in: self)
+          }
+          return true
+        }
+      }
+      if key == "escape", palette?.editsShortcuts == true, palette?.text.isEmpty == false {
+        palette?.text = ""
+        return true
+      }
       if key == "escape" || action == "client.palette.toggle" {
         dismiss()
         return true
@@ -432,6 +452,7 @@ extension Workspace {
   }
   func navigation(_ kind: String) {
     let unified = kind != "hosts" && enabled("developer.experimental.new_quick_switcher")
+    if kind == "session" && !unified { openSessions(); return }
     var items = [Choice]()
     for h in hosts {
       if kind == "hosts" {
@@ -445,7 +466,7 @@ extension Workspace {
         continue
       }
       for s in h.sessions {
-        if kind == "session" || unified {
+        if unified {
           items.append(
             Choice(
               id: s.id, title: s.label, detail: h.label, icon: "rectangle.stack",
@@ -453,15 +474,13 @@ extension Workspace {
                 if let t = s.tab { self.select(h, t) } else { self.newTab(h, s) }
               }))
         }
-        if kind != "session" || unified {
-          for t in s.tabs {
-            for b in t.blocks {
-              items.append(
-                Choice(
-                  id: b.id, title: displayTitle(b).text, detail: s.label,
-                  keywords: h.label + " " + displayTitle(t).name + " " + b.program,
-                  run: { self.select(h, t, block: b.id) }))
-            }
+        for t in s.tabs {
+          for b in t.blocks {
+            items.append(
+              Choice(
+                id: b.id, title: displayTitle(b).text, detail: s.label,
+                keywords: h.label + " " + displayTitle(t).name + " " + b.program,
+                run: { self.select(h, t, block: b.id) }))
           }
         }
       }
@@ -469,8 +488,8 @@ extension Workspace {
     palette = Palette(
       title: unified
         ? "Go to Anything"
-        : kind == "session" ? "Switch Session" : kind == "hosts" ? "Switch Host" : "Go to Pane",
-      choices: items, listMode: kind == "session" || unified ? .switcher : nil)
+        : kind == "hosts" ? "Switch Host" : "Go to Pane",
+      choices: items, listMode: unified ? .switcher : nil)
     if unified, let id = palette?.id { appendPrograms(to: id) }
   }
   static let offeredActions: [Object] = {
@@ -624,10 +643,7 @@ extension Workspace {
       if palette != nil {
         dismiss()
       } else {
-        palette = Palette(
-          title: "Search commands, sessions, and tabs…",
-          choices: CommandResults.commands(choices(), in: self), editsShortcuts: true,
-          listMode: .palette)
+        openCommands()
       }
     case "session.new", "session.new.on_host": newSession(h, label ?? "")
     case "session.switch": navigation("session")
