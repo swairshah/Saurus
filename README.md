@@ -53,6 +53,8 @@ The app and CLI share your local server by default. To run the server as a user 
 
 Switching leaves sessions on their original server. Each server remembers its own last selected tab. To see both at once, keep Saurus Server selected and use **Remote Hosts → Add Remote Host → Use Rex on This Mac**.
 
+**This Mac** supplies the app’s Lua shortcuts. If you switch to Rex Server, Saurus loads bindings from Rex’s configuration and follows its reloads. For example, ⌘P then E opens Files if rex-stack is configured with that leader on the selected server. Saved hosts can add actions to the palette without replacing your local shortcuts.
+
 The choice applies to the app. The standalone CLI still uses Saurus Server by default. To list local Rex sessions, run `saurus -S "$HOME/Library/Application Support/rex/server.sock" ls`. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.
 
 ### From source
@@ -703,6 +705,8 @@ You can keep typing while Saurus checks the size of a shared full-screen app on 
 A Lua `session.select` action can give the selected full-screen pane control of the grid even when its window is in the background. Automatic background refreshes leave control with the current viewer.
 
 When a script creates a session or tab, wait for `session.select` to succeed before calling `pane.send_key`. Saurus waits up to five seconds for the new layout and the pane’s first size measurement. On failure, stop the script so it won’t type into the previous shell. Rex Server can deliver concurrent calls in either order.
+
+Use `pane.send_key` for one keystroke, such as `ctrl+u` or `alt+[KeyY]`. The server receives both the press and the release. A Lua handler can consume the key before it reaches the program. Use `client.key.forward` inside a key binding to forward the original event.
 
 If one pane loses its display connection to Rex Server, you can keep typing while it reconnects. Saurus asks for the output since the last byte it received. If the server can’t resume there, Saurus requests a fresh screen for that pane. Other panes keep their connections as long as the host’s control connection stays up.
 
