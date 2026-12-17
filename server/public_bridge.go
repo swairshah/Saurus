@@ -1634,7 +1634,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	// Keep UI focus changes in wire order. Only explicit terminal input
 	// may pass this queue, never another layout change or an implicit target.
 	selections := make(chan M, maxControlBatch)
-	var holdSelection, barrier bool
+	var holdSelection, barrier, editingTabs bool
 	var stalled <-chan time.Time
 	for {
 		requests := incoming
@@ -1653,17 +1653,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			requests = nil
 		}
 		changes, schedule := d.changed, due
-		if refreshed != nil || awaitingMount != nil || len(selections) != 0 {
+		// Publishing a partially moved range would clear the selection.
+		// The control reader still records all invalidations during the edit.
+		if refreshed != nil || awaitingMount != nil || len(selections) != 0 || editingTabs {
 			changes, schedule = nil, nil
 		}
 		select {
 		case <-awaitingMount:
 			awaitingMount = nil
 		case <-stalled:
-			for _, w := range writes {
-				if w.closing != "" {
-					return fmt.Errorf("tab close timed out")
-				}
+			if editingTabs {
+				return fmt.Errorf("tab edit timed out")
 			}
 			return fmt.Errorf("terminal input timed out")
 		case notice := <-d.notices:
@@ -1684,11 +1684,14 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				m["id"] = original
 				if write, ok := writes[id]; ok {
 					delete(writes, id)
-					if write.closing != "" && m["error"] == nil {
+					if edit := write.tab; edit != nil && m["error"] == nil {
+						if edit.focus {
+							d.active = edit.destination
+						}
 						d.signal()
 					}
 					if len(writes) == 0 {
-						barrier, stalled = false, nil
+						barrier, editingTabs, stalled = false, false, nil
 					} else {
 						stalled = time.After(12 * time.Second)
 					}
@@ -1876,17 +1879,18 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				holdSelection = true
 				continue
 			}
-			if method == "session.close_window" && p["last_tab_blocks"] == nil {
+			if method == "session.close_window" || method == "session.move_window" || method == "session.transfer_window" {
 				if err := finishRefresh(); err != nil {
 					return err
 				}
-				if args := d.queuedTabClose(p, writes); args != nil {
+				if edit, args := d.queuedTabEdit(method, p, writes); edit != nil {
 					id, err := d.sendControl("desktop:", method, args)
 					if err != nil {
 						return err
 					}
 					pending[id] = msg["id"]
-					writes[id] = pendingWrite{closing: str(args, "session_id")}
+					writes[id] = pendingWrite{tab: edit}
+					editingTabs = true
 					if stalled == nil {
 						stalled = time.After(12 * time.Second)
 					}

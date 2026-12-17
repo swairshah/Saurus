@@ -18,7 +18,7 @@ type pendingWrite struct {
 	preview  *prefetchedPane
 	launch   string
 	divider  string
-	closing  string // session whose explicit tab closes are in flight
+	tab      *tabEdit
 }
 
 // Only a live terminal can use the terminal resize action. In particular,
@@ -79,7 +79,7 @@ func canPassDivider(split string, writes map[string]pendingWrite) bool {
 // Preserve every other write barrier, including a second resize.
 func canPassWrites(method string, p M, ordered bool, writes map[string]pendingWrite) bool {
 	for _, w := range writes {
-		if w.closing != "" {
+		if w.tab != nil {
 			return false
 		}
 		if w.launch == "" {

@@ -247,9 +247,13 @@ func TestQueueOnlyAdjacentReviewedWindowCloses(t *testing.T) {
 		attached: map[string]bool{"s": true, "other": true},
 	}}
 	p := M{"window_id": "b", "undoable_for_secs": 30, "keep_session": true}
-	pending := map[string]pendingWrite{"first": {closing: "s"}}
+	queue := func(p M, writes map[string]pendingWrite) M {
+		_, args := d.queuedTabEdit("session.close_window", p, writes)
+		return args
+	}
+	pending := map[string]pendingWrite{"first": {tab: &tabEdit{method: "session.close_window", source: "s", window: "a"}}}
 	for _, writes := range []map[string]pendingWrite{nil, pending} {
-		args := d.queuedTabClose(p, writes)
+		args := queue(p, writes)
 		if str(args, "session_id") != "s" || str(args, "window_id") != "b" ||
 			args["undoable_for_secs"] != 30 || len(args) != 3 {
 			t.Fatal("incorrect window close request", args)
@@ -263,7 +267,7 @@ func TestQueueOnlyAdjacentReviewedWindowCloses(t *testing.T) {
 		{"window_id": "a", "undoable": true},
 		{"session_id": "s", "undoable_for_secs": 30},
 	} {
-		if d.queuedTabClose(skip, pending) != nil {
+		if queue(skip, pending) != nil {
 			t.Fatal("close crossed the wrong boundary", skip)
 		}
 	}
@@ -271,7 +275,7 @@ func TestQueueOnlyAdjacentReviewedWindowCloses(t *testing.T) {
 		canPassWrites("client.undo_close", nil, false, pending) || canPassWrites("block.method", nil, true, pending) {
 		t.Fatal("a later request passed a pending close")
 	}
-	if d.queuedTabClose(p, map[string]pendingWrite{"resize": {ordered: true}}) != nil {
+	if queue(p, map[string]pendingWrite{"resize": {ordered: true}}) != nil {
 		t.Fatal("a close passed a pending resize")
 	}
 }
