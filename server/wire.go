@@ -26,7 +26,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func socketPath() string {
 	return first(os.Getenv("SAURUS_SOCKET"), filepath.Join(stateDir(), "server.sock"))
