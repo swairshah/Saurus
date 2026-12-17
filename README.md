@@ -362,6 +362,10 @@ If several clients share a session, relative pane actions use the server’s act
 
 Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane. Use `pane:process()` to inspect its program or `pane:event{type="paste", text="hello"}` to paste text. The handle stays with that pane when focus changes. If the pane closes or moves to another session, the old handle returns an error. In a CLI script, select a pane with `-b` or look one up by label within the selected session.
 
+Pass the handle itself to `rex.session.describe_block{block_id=pane}` to use the pane’s session. The helper fills in `session_id` on the argument table. An explicit ID takes precedence, so use a fresh table when changing sessions. In a script, attach to another session with `rex.session.attach{session_id=pane.session_id}` before controlling its panes. Raw `rex.call` requests need all required IDs.
+
+To try a method that only newer servers support, use `pcall`. An unknown method such as `rex.session.new_spilt{}` raises a Lua error suggesting `new_split`. A known method that fails returns `nil` and an error message.
+
 ```sh
 ./dist/saurus do -e 'return rex.args' word=hello count=3
 ./dist/saurus do -s work -b tests -e 'return assert(rex.block()):process()'
