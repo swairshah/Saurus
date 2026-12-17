@@ -116,7 +116,7 @@ def exercise(remote, port, key, known, reference):
         (home / "also.txt").write_bytes(b"two")
         run("insert", "-s", "ssh-test", "-b", block, "--", "local file", "also.txt")
         captured = run("capture", "-b", block, "--trim").replace("\n", "")
-        assert captured.index("local file") < captured.index("also.txt")
+        assert captured.index(r"local\ file") < captured.index("also.txt")
         assert next((home / "state/uploads").rglob("local file")).read_bytes() == (home / "local file").read_bytes()
         print("SSH terminal upload inserted both files in order.")
         dest = (home / "Work folder").resolve()
