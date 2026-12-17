@@ -5,7 +5,7 @@ import Testing
 
 @testable import Saurus
 
-private final class CursorTestWindow: NSWindow {
+final class CursorTestWindow: NSWindow {
   var active = true
   override var isKeyWindow: Bool { active }
   override var canBecomeKey: Bool { true }
@@ -223,14 +223,13 @@ private struct FocusTestPanes: View {
   }
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_FOCUS_LAB"] != nil))
-@MainActor func desktopFocusReports() async throws {
+@MainActor func desktopInputWindow(_ addressKey: String) throws -> (Workspace, Saurus.Host, CursorTestWindow) {
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
   ws.prefs = [:]
   ws.updateAppearance()
-  let host = Host("focus", "Lab", try #require(env["SAURUS_FOCUS_LAB"]))
+  let host = Host("input", "Lab", try #require(env[addressKey]))
   ws.hosts = [host]
   ws.host = host
   let window = CursorTestWindow(
@@ -242,6 +241,12 @@ private struct FocusTestPanes: View {
   window.contentView = NSHostingView(rootView: FocusTestPanes(ws: ws).frame(width: 860, height: 320))
   window.orderBack(nil)
   ws.connect(host)
+  return (ws, host, window)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_FOCUS_LAB"] != nil))
+@MainActor func desktopFocusReports() async throws {
+  let (ws, host, window) = try desktopInputWindow("SAURUS_FOCUS_LAB")
   defer {
     ws.stop()
     window.orderOut(nil)

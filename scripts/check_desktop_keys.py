@@ -98,6 +98,35 @@ with open(sys.argv[1], "wb", buffering=0) as log:
         print(f"Pane switches and window activation reported focus exactly once on {Path(server).name}.")
 
 
+def composition(server):
+    """Capture the bytes from a mounted Saurus pane with all Kitty flags enabled."""
+    collect = r"""
+import os, sys, tty
+tty.setraw(0)
+with open(sys.argv[1], "wb", buffering=0) as log:
+    os.write(1, b"\x1b[?2004h\x1b[=31uREADY")
+    tail = b""
+    while data := os.read(0, 4096):
+        log.write(data)
+        tail = (tail + data)[-6:]
+        if tail == b"\x1b[201~":
+            os.write(1, b"DONE")
+"""
+    with endpoint(server) as lab:
+        path = lab.home / "composed.raw"
+        lab("new", "Input", "--shell=none", "--", sys.executable, "-c", collect, str(path))
+        env = dict(lab.env, SAURUS_COMPOSITION_LAB=lab.address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopComposition"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+        assert run.returncode == 0 and "desktopComposition() passed" in run.stdout, run.stdout[-1400:]
+        ordinary = b"\x1b[120;;120u\x1b[120;1:3u"
+        expected = ordinary + "è日本語ệ".encode() + ordinary + b"\x1b[200~end\x1b[201~"
+        actual = path.read_bytes()
+        assert actual == expected, actual
+        print(f"Composed input stayed in order between Kitty keys and a paste on {Path(server).name}.")
+
+
 def list_keys(server):
     with endpoint(server) as lab:
         (lab.home / "init.lua").write_text(LISTS)
@@ -283,9 +312,11 @@ rex.bind("cmd+/",intercept)
 
 if __name__ == "__main__":
     focus_reports(SAURUS)
+    composition(SAURUS)
     list_keys(SAURUS)
     if os.access(REX, os.X_OK):
         focus_reports(REX)
+        composition(REX)
         list_keys(REX)
         check(REX)
     check()

@@ -145,3 +145,53 @@ private final class InputBytes: @unchecked Sendable {
   #expect(ws.handle(try activityKey("\u{1b}", 53)))
   #expect(ws.listMode == nil)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_COMPOSITION_LAB"] != nil))
+@MainActor func desktopComposition() async throws {
+  let (ws, host, window) = try desktopInputWindow("SAURUS_COMPOSITION_LAB")
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func wait(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<250 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(label) \(host.status) \(ws.notice)", code: 1)
+  }
+  try await wait("attach") { host.connected && ws.tab != nil }
+  ws.select(host, try #require(ws.tab))
+  let pane = try #require(ws.block?.id)
+  try await wait("ready") {
+    guard let surface = host.surfaces[pane], let view = surface.state.attachedPlatformView else {
+      return false
+    }
+    return window.firstResponder === view && surface.session.readViewportText()?.contains("READY") == true
+  }
+  let surface = try #require(host.surfaces[pane])
+  let view = try #require(surface.state.attachedPlatformView as? AccessibleTerminal)
+  let range = NSRange(location: NSNotFound, length: 0)
+  let x = try #require(TerminalKeyPress(typing: "x"))
+  #expect(view.sendKey(x))
+  for (mark, text) in [("`", "è"), ("に", "日本語")] {
+    view.setMarkedText(mark, selectedRange: NSRange(location: 1, length: 0), replacementRange: range)
+    #expect(view.hasMarkedText())
+    view.insertText(text, replacementRange: range)
+    #expect(!view.hasMarkedText())
+  }
+  for type in [NSEvent.EventType.keyDown, .keyUp] {
+    let event = try #require(NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, characters: "ệ",
+      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
+    if type == .keyDown {
+      #expect(TerminalInputView.substitutedText(event) == "ệ")
+      #expect(!ws.handle(event))
+    }
+    window.sendEvent(event)
+  }
+  #expect(view.sendKey(x))
+  #expect(view.paste(text: "end"))
+  try await wait("delivery") { surface.session.readViewportText()?.contains("DONE") == true }
+}
