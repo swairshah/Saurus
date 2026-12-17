@@ -244,7 +244,9 @@ Under **Titles**, enable **Prefer generated titles** to replace shell titles wit
 
 **Links that open apps** controls custom URL schemes. Mail links open the mail app. Command-clicking a file in a remote terminal uses the remote host’s files. Saurus asks before opening potentially executable files.
 
-In **Settings → Terminal → Typography**, click **Choose…** to search monospaced fonts or all installed families. If the selected face has a variable weight axis, type a weight or use the stepper. Right-click the weight control to restore the face’s default. Saurus remembers the weight separately for each face. Fixed faces show their weight as a read-only value. Changing families from the picker or through Lua selects the new family’s default style.
+In **Settings → Terminal → Typography**, click **Choose…** to search monospaced fonts or all installed families. Changing families in Settings or Lua keeps your preferred style. If a family lacks that style, Saurus uses its default face until you choose a family that offers the style again.
+
+If the selected face has a variable weight axis, type a weight or use the stepper. Right-click the weight control to restore the face’s default. Saurus remembers the weight separately for each face. Fixed faces show their weight as a read-only value.
 
 New profiles use Menlo at 12 pt with a block cursor and smooth terminal resizing. Saurus keeps your saved font, size, cursor style and resizing preference. The font stepper moves by 0.5 pt. You can enter fractional sizes from 8 to 64 pt and adjust line height from −25% to 100%.
 
@@ -258,7 +260,11 @@ Programs can request a steady cursor or change its color. **Force style** locks 
 
 When you send a key with a shortcut, the pane clears its selection, scrolls back to the live prompt and restarts the blink cycle. This works even when the program doesn't echo input. Typing the first part of a key sequence leaves your selection in place.
 
-To set a specific minimum contrast, right-click **Improve text contrast**. Advanced font settings include ordered fallbacks, spacing in pixels or percent, ligatures and separate faces for bold, italic and bold italic. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
+Under **Advanced font settings**, set **Character spacing** from −5 to 20 whole pixels or −50% to 100%. Use percentages to make spacing scale with the font. The shortcut and Lua action `client.setting.terminal.advanced_fonts.character_spacing` accepts values such as `"12.5%"`, `"2px"` or `"2"`. A number without a unit always means pixels.
+
+You can also order fallback fonts, toggle ligatures and choose separate faces for bold, italic and bold italic. The `client.setting.terminal.advanced_fonts.fallback_fonts` action accepts a comma-separated list of installed families. Saurus keeps the first occurrence of each family. If any family is missing, the action returns `invalid_value` and keeps your previous list.
+
+To set a specific minimum contrast, right-click **Improve text contrast**. Force Theme Palette for Text maps extended foreground colors to the nearest of the 16 theme colors for new display output. The stored server data retains the colors requested by programs.
 
 New profiles follow macOS with **Merino Light** and **Merino Dark**. Existing profiles keep their saved choices. **Change Theme** searches light and dark themes together. Picking a dark theme while using a light one switches to dark mode and remembers your light theme. Select **System** to follow macOS again.
 
@@ -973,7 +979,7 @@ Run `python3 scripts/check_pane_padding.py` with the same display and capture pe
 
 Run `python3 scripts/check_inactive_panes.py` to compare inactive split colors, opacity settings, and program background changes in light and dark mode.
 
-Run `python3 scripts/check_terminal_settings.py --cross` to compare cursor and typography actions in temporary Rex and Saurus profiles. It checks saved values and the cell dimensions each Mac app reports to both servers.
+Run `python3 scripts/check_terminal_settings.py --cross` for cursor and typography actions and `python3 scripts/check_font_settings.py --cross` for spacing, family, style and fallback changes. Both compare saved values and the cell dimensions each Mac app reports to both servers using temporary profiles.
 
 The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. By default, local builds use ad hoc signing and are unnotarized.
 
