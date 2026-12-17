@@ -83,14 +83,33 @@ extension Workspace {
       show("Manage Rex Server in Rex.")
       return
     }
+    guard local.connected else {
+      show("Saurus Server is offline.")
+      return
+    }
+    let generation = local.connectionGeneration
+    local.call(local.statusMethod) { [weak self] status in
+      guard let self, !self.usesRex, self.local.connected,
+        self.local.connectionGeneration == generation
+      else { return }
+      self.confirmRestart(ProgramRestorePreview(status))
+    }
+  }
+
+  private func confirmRestart(_ preview: ProgramRestorePreview?) {
+    let generation = local.connectionGeneration
     let alert = NSAlert()
     alert.messageText = "Restart Saurus Server on this Mac?"
+    let notice = preview?.restartNotice ?? "The layout will reopen with new shells."
     alert.informativeText =
-      "This ends all local shell processes and running jobs. The layout will reopen with new shells. Save your work before restarting."
+      "This ends all local shell processes and running jobs. Save your work before restarting.\n\n" + notice
     alert.alertStyle = .warning
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Restart Server").hasDestructiveAction = true
-    if alert.runModal() == .alertSecondButtonReturn { local.call("server.stop") }
+    if alert.runModal() == .alertSecondButtonReturn, !usesRex, local.connected,
+      local.connectionGeneration == generation {
+      local.call("server.stop")
+    }
   }
   func showPermissions() {
     local.call("server.apple.privacy_status") { [weak self] data in

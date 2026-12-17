@@ -42,6 +42,32 @@ struct ServerPanel: View {
           Button("Restart Saurus Server…") { ws.restartLocal() }
         }
       }
+      if !ws.usesRex, let preview = ProgramRestorePreview(status), !preview.entries.isEmpty {
+        Section("Session Restore") {
+          ForEach(preview.entries) { entry in
+            let session = ws.local.sessions.first { $0.id == entry.session }
+            let tabIndex = session?.tabs.firstIndex { $0.blocks.contains { $0.id == entry.id } }
+            let tabLabel = tabIndex.map { session?.tabs[$0].label.nonempty ?? "Tab \($0 + 1)" }
+            HStack(spacing: 10) {
+              Image(systemName: entry.ready ? "checkmark.circle" : "exclamationmark.circle")
+                .foregroundStyle(entry.ready ? Color.accentColor : Color.secondary)
+              VStack(alignment: .leading, spacing: 3) {
+                Text([entry.name, session?.label.nonempty, tabLabel].compactMap { $0 }.joined(separator: " · "))
+                  .lineLimit(1)
+                Text(entry.detail).font(.caption).foregroundStyle(.secondary)
+              }
+              Spacer()
+              if tabIndex != nil, session?.label != "Quick Terminal" {
+                Button("Show Pane") {
+                  if entry.showPane(in: ws) { SettingsPanel.window?.close() }
+                }
+              }
+            }
+          }
+          Text("After a server restart, supported programs can reopen their saved sessions. Save your work before restarting.")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
       ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))
       if !ws.usesRex { sharing }
     }.formStyle(.grouped).scrollContentBackground(.hidden)

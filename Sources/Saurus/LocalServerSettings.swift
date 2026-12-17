@@ -178,3 +178,76 @@ final class LocalServerSettings: ObservableObject {
     }
   }
 }
+
+struct ProgramRestorePreview {
+  struct Entry: Identifiable {
+    let id, session, program, reason: String
+    let ready: Bool
+
+    var name: String {
+      ["claude": "Claude Code", "codex": "Codex", "pi": "Pi"][program] ?? program
+    }
+
+    @MainActor func showPane(in ws: Workspace) -> Bool {
+      guard ws.local.connected, !ws.usesRex,
+        let current = ws.local.sessions.first(where: { $0.id == session }),
+        current.label != "Quick Terminal",
+        let tab = current.tabs.first(where: { $0.blocks.contains { $0.id == id } })
+      else { return false }
+      ws.select(ws.local, tab, block: id)
+      return ws.host === ws.local && ws.local.block?.id == id
+    }
+
+    var detail: String {
+      if ready { return "Ready to resume" }
+      switch reason {
+      case "disabled": return "Server restore is off"
+      case "config_error": return "Fix the server configuration to enable restore"
+      case "no_rule": return "No matching resume rule"
+      case "dir_not_allowed": return "Outside the directories allowed by the rule"
+      case "program_in_dir": return "The launcher is inside the project"
+      case "program_mismatch", "program_differs": return "Couldn’t verify the running program"
+      case "flag_not_listed": return "A startup option isn’t allowed by the rule"
+      case "no_report" where program == "claude":
+        return "No session ID yet. Check the Claude Code hook in Integrations."
+      case "no_report": return "Waiting for a session ID"
+      default: return "The server has no trusted resume command"
+      }
+    }
+  }
+
+  let enabled: Bool
+  let entries: [Entry]
+
+  init?(_ status: Object) {
+    let data = status.object("program_restore")
+    guard let enabled = data["enabled"] as? Bool else { return nil }
+    self.enabled = enabled
+    entries = data.rows("records").compactMap { row in
+      guard let id = row.text("block_id").nonempty, let session = row.text("session_id").nonempty,
+        let program = row.text("program").nonempty
+      else { return nil }
+      return Entry(
+        id: id, session: session, program: program, reason: row.text("reason"),
+        ready: enabled && row["ready"] as? Bool == true)
+    }
+  }
+
+  var restartNotice: String {
+    guard enabled else { return "Automatic program restore is off." }
+    let ready = entries.filter(\.ready)
+    let summary = Dictionary(grouping: ready, by: \.name).map { name, group in
+      group.count > 1 ? "\(name) × \(group.count)" : name
+    }.sorted().joined(separator: ", ")
+    var message = ready.isEmpty
+      ? "No programs are ready to resume."
+      : "Saurus will try to resume \(summary)."
+    let unavailable = entries.count - ready.count
+    if unavailable > 0 {
+      message += unavailable == 1
+        ? " One reported program won’t resume."
+        : " \(unavailable) reported programs won’t resume."
+    }
+    return message
+  }
+}

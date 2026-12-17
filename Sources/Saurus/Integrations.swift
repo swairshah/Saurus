@@ -159,7 +159,7 @@ struct BackgroundPlugins: Decodable {
         }
         if install && paths.contains(where: { $0.hasSuffix(".json") }) {
           lines.append(
-            "\nSession and prompt hooks add Saurus context inside Saurus terminals. They ignore prompt text."
+            "\nHooks add terminal context and ignore prompt text. SessionStart shares the conversation ID with Saurus Server so it can resume trusted programs."
           )
         }
         pending = Preview(arguments: args, summary: lines.joined(separator: "\n"))
@@ -198,7 +198,7 @@ extension Preferences {
         )
         .disabled(!setup.enabled && setup.detected.isEmpty)
         Text(
-          "Teach Claude Code, Codex, OpenCode and Pi to use Saurus. Review the skill and hook locations before applying changes."
+          "Teach Claude Code, Codex, OpenCode and Pi to use Saurus. Install the Claude Code hook to resume conversations after a server restart. Review the files before applying changes."
         )
         .font(.caption).foregroundStyle(.secondary)
         ForEach(setup.agents) { agent in

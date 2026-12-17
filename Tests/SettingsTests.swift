@@ -142,3 +142,34 @@ import Testing
   #expect(exported.contains(#"rex.bind("ctrl+cmd+n", "session.new")"#))
   #expect(exported.components(separatedBy: "rex.bind(").count == 3)
 }
+
+@Test @MainActor func programRestoreReviewTracksThePaneAndExplainsPolicy() throws {
+  let records: [Object] = [
+    ["block_id": "lab-1-pane", "session_id": "lab", "program": "claude", "ready": true],
+    ["block_id": "lab-0-pane", "session_id": "lab", "program": "claude", "ready": true],
+    ["block_id": "home-0-pane", "session_id": "home", "program": "pi", "ready": false,
+      "reason": "no_rule"],
+  ]
+  #expect(ProgramRestorePreview([:]) == nil)
+  let status: Object = ["program_restore": ["enabled": true, "records": records] as Object]
+  let preview = try #require(ProgramRestorePreview(status))
+  #expect(preview.entries.count == 3)
+  #expect(preview.entries[2].detail == "No matching resume rule")
+  #expect(preview.restartNotice.contains("Claude Code × 2"))
+  #expect(preview.restartNotice.contains("One reported program won’t resume"))
+  let disabled: Object = ["program_restore": ["enabled": false, "records": records] as Object]
+  let off = try #require(ProgramRestorePreview(disabled))
+  #expect(off.entries.allSatisfy { !$0.ready })
+  #expect(!off.restartNotice.contains("Claude Code"))
+
+  let ws = activityFixture()
+  ws.local.connected = true
+  ws.local.sessions = [pickerSession("home"), pickerSession("lab", count: 2)]
+  ws.local.active = "home"
+  ws.local.sessions[1].tabs.reverse()
+  let target = preview.entries[0]
+  #expect(target.showPane(in: ws))
+  #expect(ws.local.active == "lab" && ws.local.block?.id == "lab-1-pane")
+  ws.local.sessions[1].tabs.removeFirst()
+  #expect(!target.showPane(in: ws))
+}
