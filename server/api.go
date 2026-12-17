@@ -218,6 +218,21 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	}
 	ok := M{}
 	switch method {
+	case "saurus.close_empty_session":
+		// Validate and remove under the same server lock. A different
+		// window may already have reused this session since the snapshot.
+		sid := str(p, "session_id")
+		s := d.session(sid)
+		if peer == nil || !peer.gui || sid == "" || s == nil || s.ID != sid ||
+			num(p, "revision", -1) != float64(s.Revision) || len(s.Windows) != 0 || len(s.Detached) != 0 {
+			return ok, nil
+		}
+		// A different desktop may have kept the final window for Undo.
+		// Destroying its parent would also discard that desktop's shell.
+		if slices.ContainsFunc(d.undo, func(item undoItem) bool { return item.session == s }) {
+			return ok, nil
+		}
+		return d.request(peer, "session.destroy", M{"session_id": sid})
 	case "saurus.plugins":
 		return M{"plugins": d.pluginStatus()}, nil
 	case "saurus.origins":

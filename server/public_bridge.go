@@ -34,6 +34,7 @@ type publicDesktop struct {
 	launchTicket   *controlQuery
 	legacyBoot     bool
 	sessions       []string
+	emptied        map[string]float64
 	details        map[string]M
 	launches       map[string]terminalLaunch
 	sizes          map[string]terminalSizeRequest
@@ -341,6 +342,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	for id := range closed {
 		delete(d.attached, id)
 		delete(d.views, id)
+		delete(d.emptied, id)
 	}
 	for bid, change := range foregrounds {
 		if !force && !changed[bid] && !change.apply(d.details[bid]) {
@@ -487,6 +489,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			if !live[id] {
 				delete(d.attached, id)
 				delete(d.views, id)
+				delete(d.emptied, id)
 			}
 		}
 		if !live[d.active] {
@@ -537,9 +540,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			}
 			delete(d.attached, sid)
 			delete(d.views, sid)
+			delete(d.emptied, sid)
 			d.refreshSoon()
 			continue
 		}
+		d.trackEmptySession(sid, view, closed)
 		d.views[sid] = view
 		var v M
 		if e := json.Unmarshal(encoded(view), &v); e != nil {
@@ -673,6 +678,10 @@ func launchOptions(method string, params M) M {
 // Start only the transport while the server is creating the shell. Redeem
 // the ticket after AppKit has actually selected and measured this pane.
 func (d *publicDesktop) layoutRequest(method string, params M) (M, error) {
+	if method == "saurus.close_empty_session" ||
+		(method == "session.close_window" || method == "block.close") && len(list(params, "last_tab_blocks")) > 0 {
+		return d.closeLastTab(method, params)
+	}
 	options := launchOptions(method, params)
 	if options == nil {
 		return d.request(method, params)

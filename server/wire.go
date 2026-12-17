@@ -264,7 +264,7 @@ func orderedRPC(method string, args M) bool {
 		return str(args, "method") == "write" || str(args, "method") == "input"
 	case terminal + ".write", terminal + ".input":
 		return true
-	case "client.action", "client.key", "block.event", "client.undo_close", "block.close", "session.destroy",
+	case "client.action", "client.key", "block.event", "client.undo_close", "block.close", "session.destroy", "saurus.close_empty_session",
 		"session.new_block", "session.new_window", "session.close_window", "session.move_window",
 		"session.transfer_window", "session.move_block", "session.detach_block", "session.focus_next_window",
 		"session.focus_previous_window", "session.focus_window", "session.focus_block", "session.focus_next_pane",
