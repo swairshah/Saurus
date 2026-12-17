@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import TerminalStream
 
 @testable import Saurus
 

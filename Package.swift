@@ -19,9 +19,9 @@ let package = Package(
       revision: "b18e91f82e56824adbea4c8c924a0291fd251b29")
   ],
   targets: [
-    // The renderer walks every incoming terminal byte on the main thread.
-    // Optimize that small loop in Saurus Dev while retaining normal debugging
-    // for AppKit, keyboard handling, the server bridge and the test suite.
+    // Rendering and locating captured rows can scan a full terminal frame
+    // on the main thread. Optimize those loops in Saurus Dev while retaining
+    // normal debugging for AppKit, keyboard handling and the server bridge.
     .target(
       name: "TerminalStream",
       swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),

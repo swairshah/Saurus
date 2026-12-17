@@ -1,4 +1,5 @@
 import SwiftUI
+import TerminalStream
 
 // Styles use logical character offsets, so a reply never needs to replace the
 // user's snapshot, selection, or subsequent reflow with server-side text.

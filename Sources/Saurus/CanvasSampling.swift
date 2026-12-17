@@ -1,4 +1,5 @@
 import SwiftUI
+import TerminalStream
 
 @MainActor
 final class CanvasSampler: ObservableObject {

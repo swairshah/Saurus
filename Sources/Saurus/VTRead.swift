@@ -1,54 +1,5 @@
 import Foundation
-
-// API 31 returns the entire terminal even when an area was requested.
-// A Ghostty VT capture resets style at row boundaries. Keep blank rows and
-// count physical lines (including soft wraps) before decoding the styles.
-struct VTRegion {
-  let rows: Int
-  var above: Int?
-  var below = 0
-
-  // For Copy Mode we know the distance to either end of the frozen buffer.
-  // An active-screen request is always relative to the end of scrollback.
-  var fromEnd: Bool { above.map { below < $0 } ?? true }
-
-  enum Part { case complete, prefix, suffix }
-
-  func extract(_ source: String, part: Part = .complete) -> String? {
-    guard rows > 0 else { return nil }
-    var text = source
-    let backwards = part == .complete ? fromEnd : part == .suffix
-    guard backwards || above != nil else { return nil }
-    let skip = backwards ? below : (above ?? 0)
-    return text.withUTF8 { bytes in
-      var start = 0
-      var end = bytes.count
-      var breaks = 0
-      // A seek may start inside a scalar or escape sequence. Only use
-      // complete rows, bounded by LF or a known end of the original capture.
-      for n in bytes.indices {
-        let i = backwards ? bytes.count - n - 1 : n
-        guard bytes[i] == 10 else { continue }
-        breaks += 1
-        if breaks == skip {
-          if backwards { end = i } else { start = i + 1 }
-        }
-        if breaks == skip + rows {
-          if backwards { start = i + 1 } else { end = i }
-          break
-        }
-      }
-      if part == .complete {
-        // A server with area support already returned exactly our region.
-        if breaks < rows { return source }
-        guard breaks >= skip + rows - 1 else { return nil }
-      } else {
-        guard breaks == skip + rows else { return nil }
-      }
-      return String(decoding: bytes[start..<end], as: UTF8.self)
-    }
-  }
-}
+import TerminalStream
 
 // One local request may require several pages of the same immutable blob.
 // The owner checks the view/snapshot generation before each continuation.
@@ -113,19 +64,7 @@ final class VTRead {
       let extra = (rows?.utf8.count ?? history.total) < history.total
       return finish(rows, extra ? history : nil)
     }
-    // For a jump near the middle, credit the rows we already have at
-    // the start. This avoids a seek and realignment inside a UTF-8 scalar.
-    backwards = region.fromEnd
-    if backwards, let above = region.above, region.below > 0 {
-      var missing = above - region.below
-      for byte in history.head.utf8 where byte == 10 {
-        missing -= 1
-        if missing == 0 {
-          backwards = false
-          break
-        }
-      }
-    }
+    backwards = region.readFromEnd(after: history.head)
     if !backwards, let rows = region.extract(history.head, part: .prefix) {
       return finish(rows, history)
     }
