@@ -25,6 +25,8 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   scripts/interop.sh
   scripts/coverage.sh
   python3 scripts/compare.py
+  python3 scripts/check_keymap_cli.py
+  python3 scripts/check_split_cli.py
   python3 scripts/check_canvas.py
   python3 scripts/check_onboarding.py
   python3 scripts/check_undo.py

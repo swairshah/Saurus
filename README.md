@@ -500,7 +500,20 @@ Declare actions, modes, event handlers and named shortcuts when the file loads. 
 
 A client can use `client.set_script` to install keyboard callbacks for its connection. These scripts have string, table, math and JSON helpers. Put code that needs file access, `require`, `rex.exec` or `rex.ui` in the server configuration. If a client sends a script that fails to load, the server keeps its previous bindings.
 
-For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
+#### Inspecting shortcuts
+
+On the development branch, `saurus keymap` prints the shortcut, action, arguments and source for each binding. Higher-priority entries appear first. To check a plugin conflict, find the key and read the warnings below the table. A warning names the two definitions when a single key also starts a longer sequence.
+
+```sh
+saurus keymap
+saurus keymap --json | jq '.bindings[] | select(.keys[0] == "cmd+p")'
+saurus keymap --request desktop.json
+echo '{"server_actions":"configured"}' | saurus keymap --request - --json
+```
+
+The default request uses the server configuration alone. Supply a `client.keymap` request with the client’s `defaults`, `overrides` and `actions` to include those layers. Configuration errors return exit status 1 after the report prints.
+
+**Migrating from 0.4.0** · The JSON report now uses ordered arrays for bindings and actions on both servers. Scripts that need the old Saurus dictionaries or `key_steps` can use `saurus keymap --raw-config` with Saurus Server. On 0.4.0, run `saurus api call client.keymap '{}'` to get the ordered report.
 
 #### Find in scrollback
 
@@ -962,6 +975,8 @@ python3 scripts/check_diagnostics.py
 ./scripts/interop.sh
 ./scripts/coverage.sh
 python3 scripts/compare.py
+python3 scripts/check_keymap_cli.py
+python3 scripts/check_split_cli.py
 python3 scripts/check_lua.py
 python3 scripts/check_lua_modules.py
 python3 scripts/check_do.py

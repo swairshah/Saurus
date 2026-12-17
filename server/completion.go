@@ -42,6 +42,7 @@ var completionValues = map[string]string{
 	"--shell":      "none",
 }
 var completionFlags = map[string]string{
+	"keymap":                "--request --raw-config",
 	"client ls":             "--all --quiet --short",
 	"client list":           "--all --quiet --short",
 	"new":                   "--cwd --env --shell --interactive --wait",
@@ -102,7 +103,7 @@ func suggestions(previous []string) []string {
 			if path == "forward ssh-agent" && word == "--agent" {
 				values = ""
 			}
-			if known || slices.Contains(strings.Fields("-S --server -C --client -p --port --bind -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args"), word) {
+			if known || slices.Contains(strings.Fields("-S --server -C --client -p --port --bind -b --block -w --window -s --session -c --cwd --config --listen --env --label --to --state-dir --index --before --after --ratio --lines -n --delta --for -e --eval -a --action --args --request"), word) {
 				i++
 				if i == len(previous) {
 					return strings.Fields(values)

@@ -40,7 +40,8 @@ grep -q "maximum number of panes" "$lab/result"
 "$s" do -s work examples/jobs.lua |jq -e '.echo == "Saurus\n" and (.folder | length > 0)' >/dev/null
 "$s" do -s work -w 1 -b target -e 'return rex.block_id' |jq -e --arg b "$second" '.==$b' >/dev/null
 if "$s" do -s absent -e 'return 1' >"$lab/result" 2>&1; then exit 1; fi
-"$s" keymap --json |jq -e '.actions.work_pair.title=="New Editor and Shell Tab"' >/dev/null
+"$s" keymap --json |jq -e '.actions[] | select(.name=="work_pair" and .title=="New Editor and Shell Tab")' >/dev/null
+"$s" keymap --raw-config |jq -e '.actions.work_pair.title=="New Editor and Shell Tab"' >/dev/null
 code=0
 "$s" run --shell=none --wait --json -- /bin/sh -c 'exit 9' >"$lab/created" || code=$?
 test "$code" = 9

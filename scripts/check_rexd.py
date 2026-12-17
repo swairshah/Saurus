@@ -79,7 +79,12 @@ def exercise(lab, stack, rexd):
         shim = ROOT / "scripts/rexstack-legacy.sh"
         for flag in ("--install", "--install", "--remove", "--install"):
             call(shim, flag)
-    assert ACTIONS <= json.loads(cli("keymap", "--json"))["actions"].keys()
+
+    def lua_actions():
+        rows = json.loads(cli("keymap", "--json"))["actions"]
+        return {a["name"] for a in rows if a["kind"] == "lua"}
+
+    assert ACTIONS <= lua_actions()
     manager("set", PLUGIN, "snapshot_copy=false", f"snapshot_dir={home}")
     assert not (home / "rexd" / "state.json").exists()
     print("Loaded seven rex-stack actions in a separate rexd profile.", flush=True)
@@ -224,7 +229,7 @@ def exercise(lab, stack, rexd):
         daemon.terminate()
         daemon.wait(timeout=10)
     manager("remove", PLUGIN)
-    assert ACTIONS.isdisjoint(json.loads(cli("keymap", "--json"))["actions"])
+    assert ACTIONS.isdisjoint(lua_actions())
     print("Both scripts were running after configuration changes. Removal cleared all plugin actions.")
 
 

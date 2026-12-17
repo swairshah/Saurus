@@ -20,6 +20,10 @@ COMP_WORDS=(saurus -S test.invalid server ta)
 COMP_CWORD=4
 _saurus
 [[ "${COMPREPLY[*]}" == tailscale ]] || exit 1
+COMP_WORDS=(saurus keymap --re)
+COMP_CWORD=2
+_saurus
+[[ "${COMPREPLY[*]}" == --request ]] || exit 1
 COMP_WORDS=(saurus capture --format v)
 COMP_CWORD=3
 _saurus

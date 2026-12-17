@@ -90,6 +90,14 @@ def exercise(remote, port, key, known, reference):
         if os.environ.get("SAURUS_TEST_DESKTOP_PASTE") == "1":
             from check_reconnect import exercise as recover
             recover(remote, address, "OpenSSH", context=env)
+        request = local / "shortcut request.json"
+        request.write_text(json.dumps({"defaults": [{"name": "mac", "bindings": [
+            {"keys": ["cmd+p", "e"], "action": "files"}
+        ]}], "server_actions": "none"}))
+        keymap = json.loads(run("keymap", "--request", str(request), "--json"))
+        assert keymap["bindings"] == [{"keys": ["cmd+p", "e"], "action": "files", "source": "mac"}]
+        assert keymap["config"]["path"] == str(remote.home / "init.lua")
+        print("The client applied its local keymap request to the server over SSH.")
         result = json.loads(run("new", "ssh-test", "--shell=none", "--json", "--", "/bin/cat"))
         block = result["block_id"]
         assert json.loads(run("ls", "--json"))["sessions"][0]["label"] == "ssh-test"

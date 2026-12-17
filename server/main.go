@@ -48,7 +48,8 @@ const usage = `Saurus • persistent terminals
   saurus terminfo status|show|setup|remove [--entry-only] [--system] [--dry-run] [--json]
   saurus terminfo host install DESTINATION [-- SSH_OPTIONS...] | host forget HOST | host ls
   saurus skill status|setup|remove|show [--project] [--agent AGENT] [--dry-run] [--session-naming]
-  saurus actions | keymap | config path | config check [PATH] | config reload | events
+  saurus keymap [--request FILE] [--json] | keymap --raw-config
+  saurus actions | config path | config check [PATH] | config reload | events
   saurus rexd setup | rexd install PLUGIN | rexd daemon | rexd status
   saurus client ls [-s SESSION] [--all] [-q | --json] | client inspect [CLIENT]
   saurus home [set ENDPOINT [--label NAME] | unset] [--json]
@@ -133,7 +134,7 @@ func run(argv []string) error {
 		pos := i
 		k, val, has := strings.Cut(v, "=")
 		switch k {
-		case "-p", "--port", "--bind", "--color", originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
+		case "--request", "-p", "--port", "--bind", "--color", originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
 			if !has {
 				i++
 				if i == len(argv) {
@@ -235,12 +236,27 @@ func run(argv []string) error {
 			fmt.Println(doHelp)
 		case "actions":
 			fmt.Println(actionsHelp)
+		case "keymap":
+			fmt.Println(keymapHelp)
 		case "client":
 			fmt.Println(clientHelp)
 		default:
 			fmt.Println(usage)
 		}
 		return nil
+	}
+	var keymapRequest M
+	if verb == "keymap" {
+		if err := validateKeymap(append(args[1:], cmd...), options); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, keymapHelp)
+			return exitStatus(2)
+		}
+		var err error
+		keymapRequest, err = readKeymapRequest(options["--request"], os.Stdin)
+		if err != nil {
+			return doError(err)
+		}
 	}
 	if verb == "capture" {
 		if err := validateCapture(args[1:], cmd, options); err != nil {
@@ -446,7 +462,7 @@ func run(argv []string) error {
 		if agentPath != "" {
 			return sshAgentForward(host, first(options["-s"], options["--session"]), agentPath)
 		}
-		if shortcut == nil && verb != "drop-file" {
+		if shortcut == nil && verb != "drop-file" && verb != "keymap" {
 			return sshRun(host, verb, sub, append(remoteArgs, argv[start:]...), paths, recursive, upload, forwards)
 		}
 		ctx, endpoint, closeSocket, err := sshForwardSocket(host, options["--autostart"] != "false", shortcut)
@@ -568,6 +584,9 @@ func run(argv []string) error {
 	sid := first(options["-s"], options["--session"])
 	if verb == "client" {
 		return doError(connect().clientCommand(args[1:], options, str(obj(hello, "client"), "id")))
+	}
+	if verb == "keymap" {
+		return doError(connect().keymapCommand(keymapRequest, options, os.Stdout))
 	}
 	if verb == "actions" {
 		if len(args) > 1 || len(cmd) > 0 {
@@ -958,12 +977,6 @@ func run(argv []string) error {
 		}
 	case "config":
 		method = "server.config_reload"
-	case "keymap":
-		method = "client.keymap"
-		if !public {
-			method = "saurus.keymap"
-		}
-		outKey = "bindings"
 	case "do":
 		client := connect()
 		if !public && !flag(obj(hello, "server"), "action_replies", false) {
