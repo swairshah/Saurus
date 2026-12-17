@@ -52,6 +52,7 @@ func TestGridHandoff(t *testing.T) {
 		{"alternate", "other", false, true, ""},
 		{"alternate", "other", true, true, ""},
 		{"alternate", "other", false, false, "applied"},
+		{"alternate", "other", false, false, "during-probe"},
 		{"alternate", "other", false, true, "unusable"},
 		{"alternate", "other", false, true, "missing"},
 		{"alternate", "other", true, false, "denied"},
@@ -75,6 +76,8 @@ func TestGridHandoff(t *testing.T) {
 				next: terminalOpen{sid: "s", bid: "b", mode: "take", dial: dial},
 			}
 			source := &gridCandidate{owner: tc.owner, applied: make(chan bool, 1)}
+			h.size = terminalSizeRequest{cols: 167, rows: 48, width: 14, height: 28}
+			h.old.size = h.size
 			if tc.marker != "" {
 				h.old.candidate.Store(source)
 			}
@@ -102,7 +105,7 @@ func TestGridHandoff(t *testing.T) {
 			if obj(screen, "payload")["method"] != "modes" || obj(size, "payload")["method"] != "size" {
 				t.Fatal("missing screen or ownership probe")
 			}
-			reply(size, M{"owner": tc.owner})
+			reply(size, M{"owner": tc.owner, "columns": 178, "rows": 48})
 			id, err := r.sendControl("desktop:", "block.method", M{"method": "write"})
 			if err != nil {
 				t.Fatal(err)
@@ -116,6 +119,13 @@ func TestGridHandoff(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("input was blocked by the unanswered modes probe")
 			}
+			if tc.marker == "during-probe" {
+				// An earlier explicit tab claim reached the display before
+				// the modes reply, after size had reported the old owner.
+				h.old.aligned.Store(true)
+				cache := replayCache{stream: h.old}
+				cache.resolve(true)
+			}
 			reply(screen, M{"screen": tc.screen})
 			if tc.marker != "" {
 				claim := read("session.own_block")
@@ -126,7 +136,7 @@ func TestGridHandoff(t *testing.T) {
 					reply(claim, nil)
 				} else {
 					reply(claim, M{})
-					if tc.marker != "missing" {
+					if tc.marker != "missing" && tc.marker != "during-probe" {
 						source.applied <- tc.marker == "applied"
 					}
 				}

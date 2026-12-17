@@ -16,7 +16,7 @@ func TestSelectRetainedSplitBeforeRestoringDisplay(t *testing.T) {
 	const sid = "session:project"
 	grid := terminalSizeRequest{cols: 91, rows: 32, width: 9, height: 18}
 	d := &publicDesktop{
-		publicClient: publicConnection(control, ""), orderedWrites: true,
+		publicClient: publicConnection(control, ""), orderedWrites: true, previewSession: sid,
 		watched: map[string]bool{}, sizes: map[string]terminalSizeRequest{},
 		streams: map[string]*terminalStream{}, background: backgroundPanes{},
 	}
@@ -34,7 +34,11 @@ func TestSelectRetainedSplitBeforeRestoringDisplay(t *testing.T) {
 	d.background["right"] = backgroundPane{session: sid, paused: true}
 	d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": blocks}}}}}
 	watch := M{"blocks": ids, "visible_blocks": []any{"left", "right", "unmeasured"},
-		"interactive": "left", "prefetch_session_id": sid, "take_blocks": ids}
+		"interactive": "left", "prefetch_session_id": sid}
+	if !d.liveSelection("saurus.watch", watch, nil) {
+		t.Fatal("expected an ordinary focus change before the tab claim")
+	}
+	watch["take_blocks"] = ids
 	if d.liveSelection("saurus.watch", watch, nil) {
 		t.Fatal("input could overtake the tab selection")
 	}

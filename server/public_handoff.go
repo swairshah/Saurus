@@ -91,7 +91,13 @@ func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 			current.err != nil || str(current.result, "owner") == h.clientID {
 			return
 		}
-		source = h.old.candidate.Load()
+		// An explicit tab selection can apply its resize on the data
+		// channel while this probe still describes the previous owner.
+		// Keep that marker's result if it just aligned this exact grid.
+		// A later resize, owner or failed replay still requires validation.
+		if latest := h.old.candidate.Load(); latest != nil || !h.old.aligned.Load() || h.old.size != h.size {
+			source = latest
+		}
 		if source != nil && source.owner != str(current.result, "owner") {
 			source = nil
 		}
