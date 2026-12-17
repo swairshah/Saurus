@@ -51,14 +51,26 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
         try fm.createDirectory(
           at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       }
+      // Reserve before leaving the main actor. Converting a TIFF can take
+      // longer than the next paste, even without network latency.
+      guard let input = reserveInput() else { return true }
       Task { [self] in
         do {
           let file = try await Task.detached(priority: .userInitiated) {
             try image.export(to: root)
           }.value
           directory = file.deletingLastPathComponent()
-          submit([file], confirm: drop)
-        } catch { workspace?.show(error.localizedDescription) }
+          guard input.active else { removeExports(); return }
+          input.runInOrder { [self] step in
+            submit([file], confirm: drop, input: step)
+          }
+        } catch {
+          guard input.active else { return }
+          input.runInOrder { [self] step in
+            workspace?.show(error.localizedDescription)
+            step.finish(deliver: false)
+          }
+        }
       }
     } catch { workspace?.show(error.localizedDescription) }
     return true
@@ -140,13 +152,38 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       self.directory = nil
     }
   }
-  func submit(_ urls: [URL], confirm: Bool = false, toShell: Bool = false) {
-    guard let ws = workspace, let h = host,
-      h.connectionGeneration == generation, h.activeAddress == address,
-      let pane = h.dropPane(session: session, block: block)
+  private var destination: (host: Host, pane: Block)? {
+    guard let h = host, h.connectionGeneration == generation, h.activeAddress == address,
+      let pane = h.dropPane(session: session, block: block) else { return nil }
+    return (h, pane)
+  }
+
+  private func reserveInput() -> PendingPaneInput? {
+    guard let bridge = destination?.host.bridge else {
+      removeExports()
+      workspace?.show("The original pane is no longer connected.")
+      return nil
+    }
+    let input = bridge.holdInput(block)
+    input.onCancel = { [weak self] in self?.removeExports() }
+    return input
+  }
+
+  func submit(
+    _ urls: [URL], confirm: Bool = false, toShell: Bool = false, input: PendingPaneInput? = nil
+  ) {
+    if !toShell, input == nil {
+      reserveInput()?.runInOrder { [self] step in
+        submit(urls, confirm: confirm, input: step)
+      }
+      return
+    }
+    guard let ws = workspace, let (h, pane) = destination, let bridge = h.bridge,
+      input?.active != false
     else {
       removeExports()
       workspace?.show("The original pane is no longer connected.")
+      input?.finish(deliver: false)
       return
     }
     let paths = urls.map(\.path)
@@ -156,16 +193,34 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     else {
       removeExports()
       ws.show("Choose up to 128 files without control characters in their names.")
+      input?.finish(deliver: false)
       return
     }
     guard !local else {
-      h.terminal("write", ["data": quoted.joined(separator: " ")], block: block)
-      ws.focus()
+      // The local shell may see the path before its acknowledgment arrives.
+      // Keep the file if the connection disappears in between.
+      input?.onCancel = nil
+      let id = UUID().uuidString
+      h.routes[id] = { [self] response in
+        guard input?.active == true else { return }
+        if let error = response.object("error").text("message").nonempty {
+          removeExports()
+          workspace?.show(error)
+          input?.finish(deliver: false)
+        } else {
+          input?.finish(deliver: destination != nil)
+        }
+      }
+      bridge.send("block.event", [
+        "session_id": session, "block_id": block,
+        "event": ["type": "paste", "payload": ["text": quoted.joined(separator: " ") + " "]] as Object,
+      ], id: id)
       return
     }
     guard HostEndpoint.valid(address) else {
       removeExports()
       ws.show("Use SSH, HTTPS or a local socket for file uploads.")
+      input?.finish(deliver: false)
       return
     }
     if confirm {
@@ -179,12 +234,16 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
         + (paths.count > 5 ? "\n…" : "")
       alert.addButton(withTitle: "Upload")
       alert.addButton(withTitle: "Cancel")
-      guard confirmUpload(alert) else { removeExports(); return }
+      guard confirmUpload(alert) else {
+        removeExports()
+        input?.finish(deliver: false)
+        return
+      }
       guard !toShell || h.dropPane(session: session, block: block)?.cwd == pane.cwd else {
         ws.show("The original shell or folder changed.")
         return
       }
-      submit(urls, toShell: toShell)
+      submit(urls, toShell: toShell, input: input)
       return
     }
     if toShell {
@@ -206,6 +265,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       }
       return
     }
+    guard let input else { return }
     let task = Process()
     let errors = Pipe()
     task.executableURL =
@@ -220,9 +280,12 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
     task.standardError = errors
     do {
       task.environment = try SSHAgent(ws.prefs).environment(
-        for: h.address, base: ProcessInfo.processInfo.environment)
+        for: address, base: ProcessInfo.processInfo.environment)
       let label = h.label
       try task.run()
+      input.onCancel = {
+        if task.isRunning { task.terminate() }
+      }
       ws.show("Uploading to \(label)…")
       DispatchQueue.global(qos: .userInitiated).async { [self] in
         let diagnostic = String(
@@ -230,15 +293,19 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
         task.waitUntilExit()
         DispatchQueue.main.async {
           self.removeExports()
+          guard input.active else { return }
+          let succeeded = task.terminationStatus == 0 && self.destination != nil
           self.workspace?.show(
-            task.terminationStatus == 0
+            succeeded
               ? "Inserted \(paths.count == 1 ? "1 file" : "\(paths.count) files") on \(label)"
               : diagnostic.nonempty ?? "Upload failed")
+          input.finish(deliver: succeeded)
         }
       }
     } catch {
       removeExports()
       ws.show(error.localizedDescription)
+      input.finish(deliver: false)
     }
   }
 }

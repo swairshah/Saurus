@@ -97,12 +97,14 @@ import Testing
   let env = ProcessInfo.processInfo.environment
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
   let ws = Workspace(helperURL: helper)
-  let h = Host("paste", "Lab", try #require(env["SAURUS_PASTE_ADDRESS"]))
+  let address = try #require(env["SAURUS_PASTE_ADDRESS"])
+  let local = env["SAURUS_LOCAL_INSERT"] == "1"
+  let h = local ? ws.local : Host("paste", "Lab", address)
   if let agent = env["SAURUS_SSH_AGENT_SOCKET"] {
     ws.prefs["remote_hosts.ssh.agent"] = "custom"
     ws.prefs["remote_hosts.ssh.custom_path"] = agent
   }
-  ws.hosts.append(h)
+  if local { h.address = address } else { ws.hosts.append(h) }
   ws.host = h
   ws.connect(h)
   defer { ws.stop() }
@@ -121,6 +123,19 @@ import Testing
   try await waitFor("connect") { h.connected && h.sessions.contains { $0.label == "image-paste" } }
   let tab = try #require(h.sessions.first(where: { $0.label == "image-paste" })?.tab)
   ws.select(h, tab)
+  if local {
+    let root = URL(fileURLWithPath: try #require(env["SAURUS_PASTE_FIXTURE"])).deletingLastPathComponent()
+    let session = try #require(h.session?.id)
+    for name in ["one photo.png", "two.png"] {
+      Insertion(ws, host: h, session: session, block: tab.focus).submit([root.appendingPathComponent(name)])
+      try #require(ws.sendPaneKey(["key": "a"]))
+    }
+    try #require(ws.sendPaneKey(["key": "enter"]))
+    try await waitFor("local paste and Return") {
+      (try? Data(contentsOf: root.appendingPathComponent("paste.raw")))?.last == 13
+    }
+    return
+  }
   let view = try #require(ws.surface?.makePlatformView?() as? AccessibleTerminal)
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 500, height: 260), styleMask: [.titled],
@@ -140,6 +155,42 @@ import Testing
       charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
   #expect(view.performKeyEquivalent(with: event))
   board.clearContents()
+  if let mode = env["SAURUS_PASTE_ORDER"] {
+    // Both PTYs are raw byte recorders. Return never executes a command.
+    let root = helper.deletingLastPathComponent()
+    func read(_ name: String) -> Data {
+      (try? Data(contentsOf: root.appendingPathComponent(name))) ?? Data()
+    }
+    let output = try #require(h.surfaces[tab.focus]?.output)
+    output.send(h.bridge, tab.focus, Data("n".utf8))
+    try #require(ws.sendPaneKey(["key": "a"]))
+    board.setData(try testImage(.jpeg), forType: .init("public.jpeg"))
+    view.paste(nil)
+    board.clearContents()
+    try #require(ws.sendPaneKey(["key": "b"]))
+    try #require(ws.sendPaneKey(["key": "enter"]))
+    let neighbor = try #require(h.sessions.first { $0.label == "neighbor" }?.tab)
+    ws.select(h, neighbor)
+    try #require(ws.sendPaneKey(["key": "g"]))
+    try await waitFor("independent neighbor") { read("neighbor.raw") == Data("g".utf8) }
+    let early = read("paste.raw")
+    try Data().write(to: root.appendingPathComponent("release"))
+    if mode == "fail" {
+      try await waitFor("upload failure") { ws.notice.contains("Upload interrupted") }
+      ws.select(h, tab)
+      try #require(ws.sendPaneKey(["key": "z"]))
+      try await waitFor("input after failure") { read("paste.raw").last == UInt8(ascii: "z") }
+    } else {
+      try await waitFor("both attachments and Return") {
+        let raw = String(decoding: read("paste.raw"), as: UTF8.self)
+        return raw.contains("Image.png") && raw.contains("Image.jp") && raw.contains("\r")
+          && ws.notice == "Inserted 1 file on Lab"
+      }
+      #expect(ws.tab?.id == neighbor.id)
+    }
+    #expect(early.isEmpty, "Input overtook upload: \(String(reflecting: String(decoding: early, as: UTF8.self)))")
+    return
+  }
   try await waitFor("PNG insert") { ws.notice == "Inserted 1 file on Lab" }
   ws.notice = ""
   board.setData(try testImage(.tiff), forType: .tiff)
