@@ -40,7 +40,7 @@ enum HostCommand: String {
     switch self {
     case .connect:
       ws.reconnectHost(host)
-      guard ws.hostPreferences.accepted(host.homeToken),
+      guard ws.hostPreferences.accepted(host.approvalToken),
         ws.hosts.contains(where: { $0 === host }) else { return }
       ws.revealHost(host)
       ws.host = host

@@ -53,6 +53,8 @@ The app and CLI share your local server by default. To run the server as a user 
 
 Switching leaves sessions on their original server. Each server remembers its own last selected tab. To see both at once, keep Saurus Server selected and use **Remote Hosts → Add Remote Host → Use Rex on This Mac**.
 
+With Rex Server selected as **This Mac**, Saurus shows Rex’s saved hosts in **Settings → Remote Hosts**. Edits sync across open windows. For a host imported from Rex, click **Connect** and review its addresses once. If another client changes the addresses, Saurus asks again before connecting. Renaming the host or changing its icon keeps the connection open.
+
 **This Mac** supplies the app’s Lua shortcuts. If you switch to Rex Server, Saurus loads bindings from Rex’s configuration and follows its reloads. For example, ⌘P then E opens Files if rex-stack is configured with that leader on the selected server. Saved hosts can add actions to the palette without replacing your local shortcuts.
 
 **Saurus** and **Saurus Dev** (`swift run`) save the choice separately. If you use both apps, select Rex Server in each one. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.

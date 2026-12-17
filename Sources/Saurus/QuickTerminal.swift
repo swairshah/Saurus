@@ -37,6 +37,7 @@ extension Workspace {
       host = Host(source.id, source.label, source.activeAddress)
       host.record = source.record
       host.homeToken = source.homeToken
+      host.rexToken = source.rexToken
       hosts = [local, host]
     }
     headers = quick("toolbar") == "always_show"

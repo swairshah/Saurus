@@ -423,7 +423,7 @@ final class Workspace: ObservableObject {
       h.status = h === local ? "Stopped" : "Disconnected"
       return
     }
-    if !hostPreferences.accepted(h.homeToken) {
+    if !hostPreferences.accepted(h.approvalToken) {
       h.status = "Ready to connect"
       return
     }
@@ -463,6 +463,7 @@ final class Workspace: ObservableObject {
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
     if h === local { subscription["shortcut_defaults"] = ShortcutBindings.serverDefaults }
+    if h === local && usesRex && !isQuick { subscription["local_hosts"] = true }
     // Only the selected remote needs a display while the sidebar loads.
     // All other hosts stay on their control connections until selection.
     if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {
@@ -724,13 +725,15 @@ final class Workspace: ObservableObject {
       guard !id.isEmpty, !address.isEmpty, !next.contains(where: { $0.id == id }) else { continue }
       let endpoints = (spec["endpoints"] as? [String] ?? [address]).map(HostEndpoint.normalized)
       if usesRex && endpoints.contains(where: HostEndpoint.isLocalRex) { continue }
+      let rexToken = token.isEmpty ? hostPreferences.rexToken(id, endpoints) : ""
       var record =
         spec["record"] as? Object ?? [
           "id": id, "label": spec.text("label"), "endpoints": endpoints,
         ]
       record["endpoints"] = endpoints
       if let existing = hosts.first(where: {
-        $0.id == id && token == $0.homeToken && endpoints.contains($0.address)
+        $0.id == id && token == $0.homeToken && rexToken == $0.rexToken
+          && endpoints.contains($0.address)
       }) {
         existing.label = spec.text("label")
         existing.record = record
@@ -739,6 +742,7 @@ final class Workspace: ObservableObject {
         let h = Host(id, spec.text("label"), address)
         h.record = record
         h.homeToken = token
+        h.rexToken = rexToken
         retries[id] = 0
         if host.id == id { host = h }
         next.append(h)

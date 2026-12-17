@@ -8,6 +8,33 @@ import time
 from pathlib import Path
 
 from compare import REX, ROOT, SAURUS, endpoint
+from check_local_server import bind_home
+
+
+def check_rex_book():
+    with endpoint(REX) as primary, endpoint(SAURUS) as saved, endpoint(REX) as new:
+        bind_home(primary.home, saved, primary)
+        labs = (primary, saved, new)
+        sessions = [json.loads(lab("new", "desk", "--json", "--shell=none", "--",
+                                   "/bin/cat"))["session_id"] for lab in labs]
+        primary("api", "call", "hosts.put", json.dumps({
+            "host": {"label": "Imported", "endpoints": [saved.address]}}))
+        env = dict(primary.env, SAURUS_REX_BOOK_LAB=str(primary.home),
+                   CFFIXED_USER_HOME=str(primary.home), SAURUS_TEST_SESSION=sessions[-1],
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()), SAURUS_TEST_PEER=new.address)
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopRexAddressBook"],
+            cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=70,
+        )
+        print(result.stdout)
+        assert result.returncode == 0 and "desktopRexAddressBook() passed" in result.stdout
+        final, = json.loads(primary("api", "call", "hosts.list", "{}"))["hosts"]
+        assert final["label"] == "Added" and final["endpoints"] == [new.address]
+        for lab, session in zip(labs, sessions):
+            current, = json.loads(lab("session", "list", "--json"))["sessions"]
+            assert current["session_id"] == session
+        print("Two windows followed Rex's address book and preserved all three sessions.")
 
 
 def check_forward_cleanup(server):
@@ -114,4 +141,5 @@ def check():
 
 
 if __name__ == "__main__":
+    check_rex_book()
     check()

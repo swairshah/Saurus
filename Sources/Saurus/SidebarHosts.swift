@@ -126,7 +126,7 @@ extension Sidebar {
         Text(h.status).font(.caption).foregroundStyle(ws.ink.opacity(0.68))
           .lineLimit(3).fixedSize(horizontal: false, vertical: true).help(h.status)
         if h.bridge == nil {
-          let pending = !ws.hostPreferences.accepted(h.homeToken)
+          let pending = !ws.hostPreferences.accepted(h.approvalToken)
           Button(pending || h.status == "Stopped" ? "Connect" : "Retry") { ws.reconnectHost(h) }
             .controlSize(.small)
         }

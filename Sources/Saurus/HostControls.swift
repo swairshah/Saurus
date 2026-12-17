@@ -86,6 +86,14 @@ struct HostPreferences {
   var order: [String] { defaults.stringArray(forKey: "remoteHostOrder") ?? [] }
   var paused: Set<String> { Set(defaults.stringArray(forKey: "pausedHosts") ?? []) }
 
+  // A host from Rex's address book may have been added by another client.
+  // Bind consent to the entire fallback list, independent of cosmetic edits.
+  func rexToken(_ id: String, _ endpoints: [String]) -> String {
+    guard localServer == .rex, id.hasPrefix("host:") else { return "" }
+    return fingerprint("rex", workspaceProfile, id, endpoints.joined(separator: "\u{0}"))
+      .base64EncodedString()
+  }
+
   func accepted(_ token: String) -> Bool {
     token.isEmpty || defaults.bool(forKey: "hostApproval." + token)
   }
@@ -189,19 +197,20 @@ extension Workspace {
       }
       return
     }
-    let pending = !hostPreferences.accepted(h.homeToken)
+    let pending = !hostPreferences.accepted(h.approvalToken)
     if pending {
       let alert = NSAlert()
+      let source = h.rexToken.isEmpty ? "your home server" : "Rex Server on this Mac"
       alert.messageText = "Connect to \(h.label)?"
       alert.informativeText =
-        "This host came from your home server. Allow automatic connections from this Mac to the following addresses?\n\n"
+        "This host came from \(source). Allow automatic connections from this Mac to the following addresses?\n\n"
         + h.endpoints.joined(separator: "\n")
       alert.addButton(withTitle: "Cancel")
       alert.addButton(withTitle: "Connect")
       guard alert.runModal() == .alertSecondButtonReturn, hosts.contains(where: { $0 === h }) else {
         return
       }
-      hostPreferences.approve(h.homeToken)
+      hostPreferences.approve(h.approvalToken)
     }
     let wasPaused = pending || hostPreferences.paused.contains(h.id)
     hostPreferences.pause(h.id, false)
@@ -252,7 +261,7 @@ struct HostMenuItems: View {
     if host.connected || host.bridge != nil {
       Button("Disconnect") { ws.disconnectHost(host) }
     } else {
-      Button(ws.hostPreferences.accepted(host.homeToken) ? "Reconnect" : "Connect") {
+      Button(ws.hostPreferences.accepted(host.approvalToken) ? "Reconnect" : "Connect") {
         ws.reconnectHost(host)
       }
     }
@@ -299,7 +308,7 @@ struct RemoteHostRow: View {
       } else {
         Text(host.status).font(.callout).foregroundStyle(.secondary)
           .lineLimit(2).help(host.status)
-        Button(ws.hostPreferences.accepted(host.homeToken) ? "Reconnect" : "Connect") {
+        Button(ws.hostPreferences.accepted(host.approvalToken) ? "Reconnect" : "Connect") {
           ws.reconnectHost(host)
         }
       }
@@ -451,7 +460,26 @@ extension Workspace {
   }
 
   func acceptHostReply(_ msg: Object, draft: HostDraft) throws {
-    if msg["payload"] is Object { return }
+    if let reply = msg["payload"] as? Object {
+      let saved = reply.object("host")
+      // Only addresses entered here get implicit consent. Renaming an
+      // imported host or editing its icon must not authorize its addresses.
+      if usesRex, let endpoints = saved["endpoints"] as? [String],
+        endpoints.map(HostEndpoint.normalized) == draft.endpoints,
+        !draft.editing || draft.original["endpoints"] as? [String] != draft.endpoints
+      {
+        let token = hostPreferences.rexToken(saved.text("id"), draft.endpoints)
+        guard !token.isEmpty else { return }
+        hostPreferences.approve(token)
+        // Another window may have processed hosts_changed before this reply.
+        for ws in AppPresence.shared.relatedWindows(self) {
+          if let peer = ws.hosts.first(where: { $0.rexToken == token && $0.bridge == nil }) {
+            ws.connect(peer)
+          }
+        }
+      }
+      return
+    }
     let reason = msg.object("error").text("message")
     guard !draft.editing, reason == "expected label and SSH host" else {
       throw HostSaveFailure(reason.nonempty ?? "Unable to save the host.")

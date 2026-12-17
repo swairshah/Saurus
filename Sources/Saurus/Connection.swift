@@ -480,6 +480,8 @@ final class Host: Identifiable {
   var label, address: String
   var record = Object()
   var homeToken = ""
+  var rexToken = ""
+  var approvalToken: String { homeToken.nonempty ?? rexToken }
   var endpoints: [String] { record["endpoints"] as? [String] ?? [address] }
   var icon: String {
     let name = record.text("icon")
