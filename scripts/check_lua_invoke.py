@@ -25,7 +25,9 @@ rex.action{name="recurse",title="Recursive",run=function(c,a)
 end}
 '''
 
-CONFIG = ACTIONS + r'''
+CONFIG = r'''
+assert(rex.args==nil and rex.client_id==nil and rex.session_id==nil and rex.block_id==nil)
+''' + ACTIONS + r'''
 local result
 rex.action{name="outer",title="Outer",run=function(c,a)
   assert(rex.args==nil and rex.client_id==nil and rex.session_id==nil and rex.block_id==nil)
@@ -50,6 +52,7 @@ rex.action{name="last",title="Last",run=function()return result end}
 '''
 
 CHECK = r'''
+assert(type(rex.args)=="table" and next(rex.args)==nil)
 local _,reason=rex.invoke("inner",3)
 assert(reason=="args must be a table, got number",reason)
 assert(not pcall(rex.invoke,false))
@@ -84,6 +87,8 @@ def check(server):
             last = send("client.action", action="last", **target)
             assert last["result"] == dict(outer="key", nested=dict(nested, client=False)), last
         for cli in (REX, SAURUS):
+            subprocess.run([cli, "config", "check", str(lab.home / "init.lua"), "--json"],
+                           env=lab.env, cwd=lab.home, stdout=subprocess.PIPE, timeout=6, check=True)
             for local in (False, True):
                 code = (ACTIONS if local else "") + CHECK
                 result = json.loads(subprocess.check_output(

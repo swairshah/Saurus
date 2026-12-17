@@ -17,7 +17,9 @@ function _keys()
   return {steps=steps,actions=registered}
 end
 local ctx, queue = {}, {}
-rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
+-- Modules shared by init.lua and "do" scripts can use rex.args to
+-- distinguish script execution from configuration loading.
+rex = { json={encode=_encode,decode=_decode}, ui={}, layout={} }
 if io then
   function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
 end
