@@ -3,6 +3,34 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func copyGlyphPositionsAfterFallbackFonts() throws {
+  _ = NSApplication.shared
+  let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+  func rightEdge(_ prefix: String) throws -> Int {
+    let context = try #require(CGContext(
+      data: nil, width: 480, height: 64, bitsPerComponent: 8, bytesPerRow: 480 * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.translateBy(x: 0, y: 64)
+    context.scaleBy(x: 2, y: -2)
+    // All characters share a single style. The last Z must occupy the same
+    // pixels as a Z after an equivalent number of blank terminal cells.
+    let line = CopyGlyphLine(
+      text: AttributedString(prefix + "    Z"), font: font, foreground: .white, cell: 9,
+      smoothing: false, ligatures: true)
+    line.draw(in: context, height: 32)
+    let pixels = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+    return try #require((0..<480).last { x in
+      (0..<64).contains { y in pixels[(x + y * 480) * 4 + 3] > 0 }
+    })
+  }
+  for (text, cells) in [("漢字の日本語", 12), ("👩🏽‍💻🦖👩🏽‍💻", 6), ("é👩🏽‍💻🇯🇵界", 7),
+                        ("⏰\u{fe0e}कि", 3), ("ffi => == 界", 12)] {
+    let expected = try rightEdge(String(repeating: " ", count: cells))
+    let actual = try rightEdge(text)
+    #expect(abs(expected - actual) <= 1, "\(text) ended at pixel \(actual), expected \(expected)")
+  }
+}
+
 @Test @MainActor func copyOverlayUsesTerminalColorsAndPadding() throws {
   _ = NSApplication.shared
   func makeWorkspace(_ dark: Bool) -> Workspace {
