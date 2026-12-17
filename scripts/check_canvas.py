@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """An overview refresh must leave an existing terminal's owner and dimensions alone."""
-from compare import endpoint, REX, SAURUS
+from compare import endpoint, REX, ROOT, SAURUS
+from check_remote_latency import delayed
+from check_rex_desktop import wait_for
+from check_session_traffic import Meter
 from reverse import bridge
+import argparse
 import json
+import os
 import subprocess
+import sys
 import time
 
 
@@ -47,6 +53,51 @@ def check(exe):
             print(f"{exe.split('/')[-1]} provided a color preview without changing ownership or dimensions.")
 
 
+def native(exe):
+    """Run CanvasSampler on unowned terminals, including a paged legacy capture."""
+    meter = Meter()
+    with endpoint(exe) as lab, delayed(lab, 0, meter=meter) as address:
+        script = r"""
+import sys
+sys.stdout.write(("界" * 34 + "\n") * int(sys.argv[1]))
+sys.stdout.write("\x1b[31m" + "".join("line%03d\n" % i for i in range(80)))
+sys.stdout.write("last界\n\n\n\x1b[0m\x1b]2;done\x07")
+sys.stdout.flush()
+sys.stdin.readline()
+"""
+        blocks = []
+        for name, lines in (("short", 0), ("paged", 16000)):
+            session = json.loads(lab("new", name, "--shell=none", "--json", "--",
+                                     sys.executable, "-I", "-u", "-c", script, str(lines)))
+            bid = session["initial_windows"][0]["block_ids"][0]
+            wait_for("terminal fixture", lambda: "done" in lab("block", "call", "title", "-b", bid))
+            blocks.append(bid)
+
+        def sizes():
+            return [json.loads(lab("block", "call", "size", "-b", bid)) for bid in blocks]
+
+        before = sizes()
+        assert all(not row["owner"] and not row["desired"] for row in before)
+        env = dict(lab.env, SAURUS_CANVAS_ADDRESS=address, SAURUS_TEST_HELPER=os.path.abspath(SAURUS))
+        run = subprocess.run(["swift", "test", "--skip-build", "--filter", "canvasRemoteViewport"],
+                             cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, timeout=45)
+        if run.returncode or "canvasRemoteViewport() passed" not in run.stdout:
+            raise AssertionError(run.stdout[-2000:])
+        assert sizes() == before
+        revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
+        # Include setup traffic but rule out downloading the entire scrollback.
+        assert meter.bytes < 256 * 1024, meter.bytes
+        print(exe.split("/")[-1], "API", revision, "showed the live rows, colors and blank lines on both terminals.",
+              meter.bytes, "bytes including connection setup.")
+
+
 if __name__ == "__main__":
-    for app in (SAURUS, REX):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", action="store_true")
+    parser.add_argument("--rex-server", default=REX)
+    args = parser.parse_args()
+    for app in (SAURUS, args.rex_server):
         check(app)
+        if args.native:
+            native(app)

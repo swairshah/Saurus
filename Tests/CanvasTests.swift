@@ -3,6 +3,51 @@ import Testing
 
 @testable import Saurus
 
+@Test func canvasViewportRetainsBlankRowsAndDropsHistory() {
+  var screen = CanvasScreen(size: ["columns": 80, "rows": 4])
+  var complete = screen.readViewport("old\r\n\u{1b}[31mred\u{1b}[0m\r\n界\r\n\r\n")
+  #expect(complete)
+  #expect(screen.runs.map(\.text) == ["red", "界"])
+  #expect(screen.runs.map(\.y) == [0, 1])
+  #expect(screen.runs.first?.style.ink == .index(1))
+  complete = screen.readViewport("cut\r\nshort", partial: true)
+  #expect(!complete)
+  complete = screen.readViewport("partial\n\n\n\nlast", partial: true)
+  #expect(complete)
+  #expect(screen.runs.map(\.text) == ["last"])
+  #expect(screen.runs.first?.y == 3)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_CANVAS_ADDRESS"] != nil))
+@MainActor func canvasRemoteViewport() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let host = Saurus.Host("canvas", "Lab", try #require(env["SAURUS_CANVAS_ADDRESS"]))
+  ws.hosts.append(host)
+  let sampler = CanvasSampler()
+  defer { sampler.stop(); ws.stop() }
+  ws.connect(host)
+  func wait(_ ready: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(12)
+    while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(12)) }
+    try #require(ready())
+  }
+  try await wait { host.connected && host.sessions.count == 2 }
+  let blocks = host.sessions.flatMap(\.tabs).flatMap(\.blocks)
+  try #require(blocks.count == 2)
+  sampler.refresh(host, blocks, priority: Set(blocks.map(\.id)))
+  try await wait { sampler.screens.count == 2 }
+  for block in blocks {
+    let screen = try #require(sampler.screens[block.id])
+    #expect(screen.runs.first?.text == "line060")
+    #expect(screen.runs.first?.y == 0)
+    #expect(screen.runs.first?.style.ink == .index(1))
+    #expect(screen.runs.last?.text == "last界")
+    #expect(screen.runs.last?.y == 20)
+  }
+}
+
 @Test func terminalCanvasGridAndSGR() {
   var screen = CanvasScreen(size: [
     "rows": 32, "columns": 97, "cell_width_px": 10, "cell_height_px": 20,
