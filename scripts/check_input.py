@@ -35,6 +35,52 @@ with open(sys.argv[1], "ab", buffering=0) as out:
 """
 
 
+def send_text(server):
+    """Compare accepted bytes and rejections, including a server without terminal.input."""
+    cases = [
+        ([], b""), ([""], b"ignored"), (["-"], b"ignored"), (["one", "two"], b""),
+        ([], b"\n"), ([], b"\r\n"), ([], b"\r"), ([], b"x\r\r\n"), ([], b"x\n\n"),
+        ([], b"\0hi"), (["--", "--send"], b""), (["y", "--", "x"], b""),
+        (["one\nα\x03\x1b\n"], b""),
+    ]
+    with endpoint(server) as lab:
+        revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
+        for mode in ("plain", "bracketed", "kitty"):
+            out = lab.home / (mode + ".log")
+            row = json.loads(lab("new", mode, "--json", "--shell=none", "--",
+                                 sys.executable, "-I", "-c", COLLECT, str(out), mode))
+            bid = row["initial_windows"][0]["block_ids"][0]
+            for _ in range(300):
+                if out.exists():
+                    break
+                time.sleep(.01)
+            assert out.exists()
+
+            def run(cli, args, data=b""):
+                result = subprocess.run([cli, "-S", lab.address, "--autostart=false", "send", "-b", bid, *args],
+                                        input=data, cwd=lab.home, env=lab.env, capture_output=True, timeout=8)
+                return result.returncode, result.stderr.partition(b"\n")[0]
+
+            def collect(cli):
+                start = out.stat().st_size
+                results = [run(cli, flags + args, data)
+                           for flags in ([], ["--submit"]) for args, data in cases]
+                # A raw marker also detects stray Enter events after a rejected submission.
+                assert run(cli, ["<end-of-send-test>"]) == (0, b"")
+                for _ in range(150):
+                    content = out.read_bytes()[start:]
+                    if content.endswith(b"<end-of-send-test>"):
+                        return results, content
+                    time.sleep(.01)
+                raise TimeoutError((mode, Path(cli).name))
+
+            expected = collect(REX)
+            assert expected[0][0][0] == 2 and expected[0][-1][0] == 0
+            actual = collect(SAURUS)
+            assert actual == expected, (mode, revision, actual, expected)
+            print(Path(server).name, revision, mode, "matched", len(actual[0]), "send cases and PTY bytes.")
+
+
 def exercise(exe, server):
     with endpoint(server) as test:
 
@@ -543,6 +589,10 @@ if __name__ == "__main__":
     builds = [SAURUS]
     if os.environ.get("SAURUS_PORTABLE"):
         builds.append(os.environ["SAURUS_PORTABLE"])
+    for server in [REX, *builds]:
+        send_text(server)
+    if os.environ.get("SAURUS_LEGACY_REX"):
+        send_text(os.environ["SAURUS_LEGACY_REX"])
     for server in [REX, *builds]:
         focus_reports(server)
     compare_pointers(builds)

@@ -227,6 +227,8 @@ func run(argv []string) error {
 			fmt.Println(forwardHelp)
 		case "capture":
 			fmt.Println(captureHelp)
+		case "send":
+			fmt.Println(sendHelp)
 		case "send-key":
 			fmt.Println(sendKeyHelp)
 		case "do":
@@ -454,6 +456,16 @@ func run(argv []string) error {
 		defer closeSocket()
 		forwardContext, host = ctx, endpoint
 	}
+	var text string
+	if verb == "send" {
+		var err error
+		text, err = sendText(append(args[1:], cmd...), options, os.Stdin)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			fmt.Fprintln(os.Stderr, sendHelp)
+			return exitStatus(2)
+		}
+	}
 	var invocation *doInvocation
 	if verb == "do" {
 		var err error
@@ -551,11 +563,7 @@ func run(argv []string) error {
 		return doError(connect().blockCLI(sub, append(args[2:], cmd...), options, public))
 	}
 	if verb == "send" || verb == "send-key" || verb == "capture" {
-		parts := args[1:]
-		if len(cmd) > 0 {
-			parts = cmd
-		}
-		return doError(connect().terminalCLI(verb, options, parts, keys, os.Stdin, os.Stdout))
+		return doError(connect().terminalCLI(verb, options, text, keys, os.Stdout))
 	}
 	sid := first(options["-s"], options["--session"])
 	if verb == "client" {

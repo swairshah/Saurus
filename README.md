@@ -81,7 +81,11 @@ For development, run `swift run` from the checkout. [Terminal color processing s
 
 Use `./dist/saurus window move logs -s work --to build --before results --focus` to move a live window. To change order in place, use `window move` or `session move` with `--index 1`, `--before TARGET` or `--after TARGET`. Positions start at 1. `client inspect [CLIENT] --json` resolves client IDs, labels and unique ID suffixes.
 
-Use `block call METHOD [JSON|@file|-]` to call a terminal method, for example `./dist/saurus block call process -b BLOCK_ID`. Use `send --submit` for a paste followed by Enter. To keep mixed input together, call `block call input '{"parts":[{"paste":"pwd"},{"key":"enter"}]}'`. Raw `send` sends text directly.
+Use `send` to type one string exactly as given. Omit the string to read from stdin. A single `-` types a literal dash. Empty input returns an error and leaves the prompt untouched.
+
+Use `send --submit` to paste a prompt and press Enter. It removes one trailing LF or CRLF so a piped line submits once. On older Rex servers without the `input` method, Saurus sends a paste followed by separate Enter press and release events. Other input can arrive between those events.
+
+Use `block call METHOD [JSON|@file|-]` to call a terminal method, for example `./dist/saurus block call process -b BLOCK_ID`. On servers with the `input` method, `block call input '{"parts":[{"paste":"pwd"},{"key":"enter"}]}'` sends the parts together.
 
 Use `send-key` to trigger single-key Lua bindings, including modified keys. Each key gets a press and a release. Pass `--action press`, `--action repeat` or `--action release` to send just that event. Synthetic keys use a US layout. Quote physical key names so your shell leaves the brackets intact.
 

@@ -13,6 +13,59 @@ import (
 	"golang.org/x/term"
 )
 
+const sendHelp = `Usage: saurus send [-s SESSION] [-w WINDOW] [-b BLOCK] [--submit] [TEXT]
+
+Send TEXT exactly as given. Omit TEXT to read from stdin.
+Use -- before text starting with a dash. A single - sends a literal dash.
+
+      --submit              Paste the text and press Enter, dropping one final LF or CRLF
+      --enter               Append a carriage return to a raw write
+      --json                Print the terminal's reply
+  -S, --server SERVER       Connect to a server address or saved host`
+
+func sendText(args []string, opts map[string]string, in io.Reader) (string, error) {
+	if len(args) > 1 {
+		return "", fmt.Errorf("accepts at most 1 arg(s), received %d", len(args))
+	}
+	for k, v := range opts {
+		switch k {
+		case "-s", "--session", "-w", "--window", "-b", "--block", "-S", "--server",
+			"-C", "--client", "--timeout", "--color", "-v", "--verbose":
+		case "--submit", "--enter", "--json", "--autostart":
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return "", fmt.Errorf("invalid argument %q for %q flag: must be true or false", v, k)
+			}
+			opts[k] = strconv.FormatBool(b)
+		default:
+			return "", fmt.Errorf("unknown flag: %s", k)
+		}
+	}
+	var text string
+	if len(args) == 1 {
+		text = args[0]
+	} else {
+		data, err := io.ReadAll(in)
+		if err != nil {
+			return "", err
+		}
+		text = string(data)
+	}
+	// Check before stripping a terminator. An empty pipe must never submit
+	// a line already at the prompt. A single newline explicitly sends Enter.
+	if text == "" {
+		return "", fmt.Errorf("input must not be empty")
+	}
+	if opts["--submit"] == "true" {
+		if line, ok := strings.CutSuffix(text, "\n"); ok {
+			text = strings.TrimSuffix(line, "\r")
+		}
+	} else if opts["--enter"] == "true" {
+		text += "\r"
+	}
+	return text, nil
+}
+
 const captureHelp = `Usage: saurus capture [-s SESSION] [-w WINDOW] [-b BLOCK] [flags]
 
 Print a terminal's screen and scrollback, ending with a newline.
@@ -149,7 +202,7 @@ func (r *publicClient) blockCLI(sub string, args []string, opts map[string]strin
 	return encoder.Encode(result)
 }
 
-func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []string, keys keyBatch, in io.Reader, out io.Writer) error {
+func (r *publicClient) terminalCLI(verb string, opts map[string]string, text string, keys keyBatch, out io.Writer) error {
 	t, err := r.attachPane(opts, "")
 	if err != nil {
 		return err
@@ -161,22 +214,10 @@ func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []
 	case "capture":
 		return r.captureCLI(sid, bid, opts, out)
 	}
-	text := strings.Join(parts, " ")
-	if text == "-" || len(parts) == 0 {
-		data, err := io.ReadAll(in)
-		if err != nil {
-			return err
-		}
-		text = string(data)
-	}
 	var result M
 	if opts["--submit"] == "true" {
-		text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
 		result, err = r.submit(sid, bid, text)
 	} else {
-		if opts["--enter"] == "true" {
-			text += "\r"
-		}
 		result, err = r.terminal(sid, bid, "write", M{"data": text})
 	}
 	if err == nil && opts["--json"] == "true" {

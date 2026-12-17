@@ -1,9 +1,39 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestSendText(t *testing.T) {
+	for _, tc := range []struct {
+		args        []string
+		stdin, want string
+		submit      bool
+	}{
+		{[]string{"-"}, "ignored", "-", false},
+		{nil, "one\r\n", "one\r\n", false},
+		{nil, "one\r\n", "one", true},
+		{nil, "one\r", "one\r", true},
+		{nil, "one\n\n", "one\n", true},
+		{nil, "\n", "", true},
+	} {
+		opts := map[string]string{}
+		if tc.submit {
+			opts["--submit"] = "true"
+		}
+		got, err := sendText(tc.args, opts, strings.NewReader(tc.stdin))
+		if err != nil || got != tc.want {
+			t.Fatalf("send %+v: got %q, %v", tc, got, err)
+		}
+	}
+	for _, args := range [][]string{nil, {""}, {"one", "two"}} {
+		if _, err := sendText(args, map[string]string{"--submit": "true"}, strings.NewReader("")); err == nil {
+			t.Errorf("unexpected submission for %q", args)
+		}
+	}
+}
 
 func TestSubmitFallback(t *testing.T) {
 	for _, tc := range []struct {
