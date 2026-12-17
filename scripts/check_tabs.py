@@ -1,4 +1,5 @@
-"""Run actual macOS shortcut handlers and shell processes on a private server."""
+"""Run actual macOS shortcut handlers and shell processes on private servers."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import shlex
@@ -6,6 +7,7 @@ import subprocess
 import time
 
 from compare import REX, ROOT, SAURUS, endpoint
+from check_remote_latency import delayed
 from reverse import bridge
 
 
@@ -56,8 +58,8 @@ def pipelined():
         print("100 pipelined close and undo pairs kept the original shell process.")
 
 
-def whole_session_range(server):
-    with endpoint(server) as lab:
+def whole_session_range(server, rtt=0):
+    with endpoint(server) as lab, (delayed(lab, rtt) if rtt else nullcontext(lab.address)) as address:
         for label in ("work", "range"):
             lab("new", label, "--shell=none", "--", "/bin/cat")
         for label in ("B", "C"):
@@ -75,13 +77,13 @@ def whole_session_range(server):
 
         original = terminals()
         env = dict(lab.env, SAURUS_RANGE_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
-                   SAURUS_RANGE_ADDRESS=lab.address)
+                   SAURUS_RANGE_ADDRESS=address)
         result = subprocess.run(
             ["swift", "test", "--skip-build", "--filter", "desktopWholeSessionRange"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
         assert not result.returncode and "desktopWholeSessionRange() passed" in result.stdout, result.stdout[-1400:]
         assert len(original) == 4 and terminals() == original
-        print(f"{Path(server).name} restored both full-range selections with their original order and PIDs.")
+        print(f"{Path(server).name} (+{rtt * 1000:g} ms) restored both selections with their original order and PIDs.")
 
 
 if __name__ == "__main__":
@@ -89,3 +91,4 @@ if __name__ == "__main__":
     check()
     for server in (SAURUS, REX):
         whole_session_range(server)
+    whole_session_range(REX, .120)

@@ -116,9 +116,9 @@ Pane shortcuts include floating windows and skip minimized ones. Directional sho
 
 Press ⇧⌘Return to zoom a tile. You can work in a floating window above it and return to the same zoomed tile. Choosing a different tile restores the split layout.
 
-When you close the last tab in a session, Saurus returns to the most recently used pane still open across connected hosts. Press ⇧⌘T to reopen the tab you closed.
+When you close the last tab in a session, Saurus returns to the most recently used pane still open across connected hosts. Press ⇧⌘T to reopen the tab you closed. If you select every tab with Shift-click and close them together, the first undo brings back the focused tab.
 
-In **Settings → Interface**, set **Closing last tab** to **Keep Session** to keep the session name and its place in the sidebar. Click **New Tab** under that name to start another shell there. The setting also applies when the last shell exits on its own.
+In **Settings → Interface**, set **Closing last tab** to **Keep session** to keep the session name and its place in the sidebar. Click **New Tab** under that name to start another shell there. The setting also applies when the last shell exits on its own.
 
 **Autobalance splits** gives adjacent panes equal widths or heights as you open and close them. Drag a divider or move it with the keyboard to keep a custom size. Drag near the middle to snap to 50%. Run **Balance Splits** in the command palette to reset the tab. To keep exact ratios from commands such as `saurus split --ratio 35`, turn off **Settings → Interface → Splits & Focus → Autobalance splits**.
 

@@ -4,6 +4,7 @@
 import argparse
 import json
 
+from check_action_context import actions
 from check_rex_desktop import desktop, wait_for
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
@@ -110,6 +111,67 @@ def check(server, reference):
                 print("  New Tab reused both retained session IDs", flush=True)
 
 
+def check_others(server, reference):
+    # A quiet foreground process lets the hidden Rex client perform its
+    # own close actions without relying on a visible confirmation dialog.
+    with endpoint(server) as lab:
+        for name in ("Work", "Range"):
+            lab("new", name, "--shell=none", "--", "/bin/cat")
+        for name in ("B", "C", "D"):
+            lab("window", "new", name, "-s", "Range", "--shell=none", "--", "/bin/cat")
+        view = json.loads(lab("session", "inspect", "Range", "--json"))
+        sid = view["session_id"]
+        ids = [w["window_id"] for w in view["windows"]]
+
+        def processes():
+            return [json.loads(lab("block", "call", "process", "-b", w["focused_block_id"]))["child"]["pid"]
+                    for w in view["windows"]]
+
+        def order():
+            if not any(s["session_id"] == sid for s in json.loads(lab("ls", "--json"))["sessions"]):
+                return None
+            current = json.loads(lab("session", "inspect", sid, "--json"))
+            return [ids.index(w["window_id"]) for w in current.get("windows") or []]
+
+        before = processes()
+        with actions(lab, reference) as perform:
+            for keep in (False, True):
+                perform("client.setting.interface.tab_closing.last_tab",
+                        value="keep_session" if keep else "close_session")
+                perform("session.select", session_id=sid, window_id=ids[1])
+                perform("client.tab.close_others")
+                wait_for("Close Other Tabs", lambda: order() == [1])
+                perform("client.tab.close")
+                wait_for("final tab", lambda: order() == ([] if keep else None))
+                for expected in ([1], [1, 3], [1, 2, 3], [0, 1, 2, 3]):
+                    perform("session.undo_close")
+                    wait_for(f"restore {expected}", lambda: order() == expected)
+                assert processes() == before
+        print("  Close Other Tabs and four undos preserved order and all PIDs", flush=True)
+
+
+def check_concurrent_split(server):
+    with endpoint(server) as lab:
+        row = json.loads(lab("new", "Review", "--json", "--shell=none", "--", "/bin/cat"))
+        sid, window = row["session_id"], row["initial_windows"][0]
+        bid = window["block_ids"][0]
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env) as (app, until):
+            app("saurus.subscribe", label="review")
+            until(lambda msg: msg["type"] == "state")
+            # This CLI connection adds a pane after the desktop has
+            # reviewed the original tab, before the close reaches the server.
+            lab("split", "-b", bid, "--shell=none", "--", "/bin/cat")
+            params = dict(session_id=sid, window_id=window["window_id"])
+            pending = app.start("session.close_window", last_tab_blocks=[bid], **params)
+            app.finish(pending, error="conflict")
+            blocks = json.loads(lab("block", "ls", "-s", sid, "--json"))["blocks"]
+            ids = [b["block_id"] for b in blocks]
+            assert len(ids) == 2 and bid in ids
+            app("session.close_window", last_tab_blocks=ids, **params)
+            wait_for("close after renewed review", lambda: sid not in lab("ls", "--json"))
+        print("  A second client's new split survived a stale close", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also compare isolated Rex clients")
@@ -117,4 +179,7 @@ if __name__ == "__main__":
     for executable in (SAURUS, REX):
         if args.reference:
             check(executable, True)
+            check_others(executable, True)
         check(executable, False)
+        check_others(executable, False)
+        check_concurrent_split(executable)
