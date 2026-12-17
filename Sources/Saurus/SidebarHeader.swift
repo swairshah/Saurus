@@ -50,6 +50,10 @@ final class SidebarMoreButton: NSButton {
   weak var workspace: Workspace?
   var layoutMode = SidebarHeaderLayout.compact
 
+  // A borderless NSButton still reserves space for its bezel and limits
+  // the height of the native hit area inside the SwiftUI frame.
+  override var alignmentRectInsets: NSEdgeInsets { .init() }
+  override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 28) }
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

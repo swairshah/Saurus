@@ -151,6 +151,11 @@ extension WorkspaceInteractionTests {
         let center = NSPoint(x: width - (width == 167 ? 24 : 54),
                              y: 492 - WorkspaceChrome.centerY)
         let button = try #require(view.superview?.hitTest(center) as? SidebarMoreButton)
+        #expect(button.bounds.size == NSSize(width: 28, height: 28))
+        for offset in [-12.0, 12.0] {
+          let edge = NSPoint(x: center.x, y: center.y + offset)
+          #expect(view.superview?.hitTest(edge) === button)
+        }
         #expect(!button.mouseDownCanMoveWindow && button.acceptsFirstMouse(for: nil))
         #expect(button.action == #selector(SidebarMoreButton.showMenu))
         // Native menu tracking runs a nested event loop. Exercise it alone
