@@ -47,8 +47,11 @@ end:
 import "C"
 
 import (
+	"bytes"
 	"fmt"
+	"runtime"
 	"strconv"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -203,7 +206,21 @@ func (g *ghostScreen) encodeEvent(key C.GhosttyKey, mods int, base rune, value s
 	if rc != 0 {
 		return nil, fmt.Errorf("could not encode keyboard event")
 	}
-	return buf[:int(n)], nil
+	encoded := buf[:int(n)]
+	// libghostty applies Option-as-Alt and suppresses literal Command
+	// text only when built for macOS. Keep the Mac wire event's meaning
+	// on a Linux server too. Match only the literal legacy encodings so
+	// negotiated key protocols and consumed Option text pass through.
+	if runtime.GOOS != "darwin" && len(text) > 0 {
+		if mods&altMod != 0 && consumed&altMod == 0 && len(text) > 1 && base > 0 &&
+			len(encoded) == len(text)+1 && encoded[0] == 0x1b && bytes.Equal(encoded[1:], text) {
+			return buf[:1+utf8.EncodeRune(buf[1:], base)], nil
+		}
+		if mods&superMod != 0 && bytes.Equal(encoded, text) {
+			return nil, nil
+		}
+	}
+	return encoded, nil
 }
 
 func (g *ghostScreen) paste(text string) ([]byte, error) {

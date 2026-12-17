@@ -62,6 +62,8 @@ func TestKeyboardLayoutInput(t *testing.T) {
 		{"key_y", "shift", "", "a界", 'a', "a界", "\x1b[97;2;97:30028u"},
 		{"key_b", "alt", "alt", "∫", 'b', "∫", "\x1b[98;;8747u"},
 		{"key_b", "alt", "", "∫", 'b', "\x1bb", "\x1b[98;3u"},
+		{"key_b", "shift+alt", "shift", "B", 'b', "\x1bB", "\x1b[98:66;4u"},
+		{"key_z", "super", "", "z", 'z', "", "\x1b[122;9u"},
 		{"key_a", "ctrl+shift", "shift", "A", 'a', "\x1b[97;6u", "\x1b[97:65;6u"},
 		{"key_a", "caps_lock", "", "A", 'a', "A", "\x1b[97;65;65u"},
 		{"control_left", "ctrl", "", "", 0, "", "\x1b[57442;5u"},
