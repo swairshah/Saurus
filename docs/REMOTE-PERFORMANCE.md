@@ -81,6 +81,34 @@ These times end at the helper. The sub-millisecond result measures delivery of a
 | Four panes on Rex Server, then another session, then back | 353, 332, 10 ms |
 | Four panes on Saurus Server, then another session, then back | 201, 174, 8 ms |
 
+## Switching to a session with long scrollback
+
+The [history test](../scripts/check_remote_history.py) prints numbered rows, then waits for input and echoes it. The Mac helper delivers the initial history in a single line of JSON. The reader used to search the entire accumulated line for a newline after every pipe read. It now scans each incoming fragment once.
+
+These are the ranges in milliseconds from requesting a terminal to receiving its encoded history in a Swift test on a local socket. Each row covers two earlier runs and three runs with the new reader. This measures delivery to the Mac app before Ghostty draws the screen.
+
+| Server | Rows | Encoded bytes | Before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Rex Server, Mac build 2440 | 8,000 | 778,788 | 194–195 | 9–10 |
+| Rex Server, Mac build 2440 | 20,000 | 1,946,788 | 1,141–1,142 | 19–20 |
+| Saurus Server | 8,000 | 778,788 | 191 | 5–7 |
+| Saurus Server | 20,000 | 1,946,788 | 1,135–1,136 | 13–14 |
+
+### Packaged Mac apps
+
+Separate runs used private copies of each Mac app with Rex Server build 2440 on local sockets, first without delay and then with a simulated 120 ms round trip. In each run the app switched to three previously unopened sessions with 20,000 lines each. The test sent a scripted key 55 ms after the relay saw the first 100 KiB from the server for each switch. The relay counts bytes before adding the return delay. Both the command to the app and the resulting key to the shell travel through the relay. Each terminal recorded just its own key, exactly once. The initial terminal received none.
+
+| Median of three switches in ms | Selection to 100 KiB | Key to shell | Selection to 100 KiB at 120 ms RTT | Key to shell at 120 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| Saurus `3692b37` | 61.4 | 407.1 | 324.7 | 552.9 |
+| Saurus with the new reader `e2fd892` | 59.4 | 0.8 | 319.2 | 128.5 |
+| Saurus with single-pane scheduling `ea123dc` | 60.4 | 0.8 | 314.9 | 130.6 |
+| Rex | 8.1 | 1.1 | 401.8 | 131.9 |
+
+The largest improvement was in typing during a transfer. Saurus still took longer to start receiving data on the local socket. With the simulated delay, Saurus reached 100 KiB sooner than Rex in these runs. A single pane now checks its measured size against the Ghostty parser on the next main queue turn. Skipping the 16 ms timer for collecting split panes had little effect on these measurements.
+
+The [Ghostty viewport check](../Tests/RemoteTerminalTests.swift) uses a hidden native Mac window on a separate 120 ms relay. For 20,000 lines, the last prompt appeared in the viewport text 369 ms after selection on Rex Server and 227 ms on Saurus Server. The test then pasted `next` and saw exactly one echo at 496 ms and 368 ms from selection, respectively. These checks exclude physical keyboard, display and real network latency.
+
 ## Typing on the first visit to a session
 
 The [first input test](../scripts/check_cold_input.py) switches to an existing session whose terminals have never been displayed by this client. It sends three characters to each pane while the display connections open. Each remote process records the time and terminal dimensions as it reads each character, then echoes it. Both processes and the helper run on the same Mac, using a common clock and a relay with a 120 ms round trip to Rex Server build 2440.
@@ -180,6 +208,9 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 ```sh
 python3 scripts/check_remote_startup.py --large --packaged
 python3 scripts/check_remote_latency.py
+python3 scripts/check_remote_history.py
+python3 scripts/check_remote_history.py --desktop
+python3 scripts/check_remote_history.py --desktop --rtt-ms 120
 python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
