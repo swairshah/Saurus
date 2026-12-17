@@ -233,8 +233,7 @@ let preferences = [
     ["off", "swipe", "option_swipe"]),
   Preference("terminal.typography.style", "Terminal font style", ""),
   Preference("terminal.advanced_fonts.fallback_fonts", "Fallback fonts (comma separated)", ""),
-  Preference(
-    "terminal.advanced_fonts.character_spacing_unit", "Character spacing unit", "px", ["px", "%"]),
+  TerminalSpacing.units,
   Preference("terminal.advanced_fonts.bold_face", "Bold face", ""),
   Preference("terminal.advanced_fonts.italic_face", "Italic face", ""),
   Preference("terminal.advanced_fonts.bold_italic_face", "Bold italic face", ""),
@@ -282,7 +281,7 @@ let preferences = [
   Preference("notifications.activity.system_notifications", "Show system notifications", "false"),
   Preference("notifications.macos.terminal_notifications", "Show terminal notifications", "false"),
   Preference(TerminalTypography.heightKey, "Line height (%)", "0", [], TerminalTypography.heights),
-  Preference("terminal.advanced_fonts.character_spacing", "Character spacing", "0", [], -3...10),
+  TerminalSpacing.setting,
   Preference("terminal.advanced_fonts.ligatures", "Use ligatures", "true"),
   Preference("terminal.advanced_fonts.synthesize", "Synthesize missing styles", "true"),
   Preference("terminal.colors.contrast", "Minimum contrast", "3", [], 1...21),
@@ -437,6 +436,13 @@ extension Workspace {
     var value = key == "general.client.label" ? Self.clientLabelText(input) : input
     if let opacity = InactivePaneOpacity(rawValue: key) { value = opacity.text(input) }
     switch key {
+    case TerminalSpacing.setting.id:
+      guard let amount = Double(input), amount.isFinite else { return }
+      value = TerminalSpacing(amount: amount, unit: terminalSpacing.unit).number
+    case TerminalSpacing.units.id:
+      let adjusted = TerminalSpacing(amount: terminalSpacing.amount, unit: input)
+      prefs[TerminalSpacing.setting.id] = adjusted.number
+      value = adjusted.unit
     case UndoCloseTime.key:
       value = String(UndoCloseTime.seconds(input))
     case TerminalTypography.heightKey:
@@ -489,10 +495,18 @@ extension Workspace {
     var value = args["value"].map { String(describing: $0) } ?? ""
     if item.id == AppearanceMode.key && value == "system" { value = AppearanceMode.system.rawValue }
     if let b = args["value"] as? Bool, item.toggle { value = String(b) }
-    if item.id == "terminal.advanced_fonts.character_spacing", let raw = args["value"] as? String {
-      guard let spacing = ClientActions.spacing(raw) else { return }
-      if let unit = spacing.unit { prefs["terminal.advanced_fonts.character_spacing_unit"] = unit }
-      value = String(spacing.amount)
+    if item.id == TerminalSpacing.setting.id {
+      if args.isEmpty {
+        input(item.title, value: terminalSpacing.label) { self.change(item, ["value": $0]) }
+        return
+      }
+      guard let spacing = TerminalSpacing(action: args.text("value")) else {
+        show(TerminalSpacing.guidance)
+        return
+      }
+      prefs[TerminalSpacing.units.id] = spacing.unit
+      setPreference(item, spacing.number)
+      return
     }
     if item.id == "terminal.colors.contrast", args.isEmpty || args["value"] is Bool {
       let enabled = args["value"] as? Bool ?? (current == "1")
@@ -578,6 +592,8 @@ struct PreferenceRow: View {
       LabeledContent(item.title) { UndoCloseControl(ws: ws) }
     } else if item.id == TerminalTypography.heightKey {
       LabeledContent(item.title) { LineHeightControl(ws: ws) }
+    } else if item.id == TerminalSpacing.setting.id {
+      LabeledContent(item.title) { CharacterSpacingControl(ws: ws) }
     } else if let opacity = InactivePaneOpacity(rawValue: item.id) {
       LabeledContent(item.title) {
         Slider(value: Binding(

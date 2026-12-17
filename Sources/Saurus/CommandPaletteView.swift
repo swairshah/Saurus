@@ -180,7 +180,9 @@ struct CommandPaletteView: View {
         if row.block == nil && !row.subtitle.isEmpty {
           Text(row.subtitle).font(.caption).lineLimit(1).opacity(0.67)
         }
-        if let preference, !preference.options.isEmpty || preference.limits != nil {
+        if preference?.id == TerminalSpacing.setting.id {
+          Text(ws.terminalSpacing.label).font(.system(size: 12)).opacity(0.58)
+        } else if let preference, !preference.options.isEmpty || preference.limits != nil {
           Text(preference.choiceTitle(ws.option(preference.id)))
             .font(.system(size: 12)).lineLimit(1).opacity(0.58).frame(maxWidth: 98, alignment: .trailing)
         }

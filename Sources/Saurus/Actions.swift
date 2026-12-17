@@ -615,6 +615,9 @@ extension Workspace {
       if let value = payload.text(field).nonempty { args[field] = value }
     }
     guard ClientActions.accepts(action, args) else {
+      if action == TerminalSpacing.setting.action, args["value"] is String {
+        return decline("invalid_value", TerminalSpacing.guidance)
+      }
       return decline("bad_request", "Invalid or missing arguments for \(action).")
     }
     func unavailable() {

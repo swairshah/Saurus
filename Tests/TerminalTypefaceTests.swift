@@ -44,6 +44,39 @@ private func saveTypographyDefaults() -> () -> Void {
   #expect(ws.size == 12 && ws.option(TerminalTypography.heightKey) == "0")
 }
 
+@Test @MainActor func terminalCharacterSpacing() throws {
+  _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
+  let ws = Workspace()
+  ws.prefs = [:]
+  let item = TerminalSpacing.setting
+  for (input, expected) in [
+    ("24.5%", "24.5%"), ("100%", "100%"), ("2", "2"), ("-5px", "-5"),
+    ("20px", "20"), ("-50%", "-50%"), ("1.25%", "1.25%"),
+  ] {
+    ws.perform(item.action, ["value": input])
+    #expect(ws.characterSpacing == expected)
+    #expect(ws.controller.lastConfigurationIssue == nil)
+    #expect(ws.controller.renderedConfig.contains("adjust-cell-width = " + expected))
+  }
+  #expect(Workspace().characterSpacing == "1.25%")
+  ws.perform(item.action, ["value": "105%"])
+  #expect(ws.characterSpacing == "1.25%")
+  ws.change(item, [:])
+  #expect(ws.palette?.text == "1.25%")
+  ws.palette?.accept?("35%")
+  #expect(ws.characterSpacing == "35%")
+  ws.setPreference(TerminalSpacing.units, "px")
+  #expect(ws.characterSpacing == "20")
+  ws.setPreference(item, "-3.2")
+  #expect(ws.characterSpacing == "-3")
+  ws.setPreference(TerminalSpacing.units, "%")
+  ws.setPreference(item, "5.25")
+  #expect(ws.characterSpacing == "5.25%")
+  #expect(ws.previewCharacterSpacing > 0)
+}
+
 @Test @MainActor func variableTerminalWeight() throws {
   _ = NSApplication.shared
   let restore = saveTypographyDefaults()

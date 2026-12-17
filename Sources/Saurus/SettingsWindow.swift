@@ -249,8 +249,9 @@ struct Preferences: View {
     )
     let showAPI = matches("Local API URL copy server address endpoint unix socket path")
     let hits = settingsPreferences.filter { item in
-      if item.id == CursorShader.enabled.id { return false }
+      if item.id == CursorShader.enabled.id || item.id == TerminalSpacing.units.id { return false }
       return item.matchesSearch(filter)
+        || (item.id == TerminalSpacing.setting.id && TerminalSpacing.units.matchesSearch(filter))
         || (item.id == CursorShader.effect.id && CursorShader.enabled.matchesSearch(filter))
         || (item.id == AppearanceMode.key && matches("Auto System Theme Follow macOS Light Dark Color scheme"))
     }

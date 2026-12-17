@@ -1,6 +1,78 @@
 import AppKit
 import SwiftUI
 
+// The public action takes one string. Saved profiles keep the unit separately
+// so switching it in Settings also updates the sample and every open pane.
+struct TerminalSpacing: Equatable {
+  static let setting = Preference("terminal.advanced_fonts.character_spacing", "Character spacing", "0")
+  static let units = Preference(
+    "terminal.advanced_fonts.character_spacing_unit", "Character spacing unit", "px", ["px", "%"])
+  static let guidance = "Use whole pixels from −5 to 20 or a percentage from −50% to 100%."
+
+  let amount: Double
+  let unit: String
+  var range: ClosedRange<Double> { Self.limits(unit) }
+  var number: String { Int(exactly: amount).map { String($0) } ?? String(amount) }
+  var ghostty: String { number + (unit == "%" ? "%" : "") }
+  var label: String { number + unit }
+
+  private static func limits(_ unit: String) -> ClosedRange<Double> {
+    unit == "%" ? -50...100 : -5...20
+  }
+
+  // A bare number always selects pixels, even after a percentage. A space
+  // before "px" is allowed. The percent sign must touch its number.
+  init?(action raw: String) {
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    unit = text.hasSuffix("%") ? "%" : "px"
+    if unit == "%" {
+      text.removeLast()
+    } else if text.hasSuffix("px") {
+      text = text.dropLast(2).trimmingCharacters(in: .whitespaces)
+    }
+    guard let value = Double(text), value.isFinite, Self.limits(unit).contains(value),
+      unit == "%" || value == value.rounded()
+    else { return nil }
+    amount = value
+  }
+
+  // Clamp a slider, a unit conversion or a legacy preference to a usable
+  // grid. Scripted values outside the same bounds are rejected above.
+  init(amount raw: Double, unit: String) {
+    self.unit = unit == "%" ? "%" : "px"
+    let limits = Self.limits(self.unit)
+    let value = raw.isFinite ? min(limits.upperBound, max(limits.lowerBound, raw)) : 0
+    amount = self.unit == "%" ? value : value.rounded()
+  }
+}
+
+struct CharacterSpacingControl: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    let spacing = ws.terminalSpacing
+    let number = Binding<Double>(
+      get: { ws.terminalSpacing.amount },
+      set: { ws.setPreference(TerminalSpacing.setting, String($0)) })
+    let unit = Binding<String>(
+      get: { ws.terminalSpacing.unit },
+      set: { ws.setPreference(TerminalSpacing.units, $0) })
+    HStack(spacing: 8) {
+      Slider(
+        value: Binding(get: { number.wrappedValue }, set: { number.wrappedValue = $0.rounded() }),
+        in: spacing.range
+      )
+        .frame(minWidth: 70, maxWidth: 124)
+        .accessibilityLabel("Character spacing").accessibilityValue(spacing.label)
+      TextField("Character spacing", value: number, format: .number.grouping(.never))
+        .labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+        .frame(width: 63)
+      SettingsMenu(item: TerminalSpacing.units, value: unit).frame(width: 44, alignment: .trailing)
+    }
+    .help(TerminalSpacing.guidance)
+    .contextMenu { Button("Reset Character Spacing") { number.wrappedValue = 0 } }
+  }
+}
+
 enum TerminalTypography {
   static let defaultSize = 12.0
   static let sizes = 8.0...64.0
@@ -78,17 +150,19 @@ extension Workspace {
   var textContrast: Double {
     max(enabled("terminal.colors.palette") ? 3 : 1, metric("terminal.colors.contrast"))
   }
-  var characterSpacing: String {
-    option("terminal.advanced_fonts.character_spacing")
-      + (option("terminal.advanced_fonts.character_spacing_unit") == "%" ? "%" : "")
+  var terminalSpacing: TerminalSpacing {
+    TerminalSpacing(
+      amount: Double(prefs[TerminalSpacing.setting.id] ?? "") ?? 0,
+      unit: prefs[TerminalSpacing.units.id] ?? "px")
   }
+  var characterSpacing: String { terminalSpacing.ghostty }
   var previewCharacterSpacing: Double {
-    let value = metric("terminal.advanced_fonts.character_spacing")
-    if option("terminal.advanced_fonts.character_spacing_unit") == "%" {
+    let spacing = terminalSpacing
+    if spacing.unit == "%" {
       let face = typeface.preview(size: size)
-      return value * ("0" as NSString).size(withAttributes: [.font: face]).width / 100
+      return spacing.amount * ("0" as NSString).size(withAttributes: [.font: face]).width / 100
     }
-    return value / (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
+    return spacing.amount / (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
   }
 }
 
@@ -104,9 +178,11 @@ extension Preferences {
     let render = ws.option(path + "bold_italic")
     return scroll {
       card {
-        row(path + "character_spacing")
-        Divider()
-        row(path + "character_spacing_unit")
+        HStack {
+          Text(TerminalSpacing.setting.title)
+          Spacer(minLength: 4)
+          CharacterSpacingControl(ws: ws)
+        }.frame(minHeight: 38)
         Divider()
         row(path + "ligatures")
         Divider()
