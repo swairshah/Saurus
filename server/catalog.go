@@ -126,7 +126,7 @@ upload_begin +ref path +roots:integer +entries:integer +size:integer
 // terminal client is still not the local server administrator.
 func localMethod(method string) bool {
 	switch method {
-	case "server.plugin_restart", "saurus.plugins", "saurus.rexd", "server.stop", "server.config_reload", "server.apple.privacy_status", "server.apple.grant_file_access", "saurus.origins", "saurus.tailnet.policy":
+	case "server.plugin_restart", "saurus.plugins", "saurus.rexd", "saurus.agent_resume", "server.stop", "server.config_reload", "server.apple.privacy_status", "server.apple.grant_file_access", "saurus.origins", "saurus.tailnet.policy":
 		return true
 	}
 	return strings.HasPrefix(method, "server.tailscale.") || strings.HasPrefix(method, "server.pairing.")

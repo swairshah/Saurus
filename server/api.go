@@ -102,6 +102,8 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	switch method {
 	case "client.perform":
 		return d.beginPerform(peer, p).wait()
+	case "saurus.agent_resume":
+		return d.agentResume(peer, p)
 	case "saurus.rexd":
 		return d.automation.control(peer, str(p, "operation"))
 	case "saurus.wait":

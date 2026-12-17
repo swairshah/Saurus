@@ -136,6 +136,14 @@ func (b *Block) liveProgram(book *resumeBook) *liveCommand {
 	if b.resume == nil && !book.detect {
 		return nil
 	}
+	live := b.inspectForeground(pid, book)
+	if live != nil && b.resume != nil {
+		live.cwd, live.report = b.resume.Cwd, b.resume
+	}
+	return live
+}
+
+func (b *Block) inspectForeground(pid int, book *resumeBook) *liveCommand {
 	owner := b.foregroundOwner(pid)
 	if owner == nil {
 		return nil
@@ -157,13 +165,10 @@ func (b *Block) liveProgram(book *resumeBook) *liveCommand {
 	if sameProgram(cwd, b.Cwd) {
 		cwd = b.Cwd
 	}
-	if b.resume != nil {
-		cwd = b.resume.Cwd
-	}
 	if !filepath.IsAbs(cwd) {
 		return nil
 	}
-	return &liveCommand{pid, owner, args, cwd, env, b.resume}
+	return &liveCommand{pid, owner, args, cwd, env, nil}
 }
 
 func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {

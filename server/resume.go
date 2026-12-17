@@ -25,6 +25,7 @@ type Resume struct {
 	Argv  []string `json:"argv"`
 	Cwd   string   `json:"cwd"`
 	Clear bool     `json:"clear,omitempty"`
+	hook  bool     // A native report takes precedence over a SessionStart fallback.
 }
 
 var resumeKey = regexp.MustCompile(`^[a-z]{1,32}$`)

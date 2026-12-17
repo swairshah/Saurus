@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// SessionStart hooks run detached from the agent's controlling terminal.
+// Send only the two IDs to this machine's server. Never follow a home server
+// setting, start a daemon, or turn an unavailable server into a hook failure.
+func reportAgentSession(input io.Reader, block string) {
+	var event struct {
+		Name string `json:"hook_event_name"`
+		ID   string `json:"session_id"`
+	}
+	if json.NewDecoder(io.LimitReader(input, 64<<10)).Decode(&event) != nil ||
+		event.Name != "SessionStart" || !identifiers["uuid"].MatchString(event.ID) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	dialer := websocket.Dialer{NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())
+	}}
+	conn, err := upgradeControl(ctx, "http://localhost", dialer)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if _, err = welcomeClient(ctx, conn); err != nil {
+		return
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	_, _ = publicConnection(conn, "").call("saurus.agent_resume", M{"block_id": block, "conversation_id": event.ID})
+}
+
+// Start at the kernel's Unix socket peer PID. Only the hook's own shell
+// wrappers may sit between the helper and the foreground program. A nested
+// agent, pipeline or another pane cannot replace the foreground conversation.
+func agentHookParent(helper, foreground int) bool {
+	if helper <= 1 || foreground <= 1 || helper == foreground {
+		return false
+	}
+	pid, _ := processDetails(helper)
+	for depth := 0; pid > 1 && depth < 8; depth++ {
+		if pid == foreground {
+			return true
+		}
+		parent, info := processDetails(pid)
+		if info["user_id"] != os.Geteuid() || !resumeShell(str(info, "path")) {
+			return false
+		}
+		pid = parent
+	}
+	return false
+}
+
+// Only the foreground executable and an allowlisted UUID select the command.
+// Never run a command, cwd, environment or launch flags from the hook JSON.
+func (live *liveCommand) agentCommand(id string) []string {
+	if !identifiers["uuid"].MatchString(id) || len(live.argv) == 0 {
+		return nil
+	}
+	path := str(live.owner, "path")
+	script := scriptProgram(path, live.argv, live.cwd)
+	for _, name := range []string{"claude", "codex"} {
+		program := resolveProgram(name, live.env["PATH"])
+		args := live.argv[1:]
+		if !sameProgram(program, path) {
+			if !sameProgram(program, script) {
+				continue
+			}
+			args = args[1:]
+		}
+		if name == "claude" {
+			if slices.Contains(args, "-p") || slices.Contains(args, "--print") {
+				return nil
+			}
+			return []string{name, "--resume", id}
+		}
+		if slices.Contains(args, "exec") || slices.Contains(args, "e") || slices.Contains(args, "review") {
+			return nil
+		}
+		return []string{name, "resume", id}
+	}
+	return nil
+}
+
+func (d *Server) agentResume(peer *Peer, p M) (M, error) {
+	if peer == nil || peer.local == nil || peer.remote != nil || peer.origin != "" {
+		return nil, &requestError{"forbidden", "agent hooks require the local server socket", 403}
+	}
+	helper, _ := peer.local["pid"].(int)
+	d.Lock()
+	defer d.Unlock()
+	b := d.blocks[str(p, "block_id")]
+	if b == nil || b.Creator != terminal || b.held || b.closed || b.Exited || b.token == "" ||
+		d.opts.noRestore || d.stopping || d.config == nil || d.configError != "" {
+		return M{}, nil
+	}
+	pid := b.foreground()
+	if b.resume != nil && b.resume.PID == pid && !b.resume.hook {
+		return M{}, nil
+	}
+	if !agentHookParent(helper, pid) {
+		return M{}, nil
+	}
+	live := b.inspectForeground(pid, &d.config.resume)
+	if live == nil {
+		return M{}, nil
+	}
+	argv := live.agentCommand(str(p, "conversation_id"))
+	if argv == nil {
+		return M{}, nil
+	}
+	b.resume = &Resume{PID: pid, Time: time.Now().Unix(), Argv: argv, Cwd: live.cwd, hook: true}
+	d.checkProgram(b, false)
+	return M{}, nil
+}

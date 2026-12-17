@@ -44,7 +44,13 @@ func skillContext(event string, names bool) error {
 	if os.Getenv("SAURUS_BLOCK") == "" {
 		return nil
 	}
-	// Do not read, log or forward the user's prompt or terminal content.
+	// UserPromptSubmit never reads stdin. Only a session start in a
+	// restorable pane needs the agent's conversation identifier.
+	if event == "SessionStart" && os.Getenv("OSC7577_TOKEN") != "" {
+		if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
+			reportAgentSession(os.Stdin, os.Getenv("SAURUS_BLOCK"))
+		}
+	}
 	context := "This is a Saurus terminal. Use saurus whoami --json to find the current pane. Never send input into the pane running this agent."
 	if event == "SessionStart" && names {
 		context += " Name an unnamed session after the task with saurus session rename NAME. Preserve existing labels."
