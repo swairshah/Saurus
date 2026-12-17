@@ -90,6 +90,7 @@ type shortcut struct {
 	mode, action, source string
 	keys                 []string
 	args                 any
+	hasArgs              bool
 	builtin              bool
 }
 
@@ -98,14 +99,14 @@ func (b shortcut) row() M {
 	if b.mode != "" {
 		v["mode"] = b.mode
 	}
-	if b.args != nil {
+	if b.args != nil || b.hasArgs {
 		v["args"] = b.args
 	}
 	return v
 }
 
 func (b shortcut) path() string {
-	key := strings.Join(b.keys, ">")
+	key := strings.Join(b.keys, " ")
 	if b.mode != "" {
 		return b.mode + "/" + key
 	}
@@ -131,7 +132,7 @@ func (t *shortcutTable) warn(b shortcut, message string) {
 	}
 	w := M{"severity": "warning", "source": b.source, "message": message}
 	if len(b.keys) > 0 {
-		w["key"] = strings.Join(b.keys, ">")
+		w["key"] = strings.Join(b.keys, " ")
 	}
 	if b.action != "" {
 		w["action"] = b.action
@@ -148,7 +149,12 @@ func (t *shortcutTable) mode(name string) *keyMode {
 	}
 	return t.modes[name]
 }
-func (t *shortcutTable) apply(op string, b shortcut) error {
+func (t *shortcutTable) duplicate(b shortcut, previous string) {
+	t.warn(b, fmt.Sprintf("%q is already bound to %q at %s, so the duplicate at %s is ignored",
+		b.path(), b.action, previous, b.source))
+}
+
+func (t *shortcutTable) apply(op string, b shortcut, seen map[string]bool) error {
 	if b.mode != "" && (!modeName.MatchString(b.mode) || b.mode == "root") {
 		return badRequest("invalid mode name")
 	}
@@ -192,6 +198,16 @@ func (t *shortcutTable) apply(op string, b shortcut) error {
 	if b.action == "" {
 		return badRequest("binding requires action")
 	}
+	if seen != nil {
+		// Canonicalize before comparison. An identical action in another
+		// layer or with different arguments is a separate binding.
+		id := string(encoded([]any{b.mode, b.keys, b.action, b.hasArgs, b.args}))
+		if seen[id] {
+			t.duplicate(b, b.source)
+			return nil
+		}
+		seen[id] = true
+	}
 	if b.mode != "" {
 		t.mode(b.mode)
 	}
@@ -222,11 +238,10 @@ func (t *shortcutTable) script(r *Runtime) error {
 				}
 			}
 			if op == "duplicate" {
-				t.warn(b, fmt.Sprintf("%q is already bound to %q at %s, so the duplicate at %s is ignored",
-					b.path(), b.action, entry["previous"], b.source))
+				t.duplicate(b, str(entry, "previous"))
 				continue
 			}
-			if e := t.apply(op, b); e != nil {
+			if e := t.apply(op, b, nil); e != nil {
 				return e
 			}
 		}
@@ -240,18 +255,20 @@ func (t *shortcutTable) layers(rows []M, names map[string]bool, builtin bool) er
 			return badRequest("expected a unique layer name without a colon")
 		}
 		names[name] = true
+		seen := map[string]bool{}
 		for _, field := range []string{"removals", "bindings"} {
 			op := "bind"
 			if field == "removals" {
 				op = "remove"
 			}
 			for _, entry := range asMaps(layer, field) {
-				b := shortcut{mode: str(entry, "mode"), action: str(entry, "action"), args: entry["args"], source: name, builtin: builtin}
+				b := shortcut{mode: str(entry, "mode"), action: str(entry, "action"), source: name, builtin: builtin}
+				b.args, b.hasArgs = entry["args"]
 				for _, key := range list(entry, "keys") {
 					value, _ := key.(string)
 					b.keys = append(b.keys, value)
 				}
-				if err := t.apply(op, b); err != nil {
+				if err := t.apply(op, b, seen); err != nil {
 					return err
 				}
 			}
@@ -279,13 +296,23 @@ func (t *shortcutTable) finish(result M, checks bool, validators map[string]*act
 				}
 			}
 		}
+		bindings = append(bindings, b.row())
+	}
+	// Report empty modes in declaration order, before sorting the output
+	// by name. A blocked fallback key isn't an executable binding.
+	for _, name := range t.order {
+		m := t.modes[name]
+		if !used[name] && m.source != "" {
+			t.warn(shortcut{source: m.source, mode: name}, fmt.Sprintf("mode %q is declared but nothing is bound in it", name))
+		}
+	}
+	for _, b := range t.entries {
 		if b.action == "client.mode.enter" {
 			a, _ := b.args.(M)
-			if name := str(a, "name"); t.modes[name] == nil {
-				t.warn(b, fmt.Sprintf("unknown mode %q", name))
+			if name, ok := a["name"].(string); ok && t.modes[name] == nil {
+				t.warn(b, fmt.Sprintf("mode %q is not defined", name))
 			}
 		}
-		bindings = append(bindings, b.row())
 	}
 	first := map[string]shortcut{}
 	warned := map[string]bool{}
@@ -295,7 +322,13 @@ func (t *shortcutTable) finish(result M, checks bool, validators map[string]*act
 			first[k] = b
 		} else if (len(b.keys) > 1) != (len(top.keys) > 1) && !warned[k] {
 			b.builtin = b.builtin && top.builtin
-			t.warn(b, fmt.Sprintf("a higher binding for %q hides this binding", b.keys[0]))
+			if len(b.keys) == 1 {
+				t.warn(b, fmt.Sprintf("%q (%s) cannot fire, because key sequence %q is bound above it (%s)",
+					b.path(), b.source, top.path(), top.source))
+			} else {
+				t.warn(b, fmt.Sprintf("key sequence %q (%s) cannot start, because %q is bound to %q above it (%s)",
+					b.path(), b.source, top.path(), top.action, top.source))
+			}
 			warned[k] = true
 		}
 	}
@@ -305,9 +338,6 @@ func (t *shortcutTable) finish(result M, checks bool, validators map[string]*act
 		row := M{"name": name, "exclusive": m.exclusive}
 		if len(m.blocked) > 0 {
 			row["blocked"] = m.blocked
-		}
-		if !used[name] && m.source != "" && len(m.blocked) == 0 {
-			t.warn(shortcut{source: m.source, mode: name}, fmt.Sprintf("mode %q is declared but nothing is bound in it", name))
 		}
 		modes = append(modes, row)
 	}

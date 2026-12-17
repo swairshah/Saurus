@@ -88,3 +88,74 @@ rex.bind("cmd+k", function() return true end)`
 		}
 	}
 }
+
+func TestKeymapLayerIdentity(t *testing.T) {
+	f := setup(t)
+	request := M{
+		"defaults": []M{{"name": "app", "bindings": []M{
+			{"keys": []string{"ctrl+g"}, "action": "a"},
+			{"keys": []string{"Ctrl+G"}, "action": "a"},
+		}}},
+		"overrides": []M{{"name": "settings", "bindings": []M{
+			{"keys": []string{"ctrl+g"}, "action": "a"},
+			{"keys": []string{"ctrl+g"}, "action": "b"},
+			{"keys": []string{"Control+G"}, "action": "a"},
+			{"keys": []string{"ctrl+g"}, "action": "a", "args": nil},
+			{"keys": []string{"ctrl+g"}, "action": "a", "args": M{}},
+			{"keys": []string{"ctrl+g"}, "action": "a", "args": M{"n": 1}},
+			{"keys": []string{"ctrl+g"}, "action": "a", "args": M{"n": 1}},
+			{"keys": []string{"ctrl+g"}, "action": "a", "args": M{"n": 2}},
+		}}},
+	}
+	result := f.call("client.keymap", request)
+	rows := asMaps(result, "bindings")
+	if len(rows) != 7 || rows[6]["source"] != "app" || rows[5]["source"] != "settings" ||
+		rows[4]["action"] != "b" || rows[3]["args"] != nil || !reflect.DeepEqual(rows[2]["args"], M{}) ||
+		num(obj(rows[1], "args"), "n", 0) != 1 || num(obj(rows[0], "args"), "n", 0) != 2 {
+		t.Fatal(rows)
+	}
+	if _, explicit := rows[3]["args"]; !explicit {
+		t.Fatal("explicit null argument lost")
+	}
+	if _, present := rows[5]["args"]; present {
+		t.Fatal("absent argument now present")
+	}
+	warnings := asMaps(result, "diagnostics")
+	if len(warnings) != 2 || warnings[0]["source"] != "settings" || warnings[1]["source"] != "settings" {
+		t.Fatal(warnings)
+	}
+}
+
+func TestKeymapConflictDiagnostics(t *testing.T) {
+	f := setup(t)
+	const source = `rex.mode("tools")
+rex.mode("empty")
+rex.unbind("empty/j")
+rex.bind("tools/a>x", "jump")
+rex.bind("tools/a>y", "select")
+rex.bind("ctrl+g>n", "next")
+rex.bind("ctrl+g>p", "previous")
+rex.bind("m", "client.mode.enter", {name="missing"})
+rex.bind("a", "client.mode.enter")`
+	if err := os.WriteFile(configPath(), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	result := f.call("client.keymap", M{
+		"defaults": []M{{"name": "app", "bindings": []M{
+			{"keys": []string{"ctrl+g"}, "action": "go"},
+		}}},
+		"overrides": []M{{"name": "settings", "bindings": []M{
+			{"mode": "tools", "keys": []string{"a"}, "action": "add"},
+		}}},
+	})
+	want := []M{
+		{"severity": "warning", "mode": "empty", "source": "init.lua:2", "message": `mode "empty" is declared but nothing is bound in it`},
+		{"severity": "warning", "source": "init.lua:8", "action": "client.mode.enter", "key": "m", "message": `mode "missing" is not defined`},
+		{"severity": "warning", "source": "init.lua:5", "mode": "tools", "action": "select", "key": "a y", "message": `key sequence "tools/a y" (init.lua:5) cannot start, because "tools/a" is bound to "add" above it (settings)`},
+		{"severity": "warning", "source": "app", "action": "go", "key": "ctrl+g", "message": `"ctrl+g" (app) cannot fire, because key sequence "ctrl+g p" is bound above it (init.lua:7)`},
+	}
+	if got := asMaps(result, "diagnostics"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("diagnostics: %v", got)
+	}
+}
