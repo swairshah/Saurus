@@ -631,20 +631,23 @@ struct CopyOverlay: View {
     let size = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
     let font = ws.typeface.preview(size: size)
     let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
-    let tracking =
-      grid.map { CGFloat($0.cellWidthPixels) / scale - advance } ?? ws.previewCharacterSpacing
+    let cell = grid.map { CGFloat($0.cellWidthPixels) / scale } ?? advance + ws.previewCharacterSpacing
     let height = grid.map { CGFloat($0.cellHeightPixels) / scale }
+      ?? ceil(font.ascender - font.descender + font.leading)
+    let smoothing = ws.enabled("terminal.advanced_fonts.smoothing")
+    let ligatures = ws.enabled("terminal.advanced_fonts.ligatures")
     let vertical = ws.metric("interface.pane_padding.vertical")
     let horizontal = ws.metric("interface.pane_padding.horizontal")
     let anchor = ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0
     let solid = active && !ws.search
     return VStack(alignment: .leading, spacing: 0) {
       ForEach(buffer.top..<min(buffer.lines.count, buffer.top + buffer.page), id: \.self) { i in
-        Text(row(i, colors, solidCursor: solid)).font(Font(font)).tracking(tracking).lineLimit(1).fixedSize()
+        CopyGlyphLine(
+          text: row(i, colors, solidCursor: solid), font: font,
+          foreground: colors.foreground, cell: cell, smoothing: smoothing, ligatures: ligatures)
           .frame(height: height)
           .overlay(alignment: .leading) {
             if !solid && i == buffer.cursor.row {
-              let cell = advance + tracking
               let width = buffer.lines[i].dropFirst(buffer.cursor.col).first.map(TerminalCells.width) ?? 1
               Rectangle().strokeBorder(colors.cursor, lineWidth: 1)
                 .frame(width: cell * CGFloat(width))
@@ -655,7 +658,6 @@ struct CopyOverlay: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(alignment: .leading) {
             if let cells = buffer.selectedCells(i) {
-              let cell = advance + tracking
               let start = cells.lowerBound == 0 ? 0 : horizontal + cell * CGFloat(cells.lowerBound)
               let edge = cells.upperBound >= buffer.columns
               let width = horizontal + cell * CGFloat(cells.upperBound) - start

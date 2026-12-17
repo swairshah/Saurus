@@ -151,6 +151,8 @@ private func saveTypographyDefaults() -> () -> Void {
     let span = row[row.startIndex..<end]
     let font = expected.map { Font.custom($0, fixedSize: colors.pointSize) }
     #expect(span.font == font)
+    #expect(span[CopyFontName.self] == expected)
+    #expect(row[end..<row.endIndex][CopyFontName.self] == nil)
     #expect(row[end..<row.endIndex].font == nil)
     #expect(span.inlinePresentationIntent == nil)
   }

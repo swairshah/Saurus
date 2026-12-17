@@ -170,6 +170,7 @@ extension TerminalSelectionColors {
     var intent: InlinePresentationIntent = []
     if let name = styles.customName(bold: style.bold, italic: style.italic) {
       row[range].font = Font.custom(name, fixedSize: pointSize)
+      row[range][CopyFontName.self] = name
     } else {
       if style.bold && styles.bold { intent.insert(.stronglyEmphasized) }
       if style.italic && styles.italic { intent.insert(.emphasized) }
