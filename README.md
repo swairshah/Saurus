@@ -398,7 +398,7 @@ end
 
 Open the session switcher with ⌘K, the command palette with ⇧⌘P, or Activity with ⌘. when using horizontal tabs. Return opens the highlighted row. In the command palette and session switcher, Escape clears a search first, then returns to the previous list or closes the picker. Escape also cancels a pending key sequence. To keep J and K available for filtering, use `/ctrl+j` and `/ctrl+k` in the bindings. Clicking outside these lists or Insert Path dismisses the list and sends the click to the item underneath.
 
-A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
+A function binding receives `ctx, ev`. Read the current pane, session and client from `ctx.block_id`, `ctx.session_id` and `ctx.client_id`. The corresponding `rex` globals are unset during a key callback. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
 
 Callbacks run in the local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. For example, this binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
 
@@ -413,6 +413,8 @@ end)
 ```
 
 Declare actions, modes, event handlers and named shortcuts when the file loads. After loading, you can change the functions bound to an existing shortcut using `rex.bind` and `rex.unbind`. The current keypress finishes with its original list of functions. Changes apply to subsequent presses. Use `rex.client.perform` inside a key callback. Only named actions can queue client actions for their caller.
+
+A client can use `client.set_script` to install keyboard callbacks for its connection. These scripts have string, table, math and JSON helpers. Put code that needs file access, `require`, `rex.exec` or `rex.ui` in the server configuration. If a client sends a script that fails to load, the server keeps its previous bindings.
 
 For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
 
@@ -466,6 +468,12 @@ Use `saurus open https://example.org` or `saurus open report.pdf` to send links 
 When a sign-in page from a remote host redirects to a local port, Saurus can send the browser’s reply back to the remote program. Check the site, host and port in the prompt, then choose **Forward and Open**. Saurus waits until that exact port is available before opening your browser. If it’s busy, the request fails and the existing listener stays in place.
 
 This works with `saurus open`, `rex open` and ⌘-click on an HTTPS sign-in link with an explicit HTTP callback to `localhost`, `127.0.0.1` or `[::1]` on port 1024 or higher. The temporary forward closes five seconds after the last reply, after ten minutes at most, or when the host disconnects. You can close it sooner in **Settings → Server → Port forwarding**.
+
+### Loading Lua modules
+
+In `init.lua` or a file passed to `saurus do`, `require("plugins.git_title")` looks for `plugins/git_title.lua`, then `plugins/git_title/init.lua` beside the entry file. This works even when the shell is in a different directory. For a symlink, the module directory is the folder containing the link.
+
+Inline scripts (`saurus do -e`) and standard input (`saurus do -`) start with an empty `package.path`. To load a module from disk, set `package.path` explicitly in the script. The shell’s `LUA_PATH` does not change the lookup order.
 
 ### Three Lua plugins to try
 
@@ -816,6 +824,7 @@ python3 scripts/check_diagnostics.py
 ./scripts/coverage.sh
 python3 scripts/compare.py
 python3 scripts/check_lua.py
+python3 scripts/check_lua_modules.py
 python3 scripts/check_do.py
 python3 scripts/check_events.py
 python3 scripts/check_shared_grid.py
