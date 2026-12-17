@@ -195,7 +195,7 @@ import Testing
   for size in SidebarGrid.limits {
     ws.prefs = [SidebarGrid.key: String(size)]
     let grid = ws.sidebarGrid
-    let section = grid.host + 2 * grid.pitch
+    let section = grid.host + grid.gap + grid.heading + grid.pitch
     ws.hostFilter = .all
     #expect(abs(height(grid) - (2 * section + grid.gap + grid.hostSpacing)) <= 0.5)
     ws.hostFilter = .only(["second"])
@@ -204,14 +204,14 @@ import Testing
     #expect(height(grid) == section)
     ws.hostFilter = .all
     let remote = ws.hosts.removeLast()
-    #expect(height(grid) == grid.row + grid.pitch)
+    #expect(height(grid) == grid.heading + grid.pitch)
     // Removing the last remote must also reveal a previously collapsed Mac.
     ws.collapsed.insert(ws.local.id)
-    #expect(height(grid) == grid.row + grid.pitch)
+    #expect(height(grid) == grid.heading + grid.pitch)
     ws.collapsed.remove(ws.local.id)
     ws.hosts.append(remote)
     let tabToHost = grid.row / 2 + grid.gap + grid.hostSpacing + (grid.host + grid.hostLabelInset) / 2
-    let hostToSession = (grid.host - grid.hostLabelInset) / 2 + grid.gap + grid.row / 2
+    let hostToSession = (grid.host - grid.hostLabelInset) / 2 + grid.gap + grid.heading / 2
     #expect(tabToHost > grid.pitch && hostToSession < grid.pitch)
     if size == 13 {
       #expect(tabToHost == 46)
@@ -224,6 +224,7 @@ import Testing
   _ = NSApplication.shared
   let ws = Workspace()
   ws.prefs = [:]
+  #expect(ws.sidebarGrid == SidebarGrid(Int(NSFont.preferredFont(forTextStyle: .body).pointSize.rounded())))
   let setting = try #require(preferences.first { $0.id == SidebarGrid.key })
   #expect(setting.limits == 13...15)
   #expect(ws.choices().first { $0.id == setting.action }?.title == "Change Sidebar Text Size")
@@ -236,24 +237,25 @@ import Testing
 
   let session = Session(["session_id": "s", "windows": [["window_id": "a"], ["window_id": "b"]]])
   let tab = try #require(session.tabs.first)
-  for points in SidebarGrid.limits {
+  for (points, firstY, height, icon) in [(13, 76, 30, 20), (14, 78, 32, 20), (15, 80, 35, 22)] {
     ws.prefs[setting.id] = String(points)
     let grid = ws.sidebarGrid
-    let height = CGFloat(30 + 2 * (points - 13))
     #expect(grid.font == CGFloat(points))
-    #expect(grid.row == height)
+    #expect(grid.row == CGFloat(height))
+    #expect(grid.pitch == CGFloat(height + 2))
+    #expect(grid.iconWidth == CGFloat(icon))
     #expect(grid.scale == CGFloat(points) / 13)
     let vertical = NSHostingView(rootView: TabRow(ws: ws, h: ws.local, tab: tab).frame(width: 167))
     let horizontal = NSHostingView(
       rootView: TabRow(ws: ws, h: ws.local, tab: tab, horizontalBar: true).frame(width: 175))
-    #expect(vertical.fittingSize.height == height)
+    #expect(vertical.fittingSize.height == CGFloat(height))
     #expect(horizontal.fittingSize.height == 30)
     let header = NSHostingView(
       rootView: GroupLine(
         grid: grid, ink: ws.ink, label: "work", icon: "", plusTitle: "New Tab", collapsed: true,
         toggle: {}, add: {}
       ).frame(width: 167))
-    #expect(header.fittingSize.height == height)
+    #expect(SidebarGrid.top + header.fittingSize.height + grid.gap == CGFloat(firstY))
     var drag = try #require(
       SidebarReorder(
         host: "local", generation: 1, sessions: [session], collapsed: [], id: tab.id, group: false,
@@ -263,6 +265,11 @@ import Testing
     drag.move(by: grid.pitch / 2)
     #expect(drag.result?.method == "session.move_window")
     #expect(drag.displacement("b") == -grid.pitch)
+    let sessionDrag = try #require(
+      SidebarReorder(
+        host: "local", generation: 1, sessions: [session], collapsed: [], id: session.id, group: true,
+        horizontal: false, grid: grid))
+    #expect(sessionDrag.origin.height == header.fittingSize.height + grid.gap + 2 * grid.pitch)
   }
   ws.prefs[setting.id] = nil
   ws.systemSidebarSize = 14

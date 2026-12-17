@@ -4,7 +4,7 @@ import SwiftUI
 struct SidebarGrid: Equatable {
   static let key = "interface.window.sidebar_text_size"
   static let limits = 13...15
-  static let top: CGFloat = 45
+  static let top: CGFloat = 44
   static let footer: CGFloat = 49
   let points: Int
 
@@ -13,20 +13,17 @@ struct SidebarGrid: Equatable {
   }
 
   @MainActor static func systemSize() -> Int {
-    let outline = NSOutlineView()
-    outline.style = .sourceList
-    outline.rowSizeStyle = .default
-    switch outline.effectiveRowSizeStyle {
-    case .small: return 13
-    case .large: return 15
-    default: return 14
-    }
+    // The system text size follows the body font. Finder's sidebar icon
+    // preference can give NSOutlineView a different row size on the same Mac.
+    Int(NSFont.preferredFont(forTextStyle: .body).pointSize.rounded())
   }
 
   var font: CGFloat { CGFloat(points) }
   var scale: CGFloat { font / 13 }
-  var row: CGFloat { 30 + 2 * (font - 13) }
-  var gap: CGFloat { 2 + (font - 13) }
+  var iconWidth: CGFloat { points == 15 ? 22 : 20 }
+  var row: CGFloat { (30 * scale).rounded() }
+  var heading: CGFloat { 30 + 2 * (font - 13) }
+  var gap: CGFloat { 2 }
   var pitch: CGFloat { row + gap }
   // At 13 pt the host label sits 46 pt after the last tab and 26 pt
   // before its first session. Keep the full row available for clicking.
@@ -103,8 +100,8 @@ struct SidebarReorder {
     var list = [Row]()
     for s in sessions {
       let visible = !horizontal && !collapsed.contains(s.id)
-      let rowCount = 1 + (group && visible ? s.tabs.count : 0)
-      let height = grid.pitch * CGFloat(rowCount)
+      let tabCount = group && visible ? s.tabs.count : 0
+      let height = grid.heading + grid.gap + grid.pitch * CGFloat(tabCount)
       list.append(Row(id: s.id, session: s.id, height: height))
       if !group && visible {
         // A contiguous selection occupies a single gap, regardless of which

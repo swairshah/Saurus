@@ -287,12 +287,12 @@ struct TabRow: View {
     let animate = !lifted && !reordering && ws.animatedAttention(trailing, on: h, reduceMotion: reduceMotion)
     let icons = tab.iconBlocks
     let count = min(max(0, Int(ws.metric("interface.tabs.count"))), icons.count)
-    let iconWidth = horizontalBar ? 24 : 20 * grid.scale
-    return HStack(spacing: horizontalBar ? 8 : 7 * grid.scale) {
+    let iconWidth = horizontalBar ? 24 : grid.iconWidth
+    return HStack(spacing: horizontalBar ? 8 : 7) {
       TabIconStack(count: count) { index in
         let icon = icons[index]
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
-      }.scaleEffect(grid.scale)
+      }.scaleEffect(grid.iconWidth / 20)
         .modifier(AttentionBounce(enabled: animate, scale: grid.scale))
         .frame(
           width: count > 0 ? iconWidth : indicator == nil ? nil : 8 * grid.scale,
@@ -476,7 +476,7 @@ struct GroupLine: View {
           .system(size: 9 * grid.scale, weight: .bold))
       }
     }
-    .padding(.horizontal, 10).frame(height: icon.isEmpty ? grid.row : grid.host)
+    .padding(.horizontal, 10).frame(height: icon.isEmpty ? grid.heading : grid.host)
     .foregroundStyle(ink.opacity(icon.isEmpty ? 0.5 : 0.70))
     .contentShape(Rectangle()).onTapGesture(perform: toggle).onHover { hovering = $0 }
     .accessibilityElement(children: .contain).accessibilityLabel(label)
