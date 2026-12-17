@@ -19,6 +19,25 @@ Every connection starts with complete data. A client can reference a session onl
 
 During a [paced 512 KiB job](../scripts/check_session_traffic.py), Saurus Server sent 10,185 bytes to a Mac viewing another session before the change and 93 bytes afterward. Both active runs transferred more than 512 KiB. The 93-byte message tells the desktop that the hidden pane has unread output. The server keeps less than 8 KiB of changes per hidden pane and viewer. Larger bursts and intervening grid changes use a fresh screen on return. Sending input directly to a hidden pane re-enables short echoes for that viewer.
 
+## Opening a terminal while the sidebar loads
+
+On a fresh connection to Rex Server, the Mac can measure the selected terminal as soon as the server supplies the session layouts. Pane titles, programs, directories and agent status arrive in a second update. Onboarding and plugin views still wait for their setup data. A reconnect with a visible workspace keeps the existing sidebar while it refreshes.
+
+[The startup benchmark](../scripts/check_remote_startup.py) compared `a3479e2` and `4cf3508` with the server bundled in Rex build 2443. Both ran on one Mac with 120 ms of simulated round-trip delay. Times below are medians in milliseconds. For the first row, the packaged app reopened a saved tab five times. An independent client checked ownership and cell dimensions, then verified a key in the intended shell. The other rows measure three alternating helper runs per build from subscription to receipt of the indicated data.
+
+| Measurement | Earlier | Updated |
+| --- | ---: | ---: |
+| Packaged app, 24 sessions, saved tab measured on relaunch | 708 | 565 |
+| Helper, 24 sessions, saved tab layout | 543 | 414 |
+| Helper, 24 sessions, saved tab first frame | 668 | 543 |
+| Helper, 24 sessions, saved tab first echo | 802 | 676 |
+| Helper, 48 sessions, first frame without saved IDs | 792 | 542 |
+| Helper, 48 sessions, first echo without saved IDs | 932 | 672 |
+
+The first launch with a fresh profile took 821 ms and 709 ms respectively. On subsequent launches the earlier build took 691, 685, 720, 708 and 710 ms. The updated build took 545, 548, 577, 565 and 582 ms. The last two launches included sessions created, renamed and removed while the app was offline. These measurements exclude display rendering and do not compare the two Mac applications.
+
+[The control test](../server/public_startup_test.go) withholds 96 replies for 32 panes, checks that a resize completes independently and returns the replies in reverse order before the next batch. [The split test](../scripts/check_remote_latency.py) opens both halves of a saved split, checks for duplicate connections and sends a key. [The launch test](../scripts/check_terminal_launch.py) opens a tab before the directory arrives and checks the resulting shell's working directory. The first agent report establishes the initial state so an already finished task stays quiet.
+
 ## Reopening a saved remote host
 
 The [packaged app test](../scripts/check_remote_startup.py) launched each build six times with its own Mac profile and 24 sessions on Rex Server build 2440. Each launch restored a different saved tab. The timer started when the relay accepted the remote control connection and stopped when an independent client observed an owner and nonzero cell dimensions on that tab. The test then sent one key, checked the shell's output, compared the attached session IDs with the server's list and counted one control connection and one display connection.
