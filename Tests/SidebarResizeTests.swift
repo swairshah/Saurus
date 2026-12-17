@@ -317,8 +317,19 @@ extension WorkspaceInteractionTests {
   window.contentView = root
   window.orderBack(nil)
   window.makeKey()
+  // Another workspace can be key when the user presses a title-bar control.
+  // Keep the second window invisible and route the press through NSApp.
+  let other = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+    styleMask: [.titled], backing: .buffered, defer: false)
+  other.alphaValue = 0
+  other.isReleasedWhenClosed = false
+  other.isExcludedFromWindowsMenu = true
+  other.orderBack(nil)
   defer {
     ws.stop()
+    other.orderOut(nil)
+    other.close()
     window.orderOut(nil)
     window.close()
   }
@@ -331,7 +342,11 @@ extension WorkspaceInteractionTests {
     throw NSError(domain: "\(stage) \(ws.local.status) \(ws.notice)", code: 1)
   }
 
-  func click(_ x: CGFloat, y: CGFloat = WorkspaceChrome.centerY) async throws {
+  func click(_ x: CGFloat, y: CGFloat = WorkspaceChrome.centerY, fromOtherWindow: Bool = false) async throws {
+    if fromOtherWindow {
+      other.makeKey()
+      try await waitFor("background window") { !window.isKeyWindow }
+    }
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       let event = try #require(NSEvent.mouseEvent(
         with: type, location: NSPoint(x: x, y: window.frame.height - y),
@@ -343,15 +358,15 @@ extension WorkspaceInteractionTests {
   }
   try await waitFor("terminal") { ws.block != nil && ws.surface?.attachedPlatformView?.window === window }
   try await Task.sleep(for: .milliseconds(200))
-  try await click(ws.sidebarExtent - 84)
+  try await click(ws.sidebarExtent - 84, fromOtherWindow: true)
   try #require(ws.showsActivity)
   try await click(ws.sidebarExtent - 84)
   try #require(!ws.showsActivity)
-  try await click(ws.sidebarExtent - 54)
+  try await click(ws.sidebarExtent - 54, fromOtherWindow: true)
   try await waitFor("palette") { ws.palette?.card.view?.window === window }
   try await click(ws.sidebarExtent - 54)
   #expect(ws.palette?.id == nil, "Clicking Command Palette again should close it")
-  try await click(ws.sidebarExtent - 24)
+  try await click(ws.sidebarExtent - 24, fromOtherWindow: true)
   try await waitFor("plus") { ws.local.session?.tabs.count == 2 && ws.palette == nil }
 
   let probe = SidebarMenuProbe()
@@ -362,7 +377,7 @@ extension WorkspaceInteractionTests {
   ws.width = 167
   try await Task.sleep(for: .milliseconds(250))
   root.layoutSubtreeIfNeeded()
-  try await click(ws.sidebarExtent - 24)
+  try await click(ws.sidebarExtent - 24, fromOtherWindow: true)
   let menu = try #require(probe.menu)
   try #require(menu.items.map(\.title) == ["Activity", "Command Palette", "New Tab"])
   menu.performActionForItem(at: 0)
