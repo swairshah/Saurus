@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -62,9 +61,19 @@ func rexdLink(bin string) error {
 }
 
 func rexdCLI(args []string) error {
-	program, err := exec.LookPath("rexd")
+	if len(args) > 0 && args[0] == "background" {
+		return rexdBackground(args[1:])
+	}
+	if len(args) > 0 && args[0] == "teardown" {
+		if _, err := os.Stat(rexdMarker()); err == nil {
+			if err := rexdBackground([]string{"off"}); err != nil {
+				return err
+			}
+		}
+	}
+	program, err := findRexd()
 	if err != nil {
-		return fmt.Errorf("saurus rexd requires rexd on PATH: %w", err)
+		return err
 	}
 	env := rexdEnv()
 	exe, err := os.Executable()
@@ -80,15 +89,25 @@ func rexdCLI(args []string) error {
 		// also lets a separately launched daemon reach the right server.
 		args = append([]string{"setup", "--no-service", "--server", "unix://" + socketPath()}, args[1:]...)
 	}
-	for _, k := range []string{"SAURUS_BLOCK", "SAURUS_CLIENT", "REX_SESSION", "REX_BLOCK", "REX_CLIENT", "REX_SERVER"} {
-		os.Unsetenv(k)
-	}
-	for k, v := range env {
-		if err := os.Setenv(k, v); err != nil {
-			return err
+	return syscall.Exec(program, append([]string{"rexd"}, args...), rexdEnvironment(env))
+}
+
+func rexdEnvironment(env map[string]string) []string {
+	var result []string
+	for _, pair := range os.Environ() {
+		key, _, _ := strings.Cut(pair, "=")
+		switch key {
+		case "SAURUS_BLOCK", "SAURUS_CLIENT", "REX_SESSION", "REX_BLOCK", "REX_CLIENT", "REX_SERVER":
+			continue
+		}
+		if _, replaced := env[key]; !replaced {
+			result = append(result, pair)
 		}
 	}
-	return syscall.Exec(program, append([]string{"rexd"}, args...), os.Environ())
+	for key, value := range env {
+		result = append(result, key+"="+value)
+	}
+	return result
 }
 
 // Only a configured Saurus profile advertises pane context. Ordinary shells

@@ -368,6 +368,7 @@ type State struct {
 type Server struct {
 	agents         agentDirectory
 	rexdTempLink   string
+	automation     rexdManager
 	deviceBackend  audioBackend
 	audioDevices   map[bool]*audioPipe
 	pluginMu       sync.Mutex

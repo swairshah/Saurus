@@ -562,6 +562,7 @@ func serve(opts serverOptions) error {
 	mux.HandleFunc(routePath, d.handleTailRoute)
 	srv := http.Server{Handler: localOnly(mux), ConnContext: localConnection, ReadHeaderTimeout: 5 * time.Second}
 	errors := make(chan error, 1)
+	d.automation.restore()
 	go func() { errors <- srv.Serve(ln) }()
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -583,6 +584,7 @@ func serve(opts serverOptions) error {
 			slog.Error("could not save server state", "error", err)
 		}
 	}()
+	defer d.automation.close()
 	foreground := time.NewTicker(250 * time.Millisecond)
 	defer foreground.Stop()
 	refresh := time.NewTicker(1500 * time.Millisecond)
@@ -614,6 +616,7 @@ func serve(opts serverOptions) error {
 		case now := <-foreground.C:
 			d.scanForeground(now)
 		case <-refresh.C:
+			d.automation.refresh()
 			d.Lock()
 			d.scanPrograms(false)
 			d.Unlock()

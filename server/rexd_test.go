@@ -83,3 +83,85 @@ func TestRexdProfile(t *testing.T) {
 		t.Fatal("overwrote existing file")
 	}
 }
+
+func TestBackgroundRexdOnlyAcceptsLocalSocket(t *testing.T) {
+	d := &Server{}
+	if !localMethod("saurus.rexd") {
+		t.Fatal("remote access to the plugin manager")
+	}
+	for _, p := range []*Peer{nil, {}, {local: M{}, origin: "https://site.example"}, {remote: &transportPeer{}, local: M{}}} {
+		_, err := d.call(p, "saurus.rexd", M{"operation": "on"})
+		if e, ok := err.(*requestError); !ok || e.code != "forbidden" {
+			t.Fatal("non-local plugin request", err)
+		}
+	}
+}
+
+func TestBackgroundRexdProfileIsolation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SAURUS_HOME", root)
+	t.Setenv("SAURUS_SOCKET", filepath.Join(root, "custom.sock"))
+	t.Setenv("SAURUS_CONFIG", filepath.Join(root, "init.lua"))
+	local := &Peer{local: M{"transport": "unix"}}
+	m := &rexdManager{}
+	defer m.close()
+	if err := os.MkdirAll(filepath.Dir(rexdState("state.json")), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, settings := range []M{
+		{"server": "unix:///elsewhere", "rex_config": configPath()},
+		{"server": "unix://" + socketPath(), "rex_config": "other.lua"},
+	} {
+		if err := writeUnit(rexdState("state.json"), encoded(M{"settings": settings})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.control(local, "on"); err == nil || !strings.Contains(err.Error(), "different socket") {
+			t.Fatal("should not start a daemon for another profile", err)
+		}
+		if _, err := os.Stat(rexdMarker()); !os.IsNotExist(err) {
+			t.Fatal("unexpected persistent opt-in", err)
+		}
+	}
+	if err := writeUnit(rexdMarker(), []byte("enabled\n")); err != nil {
+		t.Fatal(err)
+	}
+	m.restore()
+	state, err := m.control(local, "status")
+	if err != nil || !m.enabled || m.child != nil || state["state"] != "retrying" || str(state, "error") == "" {
+		t.Fatal("unavailable configured service should be retryable", state, err)
+	}
+	if _, err = m.control(local, "off"); err != nil {
+		t.Fatal(err)
+	}
+	m.refresh()
+	if m.enabled || m.child != nil || m.issue != "" {
+		t.Fatal("retained disabled daemon")
+	}
+	if _, err = os.Stat(rexdMarker()); !os.IsNotExist(err) {
+		t.Fatal("opt-in not removed", err)
+	}
+}
+
+func TestBackgroundRexdDoesNotInheritTerminalContext(t *testing.T) {
+	t.Setenv("REX_BLOCK", "wrong")
+	t.Setenv("SAURUS_BLOCK", "wrong")
+	t.Setenv("REX_SERVER", "wrong")
+	t.Setenv("REX_CONFIG", "wrong")
+	env := rexdEnvironment(map[string]string{"REX_CONFIG": "correct"})
+	var count int
+	for _, pair := range env {
+		name, value, _ := strings.Cut(pair, "=")
+		switch name {
+		case "REX_BLOCK", "SAURUS_BLOCK", "REX_SERVER":
+			t.Fatalf("inherited %s", name)
+		case "REX_CONFIG":
+			if value != "correct" {
+				t.Fatal("wrong profile")
+			}
+			count++
+		}
+	}
+	if count != 1 || os.Getenv("REX_CONFIG") != "wrong" {
+		t.Fatal("parent or child environment corrupted")
+	}
+}

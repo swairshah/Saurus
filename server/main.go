@@ -51,6 +51,7 @@ const usage = `Saurus • persistent terminals
   saurus keymap [--request FILE] [--json] | keymap --raw-config
   saurus actions | config path | config check [PATH] | config reload | events
   saurus rexd setup | rexd install PLUGIN | rexd daemon | rexd status
+  saurus rexd background on|off|status [--json]
   saurus client ls [-s SESSION] [--all] [-q | --json] | client inspect [CLIENT]
   saurus home [set ENDPOINT [--label NAME] | unset] [--json]
   saurus hosts check [LABEL...] [--timeout 10s] [--json]
