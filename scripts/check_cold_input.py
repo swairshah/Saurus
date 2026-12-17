@@ -24,14 +24,16 @@ tty.setraw(0)
 with open(sys.argv[1], "ab", buffering=0) as log:
     if sys.argv[2] == "alternate":
         os.write(1, b"\x1b[?1049h\x1b[H")
-    os.write(1, b"ready>")
+    if sys.argv[2] != "quiet":
+        os.write(1, b"ready>")
     while True:
         key = os.read(0, 1)
         if not key:
             break
         cols, rows = os.get_terminal_size(0)
         log.write(("%f %d %d " % (time.monotonic(), cols, rows)).encode() + key + b"\n")
-        os.write(1, key)
+        if sys.argv[2] != "quiet":
+            os.write(1, key)
 """
 
 

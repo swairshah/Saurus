@@ -16,10 +16,10 @@ from compare import endpoint, REX, ROOT, SAURUS
 from reverse import bridge
 
 
-def tab(lab, sid, name):
+def tab(lab, sid, name, *, screen="primary"):
     path = lab.home / name
     window = json.loads(lab("window", "new", name, "-s", sid, "--json", "--shell=none",
-                            "--", sys.executable, "-I", "-u", "-c", RECORDER, str(path), "primary"))
+                            "--", sys.executable, "-I", "-u", "-c", RECORDER, str(path), screen))
     wait_for("terminal collector", path.exists)
     return window["window_id"], window["block_ids"][0], path
 
@@ -63,8 +63,10 @@ def packaged(reference, primary=True):
         meter = Meter()
         address = stack.enter_context(delayed(lab, .120, meter=meter))
         local = metered_profile(stack, lab, primary, address)
-        sid, _, first = job(lab, "Work")
-        wid, target, last = tab(lab, sid, "Later")
+        # Avoid unread-output confirmation sheets in a hidden desktop.
+        # The native test above keeps echo on and checks the viewport too.
+        sid, _, first = job(lab, "Work", screen="quiet")
+        wid, target, last = tab(lab, sid, "Later", screen="quiet")
         original = pid(lab, target)
         client = stack.enter_context(desktop(local, reference, relay_pids=meter, fresh=reference,
                                              test_actions=reference))
