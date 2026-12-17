@@ -122,6 +122,7 @@ struct HostPreferences {
 
 extension Host {
   func detach(_ reason: String, unexpected: Bool = false) {
+    if workspace?.local === self { workspace?.sessionAction = nil }
     for queue in uploads.values { queue.stop() }
     uploads.removeAll()
     endConnection(unexpected: unexpected)

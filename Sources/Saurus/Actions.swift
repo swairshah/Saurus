@@ -502,6 +502,9 @@ extension Workspace {
     guard source === local || action == "client.url.open" else {
       return decline("refused", "This host cannot perform that action.")
     }
+    // A server dispatches one client action at a time. A later call on
+    // this connection supersedes a selection whose caller timed out.
+    if source === local, let pending = sessionAction, !pending.id.isEmpty { sessionAction = nil }
     // A Lua shortcut invoked by this window can perform an action on its
     // own connection. An action's origin string alone is not proof of that.
     let requester = payload.object("requester").text("client_id")
@@ -529,6 +532,18 @@ extension Workspace {
       return decline("not_supported", "\"\(title)\" isn't available here right now.")
     }
     guard commandAvailable(action, args: args) else { return unavailable() }
+    if action == "session.select" {
+      let generation = source.connectionGeneration
+      selectSession(args, id: id, activate: true) { [weak source] failure in
+        guard let source, source.connectionGeneration == generation else { return }
+        if let failure {
+          source.call("client.reply", ["call_id": id, "error": failure])
+        } else {
+          source.call("client.reply", ["call_id": id, "result": NSNull()])
+        }
+      }
+      return
+    }
     if action == "client.url.open" {
       let network = payload.object("requester").object("principal").text("transport") == "https"
       let generation = source.connectionGeneration
@@ -641,18 +656,9 @@ extension Workspace {
     case "session.new": newSession(h, label ?? "")
     case "session.switch": navigation("session")
     case "session.select":
-      for remote in hosts {
-        if let session = remote.sessions.first(where: { $0.id == sid }),
-          let tab = session.tabs.first(where: { $0.id == a.text("window_id") }) ?? session.tab
-        {
-          select(remote, tab, block: a.text("block_id").nonempty)
-          if fromAPI, host === remote, remote.tab?.id == tab.id {
-            remote.activateSelectedPane()
-          }
-          return
-        }
+      selectSession(a, activate: fromAPI) { [weak self] failure in
+        if let failure { self?.show(failure.text("message")) }
       }
-      show("Session is unavailable on connected hosts.")
     case "session.next", "session.previous":
       let sessions = sidebarSessions(on: h)
       if let s, let i = sessions.firstIndex(where: { $0.id == s.id }) {

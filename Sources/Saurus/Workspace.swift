@@ -75,6 +75,7 @@ final class Workspace: ObservableObject {
   @Published var hostEditor: HostDraft?
   var host: Host {
     didSet {
+      if oldValue !== host { cancelSessionAction() }
       if oldValue !== host, oldValue.terminalLaunch != nil { oldValue.cancelSelectionRequest() }
     }
   }
@@ -120,6 +121,7 @@ final class Workspace: ObservableObject {
   var openDiagnostics: (() -> Void)?
   var openWorkspaceWindow: ((WindowTarget?) -> Void)?
   private var pendingTarget: WindowTarget?
+  var sessionAction: SessionAction?
   func rememberWindow() {
     guard isRunning, window?.isKeyWindow == true, pendingTarget == nil,
       let target = currentWindowTarget else { return }
@@ -386,6 +388,7 @@ final class Workspace: ObservableObject {
     }
   }
   func stop() {
+    sessionAction = nil
     endFind(restoreFocus: false)
     pendingClose = nil
     cancelSidebarDrag = nil
@@ -456,7 +459,7 @@ final class Workspace: ObservableObject {
     var subscription: Object = [
       "label": clientLabel,
       "remote_control": enabled("general.client.remote_control"),
-      "terminal_notifications": true,
+      "terminal_notifications": true, "selection_expiry": true,
       "actions": h === local
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
@@ -509,6 +512,8 @@ final class Workspace: ObservableObject {
   }
   func receive(_ msg: Object, _ h: Host) {
     switch msg.text("type") {
+    case "saurus.perform_expired":
+      if h === local, sessionAction?.id == msg.text("call_id") { sessionAction = nil }
     case "saurus.recovery":
       h.rememberConnection(msg)
     case "saurus.background_output":
@@ -661,6 +666,7 @@ final class Workspace: ObservableObject {
           newSession(h)
         }
       }
+      if resolveSessionAction() { return }
       if resume && resumeAfterLastTab() { return }
       refresh()
     default: break
@@ -803,6 +809,7 @@ final class Workspace: ObservableObject {
       let i = h.sessions.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
       let j = h.sessions[i].tabs.firstIndex(where: { $0.id == tab.id }),
       h.sessions[i].tabs[j].blocks.contains(where: { $0.id == target }) else { return }
+    cancelSessionAction()
     let changedTab = host !== h || h.tab?.id != tab.id
     pendingTarget = nil
     let changedPane = h.sessions[i].tabs[j].focus != target

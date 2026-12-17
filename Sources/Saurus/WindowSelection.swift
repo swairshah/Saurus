@@ -49,6 +49,7 @@ extension Host {
   }
 
   func cancelSelectionRequest() {
+    if workspace?.host === self { workspace?.cancelSessionAction() }
     selectionGeneration &+= 1
     openingGuide = false
     pendingSelection = nil

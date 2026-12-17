@@ -785,6 +785,7 @@ final class Host: Identifiable {
       let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
       subscribeReadyPanes(activating: active, sizes: sizes)
       deliverLaunchInput()
+      workspace?.completeMountedSessionAction(on: self)
     }
   }
   // Ghostty's IO threads can finish a few milliseconds apart. Let the
