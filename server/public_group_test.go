@@ -210,7 +210,14 @@ func TestMeasuredMountBeforeReplies(t *testing.T) {
 				if err := peer.ReadJSON(&req); err != nil {
 					t.Fatal(err)
 				}
-				if first(str(obj(req, "payload"), "method"), str(req, "method")) != method {
+				p := obj(req, "payload")
+				if method == "resize" {
+					if str(req, "method") != "client.action" || str(p, "action") != terminal+".resize" ||
+						str(p, "session_id") != sid || str(p, "block_id") != bid || p["method"] != nil ||
+						num(obj(p, "args"), "columns", 0) != 87 {
+						t.Fatalf("initial grid must precede client.key in the ordered queue: %v", req)
+					}
+				} else if first(str(p, "method"), str(req, "method")) != method {
 					t.Fatalf("expected %s, got %v", method, req)
 				}
 				reply := M{"type": "response", "id": req["id"], "payload": M{"screen": "alternate"}}

@@ -1016,6 +1016,24 @@ func (d *publicDesktop) takeUpgrade(o *terminalOpen) *controlQuery {
 	return d.launchTicket
 }
 
+// Input may arrive before a mount receives its replies. Rex can service
+// block.method in parallel with client.key, even on the same connection.
+// Queue the initial grid on the same ordered path as live resizes and keys.
+func (d *publicDesktop) sendMountBatch(batch controlBatch) (*pendingBatch, error) {
+	if d.orderedWrites && d.orderedResizes {
+		for _, q := range batch {
+			if q.method != "block.method" || str(q.params, "method") != "resize" ||
+				!d.measuredTerminal(str(q.params, "session_id"), str(q.params, "block_id")) {
+				continue
+			}
+			q.method = "client.action"
+			q.params = fields(q.params, "session_id block_id args")
+			q.params["action"] = terminal + ".resize"
+		}
+	}
+	return d.sendBatch(batch)
+}
+
 func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	var handoff *gridHandoff
 	desired := map[string]bool{}
@@ -1143,7 +1161,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 					if opening := preview.takeOpening(o); opening != nil {
 						o.ticket, o.dial = preview.startup, preview.dial
 						o.queueGrid(&changes)
-						pending, err := d.sendBatch(changes)
+						pending, err := d.sendMountBatch(changes)
 						if err != nil {
 							preview.close()
 							if stream := <-opening; stream != nil {
@@ -1171,7 +1189,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		return nil, &mountBatch{restoring: opens, session: selected, display: d.displayRestore(selected, opens)}, nil
 	}
 	if len(promoted) > 0 && len(opens) == 0 && handoff == nil && len(changes) <= maxControlBatch {
-		pending, err := d.sendBatch(changes)
+		pending, err := d.sendMountBatch(changes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1186,7 +1204,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			d.takeUpgrade(o)
 		}
 		d.queueGroup(&changes, opens)
-		pending, err := d.sendBatch(changes)
+		pending, err := d.sendMountBatch(changes)
 		if err != nil {
 			cancelGroup(opens)
 			return nil, nil, err
@@ -1210,7 +1228,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 			o.queueGrid(&batch)
 			// Serialize the real measurement and ownership request before
 			// the first keystroke. Neither waits for a display round trip.
-			pending, err := d.sendBatch(batch)
+			pending, err := d.sendMountBatch(batch)
 			if err != nil {
 				o.dial.cancel()
 				return nil, nil, err
