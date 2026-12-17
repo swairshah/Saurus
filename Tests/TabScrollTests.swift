@@ -391,6 +391,11 @@ private struct ScrollTestTabs: View {
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  // updateAppearance saves the fixed screenshot settings in the test runner.
+  let defaults = UserDefaults.standard
+  let saved = ["font", "fontSize", "dayTheme", "nightTheme", "blink", "cursor", "hideHeaders"]
+    .map { ($0, defaults.object(forKey: $0)) }
+  defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
   let ws = Workspace(helperURL: helper)
   ws.prefs = [:]
   ws.shortcutOverrides = [:]

@@ -305,7 +305,11 @@ private struct WindowChromeFixture: View {
 }
 
 @Test @MainActor func switchingTabStylesRemembersTheSidebarEdge() {
+  let defaults = UserDefaults.standard
+  let saved = defaults.object(forKey: "hideHeaders")
+  defer { defaults.set(saved, forKey: "hideHeaders") }
   let ws = activityFixture()
+  ws.headers = true
   ws.perform("client.setting.interface.toolbar.layout", ["value": "above"])
   #expect(ws.horizontal && !ws.sidebar && !ws.bottomToolbar)
   for expected in ["left", "right", "above"] {
@@ -318,6 +322,9 @@ private struct WindowChromeFixture: View {
   #expect(ws.usesPaneTitleBar)
   ws.perform("client.sidebar.toggle")
   #expect(!ws.sidebar && ws.usesPaneTitleBar)
+  ws.headers = false
+  #expect(!ws.usesPaneTitleBar)
+  ws.headers = true
   ws.perform("client.tab_style.toggle")
   #expect(ws.horizontal && !ws.sidebar)
   ws.perform("client.tab_style.toggle")
