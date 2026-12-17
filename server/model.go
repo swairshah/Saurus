@@ -383,6 +383,7 @@ type Server struct {
 	receipts       []receipt
 	tickets        map[string]ticket
 	pausedDisplays map[[32]byte]*pausedDisplay
+	finishedBytes  []finishedByteStream
 	sync.Mutex
 	State
 	blocks       map[string]*Block

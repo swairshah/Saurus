@@ -234,11 +234,8 @@ func (tr *transfer) receive(r io.Reader) error {
 	}
 	return commitTree(stage, tr.path, tr.roots)
 }
-func (d *Server) bytes(conn *websocket.Conn, t ticket) {
+func (d *Server) bytes(conn *websocket.Conn, t ticket, hello []byte) {
 	conn.SetReadLimit(4 << 20)
-	hello := make([]byte, 32)
-	hello[0] = 0x81
-	hello[24] = 1
 	if e := conn.WriteMessage(websocket.BinaryMessage, hello); e != nil {
 		return
 	}
@@ -265,7 +262,7 @@ func (d *Server) bytes(conn *websocket.Conn, t ticket) {
 		code = websocket.CloseInternalServerErr
 		reason = "file transfer failed"
 	}
-	conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(2*time.Second))
+	closeData(conn, code, reason)
 }
 func (d *Server) releaseTransientBlocks(peer *Peer) {
 	for _, s := range d.Sessions {

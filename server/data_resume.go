@@ -52,7 +52,30 @@ func (p *pausedDisplay) append(data []byte) {
 	p.backlog = append(p.backlog, data...)
 }
 
-func (d *Server) expireDisplays(now time.Time) {
+// A finished file or tunnel connection cannot be replayed. During the
+// greeting's reconnect window distinguish a known, ended stream (3) from
+// an unknown key (1). Keep no open sockets, tickets or payload bytes.
+type finishedByteStream struct {
+	key       [32]byte
+	principal string
+	until     time.Time
+}
+
+const maxFinishedByteStreams = 1024
+
+func (d *Server) finishByteStream(key [32]byte, principal string) {
+	d.Lock()
+	defer d.Unlock()
+	if len(d.finishedBytes) == maxFinishedByteStreams {
+		d.finishedBytes = d.finishedBytes[1:]
+	}
+	d.finishedBytes = append(d.finishedBytes, finishedByteStream{key, principal, time.Now().Add(reconnectWindow)})
+}
+
+func (d *Server) expireStreams(now time.Time) {
+	for len(d.finishedBytes) != 0 && !now.Before(d.finishedBytes[0].until) {
+		d.finishedBytes = d.finishedBytes[1:]
+	}
 	for _, p := range d.pausedDisplays {
 		if !now.Before(p.until) {
 			p.discard()
@@ -83,7 +106,16 @@ func (d *Server) pauseDisplay(t ticket, ch *dataChannel, key [32]byte, offset ui
 func (d *Server) resumeDisplay(hello []byte, principal, protocol string, now time.Time) (ticket, *pausedDisplay, byte) {
 	key := sha256.Sum256(hello[1:17])
 	p := d.pausedDisplays[key]
-	if p == nil || p.target.principal != principal {
+	if p == nil {
+		for i := len(d.finishedBytes) - 1; i >= 0; i-- {
+			s := &d.finishedBytes[i]
+			if s.key == key && s.principal == principal && now.Before(s.until) {
+				return ticket{}, nil, 3
+			}
+		}
+		return ticket{}, nil, 1
+	}
+	if p.target.principal != principal {
 		return ticket{}, nil, 1
 	}
 	p.discard()
@@ -106,7 +138,7 @@ func (d *Server) resumeDisplay(hello []byte, principal, protocol string, now tim
 	return ticket{terminal: p.target, block: p.pane}, p, 0
 }
 
-func displayWelcome(nonce uint64) ([]byte, [32]byte) {
+func dataWelcome(nonce uint64) ([]byte, [32]byte) {
 	welcome := make([]byte, 32)
 	welcome[0] = 0x81
 	rand.Read(welcome[1:17])
@@ -134,7 +166,7 @@ func (d *Server) serveDisplay(conn *websocket.Conn, t ticket, paused *pausedDisp
 			return
 		}
 	}
-	welcome, key := displayWelcome(nonce)
+	welcome, key := dataWelcome(nonce)
 	ch := &dataChannel{
 		conn: conn, clientID: t.terminal.clientID,
 		out: make(chan []byte, displayQueue), nonce: binary.LittleEndian.Uint64(welcome[24:]),

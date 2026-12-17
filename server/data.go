@@ -379,6 +379,13 @@ func rejectData(conn *websocket.Conn, response []byte, code int, reason string) 
 	if conn.WriteMessage(websocket.BinaryMessage, response) != nil {
 		return
 	}
+	closeData(conn, code, reason)
+}
+
+// Allow the peer to acknowledge the close frame before tearing down the
+// underlying socket. A file receiver relies on this status to commit its copy.
+func closeData(conn *websocket.Conn, code int, reason string) {
+	deadline := time.Now().Add(time.Second)
 	if conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), deadline) == nil {
 		conn.SetReadDeadline(deadline)
 		_, _, _ = conn.ReadMessage()
@@ -431,22 +438,27 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		d.serveAudio(conn, t)
 		return
 	}
-	if t.ref != "" {
-		ctx := t.block.forward.ctx
+	if t.ref != "" || t.transfer != nil {
+		// Capture the current owner’s context before releasing the lock.
+		var ctx context.Context
+		if t.ref != "" {
+			ctx = t.block.forward.ctx
+		}
 		d.Unlock()
-		t.block.forward.serve(ctx, conn, t.ref)
-		return
-	}
-	if t.transfer != nil {
-		d.Unlock()
-		d.bytes(conn, t)
+		welcome, key := dataWelcome(0)
+		defer d.finishByteStream(key, principal)
+		if t.ref != "" {
+			t.block.forward.serve(ctx, conn, t.ref, welcome)
+		} else {
+			d.bytes(conn, t, welcome)
+		}
 		return
 	}
 	// A valid ticket can still name a provider the terminal doesn't
 	// implement. Complete the greeting but never send it screen content.
 	if t.terminal.name != "terminal" {
 		d.Unlock()
-		welcome, _ := displayWelcome(0)
+		welcome, _ := dataWelcome(0)
 		rejectData(conn, welcome, websocket.ClosePolicyViolation, "data provider unavailable")
 		return
 	}

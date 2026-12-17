@@ -218,7 +218,7 @@ func (d *Server) acceptForward(b *Block) {
 	}
 }
 
-func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref string) {
+func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref string, hello []byte) {
 	var c net.Conn
 	if f.l == nil {
 		dialer := net.Dialer{Timeout: 8 * time.Second}
@@ -237,9 +237,6 @@ func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref stri
 		return
 	}
 	defer f.connections.Add(-1)
-	hello := make([]byte, 32)
-	hello[0] = 0x81
-	hello[24] = 1
 	if e := socket.WriteMessage(websocket.BinaryMessage, hello); e != nil {
 		return
 	}

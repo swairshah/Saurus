@@ -21,7 +21,7 @@ func TestDisplayResume(t *testing.T) {
 	target := &terminalTicket{clientID: f.p.ID, principal: "local", blockID: bid, sessionID: sid, dataReference: dataReference{"terminal", dataProtocol}}
 	display := ticket{block: b, terminal: target}
 	pause := func() []byte {
-		welcome, key := displayWelcome(127)
+		welcome, key := dataWelcome(127)
 		ch := &dataChannel{clientID: f.p.ID, nonce: 127, out: make(chan []byte, 2)}
 		ch.push([]byte("queued"))
 		d.pauseDisplay(display, ch, key, 19, now)
@@ -63,11 +63,11 @@ func TestDisplayResume(t *testing.T) {
 		empty()
 	}
 	hello = pause()
-	d.expireDisplays(now.Add(reconnectWindow - time.Millisecond))
+	d.expireStreams(now.Add(reconnectWindow - time.Millisecond))
 	if len(d.pausedDisplays) != 1 {
 		t.Fatal("expired early")
 	}
-	d.expireDisplays(now.Add(reconnectWindow))
+	d.expireStreams(now.Add(reconnectWindow))
 	claim(hello, "local", dataProtocol, 1)
 	empty()
 
@@ -86,4 +86,34 @@ func TestDisplayResume(t *testing.T) {
 	}
 	claim(hello, "local", dataProtocol, 1)
 	empty()
+}
+
+func TestFinishedByteStream(t *testing.T) {
+	d := &Server{}
+	welcome, key := dataWelcome(0)
+	hello := append([]byte{2}, welcome[1:25]...)
+	claim := func(principal string, now time.Time, want byte) {
+		t.Helper()
+		if _, paused, reason := d.resumeDisplay(hello, principal, byteProtocol, now); paused != nil || reason != want {
+			t.Fatalf("finished byte stream returned reason %d, want %d", reason, want)
+		}
+	}
+	claim("sender", time.Now(), 1)
+	d.finishByteStream(key, "sender")
+	until := d.finishedBytes[0].until
+	claim("unrelated", time.Now(), 1)
+	claim("sender", until.Add(-time.Millisecond), 3)
+	claim("sender", until, 1)
+	d.expireStreams(until)
+	if len(d.finishedBytes) != 0 {
+		t.Fatal("retained expired byte stream")
+	}
+	d.finishByteStream(key, "sender")
+	for range maxFinishedByteStreams {
+		d.finishByteStream([32]byte{}, "other")
+	}
+	claim("sender", time.Now(), 1)
+	if len(d.finishedBytes) != maxFinishedByteStreams {
+		t.Fatal("finished byte stream history exceeded its limit")
+	}
 }
