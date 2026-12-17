@@ -20,8 +20,8 @@ type requestError struct {
 
 func (e *requestError) Error() string { return e.message }
 func badRequest(msg string) error     { return &requestError{"bad_request", msg, 400} }
-func unknownCall() error {
-	return &requestError{"not_found", "no such outstanding call on this connection", 404}
+func unknownCall(key string) error {
+	return &requestError{"not_found", fmt.Sprintf("no call %q is waiting for a reply: it was never made, was already answered, or timed out", key), 404}
 }
 
 type question struct {
@@ -278,8 +278,11 @@ func (d *Server) reply(p *Peer, a M) (M, error) {
 	}
 	_, result := a["result"]
 	fail, failed := a["error"].(M)
-	if key == "" || result == failed || a["error"] != nil && !failed {
-		return nil, badRequest("expected call_id and either result or error")
+	if key == "" {
+		return nil, badRequest("client reply request: call_id is required")
+	}
+	if result == failed || a["error"] != nil && !failed {
+		return nil, badRequest(fmt.Sprintf("the reply to call %q must set exactly one of result and error", key))
 	}
 	if p.routes[key] != nil {
 		return replyRoute(p, key, a["result"], fail)
@@ -289,7 +292,7 @@ func (d *Server) reply(p *Peer, a M) (M, error) {
 	}
 	q := p.question
 	if q == nil || q.recipients[p] != key {
-		return nil, unknownCall()
+		return nil, unknownCall(key)
 	}
 	if failed {
 		why := promptResult{reason: "failed", detail: "the client could not show the prompt: " + str(fail, "message")}

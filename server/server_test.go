@@ -29,7 +29,7 @@ func setup(t *testing.T) fixture {
 	if e := d.reload(); e != nil {
 		t.Fatal(e)
 	}
-	p := &Peer{ID: "client:test", out: make(chan []byte, 100), done: make(chan struct{}), watch: map[string]*Block{}, Info: M{}}
+	p := &Peer{ID: id("client"), out: make(chan []byte, 100), done: make(chan struct{}), watch: map[string]*Block{}, Info: M{}}
 	d.Lock()
 	d.peers[p.ID] = p
 	d.Unlock()
@@ -366,7 +366,7 @@ func TestRemoteControlPreference(t *testing.T) {
 	f.call("saurus.subscribe", M{"label": "desk", "remote_control": false})
 	<-f.p.out
 	guest := &Peer{ID: "client:control"}
-	args := M{"client_id": "desk", "action": "client.quick_terminal.toggle"}
+	args := M{"client_id": f.p.ID, "action": "client.quick_terminal.toggle"}
 	if _, err := f.d.call(guest, "client.perform", args); err == nil {
 		t.Fatal("desktop did not reject the external action")
 	}

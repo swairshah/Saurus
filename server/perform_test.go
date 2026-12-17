@@ -29,6 +29,46 @@ func TestClientReplyErrorCodes(t *testing.T) {
 	}
 }
 
+func TestDesktopCommandTargets(t *testing.T) {
+	f := setup(t)
+	caller := &Peer{ID: id("client"), Info: M{"kind": "cli"}}
+	// A human label matching a disconnected client's ID must not receive
+	// commands intended for that client.
+	f.p.Label = id("client")
+	for _, tc := range []struct {
+		input M
+		code  string
+	}{
+		{M{"client_id": f.p.Label}, "not_found"},
+		{M{"client_id": "Desk"}, "bad_request"},
+		{M{"client_id": "client:123"}, "bad_request"},
+		{M{"client_id": f.p.ID, "session_id": id("block")}, "bad_request"},
+		{M{"client_id": f.p.ID, "block_id": "block:bad"}, "bad_request"},
+	} {
+		tc.input["action"] = "client.tab.next"
+		q := f.d.beginPerform(caller, tc.input)
+		if len(f.p.out) != 0 {
+			t.Fatalf("unexpected delivery for %v", tc.input)
+		}
+		if _, err := q.wait(); err == nil || err.(*requestError).code != tc.code {
+			t.Fatalf("request %v: got %v, want %s", tc.input, err, tc.code)
+		}
+	}
+	upper := "client:" + strings.ToUpper(strings.TrimPrefix(f.p.ID, "client:"))
+	if client := obj(f.call("client.inspect", M{"client_id": upper}), "client"); str(client, "client_id") != f.p.ID {
+		t.Fatal(client)
+	}
+	q := f.d.beginPerform(caller, M{"client_id": upper, "action": "client.tab.next"})
+	if len(f.p.out) != 1 {
+		t.Fatal("missing command for uppercase UUID")
+	}
+	<-f.p.out
+	f.call("client.reply", M{"call_id": q.id, "result": nil})
+	if _, err := q.wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPerformQueue(t *testing.T) {
 	f := setup(t)
 	p := f.p
@@ -61,8 +101,9 @@ func TestPerformQueue(t *testing.T) {
 	if _, e := two.wait(); e == nil || e.(*requestError).code != "timeout" {
 		t.Fatal(e)
 	}
-	if _, e := f.d.call(f.p, "client.reply", M{"call_id": two.id, "result": nil}); e == nil {
-		t.Fatal("late reply succeeded")
+	if _, e := f.d.call(f.p, "client.reply", M{"call_id": two.id, "result": nil}); e == nil ||
+		e.(*requestError).status != 404 || !strings.Contains(e.Error(), two.id) {
+		t.Fatal("expected a missing call error identifying the late reply", e)
 	}
 	pending := make([]*performance, 17)
 	for i := range pending {
@@ -75,7 +116,7 @@ func TestPerformQueue(t *testing.T) {
 	f.d.releasePeer(p)
 	f.d.Unlock()
 	for _, q := range pending {
-		if _, e := q.wait(); e == nil || e.(*requestError).code != "client_unavailable" {
+		if _, e := q.wait(); e == nil || e.(*requestError).code != "client_unavailable" || e.(*requestError).status != 409 {
 			t.Fatal(e)
 		}
 	}

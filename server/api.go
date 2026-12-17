@@ -409,7 +409,14 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		return M{"clients": clients}, nil
 	case "client.inspect":
-		return d.inspectClient(str(p, "client_id"))
+		if p["client_id"] == nil {
+			return nil, badRequest("decoding client.inspect input: client_id is required")
+		}
+		key, err := canonicalTargetID(method, "client", str(p, "client_id"))
+		if err != nil {
+			return nil, err
+		}
+		return d.inspectClient(key)
 	case "client.set_label":
 		if key := str(p, "client_id"); key != "" && key != peer.ID {
 			return nil, badRequest("may only label this client")

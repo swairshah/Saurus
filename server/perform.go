@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -37,15 +36,39 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 		close(q.done)
 		return q
 	}
-	name, id := str(a, "action"), str(a, "client_id")
-	if name == "" || len(name) > 256 || id == "" {
-		return fail("bad_request", "client_id and action are required", 400)
+	if a["client_id"] == nil {
+		return fail("bad_request", "client_id is required", 400)
+	}
+	id, err := canonicalTargetID("client.perform", "client", str(a, "client_id"))
+	if err != nil {
+		return fail("bad_request", err.Error(), 400)
+	}
+	for _, kind := range []string{"session", "block"} {
+		key := kind + "_id"
+		if a[key] == nil {
+			continue
+		}
+		value, err := canonicalTargetID("client.perform", kind, str(a, key))
+		if err != nil {
+			return fail("bad_request", err.Error(), 400)
+		}
+		a[key] = value
+	}
+	name := str(a, "action")
+	if name == "" {
+		return fail("bad_request", "action is required", 400)
+	}
+	if len(name) > 256 {
+		return fail("bad_request", fmt.Sprintf("action must be at most 256 bytes, but it is %d bytes", len(name)), 400)
 	}
 	if _, ok := a["args"].(M); a["args"] != nil && !ok {
-		return fail("bad_request", "args must be an object", 400)
+		return fail("bad_request", "args must be a JSON object", 400)
 	}
 	ms := num(a, "timeout_ms", 0)
-	if ms < 0 || float64(int64(ms)) != ms {
+	if ms < 0 {
+		return fail("bad_request", "timeout_ms must not be negative", 400)
+	}
+	if float64(int64(ms)) != ms {
 		return fail("bad_request", "invalid timeout_ms", 400)
 	}
 	if _, ok := a["timeout_ms"].(float64); a["timeout_ms"] != nil && !ok {
@@ -55,7 +78,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 		ms = 10000
 	}
 	q.timeout = time.Duration(min(ms, 30000)) * time.Millisecond
-	target := d.client(caller, id)
+	target := d.peers[id]
 	if target == nil {
 		if old := d.lost[id]; old != nil {
 			label := first(str(obj(old.summary, "info"), "label"), id)
@@ -63,7 +86,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 			d.endPerform(&Peer{ID: id}, q, nil, &requestError{"client_unavailable", fmt.Sprintf("%q is waiting to reconnect", label), 409})
 			return q
 		}
-		return fail("not_found", "no connected client", 404)
+		return fail("not_found", "client "+id+" not found", 404)
 	}
 	q.payload = fields(a, "action args session_id block_id origin")
 	if q.payload["args"] == nil {
@@ -83,7 +106,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 	}
 	validator, offered := target.validators[name]
 	if len(target.offered) > 0 && !offered {
-		d.endPerform(target, q, nil, &requestError{"not_supported", "client does not offer " + name, 400})
+		d.endPerform(target, q, nil, &requestError{"not_supported", fmt.Sprintf("%q does not offer %q", target.actionLabel(), name), 400})
 		return q
 	}
 	if validator != nil {
@@ -92,7 +115,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 		d.Unlock()
 		err := validator.validate(obj(a, "args"))
 		d.Lock()
-		if d.client(caller, id) != target || target.validators[name] != validator {
+		if d.peers[id] != target || target.validators[name] != validator {
 			return fail("client_unavailable", "client or action changed during validation", 503)
 		}
 		if target.disableControl && target != caller {
@@ -112,6 +135,9 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 	}
 	return q
 }
+func (p *Peer) actionLabel() string {
+	return first(p.Label, str(p.Info, "name"), p.ID)
+}
 func (d *Server) startNext(p *Peer) {
 	if len(p.performing) == 0 {
 		return
@@ -130,7 +156,7 @@ func (d *Server) startNext(p *Peer) {
 			if p.selectExpiry && str(q.payload, "action") == "session.select" {
 				p.send(encoded(M{"type": "saurus.perform_expired", "call_id": q.id}))
 			}
-			d.completePerform(p, nil, &requestError{"timeout", fmt.Sprintf("%s did not answer within %v", first(p.Label, str(p.Info, "name"), p.ID), q.timeout), 504})
+			d.completePerform(p, nil, &requestError{"timeout", fmt.Sprintf("%q did not answer within %v", p.actionLabel(), q.timeout), 504})
 		}
 	})
 }
@@ -189,15 +215,12 @@ func (d *Server) answerPerform(p *Peer, a M, fail M) (M, error) {
 }
 
 func (d *Server) inspectClient(id string) (M, error) {
-	if !strings.HasPrefix(id, "client:") {
-		return nil, badRequest("client_id is required")
-	}
 	p := d.peers[id]
 	if p == nil {
 		if old := d.lost[id]; old != nil {
 			return M{"client": old.summary}, nil
 		}
-		return nil, &requestError{"not_found", "no connected client", 404}
+		return nil, &requestError{"not_found", "client " + id + " not found", 404}
 	}
 	v := M{"client": p.summary()}
 	if len(p.offered) > 0 {

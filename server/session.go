@@ -264,7 +264,11 @@ func (d *Server) releasePeer(p *Peer) {
 	}
 	d.dropPrompt(p, promptResult{reason: "no_client"})
 	for _, q := range p.performing {
-		d.endPerform(p, q, nil, &requestError{"client_unavailable", "client disconnected", 503})
+		message := fmt.Sprintf("%q lost its connection before it answered", p.actionLabel())
+		if q.id == "" {
+			message = fmt.Sprintf("cannot ask %q to perform %q: the connection is not receiving events", p.actionLabel(), str(q.payload, "action"))
+		}
+		d.endPerform(p, q, nil, &requestError{"client_unavailable", message, 409})
 	}
 	p.performing = nil
 	for _, group := range p.uploads {

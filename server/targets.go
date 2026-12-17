@@ -252,6 +252,20 @@ func (m targetMatch) result(q string) M {
 	return r
 }
 
+// Labels and abbreviated IDs belong to target.resolve. An addressed call
+// must not select another client just because its label looks like an ID.
+func canonicalTargetID(method, kind, id string) (string, error) {
+	raw, ok := strings.CutPrefix(id, kind+":")
+	if !ok {
+		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: %s ID must start with %q: %q", method, kind, kind+":", id))
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: invalid %s ID UUID: invalid uuid", method, kind))
+	}
+	return kind + ":" + parsed.String(), nil
+}
+
 func (d *Server) targetRequest(method string, p M) (M, error) {
 	ctx, scope := obj(p, "context"), obj(p, "scope")
 	for _, kind := range []string{"session", "block", "client"} {
@@ -259,14 +273,11 @@ func (d *Server) targetRequest(method string, p M) (M, error) {
 		if ctx[field] == nil {
 			continue
 		}
-		id := str(ctx, field)
-		raw, ok := strings.CutPrefix(id, kind+":")
-		if !ok {
-			return nil, badRequest(fmt.Sprintf("netapi: decoding args for %q: %s ID must start with %q: %q", method, kind, kind+":", id))
+		id, err := canonicalTargetID(method, kind, str(ctx, field))
+		if err != nil {
+			return nil, err
 		}
-		if _, err := uuid.Parse(raw); err != nil {
-			return nil, badRequest(fmt.Sprintf("netapi: decoding args for %q: invalid %s ID UUID: invalid uuid", method, kind))
-		}
+		ctx[field] = id
 	}
 	var kinds []string
 	for i, v := range list(p, "kinds") {
