@@ -9,6 +9,7 @@ from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 import socket
+import subprocess
 import tarfile
 import time
 import uuid
@@ -117,6 +118,65 @@ def check(server):
         print(f"{Path(server).name} matched file bytes, interruption safety and duplex tunnel closure.")
 
 
+def copies(server):
+    with endpoint(server) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+    ) as (send, until):
+        send("session.attach_all", event_scope="all")
+
+        def run(client, *args, status=0):
+            result = subprocess.run(
+                [client, "-S", lab.address, "--autostart=false", "cp", *args],
+                env=lab.env, cwd=lab.home, capture_output=True, timeout=12,
+            )
+            assert result.returncode == status, (args, result.stderr[:320])
+            return result.stderr.replace(b"rex new", b"saurus new")
+
+        def invalid(*flags):
+            args = [*flags, "-r", "source", ":" + str(lab.home / "unused")]
+            assert run(REX, *args, status=3) == run(SAURUS, *args, status=3)
+            assert not (lab.home / "unused").exists()
+
+        def lifecycle():
+            end = send.start("session.list")
+            events = []
+            while True:
+                msg = until(lambda _: True)
+                if msg.get("id") == end:
+                    return events
+                outer = msg.get("payload", {})
+                if outer.get("type") == "session_event":
+                    row = outer["payload"]
+                    kind = row["event"]["type"]
+                    if kind in ("block_created", "block_closed"):
+                        events.append((row["session_id"], kind))
+
+        source = lab.home / "source"
+        source.mkdir()
+        body = b"".join(i.to_bytes(4, "big") + b"x\0" * 16382 for i in range(256))
+        (source / "π.bin").write_bytes(body)
+        (source / "file link").symlink_to("π.bin")
+        invalid()
+        for name in ("Zebra", "Alpaca"):
+            lab("new", name, "--shell=none", "--", "/bin/cat")
+        invalid("-s", "missing")
+        first, second = send("session.list")["sessions"]
+        lifecycle()
+        for client in (REX, SAURUS):
+            remote = ":" + str(lab.home / ("uploaded-" + Path(client).name))
+            local = lab.home / ("downloaded-" + Path(client).name)
+            for session, args in [(first, ["-r", "source", remote]),
+                                  (second, ["-s", second["label"], "-r", remote, str(local)])]:
+                run(client, *args)
+                sid = session["session_id"]
+                assert lifecycle() == [(sid, "block_created"), (sid, "block_closed")]
+                assert len(send("session.list_blocks", session_id=sid)["blocks"]) == 1
+            link = local / "file link"
+            assert link.is_symlink() and link.read_bytes() == body
+    print(f"Both CLIs copied 8 MiB on {Path(server).name} and closed the temporary pane in the expected session.")
+
+
 if __name__ == "__main__":
     for binary in (REX, SAURUS):
         check(binary)
+        copies(binary)

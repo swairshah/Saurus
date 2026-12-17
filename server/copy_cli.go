@@ -124,14 +124,37 @@ func transferArgs(args []string, host string) ([]string, string, bool, error) {
 	}
 	return paths, host, upload, nil
 }
-func copyFiles(c *websocket.Conn, host, sid string, paths []string, upload, recursive bool) error {
+func (r *publicClient) copyFiles(session string, paths []string, upload, recursive bool) error {
+	// The temporary file pane only needs a session to hold it. Like Rex,
+	// use the first listed session unless the caller selected one explicitly.
+	var sid string
+	if session == "" {
+		result, err := r.call("session.list", M{})
+		if err != nil {
+			return err
+		}
+		rows := asMaps(result, "sessions")
+		if len(rows) == 0 {
+			return &doFailure{status: 3, message: "the server has no session to hold the copy's block; create one with saurus new"}
+		}
+		sid = str(rows[0], "session_id")
+	} else {
+		target, err := r.target(session, "session", "", "")
+		if err != nil {
+			return err
+		}
+		sid = str(target, "session_id")
+	}
+	if _, err := r.attach(sid); err != nil {
+		return err
+	}
 	specification := M{"flavor": files + ".fs", "session_id": sid, "label": "saurus cp", "options": M{"working_dir": "~"}}
-	block, e := rpc(c, "session.new_block", specification)
+	block, e := r.call("session.new_block", specification)
 	if e != nil {
 		return e
 	}
 	id := str(block, "block_id")
-	defer rpc(c, "block.close", M{"session_id": sid, "block_id": id})
+	defer r.call("block.close", M{"session_id": sid, "block_id": id})
 	sources, dest := paths[:len(paths)-1], paths[len(paths)-1]
 	args := M{"recursive": recursive, "paths": sources, "ref": "download:" + uuid.NewString()}
 	method := "download_begin"
@@ -148,11 +171,11 @@ func copyFiles(c *websocket.Conn, host, sid string, paths []string, upload, recu
 		method = "upload_begin"
 		args = M{"roots": tr.plan.roots, "entries": len(tr.plan.entries), "size": tr.plan.size, "path": dest, "ref": "upload:" + uuid.NewString()}
 	}
-	response, e := rpc(c, "block.method", M{"session_id": sid, "block_id": id, "method": method, "args": args})
+	response, e := r.call("block.method", M{"session_id": sid, "block_id": id, "method": method, "args": args})
 	if e != nil {
 		return e
 	}
-	socket, e := openStream(host, str(response, "ticket"))
+	socket, e := openStream(r.endpoint, str(response, "ticket"))
 	if e != nil {
 		return e
 	}

@@ -701,6 +701,15 @@ If a connection drops, Saurus retries the saved host. When it reaches the same e
 
 Saurus Server holds a disconnected client for up to one minute and keeps at most 256 such clients. The app keeps its single-use reconnect token in memory and sends it only to the original endpoint. Use a matching remote helper for recovery over SSH. Choosing **Disconnect**, quitting Saurus or switching to a different endpoint starts a fresh client on the next connection. Running shells survive as long as their sessions and server stay alive.
 
+### Copying files
+
+Use `:` on the server side of a copy. With a native server connection, the command opens a temporary file pane in the first listed session and removes it when the copy ends. Use `-s` to choose a session. The server needs at least one session.
+
+```sh
+saurus -S machine.example.ts.net cp -s work report.pdf :report.pdf
+saurus -S machine.example.ts.net cp -r :results ./results
+```
+
 If only a file download drops, `saurus cp` and Quick Look try once to continue from the last complete chunk. This works when the server still has the file open and agrees on the exact byte count. If recovery fails, retry the copy or reopen the preview. Saurus waits for the server to confirm success before replacing files in a download. It never automatically resends an upload.
 
 ### Open or share a service

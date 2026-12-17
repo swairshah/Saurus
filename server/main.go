@@ -578,7 +578,7 @@ func run(argv []string) error {
 		}
 		return audioCLI(c, host, sid, verb, sub, arg(2), options, public)
 	}
-	if verb == "insert-stream" || (public && verb == "cp") {
+	if verb == "insert-stream" {
 		resolved, err := cliTarget(c, sid, "session", "", "")
 		if err != nil {
 			return err
@@ -587,8 +587,6 @@ func run(argv []string) error {
 		if _, err = rpc(c, "session.attach", M{"session_id": sid}); err != nil {
 			return err
 		}
-	}
-	if verb == "insert-stream" {
 		bid := first(options["-b"], options["--block"])
 		if !strings.HasPrefix(bid, "block:") {
 			v, err := cliTarget(c, bid, "block", sid, "")
@@ -600,7 +598,7 @@ func run(argv []string) error {
 		return insertStream(c, host, sid, bid, os.Stdin)
 	}
 	if verb == "cp" {
-		return copyFiles(c, host, sid, paths, upload, recursive)
+		return doError(publicConnection(c, host).copyFiles(sid, paths, upload, recursive))
 	}
 	p := M{}
 	if verb == "forward" || verb == "fwd" {
