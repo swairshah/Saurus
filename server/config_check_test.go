@@ -47,6 +47,39 @@ rex.set("unknown",42)`
 	}
 }
 
+func TestConfigSourcesIdentifyLinkedLuaModules(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "init.lua")
+	const name = "rexd/plugins/owner/example.lua"
+	module := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(module), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "config.lua")
+	const body = `rex.action{name="bad-name",title="Bad",run=function() end}
+rex.action{name="nested",title="Nested",run=function() end}
+rex.set("resume.defaults",false)`
+	if err := os.WriteFile(target, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, module); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, []byte(`require("rexd.plugins.owner.example")`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := configReport(entry)
+	if err == nil {
+		t.Fatal("expected an invalid action name")
+	}
+	for section, line := range map[string]string{"diagnostics": ":1", "actions": ":2", "settings": ":3"} {
+		rows := report[section].([]M)
+		if len(rows) != 1 || rows[0]["source"] != name+line {
+			t.Errorf("%s: %v", section, rows)
+		}
+	}
+}
+
 func TestMoveBeforeSkipsMovedItem(t *testing.T) {
 	ids := []string{"a", "b", "c", "d"}
 	for _, test := range [][5]string{{"a", "", "c", "", "d"}, {"d", "b", "", "", "b"}, {"b", "", "", "2", "c"}, {"d", "", "", "10", ""}, {"d", "", "a", "", "b"}} {

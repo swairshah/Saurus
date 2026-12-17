@@ -19,6 +19,7 @@ import (
 var bootstrap string
 
 type Runtime struct {
+	moduleRoot   string
 	watchPorts   bool
 	resume       resumeBook
 	loading      bool
@@ -191,8 +192,8 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	pkg := L.GetGlobal("package").(*lua.LTable)
 	path := ""
 	if file != "" {
-		dir := filepath.Dir(file)
-		path = filepath.Join(dir, "?.lua") + ";" + filepath.Join(dir, "?", "init.lua")
+		r.moduleRoot = filepath.Dir(file)
+		path = filepath.Join(r.moduleRoot, "?.lua") + ";" + filepath.Join(r.moduleRoot, "?", "init.lua")
 	}
 	pkg.RawSetString("path", lua.LString(path))
 	// Leave Lua's preload, file loader and module cache intact. The last
@@ -232,7 +233,7 @@ func newClientRuntime(d *Server) *Runtime {
 
 // Attribute declarations to the script calling rex.bind, rex.action, etc.
 // This also works in key scripts, which have no debug library.
-func luaSource(L *lua.LState) int {
+func (r *Runtime) luaSource(L *lua.LState) int {
 	at, ok := L.GetStack(2)
 	if !ok {
 		return push(L, "init.lua", nil)
@@ -242,7 +243,14 @@ func luaSource(L *lua.LState) int {
 	}
 	file := strings.TrimPrefix(at.Source, "@")
 	if !L.OptBool(1, false) {
-		file = filepath.Base(file)
+		// rexd identifies the responsible plugin by its relative module
+		// path. Don't expose parent directories or resolve linked plugins
+		// to their source checkout in diagnostics sent to clients.
+		if rel, err := filepath.Rel(r.moduleRoot, file); r.moduleRoot != "" && err == nil && filepath.IsLocal(rel) {
+			file = filepath.ToSlash(rel)
+		} else {
+			file = filepath.Base(file)
+		}
 	}
 	return push(L, fmt.Sprintf("%s:%d", file, at.CurrentLine), nil)
 }
@@ -263,7 +271,7 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 	r.api = L.NewTable()
 	L.Get(lua.GlobalsIndex).(*lua.LTable).ForEach(r.api.RawSet)
 	register := r.register
-	register("_source", luaSource)
+	register("_source", r.luaSource)
 	register("_encode", encodeLua)
 	register("_queue_item", luaQueueItem)
 	register("_block_handle", r.luaBlockHandle)
