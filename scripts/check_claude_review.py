@@ -12,6 +12,8 @@ import threading
 import time
 
 from check_agent_resume import ANSWER, FIRST, KEY, SECOND, Model, prepare
+from check_remote_latency import delayed
+from compare import endpoint
 from check_resume import ROOT, SAURUS, record, server, wait_for
 
 
@@ -53,7 +55,27 @@ def install(stack, home, legacy):
     (home / "init.lua").write_text('require("rexd")\n')
 
 
-def check(home, stack, model, legacy):
+def desktop_turn(remote, source):
+    # Deliberately give This Mac no usable rex-stack installation. The only
+    # working launcher belongs to the other host, which has its own config.
+    with endpoint(SAURUS) as local, delayed(remote, .085) as address:
+        (local.home / "init.lua").write_text("""
+rex.action{name="rexstack_claude", title="Local Review", run=function() error("wrong host") end}
+rex.bind("cmd+p>a", "rexstack_claude")
+""")
+        local("config", "reload")
+        local("new", "Local", "--cwd", str(local.home), "--shell=none", "--", "/bin/cat")
+        env = dict(local.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_REVIEW_LOCAL=local.address, SAURUS_REVIEW_REMOTE=address,
+                   SAURUS_REVIEW_SOURCE=source, SAURUS_REVIEW_PROMPT=FIRST)
+        result = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopRemoteReview"],
+                                env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=65)
+        assert result.returncode == 0 and "desktopRemoteReview() passed" in result.stdout, result.stdout[-1800:]
+        print("⌘P then A opened the remote review. Accepting returned focus to Claude at 85 ms RTT.")
+
+
+def check(home, stack, model, legacy, desktop):
     model.cwd = cwd = home / "work space"
     cwd.mkdir()
     model.continued = threading.Event()
@@ -70,11 +92,14 @@ def check(home, stack, model, legacy):
     def capture(pane):
         return lab("capture", "-b", pane, "--trim")
 
-    def turn(prompt, name, key):
-        wait_for("Claude ready", lambda: any(r["state"] == "idle" for r in status()), 15)
+    def identity():
         row, = wait_for("review restore record", lambda: record(lab, agent))
         assert row["trusted"] and row["owner"]["name"] == "rexstack" and row["cwd"] == str(cwd)
         assert row["command"][:2] == ["claude", "--resume"]
+        return row["command"][2], row["owner"]["pid"]
+
+    def turn(prompt, name, key):
+        wait_for("Claude ready", lambda: any(r["state"] == "idle" for r in status()), 15)
         target = cwd / f"example-{name}.md"
         lab("send", "-b", agent, "--submit", prompt)
         review = wait_for("review", lambda: next((p for p, label in blocks().items()
@@ -92,14 +117,21 @@ def check(home, stack, model, legacy):
         else:
             wait_for("rejected write", lambda: "Rejected write" in capture(agent))
             assert not target.exists()
-        return row["command"][2], row["owner"]["pid"]
+        return identity()
 
     with server(SAURUS, home, profile=env, client=SAURUS) as lab:
         info = json.loads(lab("new", "work", "--cwd", str(cwd), "--json", "--shell=none", "--", "/bin/cat"))
         session = info["session_id"]
         source = info["initial_windows"][0]["block_ids"][0]
-        agent, = json.loads(lab("do", "-b", source, "rexstack_claude"))["block_ids"]
-        conversation, original = turn(FIRST, "one", "y")
+        if desktop:
+            lab.home = home
+            desktop_turn(lab, source)
+            agent, = set(blocks()) - {source}
+            assert (cwd / "example-one.md").read_text() == "hello one\n"
+            conversation, original = identity()
+        else:
+            agent, = json.loads(lab("do", "-b", source, "rexstack_claude"))["block_ids"]
+            conversation, original = turn(FIRST, "one", "y")
         config = home / "init.lua"
         config.write_text('require("rexd")\nrex.set("resume.trust.claude", false)\n')
         lab("config", "reload")
@@ -124,12 +156,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stack", type=Path, help="trusted rex-stack source directory")
     parser.add_argument("--legacy", action="store_true", help="install the legacy Saurus shim")
+    parser.add_argument("--desktop", action="store_true", help="drive the first review from the Mac shortcut")
     options = parser.parse_args()
     with TemporaryDirectory(dir="/tmp") as tmp, ThreadingHTTPServer(("127.0.0.1", 0), ReviewModel) as model:
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
         try:
-            check(Path(tmp).resolve(), options.stack.resolve(), model, options.legacy)
+            check(Path(tmp).resolve(), options.stack.resolve(), model, options.legacy, options.desktop)
         finally:
             model.shutdown()
             thread.join()

@@ -11,7 +11,7 @@ from check_remote_latency import delayed
 from compare import REX, ROOT, SAURUS, endpoint
 
 
-def check(plugin, source, destination, *, per_host=False):
+def check(plugin, source, destination, *, per_host=False, native=False):
     binary = plugin / "bin/rexstack.saurus-original"
     if not binary.exists():
         binary = plugin / "bin/rexstack"
@@ -84,9 +84,9 @@ local plugin = {{dir={json.dumps(str(target.home))},options={{leader="cmd+p"}}}}
 require("rexstack.files")(plugin)
 require("rexstack.monitor")(plugin)
 """
-            if target is remote:
+            if target is remote or native:
                 config += 'require("rexstack.checkpoints")(plugin)\n'
-            if per_host and target is local:
+            if per_host and not native and target is local:
                 (local.home / "plugins").mkdir()
                 shutil.copy(ROOT / "examples/plugins/remote_stack.lua", local.home / "plugins")
                 config += 'require("plugins.remote_stack")\n'
@@ -99,9 +99,11 @@ require("rexstack.monitor")(plugin)
         env = dict(local.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_STACK_LOCAL=local.address, SAURUS_STACK_REMOTE=address,
                    SAURUS_STACK_BLOCK=block, SAURUS_STACK_HOST_ACTIONS=str(int(per_host)))
+        if native:
+            env["SAURUS_STACK_NATIVE"] = "1"
         if per_host:
             env["SAURUS_STACK_CHECKPOINT"] = checkpoint
-        with (endpoint(destination) if per_host else nullcontext()) as empty:
+        with (endpoint(destination) if per_host and not native else nullcontext()) as empty:
             if empty:
                 empty("new", "Unconfigured", "--shell=none", "--", "/bin/cat")
                 env["SAURUS_STACK_EMPTY"] = empty.address
@@ -122,6 +124,8 @@ require("rexstack.monitor")(plugin)
         current = json.loads(remote("session", "inspect", "Project", "--json"))["windows"][0]["layers"][0]
         assert current["layout"] == initial
         mode = "separate installs" if per_host else "shared path"
+        if native:
+            mode = "per-host shortcut settings"
         actions = "Files, Monitor and Checkpoints" if per_host else "Files and Monitor"
         print(f"{Path(source).name} → {Path(destination).name} ran {actions} at 85 ms RTT ({mode}).", flush=True)
 
@@ -129,8 +133,10 @@ require("rexstack.monitor")(plugin)
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plugin", type=Path, help="trusted, built rex-stack plugin directory")
+    parser.add_argument("--host-shortcuts", action="store_true", help="use Mac settings for matching Lua actions")
     options = parser.parse_args()
     for left in (SAURUS, REX):
         for right in (REX, SAURUS):
-            check(options.plugin.resolve(), left, right)
-            check(options.plugin.resolve(), left, right, per_host=True)
+            if not options.host_shortcuts:
+                check(options.plugin.resolve(), left, right)
+            check(options.plugin.resolve(), left, right, per_host=True, native=options.host_shortcuts)

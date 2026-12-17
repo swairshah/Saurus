@@ -84,6 +84,9 @@ import Testing
   let address = try #require(env["SAURUS_STACK_REMOTE"])
   let original = try #require(env["SAURUS_STACK_BLOCK"])
   let perHost = env["SAURUS_STACK_HOST_ACTIONS"] == "1"
+  let native = env["SAURUS_STACK_NATIVE"] == "1"
+  let actionPrefix = perHost && !native ? "host_stack_" : "rexstack_"
+  let hintSuffix = native ? " · Project" : ""
   let suite = "local.saurus.remote.stack." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
@@ -139,17 +142,23 @@ import Testing
     Issue.record("Missing \(marker) on \(ws.host.label)")
   }
   try await focusOriginal()
+  if native {
+    let names: Set<String> = ["rexstack_files", "rexstack_monitor", "rexstack_checkpoints"]
+    try await waitFor("matching shortcuts") { names.isSubset(of: ws.matchingHostShortcuts) }
+    ws.updateHostShortcuts(names, on: host)
+    #expect(ws.shortcutDestinations.count == names.count)
+  }
   for (label, key, code) in [("files", "e", UInt16(14)), ("monitor", "m", UInt16(46))] {
-    let action = (perHost ? "host_stack_" : "rexstack_") + label
+    let action = actionPrefix + label
     try #require(ws.shortcuts.shortcuts[action] == "cmd+p>" + key)
     func toggle() throws {
       try press("p", 35, flags: .command)
       try #require(ws.sequence.keys == ["cmd+p"])
       let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
       for (letter, part) in [("e", "files"), ("m", "monitor")] {
-        let id = (perHost ? "host_stack_" : "rexstack_") + part
+        let id = actionPrefix + part
         let title = ws.local.config.object("actions").object(id).text("title")
-        #expect(ws.showsKeyHints && title.lowercased().contains(part) && hints[letter] == title)
+        #expect(ws.showsKeyHints && title.lowercased().contains(part) && hints[letter] == title + hintSuffix)
       }
       try press(key, code)
       try #require(ws.sequence.isEmpty && !ws.showsKeyHints)
@@ -176,14 +185,16 @@ import Testing
     let commit = try #require(env["SAURUS_STACK_CHECKPOINT"])
     let action = "host:lab:rexstack_checkpoints"
     let checkpoint = try #require(ws.choices().first { $0.id == action })
-    try #require(ws.changeShortcut(action, from: nil, to: "cmd+p>c") == nil)
+    if !native {
+      try #require(ws.changeShortcut(action, from: nil, to: "cmd+p>c") == nil)
+    }
     for (choice, title) in [("show", "checkpoint"), ("now", "since")] {
       if choice == "show" {
         checkpoint.run()
       } else {
         try press("p", 35, flags: .command)
         let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
-        #expect(ws.showsKeyHints && hints["c"] == checkpoint.title)
+        #expect(ws.showsKeyHints && hints["c"] == checkpoint.title + hintSuffix)
         #expect(hints["e"] != nil && hints["m"] != nil)
         try press("c", 8)
         try #require(ws.sequence.isEmpty && !ws.showsKeyHints)
@@ -221,6 +232,7 @@ import Testing
     #expect(Set(host.tab?.blocks.map(\.id) ?? []) == initial)
     #expect(ws.notice.isEmpty)
 
+    if native { return }
     // A host without the plugin should explain the failure. Never retry
     // on This Mac, where the same shortcut would affect a different pane.
     try await waitFor("empty host") { ws.remoteServers.contains { $0.id == "empty" && $0.tab != nil } }
@@ -233,4 +245,87 @@ import Testing
     #expect(ws.notice.contains("Unconfigured"))
     #expect(ws.local.tab?.blocks.map(\.id) == [local] && empty.tab?.blocks.count == 1)
   }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REVIEW_REMOTE"] != nil))
+@MainActor func desktopRemoteReview() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let original = try #require(env["SAURUS_REVIEW_SOURCE"])
+  let address = try #require(env["SAURUS_REVIEW_REMOTE"])
+  let prompt = try #require(env["SAURUS_REVIEW_PROMPT"])
+  let suite = "local.saurus.remote.review." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let profile = HostPreferences(defaults)
+  profile.macHosts = [["id": "review", "label": "Review Lab", "endpoints": [address]]]
+  let ws = Workspace(hostPreferences: profile, helperURL: helper)
+  ws.local.address = try #require(env["SAURUS_REVIEW_LOCAL"])
+  ws.prefs = ["general.client.remote_control": "false"]
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  ws.playActivitySound = { _, _ in }
+  ws.start()
+  defer { ws.stop() }
+
+  func waitFor(_ label: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<500 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.tab?.blocks.map { $0.label + " " + $0.state } ?? [])" }
+    throw NSError(domain: "\(label) \(ws.notice) \(state)", code: 1)
+  }
+  func press(_ key: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+      characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+    try #require(ws.handle(event))
+  }
+
+  let name = "rexstack_claude"
+  try await waitFor("load actions") {
+    ws.local.config.object("actions")[name] != nil && ws.remoteServers.contains {
+      $0.hasPane(original) && $0.config.object("actions")[name] != nil
+    }
+  }
+  let host = try #require(ws.remoteServers.first { $0.hasPane(original) })
+  let local = try #require(ws.local.block?.id)
+  ws.select(host, try #require(host.tab), block: original)
+  try await waitFor("focus") { ws.block?.id == original && host.pendingTabFocus == nil }
+  try #require(ws.matchingHostShortcuts.contains(name))
+  ws.updateHostShortcuts([name], on: host)
+  try press("p", 35, flags: .command)
+  let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
+  try #require(hints["a"]?.contains("Review Lab") == true)
+  try press("a", 0)
+  try await waitFor("Claude split") {
+    ws.block?.label == "claude" && ws.block?.state == "idle" && host.tab?.blocks.count == 2
+  }
+  let agent = try #require(ws.block?.id)
+  host.terminal("write", ["data": prompt], block: agent)
+  try await Task.sleep(for: .milliseconds(180))
+  try #require(ws.sendPaneKey(["key": "enter", "block_id": agent]))
+  try await waitFor("floating review") {
+    ws.block?.label.contains("example-one.md") == true && ws.tab?.layers.last?.floating == true
+  }
+  let review = try #require(ws.block?.id)
+  var diff = ""
+  for _ in 0..<30 {
+    host.terminal("format", ["trim": true], block: review) { diff = $0.text("content") }
+    try await Task.sleep(for: .milliseconds(180))
+    if diff.contains("y accept") { break }
+  }
+  try #require(diff.contains("y accept") && diff.contains("+ hello one"))
+  // The plugin ignores the first 400 ms of input to prevent stray approvals.
+  try await Task.sleep(for: .milliseconds(500))
+  try #require(ws.block?.id == review)
+  try #require(ws.sendPaneKey(["key": "y", "block_id": review]))
+  try await waitFor("approve and return") {
+    ws.block?.id == agent && ws.tab?.layers.count == 1 && ws.block?.state == "done"
+  }
+  #expect(ws.local.tab?.blocks.map(\.id) == [local])
+  #expect(ws.notice.isEmpty)
 }
