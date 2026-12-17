@@ -55,7 +55,9 @@ Switching leaves sessions on their original server. Each server remembers its ow
 
 **This Mac** supplies the app’s Lua shortcuts. If you switch to Rex Server, Saurus loads bindings from Rex’s configuration and follows its reloads. For example, ⌘P then E opens Files if rex-stack is configured with that leader on the selected server. Saved hosts can add actions to the palette without replacing your local shortcuts.
 
-The choice applies to the app. The standalone CLI still uses Saurus Server by default. To list local Rex sessions, run `saurus -S "$HOME/Library/Application Support/rex/server.sock" ls`. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.
+**Saurus** and **Saurus Dev** (`swift run`) save the choice separately. If you use both apps, select Rex Server in each one. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.
+
+The standalone CLI still uses Saurus Server by default. To list local Rex sessions, run `saurus -S "$HOME/Library/Application Support/rex/server.sock" ls`.
 
 ### From source
 
