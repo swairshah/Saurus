@@ -54,12 +54,9 @@ import Testing
   defer { ws.stop() }
   let h = ws.local
   func waitFor(_ description: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<240 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25), until: ready) {
+      "\(description): \(ws.notice) \(h.status) \(ws.tab?.name ?? "-")"
     }
-    throw NSError(
-      domain: "\(description): \(ws.notice) \(h.status) \(ws.tab?.name ?? "-")", code: 1)
   }
   func press(
     _ text: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags, held: Bool = false
@@ -348,13 +345,9 @@ private final class SidebarScroll: NSEvent {
   defer { ws.stop() }
 
   func waitFor(_ description: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 200, every: .milliseconds(20), until: ready) {
+      "\(description) \(ws.notice) \(h.status) \(h.sessions.map { ($0.label, $0.tabs.count) })"
     }
-    throw NSError(
-      domain: "\(description) \(ws.notice) \(h.status) \(h.sessions.map { ($0.label, $0.tabs.count) })",
-      code: 1)
   }
   func press(_ text: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) throws {
     let event = try #require(

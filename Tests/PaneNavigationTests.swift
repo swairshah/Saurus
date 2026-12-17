@@ -81,12 +81,10 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<180 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 180, every: .milliseconds(25), until: ready) {
+      let state = h.tab?.blocks.map { $0.state + " " + $0.message } ?? []
+      return "\(label) \(h.status) \(ws.notice) \(state)"
     }
-    let state = h.tab?.blocks.map { $0.state + " " + $0.message } ?? []
-    throw NSError(domain: "\(label) \(h.status) \(ws.notice) \(state)", code: 1)
   }
   func verifyServer(_ id: String, zoomed: Bool) async throws {
     try await waitFor("focus acknowledged") { h.pendingTabFocus == nil }

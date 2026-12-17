@@ -105,13 +105,9 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   defer { ws.stop() }
   let h = ws.local
   func waitFor(_ description: String, _ test: () -> Bool) async throws {
-    for _ in 0..<150 {
-      if test() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 150, every: .milliseconds(25), until: test) {
+      "\(description) \(ws.notice) \(h.status) \(h.configError) \(ws.block?.label ?? "-")"
     }
-    throw NSError(
-      domain: "\(description) \(ws.notice) \(h.status) \(h.configError) \(ws.block?.label ?? "-")",
-      code: 1)
   }
   func press(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
     let event = try #require(
@@ -437,11 +433,9 @@ extension WorkspaceInteractionTests {
   defer { ws.stop() }
   let host = ws.local
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<320 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 320, every: .milliseconds(25), until: ready) {
+      "\(label) \(host.status) \(host.configError) \(ws.notice) \(ws.block?.name ?? "-")"
     }
-    throw NSError(domain: "\(label) \(host.status) \(host.configError) \(ws.notice) \(ws.block?.name ?? "-")", code: 1)
   }
   try await waitFor("load plugin") {
     host.hasPane(original) && host.config.object("actions")["rexstack_files"] != nil
@@ -571,11 +565,9 @@ extension WorkspaceInteractionTests {
   ws.start()
   defer { ws.stop() }
   func waitFor(_ step: String, _ check: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if check() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: check) {
+      "\(step) \(ws.notice) \(ws.host.status) \(ws.block?.label ?? "-")"
     }
-    throw NSError(domain: "\(step) \(ws.notice) \(ws.host.status) \(ws.block?.label ?? "-")", code: 1)
   }
   try await waitFor("two servers") {
     ws.hosts.count == 2 && ws.hosts.allSatisfy {
@@ -949,11 +941,9 @@ extension WorkspaceInteractionTests {
   ws.start()
   defer { ws.stop() }
   func waitFor(_ stage: String, _ check: () -> Bool) async throws {
-    for _ in 0..<250 {
-      if check() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 250, every: .milliseconds(20), until: check) {
+      "\(stage) \(ws.notice) \(ws.local.configError)"
     }
-    throw NSError(domain: "\(stage) \(ws.notice) \(ws.local.configError)", code: 1)
   }
   func stroke(
     _ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags,

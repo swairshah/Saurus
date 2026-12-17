@@ -59,11 +59,9 @@ import Testing
   ws.start()
   defer { ws.stop() }
   func waitFor(_ description: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<240 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25), until: ready) {
+      description
     }
-    throw NSError(domain: description, code: 1)
   }
   try await waitFor("plugin workspace") { ws.host.connected && ws.host.session != nil }
   ws.openPlugin()
@@ -130,11 +128,9 @@ import Testing
     window.close()
   }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<240 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25), until: ready) {
+      "\(label) \(ws.local.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(label) \(ws.local.status) \(ws.notice)", code: 1)
   }
   try await waitFor("six panes") { ws.tab?.blocks.count == 6 }
   let tab = try #require(ws.tab)

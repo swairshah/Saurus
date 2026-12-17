@@ -5,10 +5,10 @@ import Testing
 @testable import Saurus
 
 private func previewTab(_ name: String, _ panes: [Object]) -> Saurus.Tab {
-  Saurus.Tab([
-    "label": name, "window_id": "tab", "focused_block_id": panes.first?.text("block_id") ?? "",
-    "layers": [["layer_id": "layer", "blocks": panes]],
-  ])
+  Saurus.Tab(
+    Fixture.window(
+      "tab", label: name, focus: panes.first?.text("block_id") ?? "", layer: "layer",
+      blocks: panes))
 }
 
 private let shellPreview = previewTab(

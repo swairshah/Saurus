@@ -184,11 +184,9 @@ import Testing
   let before = try Data(contentsOf: hook)
   let setup = AgentSetup(executable: URL(fileURLWithPath: helper))
   func waitForSetup() async throws {
-    for _ in 0..<160 {
-      if !setup.busy { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 160, every: .milliseconds(25)) { !setup.busy } failure: {
+      "Agent setup timed out"
     }
-    throw NSError(domain: "Agent setup timed out", code: 1)
   }
   func agent() throws -> AgentSkill {
     try #require(setup.agents.first { $0.id == "agy" }, "\(setup.notice)")

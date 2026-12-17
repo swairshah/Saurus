@@ -15,15 +15,11 @@ private func linkedSession() -> Session {
     let blocks: [Object] = panes.map {
       ["session_id": sid, "window_id": id, "block_id": $0, "program": "zsh"]
     }
-    return [
-      "window_id": id, "focused_block_id": panes[0],
-      "layers": [["layer_id": id, "blocks": blocks]],
-    ]
+    return Fixture.window(id, focus: panes[0], layer: id, blocks: blocks)
   }
-  return Session([
-    "session_id": sid, "label": "Work", "active_window_id": second,
-    "windows": [tab(first, [left, right]), tab(second, [shell])],
-  ])
+  return Fixture.session(
+    sid, label: "Work", active: second,
+    windows: [tab(first, [left, right]), tab(second, [shell])])
 }
 
 @Test @MainActor func sessionLinkClipboardAndValidation() throws {
@@ -124,7 +120,7 @@ private func linkedSession() -> Session {
   ws.local.sessions.append(linkedSession())
   #expect(throws: AutomationError.self) { try link.open(in: [ws]) }
   other.connected = false
-  ws.local.sessions = [Session(["session_id": sid, "windows": []])]
+  ws.local.sessions = [Fixture.session(sid, windows: [])]
   #expect(throws: AutomationError.self) { try link.open(in: [ws]) }
   #expect(ws.local.sessions.first?.tabs.isEmpty == true)
 }

@@ -89,8 +89,8 @@ import Testing
     let pane: Object = [
       "creator_name": "com.superlogical.onboarding", "block_id": id, "session_id": id,
     ]
-    let tab: Object = ["window_id": id, "focused_block_id": id, "layers": [["blocks": [pane]]]]
-    return Session(["session_id": id, "label": "Onboarding", "windows": [tab]])
+    let tab = Fixture.window(id, focus: id, blocks: [pane])
+    return Fixture.session(id, label: "Onboarding", windows: [tab])
   }
   host.sessions = [guide("prior")]
   host.active = "prior"

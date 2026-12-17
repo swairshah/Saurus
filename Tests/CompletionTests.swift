@@ -11,15 +11,9 @@ private func oneProgram(
     "block_id": "job", "session_id": "other", "window_id": "running", "program": program,
     "state": state, "message": message, "exited": exit != nil, "exit_code": exit ?? 0,
   ]
-  return Session([
-    "session_id": "other", "active_window_id": "running",
-    "windows": [
-      [
-        "window_id": "running", "focused_block_id": "job",
-        "layers": [["layer_id": "l", "blocks": [block]]],
-      ]
-    ],
-  ])
+  return Fixture.session(
+    "other", active: "running",
+    windows: [Fixture.window("running", focus: "job", layer: "l", blocks: [block])])
 }
 
 @MainActor
@@ -224,11 +218,9 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
   ws.connect(host)
   defer { ws.stop() }
   func waitFor(_ title: String, _ satisfied: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if satisfied() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: satisfied) {
+      "\(title) \(host.status) \(tones) \(host.sessions.map(\.label))"
     }
-    throw NSError(domain: "\(title) \(host.status) \(tones) \(host.sessions.map(\.label))", code: 1)
   }
   func tab(_ name: String) -> Saurus.Tab? { host.sessions.first { $0.label == name }?.tabs.first }
   try await waitFor("opening terminals") {

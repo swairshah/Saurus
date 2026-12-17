@@ -71,7 +71,7 @@ import Testing
   ]
   let layer: Object = ["layer_id": "l", "blocks": [block]]
   let tab: Object = ["window_id": "run", "focused_block_id": "shell", "layers": [layer]]
-  ws.local.sessions = [Session(["session_id": "work", "label": "work", "windows": [tab]])]
+  ws.local.sessions = [Fixture.session("work", label: "work", windows: [tab])]
   ws.local.connected = true
   let pane = Pane(
     ws: ws, block: Block(block), surface: nil, focused: true, layer: Layer(layer), move: { _ in },

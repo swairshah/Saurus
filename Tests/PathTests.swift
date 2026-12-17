@@ -54,11 +54,9 @@ import Testing
   ws.connect(host)
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<350 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 350, every: .milliseconds(20), until: condition) {
+      "\(step) \(ws.notice) \(host.status) \(ws.palette?.pathPicker?.note ?? "")"
     }
-    throw NSError(domain: "\(step) \(ws.notice) \(host.status) \(ws.palette?.pathPicker?.note ?? "")", code: 1)
   }
   try await waitFor("connection") { host.connected && host.sessions.first?.tab != nil }
   ws.select(host, try #require(host.sessions.first?.tab))

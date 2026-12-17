@@ -17,11 +17,9 @@ import Testing
   ws.connect(host)
   defer { ws.stop() }
   func waitFor(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<500 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 500, every: .milliseconds(20), until: ready) {
+      "\(step) \(host.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(host.status) \(ws.notice)", code: 1)
   }
   try await waitFor("connection") { host.connected && host.sessions.first?.tabs.count == 2 }
   let tabs = try #require(host.sessions.first?.tabs)

@@ -27,19 +27,13 @@ import Testing
 }
 
 @Test func independentWindowFocus() {
-  let old = Session([
-    "session_id": "a", "active_window_id": "one",
-    "windows": [["window_id": "one"], ["window_id": "two"]],
-  ])
-  var next = Session([
-    "session_id": "a", "active_window_id": "two",
-    "windows": [["window_id": "one"], ["window_id": "two"]],
-  ])
+  let old = Fixture.session(
+    "a", active: "one", windows: [["window_id": "one"], ["window_id": "two"]])
+  var next = Fixture.session(
+    "a", active: "two", windows: [["window_id": "one"], ["window_id": "two"]])
   next.keepSelection(old)
   #expect(next.tab?.id == "one")
-  var closed = Session([
-    "session_id": "a", "active_window_id": "two", "windows": [["window_id": "two"]],
-  ])
+  var closed = Fixture.session("a", active: "two", windows: [["window_id": "two"]])
   closed.keepSelection(old)
   #expect(closed.tab?.id == "two")
 }
@@ -112,13 +106,9 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<450 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 450, every: .milliseconds(20), until: condition) {
+      "\(step) \(ws.notice) \(h.status) \(h.configError) \(ws.preview.panel?.title ?? "")"
     }
-    throw NSError(
-      domain: "\(step) \(ws.notice) \(h.status) \(h.configError) \(ws.preview.panel?.title ?? "")",
-      code: 1)
   }
   try await waitFor("connection") {
     h.connected && h.sessions.contains { $0.label == "preview-lab" }

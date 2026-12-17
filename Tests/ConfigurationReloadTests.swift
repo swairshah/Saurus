@@ -36,11 +36,9 @@ import Testing
   workspace.start()
   defer { workspace.stop() }
   func wait(_ reason: String, until test: () -> Bool) async throws {
-    for _ in 0..<400 {
-      if test() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 400, every: .milliseconds(25), until: test) {
+      reason + " " + workspace.notice
     }
-    throw NSError(domain: reason + " " + workspace.notice, code: 1)
   }
   try await wait("Connection") {
     workspace.hosts.count == 2 && workspace.hosts.allSatisfy(\.connected)

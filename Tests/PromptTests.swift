@@ -13,7 +13,7 @@ import Testing
   other.connected = true
   remote.config = ["actions": ["review": ["title": "Review"]]]
   remote.bridge = Bridge(remote.address)
-  remote.sessions = [Session(["session_id": "one"]), Session(["session_id": "two"])]
+  remote.sessions = [Fixture.session("one"), Fixture.session("two")]
   remote.active = "one"
   ws.hosts += [remote, other]
   ws.host = remote

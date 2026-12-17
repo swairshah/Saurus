@@ -25,8 +25,8 @@ private func noticeFrame(
     "session_id": "work", "window_id": "tools", "block_id": "job",
     "creator_name": "com.superlogical.terminal", "label": "Runner",
   ]
-  let win: Object = ["window_id": "tools", "layers": [["layer_id": "base", "blocks": [job]]]]
-  h.sessions = [Session(["session_id": "work", "windows": [win]])]
+  let win = Fixture.window("tools", layer: "base", blocks: [job])
+  h.sessions = [Fixture.session("work", windows: [win])]
   var requests = [UNNotificationRequest]()
   ws.notifications.deliver = { requests.append($0) }
   ws.notifications.active = { false }
@@ -111,11 +111,9 @@ private func noticeFrame(
   ws.connect(host)
   defer { ws.stop() }
   func waitFor(_ title: String, _ satisfied: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if satisfied() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: satisfied) {
+      "\(title) \(host.status) \(requests.map(\.content.body))"
     }
-    throw NSError(domain: "\(title) \(host.status) \(requests.map(\.content.body))", code: 1)
   }
   func tab(_ label: String) -> Saurus.Tab? { host.sessions.first { $0.label == label }?.tabs.first }
   try await waitFor("waiting for two terminals") {

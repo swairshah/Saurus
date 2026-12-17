@@ -34,11 +34,9 @@ import Testing
     window.orderOut(nil)
   }
   func waitFor(_ label: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 300, every: .milliseconds(20), until: condition) {
+      "\(label) \(ws.host.label) \(ws.notice) \(ws.local.configError)"
     }
-    throw NSError(domain: "\(label) \(ws.host.label) \(ws.notice) \(ws.local.configError)", code: 1)
   }
   try await waitFor("host list") {
     ws.hosts.count == 2 && ws.hosts.allSatisfy { $0.connected && $0.session?.tabs.count == 3 }
@@ -103,12 +101,10 @@ import Testing
   ws.start()
   defer { ws.stop() }
   func waitFor(_ label: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 300, every: .milliseconds(20), until: condition) {
+      let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.tab?.blocks.map(\.label) ?? [])" }
+      return "\(label) \(ws.notice) \(state)"
     }
-    let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.tab?.blocks.map(\.label) ?? [])" }
-    throw NSError(domain: "\(label) \(ws.notice) \(state)", code: 1)
   }
   try await waitFor("load") {
     ws.local.config.object("actions")["rexstack_files"] != nil
@@ -270,12 +266,10 @@ import Testing
   defer { ws.stop() }
 
   func waitFor(_ label: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<500 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 500, every: .milliseconds(25), until: condition) {
+      let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.tab?.blocks.map { $0.label + " " + $0.state } ?? [])" }
+      return "\(label) \(ws.notice) \(state)"
     }
-    let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.tab?.blocks.map { $0.label + " " + $0.state } ?? [])" }
-    throw NSError(domain: "\(label) \(ws.notice) \(state)", code: 1)
   }
   func press(_ key: String, _ code: UInt16, flags: NSEvent.ModifierFlags = []) throws {
     let event = try #require(NSEvent.keyEvent(

@@ -16,9 +16,9 @@ import Testing
     let windows: [Object] = (0..<4).map { i in
       let id = name + String(i)
       let block = ["block_id": id, "window_id": id, "session_id": name, "program": "zsh"]
-      return ["window_id": id, "label": id, "layers": [["blocks": [block]]]]
+      return Fixture.window(id, label: id, blocks: [block])
     }
-    return Session(["session_id": name, "windows": windows])
+    return Fixture.session(name, windows: windows)
   }
   let tabs = h.sessions[0].tabs
   ws.select(h, tabs[2])

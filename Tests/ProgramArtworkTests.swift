@@ -34,9 +34,7 @@ import Testing
 
 @Test func iconOrderTracksPaneFocus() {
   func tab(_ focus: String, _ panes: [String], _ prior: Saurus.Tab? = nil) -> Saurus.Tab {
-    var result = Tab([
-      "focused_block_id": focus, "layers": [["blocks": panes.map { ["block_id": $0] }]],
-    ])
+    var result = Tab(Fixture.window(focus: focus, blocks: panes.map { ["block_id": $0] }))
     result.inheritPaneOrder(from: prior)
     return result
   }
@@ -168,12 +166,10 @@ import Testing
         "session_id": "work", "window_id": "\(i)", "creator_name": "com.superlogical.terminal",
       ]
     }
-    return [
-      "window_id": "\(i)", "focused_block_id": "b\(i)-0", "label": example.1,
-      "layers": [["layer_id": "l\(i)", "blocks": blocks]],
-    ]
+    return Fixture.window(
+      "\(i)", label: example.1, focus: "b\(i)-0", layer: "l\(i)", blocks: blocks)
   }
-  ws.local.sessions = [Session(["session_id": "work", "windows": rows, "active_window_id": "1"])]
+  ws.local.sessions = [Fixture.session("work", active: "1", windows: rows)]
   ws.local.active = "work"
   for dark in [false, true] {
     ws.dark = dark
@@ -207,14 +203,12 @@ import Testing
   defer { ws.stop() }
   let h = ws.local
   func wait(_ expected: String) async throws {
-    for _ in 0..<240 {
-      if h.connected, let block = h.block, h.icon(for: block) == expected { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25)) {
+      if h.connected, let block = h.block, h.icon(for: block) == expected { return true }
+      return false
+    } failure: {
+      "Expected \(expected), got \(h.block.map { h.icon(for: $0) } ?? "-") \(ws.notice) \(h.status)"
     }
-    throw NSError(
-      domain:
-        "Expected \(expected), got \(h.block.map { h.icon(for: $0) } ?? "-") \(ws.notice) \(h.status)",
-      code: 1)
   }
   try await wait("shell")
   let id = try #require(h.block?.id)

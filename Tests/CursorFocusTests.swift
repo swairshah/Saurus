@@ -40,11 +40,9 @@ final class CursorTestWindow: NSWindow {
   }
   root.layoutSubtreeIfNeeded()
   func wait(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<150 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(10))
+    try await poll(attempts: 150, every: .milliseconds(10), until: ready) {
+      "Cursor focus: \(step)"
     }
-    throw NSError(domain: "Cursor focus: \(step)", code: 1)
   }
   try await wait("mount") { surface.state.surfaceSize != nil }
   let view = try #require(surface.state.attachedPlatformView)
@@ -267,11 +265,9 @@ private struct FocusTestPanes: View {
     window.orderOut(nil)
   }
   func wait(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<250 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 250, every: .milliseconds(20), until: ready) {
+      "\(label) \(host.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(label) \(host.status) \(ws.notice)", code: 1)
   }
   try await wait("attach") { host.connected && ws.tab?.blocks.count == 2 }
   let tab = try #require(ws.tab)

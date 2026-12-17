@@ -163,7 +163,7 @@ private func joint(
   let tree = joint("divider", leaf("one"), leaf("two"), ratio)
   let layer: Object = ["layer_id": "base", "layout": tree, "blocks": [leaf("one"), leaf("two")]]
   let tab: Object = ["window_id": "work", "focused_block_id": "one", "layers": [layer]]
-  return Session(["session_id": "session", "windows": [tab], "revision": revision])
+  return Fixture.session("session", revision: revision, windows: [tab])
 }
 
 @Test @MainActor func dividerFollowsLatestMoveThroughConcurrentSnapshots() throws {

@@ -49,7 +49,7 @@ private func signInPage(_ callback: String, key: String = "redirect_uri") -> Str
   let ws = Workspace(helperURL: helper)
   let peer = Host("lab", "Studio", "unix:///tmp/example.invalid")
   peer.workspace = ws
-  peer.sessions = [Session(["session_id": "session:fixture"])]
+  peer.sessions = [Fixture.session("session:fixture")]
   peer.connected = true
   ws.host = peer
   let page = signInPage("http://[::1]:52001/callback")
@@ -123,11 +123,9 @@ private func signInPage(_ callback: String, key: String = "redirect_uri") -> Str
   ws.connect(remote)
   defer { ws.stop(); ws.openForwards.stopAll() }
   func waitFor(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<800 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 800, every: .milliseconds(25), until: ready) {
+      "\(step) \(remote.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(remote.status) \(ws.notice)", code: 1)
   }
   try await waitFor("session") { remote.connected && remote.session != nil }
   try page.write(toFile: ready, atomically: true, encoding: .utf8)

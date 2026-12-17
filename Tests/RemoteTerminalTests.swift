@@ -19,11 +19,9 @@ import Testing
   ws.updateAppearance()
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<700 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 700, every: .milliseconds(15), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   let window = NSWindow(
     contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
@@ -165,11 +163,9 @@ import Testing
   defer { ws.stop() }
 
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<500 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 500, every: .milliseconds(20), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   try await waitFor("connect") { h.connected && h.session?.tab != nil }
   let start = ContinuousClock.now
@@ -307,11 +303,9 @@ struct RemoteTabsView: View {
     window.orderOut(nil)
   }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<1000 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(5))
+    try await poll(attempts: 1000, every: .milliseconds(5), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   ws.connect(h)
   try await waitFor("connect") { h.connected && h.session?.tabs.count == 4 }
@@ -370,11 +364,9 @@ struct RemoteTabsView: View {
     window.orderOut(nil)
   }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<1000 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(5))
+    try await poll(attempts: 1000, every: .milliseconds(5), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   ws.connect(h)
   try await waitFor("connect") { h.connected && h.sessions.count == 4 }
@@ -517,11 +509,9 @@ struct RemoteTabsView: View {
     window.orderOut(nil)
   }
   func waitFor(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<1000 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(5))
+    try await poll(attempts: 1000, every: .milliseconds(5), until: ready) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   ws.connect(h)
   try await waitFor("two sessions") { h.connected && h.sessions.count == 2 }
@@ -609,11 +599,9 @@ struct RemoteTabsView: View {
     window.orderOut(nil)
   }
   func waitFor(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<1000 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(5))
+    try await poll(attempts: 1000, every: .milliseconds(5), until: ready) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   func key(_ type: NSEvent.EventType, text: String = "a", repeatKey: Bool = false) throws -> NSEvent {
     try #require(NSEvent.keyEvent(
@@ -694,11 +682,9 @@ struct TestPaneWindow: View {
   ws.updateAppearance()
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<1100 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(10))
+    try await poll(attempts: 1100, every: .milliseconds(10), until: condition) {
+      "\(step) \(ws.notice) \(h.status)"
     }
-    throw NSError(domain: "\(step) \(ws.notice) \(h.status)", code: 1)
   }
   ws.connect(h)
   try await waitFor("connection") { h.connected && h.tab?.blocks.count == 2 }

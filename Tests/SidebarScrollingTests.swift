@@ -29,14 +29,9 @@ import Testing
   ws.connect(host)
   defer { ws.stop() }
   func waitFor(_ name: String, test: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if test() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: test) {
+      name + " " + ws.notice + " " + host.status + " " + host.sessions.map { $0.tabs.map(\.label).joined(separator: ",") }.joined(separator: " / ")
     }
-    throw NSError(
-      domain: name + " " + ws.notice + " " + host.status + " "
-        + host.sessions.map { $0.tabs.map(\.label).joined(separator: ",") }.joined(separator: " / "),
-      code: 1)
   }
   try await waitFor("connections") {
     host.connected && host.sessions.count == 2 && host.sessions.first?.tabs.count == 22

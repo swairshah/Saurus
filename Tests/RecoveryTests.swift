@@ -101,11 +101,9 @@ import Testing
   }
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<1100 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 1100, every: .milliseconds(20), until: condition) {
+      "\(step) \(ws.host.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(ws.host.status) \(ws.notice)", code: 1)
   }
   let h: Saurus.Host
   if marker == nil {

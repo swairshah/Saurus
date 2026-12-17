@@ -118,11 +118,9 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func wait(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<260 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 260, every: .milliseconds(20), until: ready) {
+      "\(step) \(ws.notice) \(h.status)"
     }
-    throw NSError(domain: "\(step) \(ws.notice) \(h.status)", code: 1)
   }
   try await wait("connection") { h.connected && h.session != nil }
   let source = try #require(h.session)

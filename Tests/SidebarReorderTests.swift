@@ -6,7 +6,7 @@ import Testing
 
 @Test func sidebarReorderBoundaries() throws {
   let list = [("a", 2), ("b", 5), ("c", 1), ("d", 2)].map { name, count in
-    Session(["session_id": name, "windows": (0..<count).map { ["window_id": "\(name)\($0)"] }])
+    Fixture.session(name, windows: (0..<count).map { ["window_id": "\(name)\($0)"] })
   }
   func start(_ id: String, group: Bool = false, collapsed: Set<String> = []) throws
     -> SidebarReorder
@@ -63,14 +63,9 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ name: String, _ predicate: () -> Bool) async throws {
-    for _ in 0..<180 {
-      if predicate() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 180, every: .milliseconds(20), until: predicate) {
+      "\(name) \(ws.notice) \(h.status) \(h.sessions.map(\.label)) \(h.session?.tabs.map(\.label) ?? [])"
     }
-    throw NSError(
-      domain:
-        "\(name) \(ws.notice) \(h.status) \(h.sessions.map(\.label)) \(h.session?.tabs.map(\.label) ?? [])",
-      code: 1)
   }
   try await waitFor("connect") { h.connected && h.sessions.count == 3 }
   let first = h.sessions[0]
@@ -273,7 +268,7 @@ import Testing
 }
 
 @Test func singleTabMoveBoundaries() throws {
-  let s = Session(["session_id": "s", "windows": ["a", "b", "c"].map { ["window_id": $0] }])
+  let s = Fixture.session("s", windows: ["a", "b", "c"].map { ["window_id": $0] })
   let wrap = try #require(s.adjacentMove("a", forward: false))
   #expect(wrap.before == nil && wrap.destination == s.id)
   #expect(s.adjacentMove("c", forward: true)?.before == "a")
@@ -282,7 +277,7 @@ import Testing
   #expect(s.adjacentMove("b", forward: true, count: 2)?.before == "a")
   #expect(s.adjacentMove("c", forward: true, count: 2) == nil)
   #expect(s.adjacentMove("a", forward: true, count: 3) == nil)
-  let single = Session(["session_id": "s", "windows": [["window_id": "a"]]])
+  let single = Fixture.session("s", windows: [["window_id": "a"]])
   #expect(single.adjacentMove("a", forward: true) == nil)
   #expect(single.adjacentMove("a", forward: false) == nil)
   #expect(s.adjacentMove("stale", forward: true) == nil)
@@ -304,13 +299,9 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: ready) {
+      "\(label) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })"
     }
-    throw NSError(
-      domain: "\(label) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })",
-      code: 1)
   }
   try await waitFor("ready") { h.connected && h.sessions.count == 2 && h.sessions[0].tabs.count == 3 }
   let source = h.sessions[0], target = h.sessions[1]
@@ -367,13 +358,9 @@ import Testing
   defer { ws.stop() }
 
   func waitFor(_ description: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<600 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(10))
+    try await poll(attempts: 600, every: .milliseconds(10), until: ready) {
+      "\(description) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })"
     }
-    throw NSError(
-      domain: "\(description) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })",
-      code: 1)
   }
   let count = Int(env["SAURUS_RANGE_COUNT"] ?? "") ?? 7
   try #require(count >= 2)

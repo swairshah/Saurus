@@ -165,11 +165,9 @@ private final class InputBytes: @unchecked Sendable {
     window.orderOut(nil)
   }
   func wait(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<250 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 250, every: .milliseconds(20), until: ready) {
+      "\(label) \(host.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(label) \(host.status) \(ws.notice)", code: 1)
   }
   try await wait("attach") { host.connected && ws.tab != nil }
   ws.select(host, try #require(ws.tab))

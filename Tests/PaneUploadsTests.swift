@@ -35,12 +35,10 @@ import Testing
   defer { ws.stop() }
   let cwd = try #require(env["SAURUS_DROP_FOLDER"])
   func wait(_ step: String, _ satisfied: () -> Bool) async throws {
-    for _ in 0..<750 {
-      if satisfied() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 750, every: .milliseconds(20), until: satisfied) {
+      let statuses = host.uploads.values.flatMap { $0.items.map(\.status) }
+      return "\(step) \(host.status) \(statuses) \(ws.notice)"
     }
-    let statuses = host.uploads.values.flatMap { $0.items.map(\.status) }
-    throw NSError(domain: "\(step) \(host.status) \(statuses) \(ws.notice)", code: 1)
   }
   func group(_ name: String) -> Session? { host.sessions.first { $0.label == name } }
   try await wait("connect") { host.connected && group("drop")?.tab != nil && group("other")?.tab != nil }

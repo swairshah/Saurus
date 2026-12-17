@@ -62,15 +62,12 @@ import Testing
       dark
       ? TerminalColor(red: 6, green: 16, blue: 26)
       : TerminalColor(red: 250, green: 246, blue: 238)
-    for _ in 0..<150 {
-      if ws.window === window && ws.dark == dark && surface.state.backgroundColor == color
+    try await poll(attempts: 150, every: .milliseconds(20)) {
+      ws.window === window && ws.dark == dark && surface.state.backgroundColor == color
         && surface.state.attachedPlatformView != nil && surface.state.surfaceSize != nil
-      {
-        return
-      }
-      try await Task.sleep(for: .milliseconds(20))
+    } failure: {
+      "Expected dark \(dark), got \(ws.dark) with \(ws.theme)"
     }
-    throw NSError(domain: "Expected dark \(dark), got \(ws.dark) with \(ws.theme)", code: 1)
   }
   try await wait(false)
   let view = try #require(surface.state.attachedPlatformView)

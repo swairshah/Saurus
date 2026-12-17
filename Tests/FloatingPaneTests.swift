@@ -29,13 +29,9 @@ import Testing
     h.tab?.layers.first { $0.floating && $0.blocks.contains { $0.id == id } }
   }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: ready) {
+      "\(label) \(h.status) \(ws.notice) \(h.block?.id ?? "-") \(floating()?.bounds ?? [])"
     }
-    throw NSError(
-      domain: "\(label) \(h.status) \(ws.notice) \(h.block?.id ?? "-") \(floating()?.bounds ?? [])",
-      code: 1)
   }
   try await waitFor("ready") { h.connected && h.session?.tabs.count == 2 && h.block?.id == id }
   let source = try #require(h.tab)
@@ -153,11 +149,9 @@ import Testing
   defer { ws.stop() }
   func floating() -> Layer? { h.tab?.layers.first { $0.floating } }
   func waitFor(_ label: String, _ check: () -> Bool) async throws {
-    for _ in 0..<400 {
-      if check() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 400, every: .milliseconds(15), until: check) {
+      "\(label) \(ws.notice) \(h.status) \(floating()?.bounds ?? [])"
     }
-    throw NSError(domain: "\(label) \(ws.notice) \(h.status) \(floating()?.bounds ?? [])", code: 1)
   }
   ws.connect(h)
   try await waitFor("connect") { h.connected && floating() != nil }

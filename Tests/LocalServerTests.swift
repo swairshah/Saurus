@@ -160,11 +160,9 @@ import Testing
     return ws
   }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<400 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 400, every: .milliseconds(25), until: ready) {
+      label
     }
-    throw NSError(domain: label, code: 1)
   }
   let first = open()
   defer { first.stop() }

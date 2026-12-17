@@ -26,11 +26,9 @@ import Testing
   }
   root.layoutSubtreeIfNeeded()
   func wait(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(10))
+    try await poll(attempts: 200, every: .milliseconds(10), until: ready) {
+      "Find: \(step)"
     }
-    throw NSError(domain: "Find: \(step)", code: 1)
   }
   let state = surface.state
   try await wait("mount") { state.surfaceSize != nil }
@@ -38,8 +36,8 @@ import Testing
     "birch lemon\r\nbirch grape\r\nBirch apple\r\nBIRCH mango\r\nbirch peach\r\n> ")
   try await wait("render") { surface.session.readViewportText()?.contains("peach") == true }
   let pane: Object = ["block_id": "find", "session_id": "session", "window_id": "tab"]
-  let tab: Object = ["window_id": "tab", "layers": [["blocks": [pane]]]]
-  ws.host.sessions = [Session(["session_id": "session", "windows": [tab]])]
+  let tab = Fixture.window("tab", blocks: [pane])
+  ws.host.sessions = [Fixture.session("session", windows: [tab])]
   ws.host.surfaces["find"] = surface
   ws.window = window
   ws.shortcutOverrides = [:]

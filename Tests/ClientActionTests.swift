@@ -493,12 +493,10 @@ import Testing
     }
   }
   func waitFor(_ ready: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 300, every: .milliseconds(20), until: ready) {
+      let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.session?.tabs.count ?? 0)" }
+      return "\(state) \(ws.notice) \(ws.palette?.title ?? "") \(recorded())"
     }
-    let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.session?.tabs.count ?? 0)" }
-    throw NSError(domain: "\(state) \(ws.notice) \(ws.palette?.title ?? "") \(recorded())", code: 1)
   }
   try await waitFor {
     ws.local.connected && ws.hosts.contains { $0.connected && $0.session?.tabs.count == 3 }

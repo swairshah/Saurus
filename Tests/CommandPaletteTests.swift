@@ -11,12 +11,10 @@ private func namedSession(_ name: String, _ titles: [String]) -> Session {
       "block_id": id + "-pane", "session_id": name, "window_id": id,
       "program": index == 0 ? "claude" : "codex", "cwd": "/projects/\(name)",
     ]
-    return [
-      "window_id": id, "label": title, "focused_block_id": pane.text("block_id"),
-      "layers": [["layer_id": id + "-layer", "blocks": [pane]]],
-    ]
+    return Fixture.window(
+      id, label: title, focus: pane.text("block_id"), layer: id + "-layer", blocks: [pane])
   }
-  return Session(["session_id": name, "label": name, "windows": windows])
+  return Fixture.session(name, label: name, windows: windows)
 }
 
 @MainActor private func paletteWorkspace() -> Workspace {

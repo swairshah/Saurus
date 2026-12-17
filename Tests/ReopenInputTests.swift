@@ -33,11 +33,9 @@ import Testing
     window.orderOut(nil)
   }
   func waitFor(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<500 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(12))
+    try await poll(attempts: 500, every: .milliseconds(12), until: ready) {
+      "\(step) \(ws.notice) \(h.status) current=\(ws.block?.id ?? "-") held=\(ws.host.terminalLaunch?.pane ?? "-")"
     }
-    throw NSError(domain: "\(step) \(ws.notice) \(h.status) current=\(ws.block?.id ?? "-") held=\(ws.host.terminalLaunch?.pane ?? "-")", code: 1)
   }
   func mounted(_ id: String, _ text: String = "ready>") -> Bool {
     guard ws.block?.id == id, ws.host.terminalLaunch == nil,

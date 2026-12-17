@@ -32,7 +32,7 @@ import Testing
   defer { manager.stopAll() }
   let ws = Workspace(helperURL: helper)
   ws.local.connected = true
-  ws.local.sessions = [Session(["session_id": "session:local"])]
+  ws.local.sessions = [Fixture.session("session:local")]
   manager.start(ws.local, local: 8080, remote: 9000, ws: ws)
   #expect(manager.items.count == 1)
   for _ in 0..<200 {

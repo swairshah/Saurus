@@ -383,11 +383,9 @@ extension WorkspaceInteractionTests {
   }
 
   func waitFor(_ stage: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: ready) {
+      "\(stage) \(ws.local.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(stage) \(ws.local.status) \(ws.notice)", code: 1)
   }
 
   func click(_ x: CGFloat, y: CGFloat = WorkspaceChrome.centerY, fromOtherWindow: Bool = false) async throws {

@@ -29,11 +29,8 @@ import Testing
   ws.updateAppearance()
   #expect(ws.performFontZoom("client.font.increase") == false)
   let panes = ["left", "right"].map { ["block_id": $0, "creator_name": "com.superlogical.terminal"] }
-  let tab: Object = [
-    "window_id": "split", "focused_block_id": "right",
-    "layers": [["layer_id": "tiled", "blocks": panes] as Object],
-  ]
-  host.sessions = [Session(["session_id": "session", "windows": [tab]])]
+  let tab = Fixture.window("split", focus: "right", layer: "tiled", blocks: panes)
+  host.sessions = [Fixture.session("session", windows: [tab])]
   host.active = "session"
   host.connected = true
   host.bridge = Bridge("")
@@ -59,11 +56,9 @@ import Testing
   }
   root.layoutSubtreeIfNeeded()
   func wait(_ step: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<180 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 180, every: .milliseconds(15), until: ready) {
+      "Font zoom \(step), left \(String(describing: left.state.fontSize)), right \(String(describing: right.state.fontSize))"
     }
-    throw NSError(domain: "Font zoom \(step), left \(String(describing: left.state.fontSize)), right \(String(describing: right.state.fontSize))", code: 1)
   }
   func press(_ code: UInt16, _ key: String, shift: Bool = false, held: Bool = false) throws {
     let event = try #require(NSEvent.keyEvent(

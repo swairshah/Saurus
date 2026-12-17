@@ -59,7 +59,7 @@ import Testing
   func snapshot(_ ids: [String]) {
     let windows: [Object] = ids.map { id in
       let block: Object = ["block_id": id + "-pane", "session_id": "late", "window_id": id]
-      return ["window_id": id, "focused_block_id": id + "-pane", "layers": [["blocks": [block]]]]
+      return Fixture.window(id, focus: id + "-pane", blocks: [block])
     }
     let row: Object = ["session_id": "late", "label": "Late", "windows": windows]
     ws.receive(["type": "state", "state": ["sessions": [row]]], remote)
@@ -121,7 +121,7 @@ import Testing
 @MainActor @Test func sessionActionCanSelectARetainedSessionWithoutAPane() {
   let ws = activityFixture()
   let host = ws.local
-  let empty = Session(["session_id": "empty", "label": "Empty", "revision": 3])
+  let empty = Fixture.session("empty", label: "Empty", revision: 3)
   host.sessions.append(empty)
   ws.collapsed = [host.id, empty.id]
   var results = [String]()
@@ -143,7 +143,7 @@ import Testing
 @MainActor @Test func closeOnlyFreshlyEmptiedSessionsAfterAnExit() {
   let host = activityFixture().local
   let previous = [pickerSession("work")]
-  let empty = Session(["session_id": "work", "label": "Work", "revision": 2])
+  let empty = Fixture.session("work", label: "Work", revision: 2)
   host.sessions = [empty]
   #expect(host.newlyEmptySessions(previous: previous).map(\.id) == ["work"])
   #expect(host.newlyEmptySessions(previous: []).isEmpty)
@@ -158,7 +158,7 @@ import Testing
   destination.tabs += previous[0].tabs
   host.sessions = [empty, destination]
   #expect(host.newlyEmptySessions(previous: previous).isEmpty)
-  host.sessions = [Session(["session_id": "work", "label": "Quick Terminal", "revision": 2])]
+  host.sessions = [Fixture.session("work", label: "Quick Terminal", revision: 2)]
   #expect(host.newlyEmptySessions(previous: previous).isEmpty)
   host.sessions = [pickerSession("work", count: 0)]
   #expect(host.newlyEmptySessions(previous: previous).isEmpty)

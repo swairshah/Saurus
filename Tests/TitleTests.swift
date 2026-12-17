@@ -8,10 +8,7 @@ import Testing
     "creator_name": "com.superlogical.terminal", "block_id": "block:12345678",
     "program": "zsh", "cwd": "/tmp", "label": "Block 12345678",
   ]
-  let tab = Tab([
-    "window_id": "window:abcdefgh", "label": "Window abcdefgh",
-    "layers": [["blocks": [pane]]],
-  ])
+  let tab = Tab(Fixture.window("window:abcdefgh", label: "Window abcdefgh", blocks: [pane]))
   #expect(tab.name == "zsh")
   #expect(tab.path == "/tmp")
   #expect(Block(["block_id": "a", "label": "Block 12345678"]).name == "Block 12345678")
@@ -31,9 +28,7 @@ import Testing
     ["block_id": "two", "label": "Editor", "program": "nvim", "title": "main.swift",
      "foreground": ["name": "nvim", "pid": 20]],
   ]
-  var data: Object = [
-    "window_id": "main", "focused_block_id": "one", "layers": [["blocks": panes]],
-  ]
+  var data = Fixture.window("main", focus: "one", blocks: panes)
   var tab = Tab(data)
   #expect(tab.name == "zsh" && tab.path == "/tmp/work")
   #expect(ws.displayTitle(tab).text == "zsh /tmp/work")
@@ -45,12 +40,12 @@ import Testing
   let editor = try #require(tab.focused)
   #expect(ws.displayTitle(editor).text == "Editor")
   data["label"] = "Project"
-  ws.local.sessions = [Session(["session_id": "work", "windows": [data]])]
+  ws.local.sessions = [Fixture.session("work", windows: [data])]
   #expect(ws.displayTitle(Tab(data)).text == "Project")
   ws.filter = "editor"
   #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.first?.id == "main")
   let plugin: Object = ["block_id": "file", "label": "Files", "creator_name": "custom"]
-  let files = Tab(["layers": [["blocks": [plugin]]]])
+  let files = Tab(Fixture.window(blocks: [plugin]))
   #expect(files.name == "Files" && ws.displayTitle(files).text == "Files")
 }
 
@@ -67,11 +62,9 @@ import Testing
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ label: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 200, every: .milliseconds(25), until: ready) {
+      "\(label) \(h.status) \(ws.notice) \(h.sessions.map(\.label))"
     }
-    throw NSError(domain: "\(label) \(h.status) \(ws.notice) \(h.sessions.map(\.label))", code: 1)
   }
   // The session list can arrive before the bridge resolves the process and
   // working directory. Compare a restored title with the running fixture.
@@ -145,8 +138,8 @@ import Testing
     "title_owner": ["name": "zsh", "pid": 20], "foreground": ["name": "nvim", "pid": 21],
     "state": "working",
   ]
-  let tabData: Object = ["window_id": "workspace", "layers": [["blocks": [pane]]]]
-  ws.local.sessions = [Session(["session_id": "work", "label": "Work", "windows": [tabData]])]
+  let tabData = Fixture.window("workspace", blocks: [pane])
+  ws.local.sessions = [Fixture.session("work", label: "Work", windows: [tabData])]
   let tab = try #require(ws.tab)
   let window = NSWindow(
     contentRect: CGRect(x: 0, y: 0, width: 640, height: 480), styleMask: .titled,

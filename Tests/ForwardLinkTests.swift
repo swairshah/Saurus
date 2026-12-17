@@ -32,7 +32,7 @@ import Testing
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
   let remote = Host("lab", "Studio", try #require(env["SAURUS_FORWARD_ADDRESS"]))
-  remote.sessions = [Session(["session_id": try #require(env["SAURUS_FORWARD_SESSION"])])]
+  remote.sessions = [Fixture.session(try #require(env["SAURUS_FORWARD_SESSION"]))]
   remote.connected = true
   ws.host = remote
   let port = try #require(env["SAURUS_FORWARD_PORT"].flatMap(Int.init))

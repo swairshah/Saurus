@@ -178,11 +178,9 @@ import Testing
   }
   container.layoutSubtreeIfNeeded()
   func wait(_ name: String, _ ready: () -> Bool) async throws {
-    for _ in 0..<140 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(20))
+    try await poll(attempts: 140, every: .milliseconds(20), until: ready) {
+      name
     }
-    throw NSError(domain: name, code: 1)
   }
   try await wait("surface") {
     surface.state.surfaceSize != nil && surface.state.attachedPlatformView != nil

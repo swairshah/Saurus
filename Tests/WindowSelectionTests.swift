@@ -4,10 +4,7 @@ import Testing
 @testable import Saurus
 
 private func sampleSession(_ id: String, _ active: String, _ tabs: [String]) -> Session {
-  Session([
-    "session_id": id, "label": id, "active_window_id": active,
-    "windows": tabs.map { ["window_id": $0] },
-  ])
+  Fixture.session(id, label: id, active: active, windows: tabs.map { ["window_id": $0] })
 }
 
 @MainActor @Test func windowSelectionSurvivesOtherClientsAndTransfer() {
@@ -69,9 +66,7 @@ private func sampleSession(_ id: String, _ active: String, _ tabs: [String]) -> 
   ws.hosts.append(remote)
   func row(_ id: String, _ label: String, empty: Bool = false) -> Object {
     let pane: Object = ["block_id": id, "session_id": id, "window_id": id]
-    let tab: Object = [
-      "window_id": id, "focused_block_id": id, "layers": [["blocks": [pane]]],
-    ]
+    let tab = Fixture.window(id, focus: id, blocks: [pane])
     return ["session_id": id, "label": label, "windows": empty ? [] : [tab]]
   }
   let quick = row("q", "Quick Terminal")

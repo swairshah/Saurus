@@ -26,7 +26,7 @@ import Testing
   let app = MacAutomation(ws: ws)
   let remote = Saurus.Host("other", "Studio", "/tmp/test")
   remote.connected = true
-  remote.sessions = [Session(["session_id": "remote", "label": "Work"])]
+  remote.sessions = [Fixture.session("remote", label: "Work")]
   ws.hosts.append(remote)
   #expect(app.sessions.map(\.isRemote) == [false, true])
   #expect(throws: AutomationError.self) { try app.resolve("Work", among: app.sessions, kind: "session") }

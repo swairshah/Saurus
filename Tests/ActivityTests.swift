@@ -4,48 +4,6 @@ import Testing
 
 @testable import Saurus
 
-@MainActor func activityFixture() -> Workspace {
-  _ = NSApplication.shared
-  let ws = Workspace()
-  ws.hostFilter = .all
-  ws.prefs = [:]
-  ws.playActivitySound = { _, _ in }
-  ws.shortcutOverrides = [:]
-  ws.horizontal = false
-  ws.sidebar = true
-  ws.local.connected = true
-  ws.local.active = "work"
-  ws.local.sessions = [activitySession()]
-  ws.refresh()
-  return ws
-}
-
-func activitySession(
-  _ states: [String] = ["", "working", "blocked", "idle"], pending: Bool = false
-) -> Session {
-  let ids = ["shell", "build", "review", "quiet"]
-  let apps = ["zsh", "Codex", "Claude", "Pi"]
-  let blocks: [Object] = states.enumerated().map { i, state in
-    [
-      "block_id": ids[i], "session_id": "work", "window_id": i < 3 ? "main" : "tools",
-      "metadata_pending": pending,
-      "program": apps[i], "state": state, "message": i == 2 ? "Approve a change" : "",
-      "cwd": i == 1 ? "/tmp/Saurus" : "/tmp",
-    ]
-  }
-  let windows: [Object] = [
-    [
-      "window_id": "main", "focused_block_id": "shell",
-      "layers": [["layer_id": "base", "blocks": Array(blocks.prefix(3))]],
-    ],
-    [
-      "window_id": "tools", "focused_block_id": "quiet",
-      "layers": [["layer_id": "extra", "blocks": Array(blocks.dropFirst(3))]],
-    ],
-  ]
-  return Session(["session_id": "work", "label": "Work", "windows": windows])
-}
-
 @Test @MainActor func initialSidebarReportsStayQuiet() {
   let ws = activityFixture()
   let h = ws.local
@@ -145,11 +103,8 @@ func activitySession(
       pane["status_updated_at"] = now.addingTimeInterval(-Double(minutes * 60) - 5)
         .ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
-    let tab: Object = [
-      "window_id": name, "label": title, "focused_block_id": name,
-      "layers": [["layer_id": name, "blocks": [pane]]],
-    ]
-    return Session(["session_id": name, "label": name, "windows": [tab]])
+    let tab = Fixture.window(name, label: title, focus: name, layer: name, blocks: [pane])
+    return Fixture.session(name, label: name, windows: [tab])
   }
   ws.local.sessions = [
     activitySession(["", "", "", ""]),
@@ -386,12 +341,9 @@ extension WorkspaceInteractionTests {
       "program": app, "state": state, "message": message,
     ]
     if state == "working" { block["progress"] = 53 }
-    return ["window_id": state, "focused_block_id": "pane-" + state,
-            "layers": [["layer_id": "layer-" + state, "blocks": [block]]]]
+    return Fixture.window(state, focus: "pane-" + state, layer: "layer-" + state, blocks: [block])
   }
-  ws.local.sessions = [Session([
-    "session_id": "work", "label": "Studio", "active_window_id": "working", "windows": rows,
-  ])]
+  ws.local.sessions = [Fixture.session("work", label: "Studio", active: "working", windows: rows)]
   let tabs = ws.local.sessions[0].tabs
   ws.unreadPanes[PaneAddress(host: ws.local.id, block: "pane-done")] = .program("done")
   let listing = ProgramActivity(ws, query: "")
@@ -485,11 +437,11 @@ extension WorkspaceInteractionTests {
     return ws
   }
   func wait(_ windows: [Workspace], _ state: String) async throws {
-    for _ in 0..<240 {
-      if windows.allSatisfy({ $0.local.connected && $0.block?.state == state }) { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25)) {
+      windows.allSatisfy({ $0.local.connected && $0.block?.state == state })
+    } failure: {
+      "waiting for \(state) in \(windows.map { $0.local.status })"
     }
-    throw NSError(domain: "waiting for \(state) in \(windows.map { $0.local.status })", code: 1)
   }
   let first = open()
   let second = open()

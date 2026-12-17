@@ -4,20 +4,6 @@ import Testing
 
 @testable import Saurus
 
-func pickerSession(_ name: String, count: Int = 1) -> Session {
-  let tabs: [Object] = (0..<count).map { i in
-    let id = "\(name)-\(i)"
-    let pane: Object = [
-      "block_id": id + "-pane", "session_id": name, "window_id": id, "program": "zsh",
-    ]
-    return [
-      "window_id": id, "focused_block_id": id + "-pane",
-      "layers": [["layer_id": id + "-layer", "blocks": [pane]]],
-    ]
-  }
-  return Session(["session_id": name, "label": name, "windows": tabs])
-}
-
 @MainActor private func switcherWorkspace() -> Workspace {
   let ws = activityFixture()
   ws.shortcutEdits = []
@@ -254,11 +240,9 @@ extension WorkspaceInteractionTests {
   ws.connect(h)
   defer { ws.stop() }
   func waitFor(_ description: String, until ready: () -> Bool) async throws {
-    for _ in 0..<240 {
-      if ready() { return }
-      try await Task.sleep(for: .milliseconds(25))
+    try await poll(attempts: 240, every: .milliseconds(25), until: ready) {
+      "\(description) \(ws.notice) \(h.status) \(h.sessions.map(\.label))"
     }
-    throw NSError(domain: "\(description) \(ws.notice) \(h.status) \(h.sessions.map(\.label))", code: 1)
   }
   func choose(_ query: String, _ expected: String) throws {
     let model = try #require(ws.palette)

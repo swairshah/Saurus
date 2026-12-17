@@ -72,11 +72,9 @@ private struct ScrollTestTabs: View {
   }
 
   func wait(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<200 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 200, every: .milliseconds(15), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   try await wait("tabs") { h.connected && ws.tabOrder.count == 4 }
   let ordered = ws.tabOrder.map(\.1)
@@ -211,11 +209,9 @@ private struct ScrollTestTabs: View {
     window.orderOut(nil)
   }
   func wait(_ name: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 300, every: .milliseconds(15), until: condition) {
+      "\(name) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(name) \(h.status) \(ws.notice)", code: 1)
   }
   func capture(_ name: String, _ view: NSView) throws {
     guard let dir = env["SAURUS_SCROLL_PROOF"] else { return }
@@ -425,11 +421,9 @@ private struct ScrollTestTabs: View {
     window.orderOut(nil)
   }
   func wait(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 300, every: .milliseconds(15), until: condition) {
+      "\(step) \(h.status) \(ws.notice)"
     }
-    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
   func press(_ letter: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags = []) throws {
     let event = try #require(
@@ -724,11 +718,9 @@ private struct ScrollTestTabs: View {
     host.surfaces[ws.block?.id ?? ""]?.session.readViewportText() ?? ""
   }
   func wait(_ step: String, _ condition: () -> Bool) async throws {
-    for _ in 0..<300 {
-      if condition() { return }
-      try await Task.sleep(for: .milliseconds(15))
+    try await poll(attempts: 300, every: .milliseconds(15), until: condition) {
+      "\(step) \(host.status) \(ws.notice) \(text().prefix(84))"
     }
-    throw NSError(domain: "\(step) \(host.status) \(ws.notice) \(text().prefix(84))", code: 1)
   }
   func jump(_ previous: Bool) throws {
     let key = previous ? "\u{f700}" : "\u{f701}"

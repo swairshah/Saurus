@@ -68,12 +68,10 @@ import Testing
           "session_id": label, "block_id": "b-\(key)", "window_id": key, "program": row.0,
           "label": row.1, "cwd": row.2, "creator_name": "com.superlogical.terminal",
         ]
-        windows.append([
-          "window_id": key, "focused_block_id": "b-\(key)",
-          "layers": [["layer_id": "l-\(key)", "blocks": [block]]],
-        ])
+        windows.append(
+          Fixture.window(key, focus: "b-\(key)", layer: "l-\(key)", blocks: [block]))
       }
-      return Session(["session_id": label, "label": label, "windows": windows])
+      return Fixture.session(label, label: label, windows: windows)
     }
     ws.local.sessions = [
       session(
@@ -180,10 +178,11 @@ import Testing
   ws.hosts.append(Host("second", "Studio", "ssh://studio.example.test"))
   for host in ws.hosts {
     host.connected = true
-    host.sessions = [Session([
-      "session_id": host.id + "-session", "label": host.label,
-      "windows": [["window_id": host.id + "-tab", "label": "Test"]],
-    ])]
+    host.sessions = [
+      Fixture.session(
+        host.id + "-session", label: host.label,
+        windows: [["window_id": host.id + "-tab", "label": "Test"]])
+    ]
   }
   func height(_ grid: SidebarGrid) -> CGFloat {
     let sidebar = Sidebar(ws: ws)
@@ -235,7 +234,7 @@ import Testing
   ws.prefs[setting.id] = "20"
   #expect(ws.option(setting.id) == "15")
 
-  let session = Session(["session_id": "s", "windows": [["window_id": "a"], ["window_id": "b"]]])
+  let session = Fixture.session("s", windows: [["window_id": "a"], ["window_id": "b"]])
   let tab = try #require(session.tabs.first)
   for (points, firstY, height, icon) in [(13, 76, 30, 20), (14, 78, 32, 20), (15, 80, 35, 22)] {
     ws.prefs[setting.id] = String(points)
@@ -288,7 +287,7 @@ import Testing
     for h in ws.hosts {
       h.connected = h !== b
       h.sessions = [
-        Session(["session_id": h.id, "label": "work", "windows": [["window_id": h.id + "-tab"]]])
+        Fixture.session(h.id, label: "work", windows: [["window_id": h.id + "-tab"]])
       ]
     }
     return ws

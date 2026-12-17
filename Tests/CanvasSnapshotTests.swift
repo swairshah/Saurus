@@ -54,7 +54,7 @@ import Testing
     sampler.screens[id] = screen
   }
   workspace.host.sessions = [
-    Session(["session_id": "session:local", "active_window_id": "window:1", "windows": tabs])
+    Fixture.session("session:local", active: "window:1", windows: tabs)
   ]
   workspace.host.active = "session:local"
   let canvas = TerminalCanvas(ws: workspace, sampler: sampler).frame(width: 1160, height: 765)
