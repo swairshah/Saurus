@@ -33,6 +33,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_history.py
   python3 scripts/check_audio.py
   python3 scripts/check_tabs.py
+  python3 scripts/check_last_tab.py
   python3 scripts/check_reopen_input.py
   python3 scripts/check_reconnect.py
   python3 scripts/check_terminal_launch.py
@@ -94,7 +95,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_remote_latency.py
   python3 scripts/check_cold_input.py --packaged --native
   python3 scripts/check_editor_replay.py
-  python3 scripts/check_session_traffic.py
+  python3 scripts/check_session_traffic.py --large
 fi
 scripts/linux.sh
 scripts/package-source.sh

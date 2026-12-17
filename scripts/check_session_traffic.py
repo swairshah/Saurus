@@ -159,6 +159,46 @@ def measured(server, reference):
                      lambda: not owner(first) and not owner(second))
 
 
+def unopened_tabs(reference):
+    """Exercise a late sibling beyond the original 16-pane preview limit."""
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(REX))
+        meter = Meter()
+        address = stack.enter_context(delayed(lab, 0, meter=meter))
+        local = metered_profile(stack, lab, True, address)
+        session = json.loads(lab("new", "Work", "--json", "--shell=none", "--", "/bin/cat"))
+        sid = session["session_id"]
+        first = session["initial_windows"][0]
+        for i in range(2, 65):
+            last = json.loads(lab("window", "new", f"Job-{i}", "-s", sid, "--json",
+                                  "--focus=false", "--shell=none", "--", "/bin/cat"))
+        target = last["block_ids"][0]
+
+        def layout():
+            return [w["window_id"] for w in json.loads(lab("session", "inspect", sid, "--json"))["windows"]]
+
+        def grid(block):
+            return json.loads(lab("block", "call", "size", "-b", block))
+
+        original = layout()
+        assert len(original) == 64 and original[-1] == last["window_id"]
+        client = stack.enter_context(desktop(local, reference, relay_pids=meter,
+                                             fresh=reference, test_actions=reference))
+        wait_for("foreground grid", lambda: grid(first["block_ids"][0]).get("desired"))
+        wait_for("all 64 streams", lambda: len(meter.data()[0]) == len(original), seconds=15)
+        assert not grid(target).get("desired")
+        time.sleep(.4)
+        before = meter.data()[1]
+        lab("send", "-b", target, "last-job")
+        wait_for("hidden write", lambda: "last-job" in lab("capture", "-b", target, "--trim"))
+        wait_for("data delivered", lambda: meter.data()[1] > before)
+        time.sleep(.3)
+        local("-C", client, "do", "client.tab.close_others")
+        time.sleep(1)
+        assert original == layout() and not grid(target).get("desired")
+        print("Rex" if reference else "Saurus", "kept all 64 tabs after output in the final unseen pane.")
+
+
 def dropped_display(*, lose_frame=False, retire=False):
     """Interrupt just one pane, holding the replacement while both PTYs receive keys."""
     meter = Meter()
@@ -356,7 +396,13 @@ def completed_history(server):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also measure a private Rex.app")
-    if parser.parse_args().reference:
+    parser.add_argument("--large", action="store_true", help="also check 64 tabs in the selected session")
+    args = parser.parse_args()
+    if args.large:
+        if args.reference:
+            unopened_tabs(True)
+        unopened_tabs(False)
+    if args.reference:
         measured(REX, True)
     for executable in (REX, SAURUS):
         measured(executable, False)

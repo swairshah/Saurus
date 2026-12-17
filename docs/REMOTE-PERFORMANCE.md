@@ -68,7 +68,7 @@ The same benchmark opens four tabs, then switches to the first tab 300–310 ms 
 | First character echoed (ms) | 398.4, 386.4, 399.8 | 139.8, 134.4, 127.6 | 398.4 → 134.4 |
 | Connections for three other tabs | 4, 4, 4 | 3, 3, 3 | 4 → 3 |
 
-These times end at the helper. The sub-millisecond result measures delivery of a buffered frame. The key still travels to the server and back. Once the Mac requests read-ahead, the helper can use the startup tickets even if the first display is still connecting. Read-ahead is limited to 16 panes and eight concurrent opens. A different session, expired ticket or a pane that needs a fresh screen can require a new request.
+These times end at the helper. The sub-millisecond result measures delivery of a buffered frame. The key still travels to the server and back. Once the Mac requests read-ahead, the helper can use the startup tickets even if the first display is still connecting. These measurements used the earlier 16-pane limit. The [current limit](#new-output-in-unopened-tabs) is 64 panes with eight concurrent opens. A different session, expired ticket or a pane that needs a fresh screen can require a new request.
 
 ## Native Mac checks
 
@@ -241,6 +241,14 @@ With the fix, each frame stayed in place at release on both Rex Server and Sauru
 
 Previously, every tab waited for the preceding server reply. Saurus now sends adjacent closes in order on one connection. An undo or a final close that might remove the session waits for the preceding replies. After each trial, seven separate undo actions restored the tabs in reverse close order with their original process IDs. The small difference between the updated Saurus and Rex medians is below the polling interval.
 
+## New output in unopened tabs
+
+We opened a session of quiet terminals on a private Rex Server from Mac build 2441. In a 24-tab session, Rex opened 24 data streams. Saurus previously opened 17, leaving seven tabs where a fresh write could go unnoticed. Even on an open preview stream, Saurus buffered new bytes without telling the close confirmation about them.
+
+In the [64-tab test](../scripts/check_session_traffic.py), both Mac clients opened 64 streams. A single write in the last tab reached each client. **Close Other Tabs** left all 64 tabs in place, and neither client requested a grid for the hidden terminal. A [separate check](../scripts/check_last_tab.py) confirmed that preexisting history alone leaves a tab eligible for immediate closure on both servers.
+
+The helper reports one pane ID on the first live write. Snapshot contents and resize markers do not count. Saurus Server can send that notice directly without a data stream. On Rex Server, up to 64 read-ahead panes share 80 MiB for retained snapshot and output buffers per connection. If there is no room for another snapshot, the helper can still watch for the first write and fetch a fresh screen when selected. These limits exclude active views and transient network buffers.
+
 ## Typing immediately after Undo Close
 
 The [reopen test](../scripts/check_reopen_input.py) used two tabs on Rex Server build 2441 with 120 ms of simulated round-trip delay. It sent `s` to the second tab, closed it, then sent `a` to the first. As soon as the Mac app acknowledged Undo Close, the test sent `b`. After restoration it sent `c`. Each terminal logged its input independently.
@@ -282,6 +290,8 @@ python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_remote_tab_close.py --reference
+python3 scripts/check_last_tab.py --reference
+python3 scripts/check_session_traffic.py --large --reference
 python3 scripts/check_reopen_input.py --reference
 python3 scripts/check_remote_tab_moves.py
 python3 scripts/check_remote_tab_moves.py --large

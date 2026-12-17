@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import time
 
 from check_action_context import actions
 from check_rex_desktop import desktop, wait_for
@@ -150,6 +151,48 @@ def check_others(server, reference):
         print("  Close Other Tabs and four undos preserved order and all PIDs", flush=True)
 
 
+def check_unopened(server, reference):
+    """Only output after connection should protect an unopened tab."""
+    for changed in (False, True):
+        with endpoint(server) as lab:
+            work = json.loads(lab("new", "Work", "--json", "--shell=none", "--", "/bin/cat"))
+            sid = work["session_id"]
+            active = work["initial_windows"][0]
+            hidden = json.loads(lab("window", "new", "Build", "-s", sid, "--focus=false",
+                                    "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                    "stty raw -echo; printf history; exec /bin/cat"))
+            bid = hidden["block_ids"][0]
+
+            def windows():
+                state = json.loads(lab("session", "inspect", sid, "--json"))
+                return [w["window_id"] for w in state["windows"]]
+
+            def size(block):
+                return json.loads(lab("block", "call", "size", "-b", block))
+
+            def screen():
+                return lab("capture", "-b", bid, "--trim").strip()
+
+            wait_for("preexisting history", lambda: screen() == "history")
+            with actions(lab, reference) as perform:
+                perform("session.select", session_id=sid, window_id=active["window_id"])
+                wait_for("foreground grid", lambda: size(active["block_ids"][0]).get("desired"))
+                assert not size(bid).get("desired")
+                if changed:
+                    lab("send", "-b", bid, "new")
+                    wait_for("hidden output", lambda: screen() == "historynew")
+                    time.sleep(.5)
+                perform("client.tab.close_others")
+                if changed:
+                    # A hidden confirmation sheet has no user to dismiss it.
+                    time.sleep(.8)
+                    assert windows() == [active["window_id"], hidden["window_id"]]
+                    assert not size(bid).get("desired")
+                else:
+                    wait_for("close quiet sibling", lambda: windows() == [active["window_id"]])
+    print("  Close Other Tabs distinguished history from new output without taking the hidden grid.")
+
+
 def check_concurrent_split(server):
     with endpoint(server) as lab:
         row = json.loads(lab("new", "Review", "--json", "--shell=none", "--", "/bin/cat"))
@@ -180,6 +223,8 @@ if __name__ == "__main__":
         if args.reference:
             check(executable, True)
             check_others(executable, True)
+            check_unopened(executable, True)
         check(executable, False)
         check_others(executable, False)
+        check_unopened(executable, False)
         check_concurrent_split(executable)
