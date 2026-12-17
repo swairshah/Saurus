@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -28,7 +29,7 @@ def until(probe, seconds=10):
     raise AssertionError(f"Timed out waiting for {probe}")
 
 
-def verify(stack, rexd):
+def verify(stack, rexd, *, live_pi=False):
     # Never contact a logged-in agent or GitHub account in this test.
     with tempfile.TemporaryDirectory(prefix="saurus-tools.", dir="/tmp") as tmp:
         tools = Path(tmp)
@@ -42,10 +43,10 @@ def verify(stack, rexd):
         with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                         REXSTACK_CLAUDE=str(claude), CLAUDE_CONFIG_DIR=str(tools / "claude-config"),
                         GH_CONFIG_DIR=str(tools / "gh-config")), endpoint(SAURUS) as lab:
-            exercise(lab, stack, rexd)
+            exercise(lab, stack, rexd, live_pi=live_pi)
 
 
-def exercise(lab, stack, rexd):
+def exercise(lab, stack, rexd, *, live_pi=False):
     home = lab.home
     env = dict(lab.env, SAURUS_HOME=str(home / "state"),
                npm_config_ignore_scripts="true", npm_config_audit="false",
@@ -99,10 +100,21 @@ def exercise(lab, stack, rexd):
     record.write_text(json.dumps({"panes": {restored["block_id"]: {
         "session": "test-session", "cwd": str(home), "server": "previous-server"
     }}}))
-    daemon = subprocess.Popen([SAURUS, "rexd", "daemon"], env=env, cwd=home)
+    def background(op="status"):
+        return json.loads(manager("background", op, "--json"))
+
+    daemon = None
+    if live_pi:
+        assert background()["state"] == "off"
+        assert background("on")["enabled"]
+        until(lambda: background()["state"] == "running")
+        assert background("on")["pid"] == background()["pid"]
+    else:
+        daemon = subprocess.Popen([SAURUS, "rexd", "daemon"], env=env, cwd=home)
     try:
         def ready():
-            assert daemon.poll() is None
+            if daemon:
+                assert daemon.poll() is None
             status = manager("status")
             return all(re.search(script + r"\s+running, pid \d+\s+0", status)
                        for script in ("checkpoints", "resume"))
@@ -222,12 +234,39 @@ def exercise(lab, stack, rexd):
             raise
         print("A real Node TUI opened alongside its caller and returned the selection.", flush=True)
         assert ready()
+        if live_pi:
+            from check_live_pi import interactive_pi, NAME
+
+            # Only terminate the child returned by this private server, after
+            # checking the pidfile in the fixture's isolated rexd profile.
+            pid = background()["pid"]
+            assert int((home / "state/rexd/state/rexd/daemon.pid").read_text()) == pid
+            os.kill(pid, signal.SIGTERM)
+            until(lambda: background().get("pid", pid) != pid, 20)
+            until(ready)
+            until(lambda: "listening:" in manager("logs", PLUGIN))
+            old = git("rev-parse", ref)
+            with interactive_pi(lab, repo) as (model, _, pi, wait):
+                lab("send", "-b", pi, "--submit", "Use only the local fixture.")
+                assert model.requested.wait(8)
+                assert wait("working")["msg"] == NAME
+                (repo / "lab").write_text("changed during Pi turn")
+                model.release.set()
+                wait("done")
+                until(lambda: git("rev-parse", ref) != old)
+                assert git("show", f"{ref}:lab") == "changed during Pi turn"
+                assert git("log", "-1", "--format=%s", ref) == NAME
+                assert git("rev-parse", "HEAD") == before and not git("diff", "--cached")
+                print("Restarted managed rexd. A live Pi turn triggered a Lua checkpoint without changing HEAD or the index.")
     except Exception:
         print(manager("logs", PLUGIN)[-1500:])
         raise
     finally:
-        daemon.terminate()
-        daemon.wait(timeout=10)
+        if daemon:
+            daemon.terminate()
+            daemon.wait(timeout=10)
+        else:
+            assert background("off")["state"] == "off"
     manager("remove", PLUGIN)
     assert ACTIONS.isdisjoint(lua_actions())
     print("Both scripts were running after configuration changes. Removal cleared all plugin actions.")
@@ -237,5 +276,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stack", type=Path)
     parser.add_argument("--rexd", type=Path, help="Use this executable instead of rexd on PATH")
+    parser.add_argument("--live-pi", action="store_true", help="Test managed rexd with installed Pi and a loopback model")
     args = parser.parse_args()
-    verify(args.stack.resolve(), args.rexd.resolve() if args.rexd else None)
+    verify(args.stack.resolve(), args.rexd.resolve() if args.rexd else None, live_pi=args.live_pi)
