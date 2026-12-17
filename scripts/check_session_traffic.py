@@ -1,6 +1,5 @@
 """Measure only bytes sent over disposable lab sockets. No terminal contents are logged."""
 import argparse
-import errno
 from base64 import b64decode
 from contextlib import ExitStack
 import json
@@ -9,78 +8,12 @@ import socket
 import threading
 import time
 
-from check_remote_latency import completed_session, delayed
-from check_rex_desktop import desktop, wait_for
-from compare import REX, SAURUS, endpoint
-from reverse import bridge
-
-
-class Meter:
-    def __init__(self):
-        self.peers = set()
-        self.streams = set()
-        self.data_bytes = 0
-        self.total = 0
-        self.lock = threading.Lock()
-
-    def accept(self, client):
-        # macOS LOCAL_PEERPID on the fixture's own Unix socket.
-        try:
-            peer = client.getsockopt(0, 2)
-        except OSError as error:
-            # A speculative display can be cancelled before accept().
-            # Keep accepting the next control and terminal connections.
-            if error.errno == errno.ENOTCONN:
-                return
-            raise
-        with self.lock:
-            self.peers.add(peer)
-
-    def __contains__(self, pid):
-        with self.lock:
-            return pid in self.peers
-
-    @property
-    def bytes(self):
-        with self.lock:
-            return self.total
-
-    def open_data(self, client):
-        with self.lock:
-            self.streams.add(client)
-
-    def close_data(self, client):
-        with self.lock:
-            self.streams.discard(client)
-
-    def data(self):
-        with self.lock:
-            return self.streams.copy(), self.data_bytes
-
-    def record(self, client, size):
-        with self.lock:
-            self.total += size
-            if client in self.streams:
-                self.data_bytes += size
-
-
-def metered_profile(stack, lab, primary, address):
-    if primary:
-        # Isolate desktop discovery from the test's own unmetered CLI calls.
-        def local(*args):
-            return lab(*args)
-        root = lab.home / "client"
-        root.mkdir()
-        (root / "server.sock").symlink_to(address.removeprefix("unix://"))
-        (root / "init.lua").touch()
-        local.home, local.address = root, address
-        local.env = {k: v.replace(str(lab.home), str(root)) for k, v in lab.env.items()}
-    else:
-        local = stack.enter_context(endpoint(SAURUS))
-        local("new", "Local", "--shell=none", "--", "/bin/cat")
-        local("api", "call", "hosts.put",
-              json.dumps({"host": {"label": "Metered", "endpoints": [address]}}))
-    return local
+from check_remote_latency import completed_session
+from check_rex_desktop import wait_for
+from lab.bridge import bridge
+from lab.desktop import desktop
+from lab.net import Meter, delayed, metered_profile
+from lab.server import REX, SAURUS, endpoint
 
 
 def measured(server, reference):

@@ -1,110 +1,18 @@
 """Measure the desktop bridge against a private Rex server over a delayed socket."""
 
 from base64 import b64decode, b64encode
-from collections import deque
-from contextlib import contextmanager, ExitStack
+from contextlib import ExitStack
 import json
 from pathlib import Path
-import select
-import socket
 from statistics import median
 import subprocess
 import sys
 import threading
 import time
 
-from compare import ROOT, REX, SAURUS, endpoint
-from reverse import bridge
-
-
-@contextmanager
-def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None, stranded=None):
-    # Schedule bytes independently, so a burst pays one round trip rather
-    # than an artificial sleep per packet. This covers both control and data.
-    path = lab.home / "delayed.sock"
-    stop = threading.Event()
-    sockets = []
-
-    def forward(src, dst, gate=None, downstream=False):
-        queued = deque()
-        probe = meter is not None and not downstream
-        data_request = b"GET /api/data"
-        prefix = b""
-        try:
-            while not stop.is_set():
-                while queued and queued[0][0] <= time.monotonic():
-                    while gate is not None and not gate.wait(.05):
-                        if stop.is_set():
-                            return
-                    dst.sendall(queued.popleft()[1])
-                wait = max(0, queued[0][0] - time.monotonic()) if queued else 0.05
-                if select.select([src], [], [], wait)[0]:
-                    data = src.recv(65536)
-                    if not data:
-                        # Simulate a lost link where the server still thinks
-                        # the client is connected until a replacement arrives.
-                        if stranded is not None:
-                            if not downstream and src in stranded:
-                                return
-                            if downstream and dst in stranded:
-                                stranded[dst].set()
-                        # A graceful EOF follows the final frame. Preserve
-                        # its delivery time unless the test cuts the link.
-                        while queued:
-                            due, chunk = queued.popleft()
-                            if stop.wait(max(0, due - time.monotonic())):
-                                return
-                            dst.sendall(chunk)
-                        break
-                    if downstream and meter is not None:
-                        meter.record(dst, len(data))
-                    if probe and len(prefix) < len(data_request):
-                        # Identify a terminal connection from the request path
-                        # alone, even if the HTTP request arrives in pieces.
-                        prefix += data[:len(data_request)-len(prefix)]
-                        if prefix == data_request:
-                            meter.open_data(src)
-                    queued.append((time.monotonic() + rtt / 2, data))
-            dst.shutdown(socket.SHUT_WR)
-        except (OSError, ValueError):
-            pass
-        finally:
-            if probe:
-                meter.close_data(src)
-
-    def accept():
-        while not stop.is_set():
-            try:
-                client, _ = listener.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                return
-            remote = socket.socket(socket.AF_UNIX)
-            remote.connect(str(lab.home / "server.sock"))
-            if connections is not None:
-                connections.append(time.monotonic())
-            if meter is not None:
-                meter.accept(client)
-            sockets.extend([client, remote])
-            # Some tests delay only sockets accepted after the initial mount.
-            gate = reply_gate() if callable(reply_gate) else reply_gate
-            for pair in [(client, remote), (remote, client, gate, True)]:
-                threading.Thread(target=forward, args=pair, daemon=True).start()
-
-    with socket.socket(socket.AF_UNIX) as listener:
-        listener.bind(str(path))
-        listener.listen()
-        listener.settimeout(.1)
-        worker = threading.Thread(target=accept, daemon=True)
-        worker.start()
-        try:
-            yield "unix://" + str(path)
-        finally:
-            stop.set()
-            worker.join(timeout=1)
-            for s in sockets:
-                s.close()
+from lab.bridge import bridge
+from lab.net import delayed  # noqa: F401 (re-exported)
+from lab.server import ROOT, REX, SAURUS, endpoint
 
 
 def check():

@@ -1,67 +1,11 @@
 #!/usr/bin/env python3
 """Run the same public CLI requests against two isolated local servers."""
 
-from contextlib import contextmanager
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import json
-import os
 import subprocess
 import time
 
-ROOT = Path(__file__).resolve().parent.parent
-REX = os.environ.get("REX_CLI", "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex")
-SAURUS = os.environ.get("SAURUS_CLI", str(ROOT / "dist/saurus"))
-
-
-@contextmanager
-def endpoint(exe):
-    with TemporaryDirectory(prefix="saurus-compare.", dir="/tmp") as tmp:
-        home = Path(tmp)
-        sock = home / "server.sock"
-        address = "unix://" + str(sock)
-        config = home / "init.lua"
-        config.touch()
-        (home / ".zprofile").write_text("export SAURUS_LAB_LOGIN=yes\n")
-        # A shell can outlive the server long enough to recreate .zsh_history
-        # while TemporaryDirectory is removing this disposable home.
-        (home / ".zshrc").write_text("unset HISTFILE\nSAVEHIST=0\nexport SAURUS_LAB_INTERACTIVE=yes\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("REX_", "SAURUS_", "XDG_"))}
-        env.update(HOME=tmp, SHELL='/bin/zsh', ZDOTDIR=tmp, XDG_CONFIG_HOME=tmp, XDG_STATE_HOME=tmp, XDG_DATA_HOME=tmp,
-                   SAURUS_HOME=tmp, SAURUS_CONFIG=str(config), SAURUS_SOCKET=str(sock), REX_CONFIG=str(config))
-        command = [exe, "server", "run", "--listen", address, "--state-dir", str(home / "state"),
-                   "--restore=false", "--config", str(config)]
-        log = home / "server.log"
-        with log.open("wb") as stream:
-            proc = subprocess.Popen(command, env=env, cwd=tmp, stdout=stream, stderr=stream)
-        try:
-            for _ in range(100):
-                if proc.poll() is not None:
-                    raise RuntimeError(log.read_text(errors="replace")[-4096:])
-                if sock.is_socket():
-                    break
-                time.sleep(0.05)
-            else:
-                raise TimeoutError("test socket did not appear")
-
-            def request(*argv):
-                result = subprocess.run([REX, "-S", address, "--autostart=false", "--timeout=3s", *argv],
-                                        cwd=tmp, env=env, capture_output=True, timeout=6)
-                if result.returncode:
-                    raise ValueError(result.stderr.decode().strip()[:350])
-                return result.stdout.decode()
-
-            request.address = address
-            request.env = env
-            request.home = home
-            yield request
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+from lab.server import REX, ROOT, SAURUS, endpoint  # noqa: F401 (re-exported)
 
 
 def scenario(exe):
