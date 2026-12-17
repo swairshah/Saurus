@@ -80,6 +80,23 @@ func (g *ghostScreen) keyboard() *keyboardStack {
 }
 
 func (b *Block) trackKeyboard() {
+	// XTerm's modifyOtherKeys setting spans both screens and takes
+	// effect again when a program pops its last Kitty keyboard mode.
+	b.vt.RegisterCsiHandler(ansi.Command('>', 0, 'm'), func(params ansi.Params) bool {
+		resource, _, _ := params.Param(0, 0)
+		switch resource {
+		case 0, 1, 2:
+			b.ghost.modifyOtherKeys = false
+		case 4:
+			level, _, _ := params.Param(1, 0)
+			b.ghost.modifyOtherKeys = level == 2
+		}
+		return true
+	})
+	b.vt.RegisterCsiHandler(ansi.Command('>', 0, 'n'), func(ansi.Params) bool {
+		b.ghost.modifyOtherKeys = false
+		return true
+	})
 	for _, cmd := range []byte{'=', '>', '<', '?'} {
 		b.vt.RegisterCsiHandler(ansi.Command(cmd, 0, 'u'), func(params ansi.Params) bool {
 			keys := b.ghost.keyboard()
@@ -99,6 +116,9 @@ func (g *ghostScreen) fallbackKeyboard() string { return g.keyboard().setting() 
 
 func (g *ghostScreen) fallbackScreen(alternate bool) string {
 	start := g.mainKeys.replay()
+	if g.modifyOtherKeys {
+		start = "\x1b[>4;2m" + start
+	}
 	alt := g.altKeys.replay()
 	if alternate {
 		return start + "\x1b[?1049h" + alt

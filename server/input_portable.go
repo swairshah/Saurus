@@ -105,11 +105,11 @@ func (g *ghostScreen) legacyKey(k inputKey) []byte {
 	}
 	first, n := utf8.DecodeRuneInString(k.text)
 	printable := k.text != "" && !unicode.IsControl(first)
-	if name == "tab" && k.mods == shiftMod {
+	if name == "tab" && k.mods == shiftMod && !g.modifyOtherKeys {
 		return []byte("\x1b[Z")
 	}
 	if code := map[string]int{"enter": 13, "esc": 27, "tab": 9}[name]; code > 0 && (name == "tab" || !printable) {
-		if k.mods&^altMod != 0 {
+		if k.mods&^altMod != 0 || (g.modifyOtherKeys && k.mods != 0) {
 			return []byte(fmt.Sprintf("\x1b[27;%d;%d~", modifier, code))
 		}
 		return append([]byte(prefix), byte(code))
@@ -119,10 +119,23 @@ func (g *ghostScreen) legacyKey(k inputKey) []byte {
 			return nil
 		}
 		backarrow, _ := g.mode(67)
-		if (k.mods&ctrlMod != 0) != (backarrow && prefix == "") {
+		if k.mods != 0 && k.mods != ctrlMod {
+			if g.modifyOtherKeys {
+				return []byte(fmt.Sprintf("\x1b[27;%d;127~", modifier))
+			}
+			backarrow = false
+		}
+		if (k.mods&ctrlMod != 0) != backarrow {
 			return []byte(prefix + "\x08")
 		}
 		return []byte(prefix + "\x7f")
+	}
+	// Level 2 reports a single modified character. With Shift alone,
+	// the printable punctuation and digits below @ remain ordinary text.
+	if g.modifyOtherKeys && k.mods != 0 && n > 0 && n == len(k.text) {
+		if k.mods != shiftMod || first == ' ' || (first >= '@' && first <= 127) {
+			return []byte(fmt.Sprintf("\x1b[27;%d;%d~", modifier, first))
+		}
 	}
 	return g.legacyText(k, first, n, prefix)
 }

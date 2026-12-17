@@ -90,6 +90,17 @@ func TestLegacyKeyModes(t *testing.T) {
 		{"", "ctrl+backspace", "\x7f"},
 		{"\x1b[?1036l", "alt+g", ""},
 		{"\x1b[?1036h", "alt+g", "\x1bg"},
+		{"\x1b[>4;2m", "alt+enter", "\x1b[27;3;13~"},
+		{"", "shift+tab", "\x1b[27;2;9~"},
+		{"", "shift+a", "\x1b[27;2;65~"},
+		{"", "shift+1", "!"},
+		{"", "ctrl+shift+backspace", "\x1b[27;6;127~"},
+		{"\x1b[>31u", "shift+a", "\x1b[97:65;2;65u\x1b[97;2:3u"},
+		{"\x1b[<u", "shift+a", "\x1b[27;2;65~"},
+		{"\x1b[?1049h", "shift+a", "\x1b[27;2;65~"},
+		{"\x1b[?1049l\x1b[>4n", "shift+a", "A"},
+		{"\x1b[>4;2m\x1b[!p", "shift+a", "A"},
+		{"\x1b[>4;2m\x1b[>4;1m", "shift+a", "A"},
 	} {
 		write(tc.sequence)
 		got, err := b.encodeParts(M{"parts": []any{M{"key": tc.chord}}})

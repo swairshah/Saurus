@@ -13,6 +13,7 @@ import (
 func (g *ghostScreen) resetModes() {
 	g.mainKeys, g.altKeys, g.alternate = keyboardStack{}, keyboardStack{}, false
 	g.cursorStyle, g.cursorColor = 0, ""
+	g.modifyOtherKeys = false
 	g.modes = make(map[ansi.Mode]bool, len(terminalModes))
 	g.afterCSI = nil
 	for _, m := range terminalModes {
@@ -145,6 +146,7 @@ func (b *Block) trackModes() {
 	b.vt.RegisterCsiHandler(ansi.Command(0, '!', 'p'), func(ansi.Params) bool {
 		// DECSTR resets a subset of modes and the cursor style.
 		g.cursorStyle = 0
+		g.modifyOtherKeys = false
 		for _, m := range terminalModes {
 			switch m.id {
 			case ansi.ANSIMode(2), ansi.ANSIMode(4), ansi.DECMode(1), ansi.DECMode(6),

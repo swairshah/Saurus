@@ -13,7 +13,7 @@ type ghostScreen struct {
 	mouseTracking, mouseFormat int
 	mouse                      portableMouse
 	mainKeys, altKeys          keyboardStack
-	alternate                  bool
+	alternate, modifyOtherKeys bool
 	cursorStyle                int
 	cursorColor                string
 	viewportRow                int // one-based, zero follows output
