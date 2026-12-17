@@ -113,14 +113,21 @@ extension WorkspaceInteractionTests {
     ws.dayTheme = "Coastal Linen"
     let win = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 492),
-      styleMask: .borderless, backing: .buffered, defer: false)
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
     win.alphaValue = 0
     win.isReleasedWhenClosed = false
     win.isExcludedFromWindowsMenu = true
-    let view = NSHostingView(rootView: DividerFixture(ws: ws, save: { _ in }))
+    let view = NSHostingView(rootView: DividerFixture(ws: ws, save: { _ in })
+      .ignoresSafeArea(.container, edges: .top))
     win.contentView = view
+    WorkspaceChrome.configure(win, quick: false, compact: false)
+    ws.window = win
+    ws.installEventMonitor()
     win.orderBack(nil)
+    win.makeKey()
     defer {
+      ws.stop()
       win.orderOut(nil)
       win.close()
     }
@@ -132,7 +139,7 @@ extension WorkspaceInteractionTests {
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
             pressure: 1))
-        win.sendEvent(event)
+        NSApp.sendEvent(event)
         try await Task.sleep(for: .milliseconds(60))
       }
     }
@@ -143,7 +150,7 @@ extension WorkspaceInteractionTests {
       if width < 228 {
         let center = NSPoint(x: width - (width == 167 ? 24 : 54),
                              y: 492 - WorkspaceChrome.centerY)
-        let button = try #require(view.hitTest(center) as? SidebarMoreButton)
+        let button = try #require(view.superview?.hitTest(center) as? SidebarMoreButton)
         #expect(!button.mouseDownCanMoveWindow && button.acceptsFirstMouse(for: nil))
         #expect(button.action == #selector(SidebarMoreButton.showMenu))
         // Native menu tracking runs a nested event loop. Exercise it alone
@@ -174,6 +181,10 @@ extension WorkspaceInteractionTests {
           ws.collapsed.insert("work")
           menu.performActionForItem(at: 2)
           #expect(!ws.collapsed.contains("work"))
+        } else {
+          ws.collapsed.insert("work")
+          try await click(width - 24)
+          #expect(!ws.collapsed.contains("work"))
         }
       }
       if let dir = ProcessInfo.processInfo.environment["SAURUS_HEADER_RENDER"] {
@@ -191,6 +202,9 @@ extension WorkspaceInteractionTests {
     try await click(426)
     #expect(ws.palette != nil)
     ws.dismiss()
+    ws.collapsed.insert("work")
+    try await click(456)
+    #expect(!ws.collapsed.contains("work"))
     ws.prefs["interface.window.window_width"] = "true"
     try await click(107)
     #expect(!ws.sidebar)

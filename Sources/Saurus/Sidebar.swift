@@ -533,7 +533,7 @@ struct Sidebar: View {
         }.padding(6).background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
           .padding(.horizontal, 10)
       }
-      if ws.activity {
+      if ws.activity && !ws.sidebarOnRight && SidebarHeaderLayout(width: ws.width) != .full {
         HStack {
           Text("Activity").font(.headline)
           Spacer()

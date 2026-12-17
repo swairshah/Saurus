@@ -439,17 +439,25 @@ struct WindowDragArea: NSViewRepresentable {
   func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-// The unified toolbar and SwiftUI's titlebar-safe-area inset can receive the
-// first click instead of WindowDragArea. Handle only the unused title strip.
+// AppKit can reserve the first press in a unified title bar for window
+// activation or dragging. Only handle the actual overflow button and
+// double-clicks on the unused title strip.
 extension Workspace {
   func handleTitlebarClick(_ event: NSEvent) -> Bool {
-    guard event.type == .leftMouseDown, event.clickCount == 2, !isQuick, let window,
-      event.window === window, window.styleMask.contains(.resizable),
-      !window.styleMask.contains(.fullScreen), window.attachedSheet == nil
+    guard event.type == .leftMouseDown, !isQuick, let window,
+      event.window === window, window.attachedSheet == nil
     else { return false }
     let p = event.locationInWindow
     let y = window.frame.height - p.y
     guard y >= 0 && y < SidebarGrid.top else { return false }
+    if event.clickCount == 1, sidebar, let more = window.contentView?.superview?.hitTest(p) as? SidebarMoreButton,
+      more.workspace === self, more.isEnabled
+    {
+      more.showMenu()
+      return true
+    }
+    guard event.clickCount == 2, window.styleMask.contains(.resizable),
+      !window.styleMask.contains(.fullScreen) else { return false }
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
       if let button = window.standardWindowButton(kind),
         button.convert(button.bounds, to: nil).insetBy(dx: -3, dy: -3).contains(p)

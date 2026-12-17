@@ -13,7 +13,7 @@ enum SidebarHeaderLayout {
     switch self {
     case .compact: 38
     case .medium: 68
-    case .full: 95
+    case .full: 98
     }
   }
 }
@@ -82,6 +82,25 @@ final class SidebarMoreButton: NSButton {
   }
 }
 
+private struct SidebarCommandButton: View {
+  let symbol: String
+  let title: String
+  var selected = false
+  let action: () -> Void
+  @State private var hovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+        .foregroundStyle(.primary.opacity(hovered || selected ? 0.98 : 0.67))
+        .frame(width: 28, height: 28).contentShape(Rectangle())
+        .background(.primary.opacity(hovered ? 0.10 : 0), in: Circle())
+    }
+    .buttonStyle(.plain).onHover { hovered = $0 }
+    .help(title).accessibilityLabel(title)
+  }
+}
+
 struct SidebarHeader: View {
   @ObservedObject var ws: Workspace
   @State private var hoveringMore = false
@@ -107,25 +126,34 @@ struct SidebarHeader: View {
   }
 
   private var activity: some View {
-    IconButton(
-      "eye",
-      ws.shortcutHelp(
-        ws.showsActivity ? "Show Tabs" : "Show Activity", "client.sidebar.activity.toggle")
+    SidebarCommandButton(
+      symbol: ws.showsActivity ? "eye.fill" : "eye",
+      title: ws.shortcutHelp(
+        ws.showsActivity ? "Show Tabs" : "Show Activity", "client.sidebar.activity.toggle"),
+      selected: ws.showsActivity
     ) {
       ws.toggleActivity()
     }
-    .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+    .overlay(alignment: .topTrailing) {
+      if !ws.showsActivity { SidebarUnreadIndicator(ws: ws) }
+    }
+    .contextMenu {
+      Button("Group by Priority") { ws.showActivity(priority: true) }
+      Button("Group by Session") { ws.showActivity(priority: false) }
+    }
   }
 
   private var palette: some View {
-    IconButton("command", ws.shortcutHelp("Command Palette", "client.palette.toggle")) {
+    SidebarCommandButton(
+      symbol: "command", title: ws.shortcutHelp("Command Palette", "client.palette.toggle")
+    ) {
       ws.perform("client.palette.toggle")
     }
     .contextMenu { commands }
   }
 
   private var add: some View {
-    IconButton("plus", ws.shortcutHelp("New Tab", "client.tab.new")) {
+    SidebarCommandButton(symbol: "plus", title: ws.shortcutHelp("New Tab", "client.tab.new")) {
       ws.perform("client.tab.new")
     }
   }
@@ -135,17 +163,17 @@ struct SidebarHeader: View {
       let layout = SidebarHeaderLayout(width: geometry.size.width)
       HStack(spacing: 0) {
         if ws.sidebarOnRight {
-          HStack(spacing: 6) {
+          HStack(spacing: 2) {
             add
             palette
             activity
-          }.padding(.leading, 11)
+          }.padding(.leading, 9)
           Spacer(minLength: 0)
           toggle.padding(.trailing, 13)
         } else {
           toggle.padding(.leading, WorkspaceChrome.toggleX - 12)
           Spacer(minLength: 0)
-          HStack(spacing: layout == .medium ? 4 : 5) {
+          HStack(spacing: 2) {
             if layout == .full {
               activity
               palette
