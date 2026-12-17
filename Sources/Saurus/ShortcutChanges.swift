@@ -4,14 +4,15 @@ extension Workspace {
   var recordedShortcuts: ShortcutMap {
     let current = shortcuts
     return ShortcutMap(
-      saved: shortcutOverrides, lua: current.luaKeys, edits: shortcutEdits, applied: current.applied
+      saved: shortcutOverrides, lua: current.luaKeys, edits: shortcutEdits, applied: current.applied,
+      hostPrefix: host === local ? nil : "host:\(host.id):"
     )
   }
 
   // The recorder calls syncShortcuts only after the edit succeeds. Keep global
   // registration transactional so a rejected hot key preserves the old one.
   func changeShortcut(_ id: String, from key: String?, to candidate: String?) -> String? {
-    let next = candidate?.nonempty.map(ShortcutStroke.normalize)
+    let next = candidate?.nonempty.map { ShortcutSequence.parse($0)?.chord ?? $0 }
     let bindings = shortcuts
     guard shortcutAvailable(id) else { return "This action is no longer available." }
     if let key, !bindings.keys(for: id).contains(key) {

@@ -28,11 +28,15 @@ struct ShortcutOverlay: View {
     }.padding(16)
   }
   var choices: [(String, String)] {
-    ws.shortcuts.hints(
-      in: ws.sequence,
-      actions: ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
-        local, _ in local
-      })
+    var actions = ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
+      local, _ in local
+    }
+    if ws.host !== ws.local {
+      for (name, metadata) in ws.host.config.object("actions") {
+        actions["host:\(ws.host.id):\(name)"] = metadata
+      }
+    }
+    return ws.shortcuts.hints(in: ws.sequence, actions: actions)
   }
 
   private var hints: some View {

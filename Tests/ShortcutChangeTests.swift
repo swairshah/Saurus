@@ -73,6 +73,88 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   #expect(ws.shortcuts.keys(for: id) == ["cmd+p>e", "ctrl+e"])
 }
 
+@Test func shortcutSequenceSyntaxAndCollisions() {
+  #expect(ShortcutSequence.parse("command+P > Shift+X > [keyc]")?.keys == ["cmd+p", "shift+x", "[KeyC]"])
+  #expect(ShortcutSequence.parse("ctrl+>>z")?.keys == ["ctrl+>", "z"])
+  #expect(ShortcutSequence.parse("cmd++>>")?.keys == ["cmd++", ">"])
+  #expect(ShortcutSequence.parse("cmd+p>>c") == nil)
+  #expect(ShortcutSequence.parse("cmd+p>") == nil)
+  #expect(pretty("cmd+p>>") == "⌘P  >")
+  #expect(ShortcutStroke.spoken("cmd+p>>") == "Command P, then >")
+  let map = ShortcutMap(saved: ["session.new": "ctrl+b>x"], lua: ["cmd+p>e"])
+  for invalid in ["cmd+q>x", "x>cmd+p", "cmd+p>", "ctrl+b", "ctrl+b>x", "ctrl+b>x>z"] {
+    #expect(map.problem(invalid, for: "pane.zoom") != nil)
+  }
+  #expect(map.problem("ctrl+b>c", for: "pane.zoom") == nil)
+  #expect(map.problem("cmd+p>c", for: "client.quick_terminal.toggle") != nil)
+  #expect(map.shadowsLua("cmd+p>e>x") && !map.shadowsLua("cmd+p>m"))
+}
+
+@Test @MainActor func shortcutSequenceIsScopedToTheSelectedServer() throws {
+  let ws = Workspace()
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  ws.local.config = actionMap()
+  let hosts = [Saurus.Host("alpha", "Alpha", "unix:///a"), Saurus.Host("beta", "Beta", "unix:///b")]
+  for host in hosts {
+    host.connected = true
+    host.config = ["actions": ["checkpoints": ["title": host.label + " Checkpoints"]]]
+    ws.hosts.append(host)
+    ws.host = host
+    try #require(ws.changeShortcut("host:\(host.id):checkpoints", from: nil, to: "cmd+p>c") == nil)
+  }
+  let suite = "local.saurus.bindings." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(ws.shortcutOverrides, forKey: "shortcuts")
+  ws.shortcutOverrides = try #require(defaults.dictionary(forKey: "shortcuts") as? [String: String])
+  for host in hosts + [ws.local] {
+    ws.host = host
+    ws.sequence = .init(keys: ["cmd+p"])
+    let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
+    #expect(hints["e"] == "Files" && hints["m"] == "Monitor")
+    if host === ws.local {
+      #expect(hints["c"] == nil)
+    } else {
+      #expect(hints["c"] == host.label + " Checkpoints")
+      #expect(ws.shortcuts.keys(for: "host:\(host.id):checkpoints") == ["cmd+p>c"])
+    }
+  }
+}
+
+@Test @MainActor func shortcutSequencesReloadWithArgumentsAndRestoreSiblings() throws {
+  let ws = Workspace()
+  ws.local.config = actionMap()
+  ws.shortcutEdits = []
+  ws.shortcutOverrides = [:]
+  let files = "rexstack_files"
+  try #require(ws.changeShortcut(files, from: "cmd+p>e", to: "command+p>f") == nil)
+  try #require(ws.changeShortcut("copy/left", from: "h", to: "g>h") == nil)
+  let exported = ws.recordedShortcuts.export
+  #expect(exported.contains(#"rex.bind("cmd+p>f", "rexstack_files","#))
+  #expect(exported.contains(#"rex.bind("copy/g>h", "pane.copy_mode.move","#))
+  let stored = try JSONEncoder().encode(ws.shortcutEdits)
+  let bindings = ShortcutBindings(
+    config: actionMap(number: 3), overrides: [:],
+    edits: try JSONDecoder().decode([ShortcutEdit].self, from: stored))
+  let prefix = ShortcutSequence(keys: ["cmd+p"])
+  guard case .prefix = bindings.resolve("cmd+p", physical: "", modes: [], sequence: .init()),
+    case .run(let action, _) = bindings.resolve("f", physical: "", modes: [], sequence: prefix),
+    case .run(let monitor, _) = bindings.resolve("m", physical: "", modes: [], sequence: prefix),
+    case .run(let copy, _) = bindings.resolve(
+      "h", physical: "", modes: [], sequence: .init(mode: "copy", keys: ["g"]))
+  else {
+    Issue.record("Expected a two-key shortcut after restoring the saved settings")
+    return
+  }
+  #expect(action.action == files && action.args["index"] as? Int == 3)
+  #expect(monitor.action == "rexstack_monitor")
+  #expect(CopyShortcut.matches(copy)?.id == "copy/left")
+  try #require(ws.changeShortcut(files, from: "cmd+p>f", to: "cmd+p>e") == nil)
+  #expect(ws.shortcuts.keys(for: files) == ["cmd+p>e", "ctrl+e"])
+  #expect(ws.shortcutEdits.count == 1)
+}
+
 @Test @MainActor func shortcutAliasRemovalAndScope() throws {
   let ws = Workspace()
   ws.shortcutOverrides = [:]
@@ -188,6 +270,34 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
     let path = URL(fileURLWithPath: folder).appendingPathComponent(
       file + (dark ? "-dark" : "") + ".png")
     try rep.representation(using: .png, properties: [:])?.write(to: path)
+    guard file == "recorder" else { return }
+    // Select Record sequence in the rendered sheet. Keep the profile
+    // untouched by checking the accessible value before saving.
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      window.sendEvent(try #require(NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: 28, y: view.bounds.height - 186), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    let receiver = try #require(window.firstResponder as? NSView)
+    func key(_ text: String, _ code: UInt16, cmd: Bool = false, repeatKey: Bool = false) throws -> NSEvent {
+      try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: cmd ? [.command] : [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text,
+        isARepeat: repeatKey, keyCode: code))
+    }
+    let leader = try key("p", 35, cmd: true)
+    try #require(receiver.performKeyEquivalent(with: leader))
+    receiver.keyDown(with: try key("c", 8))
+    receiver.keyDown(with: try key("c", 8, repeatKey: true))
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(receiver.accessibilityValue() as? String == "Command P, then C")
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let sequence = path.deletingLastPathComponent().appendingPathComponent(
+      dark ? "sequence-dark.png" : "sequence.png")
+    try rep.representation(using: .png, properties: [:])?.write(to: sequence)
   }
   for dark in [false, true] {
     ws.dark = dark

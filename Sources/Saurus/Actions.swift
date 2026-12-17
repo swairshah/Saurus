@@ -108,8 +108,8 @@ func pretty(_ key: String) -> String {
     "right": "→", "enter": "↩", "escape": "⎋", "esc": "⎋", "space": "Space", "tab": "⇥",
     "delete": "⌦", "backspace": "⌫", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
   ]
-  if key.contains(">") && !key.hasSuffix(">") {
-    return key.components(separatedBy: ">").map(pretty).joined(separator: "  ")
+  if key.contains(">"), let path = ShortcutSequence.parse(key), path.keys.count > 1 {
+    return path.keys.map(pretty).joined(separator: "  ")
   }
   if key == "+" { return key }
   if key.hasSuffix("++") { return pretty(String(key.dropLast(2))) + "+" }

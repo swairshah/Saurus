@@ -13,6 +13,26 @@ struct ShortcutSequence: Hashable, Codable {
   func appending(_ key: String) -> Self {
     Self(mode: mode, keys: keys + [key])
   }
+
+  // Match server/key_syntax.go. A > after a modifier or at the start of
+  // a stroke can be the key itself, as in ctrl+>>x or cmd+p>>.
+  static func parse(_ chord: String, mode: String = "") -> Self? {
+    var keys = [String]()
+    var start = chord.startIndex
+    for index in chord.indices where chord[index] == ">" {
+      let next = chord.index(after: index)
+      let part = chord[start..<index].trimmingCharacters(in: .whitespacesAndNewlines)
+      if (next == chord.endIndex || chord[next] == ">") &&
+        (part.isEmpty || (part.hasSuffix("+") && part != "+" && !part.hasSuffix("++"))) {
+        continue
+      }
+      guard let stroke = ShortcutStroke(part) else { return nil }
+      keys.append(stroke.name)
+      start = next
+    }
+    guard let last = ShortcutStroke(String(chord[start...])) else { return nil }
+    return Self(mode: mode, keys: keys + [last.name])
+  }
 }
 
 // Identify the source by its complete path as well as the action. A reload
@@ -110,7 +130,7 @@ struct ShortcutBindings {
     if steps.isEmpty {
       // Older servers only send a dictionary containing the final binding.
       let rows = config.object("bindings")
-      steps = rows.keys.sorted().map { name in
+      steps = rows.keys.sorted().compactMap { name in
         let row = rows.object(name)
         var path = name
         var mode = ""
@@ -121,9 +141,10 @@ struct ShortcutBindings {
           mode = String(name[..<split])
           path = String(name[name.index(after: split)...])
         }
+        guard let sequence = ShortcutSequence.parse(path) else { return nil }
         return [
           "op": row.text("action").isEmpty ? "remove" : "bind",
-          "keys": path.components(separatedBy: ">"), "mode": mode,
+          "keys": sequence.keys, "mode": mode,
           "action": row.text("action").nonempty ?? row.text("target"), "args": row.object("args"),
         ]
       }
@@ -178,9 +199,8 @@ struct ShortcutBindings {
       if let item = CopyShortcut.byID[id] {
         let path = ShortcutSequence(mode: "copy", keys: [item.keys[0]])
         definitions[path]?.removeAll { $0.order == -1 }
-        if let raw = overrides[id]?.nonempty {
+        if let raw = overrides[id], let target = ShortcutSequence.parse(raw, mode: "copy") {
           order += 1
-          let target = ShortcutSequence(mode: "copy", keys: [ShortcutStroke.normalize(raw)])
           definitions[target, default: []].append(
             Binding(action: item.action, args: item.args, order: order))
         }
@@ -195,9 +215,9 @@ struct ShortcutBindings {
           definitions[path, default: []].insert(Binding(action: "", args: [:], order: 0), at: 0)
         }
       }
-      if let key = overrides[id]?.nonempty {
+      if let key = overrides[id], let target = ShortcutSequence.parse(key) {
         order += 1
-        definitions[ShortcutSequence(keys: [ShortcutStroke.normalize(key)]), default: []].append(
+        definitions[target, default: []].append(
           Binding(action: id, args: [:], order: order))
       }
     }
@@ -232,8 +252,8 @@ struct ShortcutBindings {
       }
     }
     for edit in edits {
-      guard let original = applied[edit], let key = edit.replacement?.nonempty else { continue }
-      let target = ShortcutSequence(mode: edit.source.mode, keys: [ShortcutStroke.normalize(key)])
+      guard let original = applied[edit], let key = edit.replacement,
+        let target = ShortcutSequence.parse(key, mode: edit.source.mode) else { continue }
       order += 1
       definitions[target, default: []].append(
         Binding(action: original.action, args: original.args, order: order))

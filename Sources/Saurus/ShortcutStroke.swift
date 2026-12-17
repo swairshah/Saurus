@@ -74,7 +74,8 @@ struct ShortcutStroke {
 
   static func spoken(_ key: String) -> String {
     if let single = Self(key) { return single.spoken }
-    return key.components(separatedBy: ">").map { Self($0)?.spoken ?? $0 }.joined(
+    guard let path = ShortcutSequence.parse(key) else { return key }
+    return path.keys.map { Self($0)?.spoken ?? $0 }.joined(
       separator: ", then ")
   }
 }
