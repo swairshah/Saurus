@@ -353,7 +353,7 @@ private struct ScrollTestTabs: View {
   let live = try #require(ws.copyBuffer)
   print("Copy mode opened synchronously in \((ProcessInfo.processInfo.systemUptime-start)*1000) ms")
   #expect(live.lines[live.cursor.row] == "workspace > completed")
-  #expect(live.cursor.col == "workspace > completed".count - 1)
+  #expect(live.cursor.col == "workspace > completed".count)
   #expect(live.page == Int(s.state.surfaceSize?.rows ?? 0))
   let jump = ProcessInfo.processInfo.systemUptime
   try press("g", 5)

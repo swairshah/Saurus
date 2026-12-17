@@ -257,6 +257,9 @@ final class TerminalDisplay {
         cell.size = CGSize(
           width: CGFloat(grid.cellWidthPixels) / window.backingScaleFactor,
           height: CGFloat(grid.cellHeightPixels) / window.backingScaleFactor)
+        // The IME point marks the center of the current column. Use its
+        // leading edge for the bar, outline and motion trail.
+        if cell.width > 0 { cell.origin.x = floor(cell.minX / cell.width) * cell.width }
       }
       if layer.isGeometryFlipped { cell.origin.y = view.bounds.height - cell.maxY }
       guard

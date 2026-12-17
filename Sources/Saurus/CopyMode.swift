@@ -92,6 +92,7 @@ struct CopyBuffer {
   var page = 24
   var top = 0
   private var desiredColumn: Int?
+  private var insertionPoint: Point?
   init(_ text: String, columns: Int = 0) {
     source = text.split(
       omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }
@@ -156,12 +157,43 @@ struct CopyBuffer {
     clamp()
   }
   func column(_ point: Point) -> Int {
-    lines[point.row].prefix(point.col).reduce(0) { $0 + TerminalCells.width($1) }
+    let line = lines[point.row]
+    return line.prefix(point.col).reduce(0) { $0 + TerminalCells.width($1) }
+      + max(0, point.col - line.count)
+  }
+  // A prompt's insertion cell is often just beyond its last glyph. Keep
+  // this position separate from the snapshot so copying and searching
+  // never see spaces that were only present on the terminal grid.
+  mutating func placeAtPrompt(row: Int, cell: Int) {
+    let line = lines[row]
+    cursor = Point(row: row, col: TerminalCells.index(line, at: cell))
+    if cursor.col == line.count {
+      cursor.col += max(0, cell - column(cursor))
+      insertionPoint = logical(cursor)
+    }
+    clamp()
   }
   private func cellRange(_ p: Point) -> Range<Int> {
     let x = column(p)
     let c = lines[p.row].dropFirst(p.col).first
     return x..<(x + (c.map(TerminalCells.width) ?? 1))
+  }
+  // Background geometry uses the terminal grid. Short and empty rows in
+  // a rectangle are still selected visually, without padding the clipboard.
+  func selectedCells(_ row: Int) -> Range<Int>? {
+    guard let anchor else { return nil }
+    let a = min(anchor, cursor)
+    let b = max(anchor, cursor)
+    guard (a.row...b.row).contains(row) else { return nil }
+    if mode == "line" { return 0..<columns }
+    if mode == "block" {
+      let x = cellRange(a)
+      let y = cellRange(b)
+      return min(x.lowerBound, y.lowerBound)..<max(x.upperBound, y.upperBound)
+    }
+    let start = row == a.row ? column(a) : 0
+    let end = row == b.row ? cellRange(b).upperBound : columns
+    return start..<max(start, end)
   }
   func selection(_ row: Int) -> Range<Int>? {
     guard let anchor else { return nil }
@@ -170,11 +202,9 @@ struct CopyBuffer {
     guard (a.row...b.row).contains(row) else { return nil }
     let n = lines[row].count
     if mode == "line" { return 0..<n }
-    if mode == "block" {
-      let x = cellRange(a)
-      let y = cellRange(b)
-      let left = TerminalCells.index(lines[row], at: min(x.lowerBound, y.lowerBound))
-      let right = TerminalCells.index(lines[row], at: max(x.upperBound, y.upperBound) - 1)
+    if mode == "block", let cells = selectedCells(row) {
+      let left = TerminalCells.index(lines[row], at: cells.lowerBound)
+      let right = TerminalCells.index(lines[row], at: cells.upperBound - 1)
       return left..<min(right + 1, n)
     }
     let start = row == a.row ? min(n, a.col) : 0
@@ -202,7 +232,16 @@ struct CopyBuffer {
   }
   mutating func clamp() {
     cursor.row = min(lines.count - 1, max(0, cursor.row))
-    cursor.col = max(0, min(cursor.col, lines[cursor.row].count - 1))
+    let length = lines[cursor.row].count
+    var last = length - 1
+    if cursor.col >= length, let insertionPoint, starts[cursor.row].row == insertionPoint.row,
+      cursor.row + 1 == lines.count || starts[cursor.row + 1].row != insertionPoint.row
+    {
+      let end = Point(row: cursor.row, col: length)
+      let room = max(0, columns - column(end))
+      last = min(insertionPoint.col - starts[cursor.row].col, length + room - 1)
+    }
+    cursor.col = max(0, min(cursor.col, last))
     top = max(0, min(top, cursor.row))
     if cursor.row >= top + page { top = cursor.row - page + 1 }
   }
@@ -229,7 +268,7 @@ struct CopyBuffer {
     case "up": cursor.row -= n
     case "down": cursor.row += n
     case "line_start": cursor.col = 0
-    case "line_end": cursor.col = lines[row].count
+    case "line_end": cursor.col = max(0, lines[row].count - 1)
     case "line_first_non_blank": cursor.col = lines[row].prefix(while: { $0.isWhitespace }).count
     case "screen_top": cursor.row = top
     case "screen_middle": cursor.row = top + page / 2
@@ -276,7 +315,8 @@ struct CopyBuffer {
       c.isWhitespace ? 0 : big || c.isLetter || c.isNumber || c == "_" ? 1 : 2
     }
     var chars = Array(lines[cursor.row])
-    var prev = chars.isEmpty ? 0 : kind(chars[cursor.col])
+    cursor.col = min(cursor.col, chars.count)
+    var prev = chars.indices.contains(cursor.col) ? kind(chars[cursor.col]) : 0
     while true {
       if !chars.indices.contains(cursor.col + direction) {
         guard lines.indices.contains(cursor.row + direction) else { return }
@@ -414,7 +454,8 @@ extension Surface {
         / CGFloat(grid.cellHeightPixels)
       if x >= 0 && y >= 0 && y < CGFloat(grid.rows) {
         let row = min(buf.lines.count - 1, buf.top + Int(y.rounded()))
-        buf.cursor = .init(row: row, col: TerminalCells.index(buf.lines[row], at: Int(x.rounded())))
+        // Ghostty's insertion point is at the horizontal cell center.
+        buf.placeAtPrompt(row: row, cell: min(buf.columns - 1, Int(x)))
       }
     }
     buf.clamp()
@@ -556,7 +597,9 @@ struct CopyOverlay: View {
   }
 
   func row(_ index: Int, _ colors: TerminalSelectionColors, solidCursor: Bool = true) -> AttributedString {
-    var result = AttributedString(buffer.lines[index] + " ")
+    let line = buffer.lines[index]
+    let padding = index == buffer.cursor.row ? max(1, buffer.cursor.col - line.count + 1) : 1
+    var result = AttributedString(line + String(repeating: " ", count: padding))
     let start = result.startIndex
     let selection = buffer.selection(index)
     if let selection {
@@ -610,8 +653,14 @@ struct CopyOverlay: View {
           }
           .padding(.horizontal, horizontal)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background {
-            if buffer.mode == "line" && buffer.selection(i) != nil { colors.fill }
+          .background(alignment: .leading) {
+            if let cells = buffer.selectedCells(i) {
+              let cell = advance + tracking
+              let start = cells.lowerBound == 0 ? 0 : horizontal + cell * CGFloat(cells.lowerBound)
+              let edge = cells.upperBound >= buffer.columns
+              let width = horizontal + cell * CGFloat(cells.upperBound) - start
+              colors.fill.frame(width: edge ? nil : max(0, width)).padding(.leading, start)
+            }
           }
       }
       Spacer(minLength: 0)
