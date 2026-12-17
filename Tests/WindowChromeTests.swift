@@ -132,6 +132,17 @@ import Testing
     }
   }
   WorkspaceChrome.configure(window, quick: false, compact: true)
+  // A late AppKit layout can move the buttons without posting a resize.
+  // Reproduce the cold-launch offset before any user interaction.
+  for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+    let button = try #require(window.standardWindowButton(kind))
+    button.setFrameOrigin(button.frame.offsetBy(dx: -4, dy: 3).origin)
+  }
+  try await Task.sleep(for: .milliseconds(60))
+  let first = try #require(window.standardWindowButton(.closeButton))
+  let aligned = first.convert(first.bounds, to: nil)
+  #expect(abs(aligned.midX - WorkspaceChrome.tabCenter) <= 0.5)
+  #expect(abs(aligned.midY - (window.frame.height - WorkspaceChrome.tabCenter)) <= 0.5)
   for width in [710, 945, 820] {
     window.setContentSize(NSSize(width: width, height: 420))
     try await Task.sleep(for: .milliseconds(60))

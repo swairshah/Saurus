@@ -163,20 +163,39 @@ struct WindowRef: NSViewRepresentable {
   let ws: Workspace
   final class WindowProbe: NSView {
     weak var workspace: Workspace?
+    private var pendingAlignment = false
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       let center = NotificationCenter.default
       center.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
       center.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
+      center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
       if let window {
         for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification] {
           center.addObserver(self, selector: #selector(realign), name: name, object: window)
+        }
+        if let close = window.standardWindowButton(.closeButton) {
+          close.postsFrameChangedNotifications = true
+          center.addObserver(self, selector: #selector(controlsMoved),
+                             name: NSView.frameDidChangeNotification, object: close)
         }
       }
       attach()
     }
     @objc private func realign(_ notification: Notification) {
       if let window { WorkspaceChrome.alignTabControls(in: window) }
+    }
+    // AppKit can restore the compact toolbar insets after the first layout
+    // without resizing the window. Wait until all three buttons have moved.
+    @objc private func controlsMoved(_ notification: Notification) {
+      guard !pendingAlignment, let window, window.toolbarStyle == .unifiedCompact else { return }
+      pendingAlignment = true
+      DispatchQueue.main.async { [weak self, weak window] in
+        guard let self else { return }
+        defer { self.pendingAlignment = false }
+        guard let window, window === self.window else { return }
+        WorkspaceChrome.alignTabControls(in: window)
+      }
     }
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
