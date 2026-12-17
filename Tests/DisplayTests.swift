@@ -98,6 +98,30 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
   }
 }
 
+@Test func focusTrackingAcrossReplayAndMixedModePackets() {
+  let enter = sgr + "?1000;1004;1006;12;25h"
+  for chunk in 1...enter.utf8.count {
+    var stream = DisplayStream()
+    stream.customBlink = true
+    stream.serverFocus = true
+    #expect(fragments(enter, into: &stream, size: chunk) == sgr + "?1000;1006;25h")
+    #expect(stream.focusReporting)
+    let save = sgr + "?1004s" + sgr + "?1004;25l"
+    #expect(fragments(save, into: &stream, size: chunk) == sgr + "?25l")
+    #expect(!stream.focusReporting && !stream.visible)
+    #expect(fragments(sgr + "?1004r", into: &stream, size: chunk).isEmpty)
+    #expect(stream.focusReporting)
+    let query = sgr + "?1004$p"
+    #expect(fragments(query, into: &stream, size: chunk) == query)
+    stream.beginReplay()
+    #expect(!stream.focusReporting)
+    #expect(fragments(sgr + "?1004r", into: &stream).isEmpty)
+    #expect(!stream.focusReporting)
+  }
+  var standalone = DisplayStream()
+  #expect(fragments(enter, into: &standalone) == enter)
+}
+
 @Test func screenTransitionAcrossPacketBoundaries() {
   for flag in ["47", "1047", "1049"] {
     let enter = sgr + "?25;" + flag + ";1006h"

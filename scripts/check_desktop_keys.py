@@ -63,6 +63,41 @@ rex.bind("copy/g>g", "pane.copy_mode.move", { to = "history_top" })
 rex.unbind("cmd+t","client.tab.new")"""
 
 
+def focus_reports(server):
+    with endpoint(server) as lab:
+        # The real Mac client and the server see the same selection change.
+        # Only one report should reach each application.
+        collect = r"""
+import os, sys, tty
+tty.setraw(0)
+with open(sys.argv[1], "wb", buffering=0) as log:
+    os.write(1, b"\x1b[?1004hREADY")
+    while data := os.read(0, 4096):
+        log.write(data)
+        if b"!" in data:
+            os.write(1, b"DONE")
+"""
+        for name, command in [("left", ["new", "Focus"]), ("right", ["split", "-s", "Focus"])]:
+            path = lab.home / name
+            created = json.loads(lab(*command, "--json", "--shell=none", "--", sys.executable,
+                                     "-c", collect, str(path)))
+            pane = created.get("initial_windows", [created])[0]["block_ids"][0]
+            for _ in range(60):
+                if "READY" in lab("capture", "-b", pane, "--trim"):
+                    break
+                time.sleep(.01)
+            else:
+                raise TimeoutError(f"{name} did not enable focus reporting")
+        env = dict(lab.env, SAURUS_FOCUS_LAB=lab.address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopFocusReports"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+        assert run.returncode == 0 and "desktopFocusReports() passed" in run.stdout, run.stdout[-1100:]
+        actual = tuple((lab.home / name).read_bytes() for name in ("left", "right"))
+        assert actual == (b"\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O!", b"\x1b[O\x1b[I!"), actual
+        print(f"Pane switches and window activation reported focus exactly once on {Path(server).name}.")
+
+
 def list_keys(server):
     with endpoint(server) as lab:
         (lab.home / "init.lua").write_text(LISTS)
@@ -246,8 +281,10 @@ rex.bind("cmd+/",intercept)
 
 
 if __name__ == "__main__":
+    focus_reports(SAURUS)
     list_keys(SAURUS)
     if os.access(REX, os.X_OK):
+        focus_reports(REX)
         list_keys(REX)
     check()
     callback_input(SAURUS)

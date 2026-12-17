@@ -49,6 +49,7 @@ enum CursorTiming {
 final class TerminalDisplay {
   private var stream = DisplayStream()
   var alternateScreen: Bool { stream.alternateScreen }
+  var reportsFocus: Bool { stream.serverFocus && stream.focusReporting && !exited }
   private var hidden = false
   private var tick: DispatchWorkItem?
   private var delay = 0.0
@@ -171,6 +172,9 @@ final class TerminalDisplay {
       previous = nil
     }
     reveal()
+    // Portable servers can accept block.event even when the display must
+    // still answer VT queries. A standalone surface uses Ghostty as usual.
+    stream.serverFocus = surface?.reportFocus != nil
     let output = stream.render(data)
     if stream.cursorColor != priorColor { updateColor() }
     // When the server answers terminal queries, use Ghostty's

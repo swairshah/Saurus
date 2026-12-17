@@ -665,6 +665,13 @@ final class Host: Identifiable {
       surfaces[id]?.preferences(workspace)
       if let sid = session?.id {
         let generation = connectionGeneration
+        surfaces[id]?.reportFocus = { [weak self] focused in
+          guard let self, generation == self.connectionGeneration else { return }
+          self.call("block.event", [
+            "session_id": sid, "block_id": id,
+            "event": ["type": "focus", "payload": ["action": focused ? "in" : "out"]] as Object,
+          ])
+        }
         surfaces[id]?.pasteAttachment = { [weak self, weak workspace] board, drop in
           guard let self, let workspace, generation == self.connectionGeneration else {
             return true
@@ -1068,6 +1075,8 @@ final class Surface {
   let session: InMemoryTerminalSession
   let state: TerminalViewState
   private var measurements: AnyCancellable?
+  private var focusChanges: AnyCancellable?
+  var reportFocus: ((Bool) -> Void)?
   let display = TerminalDisplay()
   var selectionBackground: CGColor?
   var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
@@ -1080,6 +1089,7 @@ final class Surface {
   // asks to display it again. Its delegate and link back to us are weak.
   private var parkedView: AppTerminalView?
   func park() {
+    if state.isFocused && output.enabled && display.reportsFocus { reportFocus?(false) }
     parkedView = state.attachedPlatformView
     (parkedView as? AccessibleTerminal)?.pointerGesture = nil
     hoveredLink = nil
@@ -1096,6 +1106,12 @@ final class Surface {
         gate.resize(bridge, id, size)
       }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
+    // AppKit can change focus without a layout RPC (window activation or
+    // the command palette). Let the server deduplicate it against pane moves.
+    focusChanges = state.$isFocused.removeDuplicates().dropFirst().sink { [weak self] focused in
+      guard let self, self.output.enabled, self.display.reportsFocus else { return }
+      self.reportFocus?(focused)
+    }
     measurements = state.$surfaceSize.compactMap { $0 }.sink { [weak bridge] size in
       gate.measure(bridge, id, InMemoryTerminalViewport(
         columns: size.columns, rows: size.rows,

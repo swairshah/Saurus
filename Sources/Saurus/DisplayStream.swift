@@ -93,6 +93,9 @@ struct DisplayStream {
   private(set) var wantsBlink = true
   private var savedBlink = true
   private var savedVisible = true
+  private var savedFocusReporting = false
+  private(set) var focusReporting = false
+  var serverFocus = false
   private var sequence = [UInt8]()
   private var partialUTF8 = 0
   private(set) var visible = true
@@ -125,6 +128,8 @@ struct DisplayStream {
     resetCursor()
     savedBlink = true
     savedVisible = true
+    savedFocusReporting = false
+    focusReporting = false
     cursorColor = nil
     alternateScreen = false
   }
@@ -169,6 +174,7 @@ struct DisplayStream {
       let restore = last == 0x72
       let modes = sequence.dropFirst(3).dropLast().split(separator: 59)
       var omitBlink = false
+      var omitFocus = false
       for mode in modes {
         switch mode.count {
         case 2 where mode.elementsEqual("12".utf8):
@@ -176,14 +182,25 @@ struct DisplayStream {
           omitBlink = enabled && customBlink
         case 2 where mode.elementsEqual("25".utf8):
           if save { savedVisible = visible } else { visible = restore ? savedVisible : enabled }
+        case 4 where mode.elementsEqual("1004".utf8):
+          // The server already reports pane focus. Keep Ghostty from
+          // writing a second raw CSI I/O, including after snapshot replay.
+          if save {
+            savedFocusReporting = focusReporting
+          } else {
+            focusReporting = restore ? savedFocusReporting : enabled
+          }
+          omitFocus = serverFocus
         case 2 where mode.elementsEqual("47".utf8),
           4 where mode.elementsEqual("1047".utf8) || mode.elementsEqual("1049".utf8):
           if !save && !restore { alternateScreen = enabled }
         default: break
         }
       }
-      if omitBlink {
-        let rest = modes.filter { !$0.elementsEqual("12".utf8) }
+      if omitBlink || omitFocus {
+        let rest = modes.filter {
+          !(omitBlink && $0.elementsEqual("12".utf8)) && !(omitFocus && $0.elementsEqual("1004".utf8))
+        }
         if rest.isEmpty { return Data() }
         var control = Data([27, 91, 63])
         control.append(contentsOf: rest.joined(separator: [59]))

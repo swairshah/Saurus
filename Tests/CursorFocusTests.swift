@@ -208,3 +208,69 @@ private final class CursorTestWindow: NSWindow {
   try await Task.sleep(for: .milliseconds(350))
   #expect(parent.sublayers?.isEmpty != false)
 }
+
+private struct FocusTestPanes: View {
+  @ObservedObject var ws: Workspace
+  var body: some View {
+    if let tab = ws.tab { LayoutView(ws: ws, tab: tab) }
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_FOCUS_LAB"] != nil))
+@MainActor func desktopFocusReports() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = [:]
+  ws.updateAppearance()
+  let host = Host("focus", "Lab", try #require(env["SAURUS_FOCUS_LAB"]))
+  ws.hosts = [host]
+  ws.host = host
+  let window = CursorTestWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 860, height: 320), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  ws.window = window
+  window.contentView = NSHostingView(rootView: FocusTestPanes(ws: ws).frame(width: 860, height: 320))
+  window.orderBack(nil)
+  ws.connect(host)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func wait(_ label: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<250 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(label) \(host.status) \(ws.notice)", code: 1)
+  }
+  try await wait("attach") { host.connected && ws.tab?.blocks.count == 2 }
+  let tab = try #require(ws.tab)
+  ws.select(host, tab)
+  let right = try #require(tab.focused?.id)
+  let left = try #require(tab.blocks.first(where: { $0.id != right })?.id)
+  try await wait("both panes") {
+    [left, right].allSatisfy {
+      host.surfaces[$0]?.session.readViewportText()?.contains("READY") == true
+    }
+  }
+  let a = try #require(host.surfaces[left])
+  let b = try #require(host.surfaces[right])
+  try await wait("initial focus") { b.state.isFocused && !a.state.isFocused }
+  ws.select(host, tab, block: left)
+  try await wait("left") { a.state.isFocused && !b.state.isFocused && host.pendingTabFocus == nil }
+  window.active = false
+  NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+  try await wait("background") { !a.state.isFocused && !b.state.isFocused }
+  window.active = true
+  NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+  try await wait("resume") { a.state.isFocused && !b.state.isFocused }
+  ws.select(host, tab, block: right)
+  try await wait("right") { b.state.isFocused && !a.state.isFocused && host.pendingTabFocus == nil }
+  for id in [left, right] { host.terminal("write", ["data": "!"], block: id) }
+  try await wait("markers") {
+    [a, b].allSatisfy { $0.session.readViewportText()?.contains("DONE") == true }
+  }
+}

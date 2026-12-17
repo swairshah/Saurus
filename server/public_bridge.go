@@ -1642,7 +1642,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			// or resolve the pane again after a tab switch.
 			kind := str(obj(p, "event"), "type")
 			orderedEvent := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
-				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse" || kind == "wheel"))
+				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse" || kind == "wheel" || kind == "focus"))
 			bid := str(p, "block_id")
 			watchedSID := mounting.restoringSession(bid)
 			if s := d.streams[bid]; s != nil {
