@@ -588,6 +588,18 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}
+	// A launch size is the creator's first measurement. Record it even
+	// before session.attach, without taking ownership or emitting a resize.
+	if size := obj(options, "size"); len(size) > 0 {
+		initial := measuredGrid(size, cols, rows)
+		if initial.width > 0 {
+			b.cellWidth, b.cellHeight = initial.width, initial.height
+			b.ghost.resizeCells(cols, rows, b.cellWidth, b.cellHeight)
+		}
+		if d.peers[owner] != nil {
+			b.desired[owner] = initial
+		}
+	}
 	d.blocks[b.ID] = b
 	return &Node{Block: b.ID}, nil
 }

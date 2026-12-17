@@ -268,6 +268,17 @@ type terminalSizeRequest struct {
 	updated                   time.Time
 }
 
+// A first desktop measurement can have zero pixels. Until both metrics
+// arrive, preserve the server's working cell dimensions.
+func measuredGrid(args M, cols, rows int) terminalSizeRequest {
+	size := terminalSizeRequest{cols: cols, rows: rows, updated: time.Now()}
+	w, h := num(args, "cell_width_px", 0), num(args, "cell_height_px", 0)
+	if w > 0 && h > 0 && w <= 65535 && h <= 65535 && w == float64(int(w)) && h == float64(int(h)) {
+		size.width, size.height = int(w), int(h)
+	}
+	return size
+}
+
 func (d *Server) requestGrid(peer *Peer, b *Block, size terminalSizeRequest) error {
 	// Remember a spectator's size without disturbing the current owner.
 	if b.Owner == "" || b.Owner == peer.ID {
@@ -298,14 +309,7 @@ func (d *Server) measureWatchedPanes(peer *Peer, p M) error {
 		if cols < 1 || cols > 1024 || rows < 1 || rows > 512 || cols != float64(int(cols)) || rows != float64(int(rows)) {
 			return badRequest("invalid terminal size")
 		}
-		size := terminalSizeRequest{cols: int(cols), rows: int(rows), updated: time.Now()}
-		// The first drawable can report zero pixels. Until both metrics
-		// arrive, retain the working cell dimensions on the server.
-		w, h := num(args, "cell_width_px", 0), num(args, "cell_height_px", 0)
-		if w > 0 && h > 0 && w <= 65535 && h <= 65535 && w == float64(int(w)) && h == float64(int(h)) {
-			size.width, size.height = int(w), int(h)
-		}
-		requests[b] = size
+		requests[b] = measuredGrid(args, int(cols), int(rows))
 	}
 	for b, size := range requests {
 		if err := d.requestGrid(peer, b, size); err != nil {

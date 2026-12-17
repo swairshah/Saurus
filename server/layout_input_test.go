@@ -50,3 +50,24 @@ func TestPublicLayoutNullSplit(t *testing.T) {
 		t.Fatalf("expected a single leaf, got %v", ids)
 	}
 }
+
+func TestPublicLaunchMeasurement(t *testing.T) {
+	f := setup(t)
+	f.p.revision = 41
+	node := leaf("/bin/cat")
+	grid := M{"columns": 93, "rows": 34, "cell_width_px": 11, "cell_height_px": 23}
+	obj(obj(node, "block"), "options")["size"] = grid
+	created := f.call("session.create", M{"initial_windows": []any{M{"layout": node}}})
+	sid := str(created, "session_id")
+	f.call("session.attach", M{"session_id": sid})
+	size := f.call(terminal+".size", M{"session_id": sid, "block_id": created["block_id"]})
+	for key, n := range grid {
+		if num(size, key, 0) != float64(n.(int)) {
+			t.Fatalf("expected launch grid %v, got %v", grid, size)
+		}
+	}
+	desired := list(size, "desired")
+	if size["owner"] != nil || len(desired) != 1 || desired[0].(M)["client_id"] != f.p.ID {
+		t.Fatalf("launch size should be remembered without claiming ownership: %v", size)
+	}
+}

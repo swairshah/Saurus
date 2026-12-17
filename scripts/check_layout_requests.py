@@ -25,7 +25,7 @@ def check(server):
         info = json.loads(lab("new", "lab", "--json", "--shell=none", "--", "/bin/cat"))
         sid = info["session_id"]
         bid = info["initial_windows"][0]["block_ids"][0]
-        send("session.attach", session_id=sid)
+        client = send("session.attach", session_id=sid)["client_id"]
 
         def inventory():
             sessions = send("session.list")["sessions"]
@@ -60,7 +60,7 @@ def check(server):
             (dict(block=dict(BLOCK, label="test\nlabel")), "label contains control character"),
             (dict(block=dict(BLOCK, options=dict(OPTIONS, size=dict(columns=-1, rows=24)))),
              "ShellOptions.size.columns"),
-            (dict(block=dict(BLOCK, options=123)), "decoding flavor options"),
+            (dict(block=dict(BLOCK, options=123)), "terminal.ShellOptions"),
         ]:
             reject("session.new_window", reason, session_id=sid, layout=layout)
         for flavor in ("com.xyz.world.shell", "com.superlogical.terminal.xxx"):
@@ -91,6 +91,35 @@ def check(server):
             time.sleep(.02)
         assert accepted.read_text() == "ran" and not rejected.exists()
         print(f"{Path(server).name} passed 26 invalid and 4 valid requests, including command markers.")
+
+        grid = dict(columns=66, rows=22, cell_width_px=10, cell_height_px=20)
+
+        def sized(size):
+            return dict(block=dict(BLOCK, options=dict(OPTIONS, size=size)), split=None)
+
+        for metrics, reason in [
+            (dict(cell_width_px=8), "provided together"),
+            (dict(cell_width_px=0, cell_height_px=0), "must be nonzero"),
+            (dict(cell_width_px=65536, cell_height_px=30), "at most 65535"),
+        ]:
+            reject("session.new_window", reason, session_id=sid,
+                   layout=sized(dict(columns=66, rows=22, **metrics)))
+
+        def check_grid(session, block, owner):
+            size = send("block.method", session_id=session, block_id=block, method="size", args={})
+            assert all(size[k] == v for k, v in grid.items()), size
+            assert size.get("owner") == owner, size
+            assert [r["client_id"] for r in size["desired"]] == [client], size
+
+        created = send("session.create", initial_windows=[dict(layout=sized(grid))])
+        send("session.attach", session_id=created["session_id"])
+        initial_id, = created["initial_windows"][0]["block_ids"]
+        check_grid(created["session_id"], initial_id, None)
+        detached = send("session.new_block", session_id=sid, **sized(grid)["block"])
+        check_grid(sid, detached["block_id"], client)
+        placed, = send("session.new_window", session_id=sid, layout=sized(grid))["block_ids"]
+        check_grid(sid, placed, client)
+        print(f"{Path(server).name} passed launch sizes and ownership in initial, detached and placed panes.")
 
 
 if __name__ == "__main__":
