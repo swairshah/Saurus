@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -56,6 +58,76 @@ func TestSelectRetainedSplitBeforeRestoringDisplay(t *testing.T) {
 	if msg["method"] != "session.own_block" || args["session_id"] != sid || args["mode"] != "take" ||
 		len(taken) != 2 || !slices.Contains(taken, any("left")) || !slices.Contains(taken, any("right")) {
 		t.Fatalf("expected the two visible, measured panes in a single claim, got %v", msg)
+	}
+}
+
+func TestTabClaimDuringSessionRefresh(t *testing.T) {
+	control, peer := testSocketPair(t, controlProtocol)
+	var responses bytes.Buffer
+	d := &publicDesktop{
+		publicClient: publicConnection(control, ""), encoder: json.NewEncoder(&responses),
+		orderedWrites: true, background: backgroundPanes{}, sizes: map[string]terminalSizeRequest{},
+		watched: map[string]bool{},
+	}
+	blocks := []any{"a", "b", "c"}
+	for _, b := range []string{"a", "b", "c"} {
+		sid := "session:" + b
+		d.attached[sid], d.watched[b] = true, true
+		d.background[b] = backgroundPane{session: sid, paused: true}
+		d.sizes[b] = terminalSizeRequest{cols: 91, rows: 32, width: 8, height: 16}
+		layer := M{"blocks": []any{M{"block_id": b, "creator_name": terminal}}}
+		d.views[sid] = M{"windows": []any{M{"layers": []any{layer}}}}
+	}
+	delete(d.sizes, "c")
+	tabs := d.refreshTargets()
+	// Snapshot owns these maps until it finishes. The selection must use
+	// only the original measured panes, even if the next view is empty.
+	d.views, d.sizes, d.attached = nil, nil, nil
+	queue := make(chan M, maxControlBatch)
+	send := func(method string, payload M, want bool) {
+		t.Helper()
+		ok, err := tabs.selectTab(d, M{"method": method, "payload": payload}, queue)
+		if err != nil || ok != want {
+			t.Fatalf("%v %v: handled=%v, err=%v", method, payload, ok, err)
+		}
+	}
+	watch := func(b string) M {
+		return M{"blocks": blocks, "visible_blocks": []any{b}, "prefetch_session_id": "session:" + b, "take_blocks": []any{b}}
+	}
+	send("saurus.watch", watch("c"), false)
+	for _, edit := range []M{
+		{"visible_blocks": []any{"a", "a"}}, {"take_blocks": []any{"b"}}, {"sizes": M{"a": M{}}},
+		{"prefetch_session_id": "session:b"}, {"blocks": []any{"a"}}, {"interactive": "b"},
+	} {
+		p := watch("a")
+		for k, v := range edit {
+			p[k] = v
+		}
+		send("saurus.watch", p, false)
+	}
+	for _, b := range []string{"a", "b"} {
+		send("saurus.prepare_tab", M{"block_id": b}, true)
+		send("saurus.watch", watch(b), true)
+		var claim M
+		if err := peer.ReadJSON(&claim); err != nil {
+			t.Fatal(err)
+		}
+		if claim["method"] != "session.own_block" || list(obj(claim, "payload"), "block_ids")[0] != b ||
+			tabs.target(b) != "session:"+b || len(queue) != 1 {
+			t.Fatalf("unexpected claim or queued display: %v, %v", claim, len(queue))
+		}
+		activation := watch(b)
+		delete(activation, "take_blocks")
+		activation["interactive"] = b
+		send("saurus.watch", activation, true)
+	}
+	if tabs.target("a") != "" || tabs.prepared != "session:b" || len(queue) != 2 {
+		t.Fatal("obsolete tab was retained")
+	}
+	queue <- M{"method": "session.focus_block"}
+	send("saurus.watch", watch("a"), false)
+	if next := obj(<-queue, "payload"); next["take_blocks"] != nil || next["prefetch_session_id"] != "session:b" {
+		t.Fatalf("expected one display without a duplicate claim, got %v", next)
 	}
 }
 

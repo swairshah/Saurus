@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -11,6 +12,108 @@ import (
 // connection. Its data ticket and greeting can be abandoned independently
 // of that grid. A measured mount, by contrast, must finish in wire order.
 const restorePrefix = "restore:"
+
+// Ownership changes trigger session.view requests. Keep the last measured
+// destinations separate from the maps being rebuilt by snapshot so a
+// concurrent return can send its grid claim and keys in control order.
+type refreshTabs struct {
+	parked   map[string]string
+	prepared string
+	visible  []string
+	queued   int
+}
+
+func (d *publicDesktop) refreshTargets() refreshTabs {
+	var tabs refreshTabs
+	if !d.orderedWrites {
+		return tabs
+	}
+	for bid := range d.background {
+		if sid := d.parkedSession(bid); sid != "" {
+			if tabs.parked == nil {
+				tabs.parked = make(map[string]string)
+			}
+			tabs.parked[bid] = sid
+		}
+	}
+	return tabs
+}
+
+func (t *refreshTabs) target(bid string) string {
+	if slices.Contains(t.visible, bid) {
+		return t.parked[bid]
+	}
+	return ""
+}
+
+// Only supersede a display and its activation, never a focus edit, resize
+// or change of subscription. Defer the actual display until the refreshed
+// layout is available. The ownership request itself must precede input.
+func (t *refreshTabs) selectTab(d *publicDesktop, msg M, queue chan M) (bool, error) {
+	if len(t.parked) == 0 || len(queue) != t.queued || len(queue) == cap(queue) {
+		return false, nil
+	}
+	p := obj(msg, "payload")
+	switch str(msg, "method") {
+	case "saurus.prepare_tab":
+		sid := t.parked[str(p, "block_id")]
+		if sid == "" || first(str(p, "session_id"), sid) != sid {
+			return false, nil
+		}
+		t.prepared = sid
+		return true, replyDesktop(d.encoder, msg["id"], M{}, nil)
+	case "saurus.watch":
+		sid, active := str(p, "prefetch_session_id"), str(p, "interactive")
+		visible, take := list(p, "visible_blocks"), list(p, "take_blocks")
+		if sid == "" || len(visible) == 0 || len(visible) > maxTerminalOpens ||
+			!d.sameWatch(p) || str(p, "completion_preview") != "" {
+			return false, nil
+		}
+		// Only a complete split can skip the wait. An activation without a
+		// claim must describe the same panes as the preceding watch.
+		var ids []string
+		for _, v := range visible {
+			bid, _ := v.(string)
+			if t.parked[bid] != sid || slices.Contains(ids, bid) {
+				return false, nil
+			}
+			ids = append(ids, bid)
+		}
+		if active != "" && !slices.Contains(ids, active) {
+			return false, nil
+		}
+		if len(take) == 0 {
+			if active == "" || len(ids) != len(t.visible) || slices.ContainsFunc(ids, func(b string) bool { return t.target(b) != sid }) {
+				return false, nil
+			}
+		} else {
+			if len(ids) != len(take) || slices.ContainsFunc(ids, func(b string) bool { return !slices.Contains(take, any(b)) }) {
+				return false, nil
+			}
+			if err := d.takeGrids(sid, ids); err != nil {
+				return false, err
+			}
+			for range t.queued {
+				if err := replyDesktop(d.encoder, (<-queue)["id"], nil, nil); err != nil {
+					return false, err
+				}
+			}
+			delete(p, "take_blocks")
+			t.visible, t.queued = ids, 0
+		}
+		queue <- msg
+		t.queued++
+		return true, nil
+	}
+	return false, nil
+}
+
+func (d *publicDesktop) takeGrids(sid string, ids []string) error {
+	_, err := d.sendControl("desktop:take:", "session.own_block", M{
+		"session_id": sid, "block_ids": ids, "mode": "take",
+	})
+	return err
+}
 
 type displayRestore struct {
 	ctx         context.Context

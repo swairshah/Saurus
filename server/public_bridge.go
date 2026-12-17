@@ -1161,9 +1161,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	if len(retained) > 0 {
 		// Send before the next key, even if a new selection supersedes the
 		// pending display. The desktop loop drains the independent reply.
-		if _, err := d.sendControl("desktop:take:", "session.own_block", M{
-			"session_id": selected, "block_ids": retained, "mode": "take",
-		}); err != nil {
+		if err := d.takeGrids(selected, retained); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -1550,6 +1548,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	// writes to watched terminals and replies on the desktop queue can flow.
 	var refreshed chan struct{}
 	var published map[string]M
+	var tabs refreshTabs
 	var state M
 	var refreshErr error
 	var handoff *gridHandoff
@@ -1568,6 +1567,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		}
 		<-refreshed
 		refreshed = nil
+		if sid := tabs.prepared; sid != "" && d.attached[sid] {
+			d.active = sid
+			obj(state, "state")["active_session_id"] = sid
+		}
+		tabs = refreshTabs{}
 		published = nil
 		if f := focusing; f != nil {
 			focusing = nil
@@ -1767,6 +1771,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			// Snapshot replaces entries in views. The previous, immutable
 			// views still describe the dividers currently drawn by AppKit.
 			published = maps.Clone(d.views)
+			tabs = d.refreshTargets()
 			refreshed = make(chan struct{})
 			go func(done chan struct{}) {
 				state, refreshErr = d.snapshot(false, nil)
@@ -1874,7 +1879,18 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			orderedEvent := d.orderedWrites && str(p, "block_id") != "" && str(p, "session_id") != "" &&
 				(method == "client.key" || method == "block.event" && (kind == "key" || kind == "mouse" || kind == "wheel" || kind == "focus"))
 			bid := str(p, "block_id")
+			if published != nil && canDispatchSelection(writes) {
+				if handled, err := tabs.selectTab(d, msg, selections); err != nil {
+					return err
+				} else if handled {
+					continue
+				}
+			}
 			watchedSID := mounting.restoringSession(bid)
+			selectedSID := tabs.target(bid)
+			if selectedSID != "" {
+				watchedSID = selectedSID
+			}
 			if s := d.streams[bid]; s != nil {
 				watchedSID = s.sid
 			}
@@ -2023,7 +2039,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				}
 				pending[id] = msg["id"]
 				var preview *prefetchedPane
-				if input && str(p, "method") == "write" && d.notifyPaused && d.background[bid].paused {
+				if input && selectedSID == "" && str(p, "method") == "write" && d.notifyPaused && d.background[bid].paused {
 					preview, err = d.previewInput(str(args, "session_id"), bid, str(obj(args, "args"), "data"))
 					if err != nil {
 						return err

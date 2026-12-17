@@ -178,7 +178,7 @@ def resume(helper, *, hold):
                   f"(key at PTY, echo at helper) ms {times}", flush=True)
 
 
-def rapid(helper, *, hold, interval=.060):
+def rapid(helper, *, hold, interval=.060, shared=False):
     """Switch before each prior display opens, typing once in each measured pane."""
     gate = threading.Event()
     gate.set()
@@ -196,6 +196,18 @@ def rapid(helper, *, hold, interval=.060):
                 until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
             send("saurus.state")
             requests, typed = [], []
+            if shared:
+                # Force a grid change on every return. The first input must
+                # follow the claim even while all desktop replies are held.
+                peer, _ = stack.enter_context(bridge(
+                    [helper, "-S", lab.address, "--autostart=false"], lab.env, raw=True))
+                for sid, bid, _ in tabs[:-1]:
+                    other = peer("session.attach", session_id=sid)["client_id"]
+                    peer("block.method", method="resize", block_id=bid, session_id=sid,
+                         args=dict(columns=141, rows=43, cell_width_px=9, cell_height_px=18))
+                    peer("session.own_block", session_id=sid, block_ids=[bid], mode="take")
+                    size = peer("block.method", method="size", block_id=bid, session_id=sid, args={})
+                    assert (size["owner"], size["columns"], size["rows"]) == (other, 141, 43)
             if hold:
                 controller, _ = stack.enter_context(bridge(
                     [helper, "-S", lab.address, "--autostart=false"], lab.env, raw=True))
@@ -207,11 +219,16 @@ def rapid(helper, *, hold, interval=.060):
                               m["payload"]["type"] == "client_perform_requested")
                 call_id = event["payload"]["payload"]["call_id"]
                 gate.clear()
+                if shared:
+                    # Allow the bridge's 16 ms event timer to request the
+                    # updated session views while the return path is shut.
+                    time.sleep(.05)
             try:
                 for i, (sid, bid, _) in enumerate(tabs[:-1]):
                     watch = dict(blocks=ids, visible_blocks=[bid], prefetch_session_id=sid, notify_paused=True)
                     requests.append(send.start("saurus.prepare_tab", block_id=bid))
-                    requests.append(send.start("saurus.watch", **watch))
+                    claim = {"take_blocks": [bid]} if shared else {}
+                    requests.append(send.start("saurus.watch", **watch, **claim))
                     requests.append(send.start("saurus.watch", **watch, interactive=bid))
                     typed.append(time.monotonic())
                     if hold and i == 1:
@@ -251,7 +268,7 @@ def rapid(helper, *, hold, interval=.060):
                 received = check_log(path, str(i), (84+i, 30+i))[0]
                 times.append(round(1000 * (received - typed[i])))
             assert not tabs[-1][-1].read_bytes()
-            print(f"{Path(helper).name} rapid returns, held replies={hold}, "
+            print(f"{Path(helper).name} rapid returns, held replies={hold}, shared={shared}, "
                   f"keys at PTYs {times} ms, final echo at helper {echo} ms", flush=True)
 
 
@@ -437,6 +454,7 @@ if __name__ == "__main__":
                     trial(helper, split=split, hold=False)
     resume(SAURUS, hold=True)
     rapid(SAURUS, hold=True)
+    rapid(SAURUS, hold=True, shared=True)
     rapid(SAURUS, hold=False, interval=.170)
     shared_return(SAURUS)
     if args.baseline:
