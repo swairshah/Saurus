@@ -426,6 +426,8 @@ The arrows are disabled when the counter reads **0/0**. Press **Escape** or clic
 
 Press **⇧⌘C** in a terminal to navigate its local scrollback, including on a remote host. Use the arrows or **H J K L** to move. Hold Shift with an arrow to select text. The next plain movement clears that selection. Press **V** for a persistent character selection, **Shift-V** for lines or **Control-V** for a rectangle. Press **Y** to copy and exit or **Q** to exit. The live terminal keeps its scroll position while you navigate the snapshot.
 
+Press **/** to search forward or **?** to search backward from the copy cursor. Find numbers the first match in that direction as **1**. Step through the results with **⌘G** and **⇧⌘G** or the two arrow buttons. **Return** keeps the result and **Escape** restores your original position and selection. Both leave you in copy mode. Press **N** to repeat an accepted search or **Shift-N** to repeat it in reverse.
+
 Resizing the pane or changing the font rewraps the snapshot. The cursor and selection endpoints follow the same characters. A search can match across a soft wrap. Copy mode opens immediately and loads colors and text styles for the visible rows and the pages above and below them. If output changed before the server replied, that page keeps its original plain text.
 
 Search for **Copy Mode** in **Settings → Shortcuts** to assign single keys. An assignment in this group only applies during copy mode. You can also put bindings like these in `init.lua`.
