@@ -640,7 +640,7 @@ On Rex Server, Saurus prepares one paused pane per host when a job reports compl
 
 Each window keeps up to 48 background panes on its selected host. Saurus releases older views as it reaches the limit and clears background views when macOS reports memory pressure. Switching hosts or disconnecting releases the previous host’s views and size requests. The processes continue running on the server.
 
-On Rex Server, Saurus also reads up to 16 other terminals in the selected session in the background. It opens up to eight streams at once and leaves their sizes and ownership alone. Each terminal can buffer a 4 MiB snapshot and 1 MiB of later output. When you visit a tab, Saurus waits for Ghostty to apply the pane’s size before showing the prompt. If a stream breaks, a buffer fills, the remote grid changes or a full-screen app needs a different size, Saurus requests a fresh screen.
+On Rex Server, Saurus also reads up to 16 other terminals in the selected session in the background. It opens up to eight streams at once and leaves their sizes and ownership alone. Each terminal can buffer a 4 MiB snapshot and 1 MiB of later output. When you visit a tab, Saurus waits for Ghostty to apply the pane’s size before showing the prompt. If a buffer fills, the remote grid changes or a full-screen app needs a different size, Saurus requests a fresh screen.
 
 When you reconnect to Rex Server or the native Saurus server, long commands still wrap as you resize the window. Copying a wrapped command keeps it on one line. If another viewer controls the terminal size, you can change your font size without losing the current prompt.
 
@@ -648,9 +648,13 @@ You can keep typing while Saurus checks the size of a shared full-screen app on 
 
 A Lua `session.select` action can give the selected full-screen pane control of the grid even when its window is in the background. Automatic background refreshes leave control with the current viewer.
 
- If Rex requests a new connection for a stalled terminal, Saurus reopens only that pane’s data stream. The other panes keep their connections. On servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
+If one pane loses its display connection to Rex Server, you can keep typing while it reconnects. Saurus asks for the output since the last byte it received. If the server can’t resume there, Saurus requests a fresh screen for that pane. Other panes keep their connections as long as the host’s control connection stays up.
 
-To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Run `python3 scripts/check_session_traffic.py --reference` to compare open terminal connections and bytes received by both packaged Mac clients during a 512 KiB burst. Run `python3 scripts/check_shared_handoff.py --desktop` to compare the original display connections and grid ownership while selecting shared full-screen tabs in both apps. These checks use temporary sockets and sessions. With the Python package `websocket-client` installed, `python3 scripts/check_terminal_stream.py` also compares the size, owner and theme messages that each server sends to two clients.
+Saurus Server also supports resuming a Rex display. It keeps up to 512 KiB of missed output per interrupted display for up to a minute. Closing a pane or detaching the viewer ends that display. If a program exits in a pane kept open, a viewer that joins later receives the exit code too.
+
+On servers that advertise ordered terminal writes, mouse events and keystrokes can travel together while earlier replies are still in flight.
+
+To check this on a Mac with Rex installed, build Saurus and run `swift test`. Then run `python3 scripts/check_remote_latency.py` for private server and viewport tests and `python3 scripts/check_bash_reflow.py` to compare interactive Bash output with the server and the Mac display. Run `python3 scripts/check_session_traffic.py --reference` to compare open terminal connections and bytes received by both packaged Mac clients during a 512 KiB burst. Run `python3 scripts/check_shared_handoff.py --desktop` to compare the original display connections and grid ownership while selecting shared full-screen tabs in both apps. These checks use temporary sockets and sessions. Run `uv run --script scripts/check_terminal_stream.py` to compare size, ownership, themes, exit codes, closure and reconnects with two viewers on each server.
 
 ### Home server
 
