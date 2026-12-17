@@ -1,10 +1,14 @@
 """Compare contextual actions on disposable, independently addressed Mac clients."""
 
 import json
+import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
+from check_input import COLLECT
+from check_remote_latency import delayed
 from check_rex_desktop import desktop, wait_for
+from check_session_traffic import metered_profile
 from compare import endpoint, REX, SAURUS
 from reverse import bridge
 
@@ -85,6 +89,47 @@ def check(reference):
         print(("Rex" if reference else "Saurus") + ": contextual replies, four-tab order and wraparound passed.")
 
 
+def check_pane_focus(reference, server, *, remote=False):
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        local = lab
+        if remote:
+            address = stack.enter_context(delayed(lab, .120))
+            local = metered_profile(stack, lab, False, address)
+        left, right = lab.home / "left", lab.home / "right"
+
+        def launch(path, *args):
+            return json.loads(lab(*args, "--shell=none", "--json", "--",
+                                  sys.executable, "-c", COLLECT, str(path), "plain"))
+
+        session = launch(left, "new", "desk")
+        first = session["initial_windows"][0]["block_ids"][0]
+        launch(right, "split", "-b", first, "--split", "right")
+        lab("focus", first)
+        wait_for("terminal collectors", lambda: left.exists() and right.exists())
+        with actions(local, reference) as perform:
+            if remote:
+                perform("session.select", session_id=session["session_id"])
+            # Each call waits only for client.reply. Sleeping or inspecting
+            # the layout between commands would hide a stale focus reply.
+            for _ in range(3):
+                for action, args, key in [
+                    ("pane.focus.right", {}, "r"),
+                    ("pane.focus_next", {}, "l"),
+                    ("pane.focus_previous", {}, "p"),
+                    ("pane.focus", {"direction": "left", "wrap": False}, "a"),
+                ]:
+                    perform(action, **args)
+                    perform("pane.send_key", key=key)
+            wait_for("twelve keys", lambda: left.stat().st_size + right.stat().st_size >= 12)
+            actual = (left.read_bytes(), right.read_bytes())
+            assert actual == (b"lalala", b"rprprp"), actual
+        app = "Rex" if reference else "Saurus"
+        target = "Rex" if server == REX else "Saurus"
+        delay = " at 120 ms RTT" if remote else ""
+        print(f"{app} on {target}{delay} delivered each key to the newly focused pane.")
+
+
 def check_modes(reference, server):
     with endpoint(server) as lab:
         (lab.home / "init.lua").write_text(
@@ -156,6 +201,10 @@ def check_saved_host():
 if __name__ == "__main__":
     check(True)
     check(False)
+    for server in (REX, SAURUS):
+        check_pane_focus(True, server)
+        check_pane_focus(False, server)
+        check_pane_focus(False, server, remote=True)
     check_modes(True, REX)
     check_modes(False, SAURUS)
     check_modes(False, REX)
