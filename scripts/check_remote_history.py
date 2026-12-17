@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 from check_remote_latency import delayed
@@ -61,11 +62,84 @@ def check(server, count):
             print(next(line for line in proc.stdout.splitlines() if line.startswith("History viewport")), flush=True)
 
 
+def selection():
+    """A first visit can read history before any viewport has been submitted."""
+    reads = Meter()
+    connections = []
+    with endpoint(REX) as lab, delayed(lab, 0, meter=reads, connections=connections) as address:
+        def create(name):
+            job = json.loads(lab("new", name, "--shell=none", "--json", "--",
+                                 sys.executable, "-I", "-c", HISTORY, "20000"))
+            bid = job["initial_windows"][0]["block_ids"][0]
+            wait_for("ready", lambda: "LASTLOG>" in lab("capture", "-b", bid, "--trim"))
+            return job["session_id"], bid
+
+        def grid(bid):
+            size = json.loads(lab("block", "call", "size", "-b", bid))
+            return size.get("owner"), size["columns"], size["rows"]
+
+        _, abandoned = create("Abandoned")
+        sid, target = create("Selected")
+        before = [grid(bid) for bid in (abandoned, target)]
+        assert not any(size[0] for size in before)
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            until(lambda m: m["type"] == "state")
+            for bid in (abandoned, target):
+                seen = reads.data()[1]
+                send("saurus.prepare_tab", block_id=bid)
+                wait_for("large history did not start before layout", lambda: reads.data()[1] - seen > 1024**2, 2)
+            wait_for("abandoned display still connected", lambda: len(reads.data()[0]) == 1, 2)
+            assert before == [grid(bid) for bid in (abandoned, target)]
+            lab("send", "-b", target, "Z")
+            wait_for("output during layout", lambda: "LASTLOG>Z" in lab("capture", "-b", target, "--trim"))
+            size = dict(cols=94, rows=32, cell_width_px=9, cell_height_px=18)
+            send("saurus.watch", blocks=[target], visible_blocks=[target], prefetch_session_id=sid,
+                 sizes={target: size}, interactive=target)
+            send("block.method", block_id=target, method="write", args={"data": "Q"})
+            output = b""
+            while b"Q" not in output:
+                msg = until(lambda m: m["type"] in ("replay", "output"))
+                assert msg["block_id"] == target and (msg["type"] == "replay") == (not output)
+                output += b64decode(msg["data"])
+            assert output.count(b"000000 0123456789abcdef") == 1
+            assert output.count(b"LASTLOG>") == output.count(b"Z") == output.count(b"Q") == 1
+            assert output.index(b"LASTLOG>") < output.index(b"Z") < output.index(b"Q")
+            assert grid(abandoned) == before[0] and grid(target)[0] and grid(target)[1:] == (94, 32)
+            assert len(connections) == 3, connections
+            print("Rex Server handed off the selected stream once, preserved in-flight output and left the other grid alone.")
+
+
+class HistoryMeter(Meter):
+    """Timestamp both thresholds in the relay, independent of polling delays."""
+    start_bytes = None
+
+    def begin(self):
+        with self.lock:
+            self.start_bytes = self.data_bytes
+            self.first = threading.Event()
+            self.bulk = threading.Event()
+
+    def record(self, client, size):
+        super().record(client, size)
+        with self.lock:
+            if self.start_bytes is None:
+                return
+            count = self.data_bytes - self.start_bytes
+            if count >= 100 * 1024 and not self.first.is_set():
+                self.first_at = time.monotonic()
+                self.first.set()
+            if count >= 1024**2:
+                self.bulk_at = time.monotonic()
+                self.bulk.set()
+                self.start_bytes = None
+
+
 def packaged(reference, rtt_ms=0):
     """Use the same action queue and actual history delivery on each Mac app."""
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(REX))
-        meter = Meter()
+        meter = HistoryMeter()
         address = stack.enter_context(delayed(lab, rtt_ms / 1000, meter=meter))
         local = metered_profile(stack, lab, primary=True, address=address)
         sessions = []
@@ -89,17 +163,13 @@ def packaged(reference, rtt_ms=0):
         time.sleep(1.6)
         for key, (sid, bid, path) in zip("abc", sessions):
             assert not owner(bid)
-            before = meter.data()[1]
+            meter.begin()
             start = time.monotonic()
             select = send.start("client.perform", client_id=client, action="session.select",
                                 args={"session_id": sid})
             # Anchor the key to the start of actual transfer, independent of
             # when each app acknowledges the selection.
-            while meter.data()[1] - before < 100 * 1024:
-                if time.monotonic() - start > 5:
-                    raise TimeoutError("missing terminal history")
-                time.sleep(.001)
-            delivery = time.monotonic()
+            assert meter.first.wait(5), "missing terminal history"
             time.sleep(.055)
             typed = time.monotonic()
             send("client.perform", client_id=client, action="pane.send_key", args={"key": key})
@@ -107,8 +177,10 @@ def packaged(reference, rtt_ms=0):
             wait_for("missing input", lambda: path.stat().st_size)
             received, actual = path.read_text().split()
             assert actual == key and owner(bid) == client
+            assert meter.bulk.wait(5), "missing first MiB of scrollback"
             print("Rex" if reference else "Saurus", key, f"at {rtt_ms} ms RTT,",
-                  f"selection to first 100 KiB {(delivery - start) * 1000:.1f} ms, "
+                  f"selection to first 100 KiB {(meter.first_at - start) * 1000:.1f} ms, "
+                  f"first MiB {(meter.bulk_at - start) * 1000:.1f} ms, "
                   f"scripted key to PTY {(float(received) - typed) * 1000:.1f} ms", flush=True)
             time.sleep(.15)
         assert not first[2].read_bytes()
@@ -129,6 +201,7 @@ if __name__ == "__main__":
             packaged(False, args.rtt_ms)
             packaged(True, args.rtt_ms)
             continue
+        selection()
         for executable in (REX, SAURUS):
             for lines in (8000, 20000):
                 check(executable, lines)
