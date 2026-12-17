@@ -188,6 +188,7 @@ private struct KeyCapture: NSViewRepresentable {
       }
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      if event.isFunctionChord { return false }
       if window?.firstResponder === self, event.type == .keyDown,
         event.modifierFlags.contains(.command)
       {
@@ -197,7 +198,7 @@ private struct KeyCapture: NSViewRepresentable {
       return super.performKeyEquivalent(with: event)
     }
     override func keyDown(with event: NSEvent) {
-      if ["escape", "enter", "tab"].contains(keyName(event)) {
+      if event.isFunctionChord || ["escape", "enter", "tab"].contains(keyName(event)) {
         super.keyDown(with: event)
       } else {
         record?(keyName(event))

@@ -1,5 +1,14 @@
 import AppKit
 
+extension NSEvent {
+  // AppKit sets .function on the arrow and F keys themselves. On a
+  // regular key it distinguishes a system shortcut such as Control-Fn-F
+  // from a binding for Control-F, even at the same physical position.
+  var isFunctionChord: Bool {
+    type == .keyDown && modifierFlags.contains(.function) && specialKey == nil
+  }
+}
+
 // A single logical or physical stroke in the same order as server/key_syntax.go.
 // Stored settings, recorder events and server bindings can use different spellings.
 struct ShortcutStroke {

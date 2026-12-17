@@ -128,6 +128,7 @@ extension Workspace {
       }
       return true
     }
+    if event.isFunctionChord { return false }
     if repeatForwardedKey(event) { return true }
     // A leader, a one-shot mode or a newly opened picker can change how a
     // held key resolves. Keep its repeats out of the new context.

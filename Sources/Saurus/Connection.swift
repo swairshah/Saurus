@@ -1028,6 +1028,7 @@ final class AccessibleTerminal: TerminalInputView {
   }
   // Ghostty can consume command-V as a key binding before AppKit dispatches paste(_:).
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.isFunctionChord { return false }
     if event.type == .keyDown, window?.firstResponder === self,
       event.modifierFlags.intersection([.command, .control, .shift, .option]) == .command,
       event.charactersIgnoringModifiers?.lowercased() == "v",
