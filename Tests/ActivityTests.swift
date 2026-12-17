@@ -106,6 +106,70 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
   #expect(ws.collapsed == ["work", "local"])
 }
 
+@Test @MainActor func activityCompletionTimes() async throws {
+  let ws = activityFixture()
+  ws.activity = true
+  ws.activityPriority = true
+  ws.dark = true
+  ws.theme = "Charcoal Atelier"
+  ws.prefs[SidebarGrid.key] = "13"
+  let now = Date()
+  func session(_ name: String, _ title: String, _ app: String, _ minutes: Int?) -> Session {
+    var pane: Object = [
+      "block_id": name, "session_id": name, "window_id": name, "program": app,
+      "state": "done", "message": title,
+    ]
+    if let minutes {
+      pane["status_updated_at"] = now.addingTimeInterval(-Double(minutes * 60) - 5)
+        .ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+    let tab: Object = [
+      "window_id": name, "label": title, "focused_block_id": name,
+      "layers": [["layer_id": name, "blocks": [pane]]],
+    ]
+    return Session(["session_id": name, "label": name, "windows": [tab]])
+  }
+  ws.local.sessions = [
+    activitySession(["", "", "", ""]),
+    session("code-review", "Review API changes", "claude", 21 * 60),
+    session("home", "Pi – daily report", "pi", 18 * 60),
+    session("build", "Saurus Linux port", "claude", 35),
+    session("studio", "Code review", "codex", 1440),
+  ]
+  ws.unreadPanes[PaneAddress(host: ws.local.id, block: "code-review")] = .program("done")
+  let rows = ProgramActivity(ws, query: "").items
+  #expect(rows.map(\.sessionName) == ["build", "home", "code-review", "studio"])
+  #expect(rows.first?.title == "Saurus Linux port")
+  #expect(rows.compactMap(\.completedAt).map { ProgramActivity.age(since: $0, at: now) }
+    == ["35m", "18h", "21h", "1d"])
+  #expect(ProgramActivity.age(since: now.addingTimeInterval(10), at: now) == "now")
+  #expect(ProgramActivity.age(since: now.addingTimeInterval(-60), at: now) == "1m")
+  #expect(Block(["status_updated_at": "unavailable"]).statusUpdatedAt == nil)
+  if let file = ProcessInfo.processInfo.environment["SAURUS_DONE_PROOF"] {
+    ws.width = 375
+    let view = NSHostingView(rootView: Sidebar(ws: ws).frame(width: 375, height: 330)
+      .background(ws.tabStrip).environment(\.colorScheme, .dark))
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: view.fittingSize),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.alphaValue = 0
+    window.isExcludedFromWindowsMenu = true
+    window.contentView = view
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    try await Task.sleep(for: .milliseconds(80))
+    view.layoutSubtreeIfNeeded()
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+  }
+  ws.local.sessions.insert(session("old", "Legacy host", "pi", nil), at: 0)
+  let priority = ProgramActivity(ws, query: "")
+  #expect(priority.items.last?.sessionName == "old")
+  #expect(priority.items.last?.completedAt == nil)
+  ws.activityPriority = false
+  #expect(ProgramActivity(ws, query: "").items.first?.sessionName == "old")
+}
+
 @Test @MainActor func activitySidebarAppearance() throws {
   let ws = activityFixture()
   ws.activity = true

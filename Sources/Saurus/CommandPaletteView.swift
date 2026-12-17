@@ -175,7 +175,7 @@ struct CommandPaletteView: View {
   }
 
   private var badge: some View {
-    Circle().fill(Color(terminalHex: ws.dark ? "91a7bd" : "669ad1")).frame(width: 7, height: 7)
+    Circle().fill(ProgramIndicator.completionColor(dark: ws.dark)).frame(width: 7, height: 7)
       .overlay(Circle().stroke(ws.raisedSurface, lineWidth: 1))
   }
 

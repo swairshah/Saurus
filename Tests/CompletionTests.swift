@@ -178,17 +178,22 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
     view.scale = 2
     let image = try #require(view.cgImage)
     let rep = NSBitmapImageRep(cgImage: image)
+    let expected = dark ? (145, 167, 189) : (102, 154, 209)
+    // Compare the rendered bytes. NSColor applies a display transform to
+    // colorAt even on some images that are already encoded in sRGB.
+    try #require(rep.bitsPerSample == 8 && rep.samplesPerPixel == 4)
+    var pixel = [Int](repeating: 0, count: 4)
     var blue = 0
     var green = 0
     for y in 0..<image.height {
       for x in 0..<image.width {
-        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-        if x < 96 && c.blueComponent > c.redComponent + 0.29
-          && c.greenComponent > c.redComponent + 0.12
+        rep.getPixel(&pixel, atX: x, y: y)
+        if x < 96 && abs(pixel[0] - expected.0) <= 5
+          && abs(pixel[1] - expected.1) <= 5 && abs(pixel[2] - expected.2) <= 5
         {
           blue += 1
         }
-        if x > 300 && c.greenComponent > c.redComponent + 0.3 { green += 1 }
+        if x > 300 && pixel[1] > pixel[0] + 76 { green += 1 }
       }
     }
     #expect(blue > 60 && green == 0)
@@ -242,6 +247,8 @@ private func publish(_ ws: Workspace, _ job: Session?, exits: Set<String> = []) 
     try await Task.sleep(for: .milliseconds(700))
   }
   let done = try #require(tab("agent"))
+  let updated = try #require(done.focused?.statusUpdatedAt)
+  #expect(abs(updated.timeIntervalSinceNow) < 60)
   #expect(tones == ["success"])
   #expect(ws.tabIndicator(host, done) == .program("done"))
   #expect(ws.trailingActivity(host, done) == nil)

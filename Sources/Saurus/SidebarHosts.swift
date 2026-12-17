@@ -68,8 +68,9 @@ extension Sidebar {
       }.frame(maxWidth: .infinity).padding(.top, 15)
     }
     ForEach(list.programs) { section in
-      Text(section.title).font(.system(size: ws.sidebarGrid.font - 1, weight: .semibold))
-        .foregroundStyle(ws.ink.opacity(0.6)).padding(.horizontal, 9).padding(.top, 8)
+      Text(section.title).font(.system(size: ws.sidebarGrid.font - 2, weight: .semibold))
+        .foregroundStyle(ws.ink.opacity(0.50)).padding(.horizontal, 10)
+        .padding(.top, 9).padding(.bottom, 7)
       ForEach(section.items) { item in
         ActivityRow(ws: ws, item: item) { ws.visitActivity(item) }.id(item.id)
       }

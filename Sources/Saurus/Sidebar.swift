@@ -187,6 +187,10 @@ struct ProgramIcon: View {
   }
 }
 struct ProgramIndicator: View {
+  static func completionColor(dark: Bool) -> Color {
+    Color(terminalHex: dark ? "91a7bd" : "669ad1")
+  }
+
   let reason: UnreadReason
   let dark: Bool
   let background: Color
@@ -194,7 +198,7 @@ struct ProgramIndicator: View {
 
   private var color: Color {
     switch reason {
-    case .program("done"): return Color(terminalHex: dark ? "83b4e2" : "669ad1")
+    case .program("done"): return Self.completionColor(dark: dark)
     case .program("blocked"): return .orange
     case .program("error"): return .red
     default: return .accentColor
@@ -496,7 +500,7 @@ struct SidebarUnreadIndicator: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     if ws.attentionCount() > 0 {
-      Circle().fill(Color(terminalHex: ws.dark ? "91a7bd" : "669ad1")).frame(width: 7, height: 7)
+      Circle().fill(ProgramIndicator.completionColor(dark: ws.dark)).frame(width: 7, height: 7)
         .overlay(Circle().stroke(ws.chrome, lineWidth: 1))
         .offset(x: -1, y: 1).allowsHitTesting(false)
     }

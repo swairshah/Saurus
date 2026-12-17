@@ -13,6 +13,7 @@ struct ProgramActivity {
     let unread: Bool
     let display: TerminalTitle
     var title: String { display.name.nonempty ?? tab.name }
+    var completedAt: Date? { state == "done" ? pane.statusUpdatedAt : nil }
     @MainActor var context: String { host.label + " · " + sessionName }
     var detail: String {
       pane.message.nonempty ?? display.path.nonempty ?? tab.label.nonempty ?? state.capitalized
@@ -25,6 +26,16 @@ struct ProgramActivity {
 
   let sections: [Section]
   let items: [Item]
+
+  static func age(since date: Date, at now: Date) -> String {
+    let minutes = Int(max(0, now.timeIntervalSince(date)) / 60)
+    switch minutes {
+    case 0: return "now"
+    case 1..<60: return "\(minutes)m"
+    case 60..<1440: return "\(minutes / 60)h"
+    default: return "\(minutes / 1440)d"
+    }
+  }
 
   @MainActor init(_ ws: Workspace, query: String, includeMatches: Bool = false) {
     var sessions = [Section]()
@@ -50,7 +61,7 @@ struct ProgramActivity {
             } else {
               continue
             }
-            let display = ws.displayTitle(pane)
+            let display = tab.blocks.count == 1 ? ws.displayTitle(tab) : ws.displayTitle(pane)
             if !terms.isEmpty {
               let searchable = [
                 host.label, session.label, tab.label, display.name, pane.program,
@@ -79,7 +90,11 @@ struct ProgramActivity {
       let grouped = Dictionary(grouping: sessions.flatMap(\.items), by: \.state)
       sections = ["blocked", "error", "unread", "done", "working", "idle", "tabs"].compactMap {
         state in
-        guard let rows = grouped[state] else { return nil }
+        guard var rows = grouped[state] else { return nil }
+        if state == "done" {
+          // Older servers omit the timestamp. Preserve their relative order.
+          rows.sort { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+        }
         return Section(id: state, title: state == "error" ? "Failed" : state.capitalized, items: rows)
       }
     } else {
@@ -130,7 +145,7 @@ struct ActivityRow: View {
   var contents: some View {
     VStack(alignment: .leading, spacing: 5) {
       headline
-      if priorityRow, let message = item.pane.message.nonempty {
+      if priorityRow, item.state != "done", let message = item.pane.message.nonempty {
         if item.pane.needsAttention {
           let tint: Color = item.state == "error" ? .red : .orange
           Text(verbatim: message)
@@ -176,10 +191,20 @@ struct ActivityRow: View {
           }
         }
       VStack(alignment: .leading, spacing: 2) {
-        Text(item.title).font(.system(size: size, weight: .medium)).lineLimit(1)
-        Text(priorityRow ? item.sessionName : item.detail)
-          .font(.system(size: size - 2)).lineLimit(popup || priorityRow ? 1 : 2)
-          .foregroundStyle(ws.ink.opacity(0.65))
+        Text(verbatim: item.title).font(.system(size: size)).lineLimit(1)
+          .foregroundStyle(ws.ink.opacity(priorityRow && !current && !hover ? 0.74 : 1))
+        HStack(spacing: 5) {
+          Text(verbatim: priorityRow ? item.sessionName : item.detail)
+            .lineLimit(popup || priorityRow ? 1 : 2)
+            .foregroundStyle(ws.ink.opacity(priorityRow ? 0.52 : 0.65))
+          if priorityRow, !hover, let updated = item.completedAt {
+            Spacer(minLength: 0)
+            TimelineView(.periodic(from: updated, by: 60)) { clock in
+              Text(ProgramActivity.age(since: updated, at: clock.date))
+                .foregroundStyle(ws.ink.opacity(0.44)).fixedSize()
+            }.help(updated.formatted())
+          }
+        }.font(.system(size: size - 2))
       }.frame(maxWidth: .infinity, alignment: .leading)
       if popup && ws.activityPriority {
         Text(item.context).font(.caption).lineLimit(1).truncationMode(.middle)

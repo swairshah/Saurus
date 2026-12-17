@@ -21,6 +21,7 @@ struct Block: Identifiable {
   let progress: Int?
   let statusCount: Int
   let statusTitle: String
+  let statusUpdatedAt: Date?
   let workStarted: String
   let statusRows: [Object]
   let onboarding, plugin: Bool
@@ -51,6 +52,7 @@ struct Block: Identifiable {
     progress = o["progress"] as? Int
     statusCount = o["status_count"] as? Int ?? 0
     statusTitle = o.text("status_title")
+    statusUpdatedAt = o.text("status_updated_at").nonempty.flatMap(serverDate)
     workStarted = o.text("work_started")
     statusRows = o.rows("status_rows")
     app = o.text("app")
