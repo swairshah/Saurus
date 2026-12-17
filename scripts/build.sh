@@ -130,6 +130,7 @@ codesign --force "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 if [[ "$distribution" == 1 ]]; then
     scripts/server-bundle.sh "$app" "$stage/SaurusServer.app"
+    scripts/check-universal.sh "$app" "$stage/SaurusServer.app"
     if [[ -e "$destination/SaurusServer.app" ]]; then
         mv "$destination/SaurusServer.app" "$stage/previous-server.app"
     fi
