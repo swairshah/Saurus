@@ -729,7 +729,7 @@ final class Workspace: ObservableObject {
     updateTitle()
   }
   func updateTitle() {
-    let title = [tab.map { displayTitle($0).name }, host.session?.label].compactMap { $0 }.joined(separator: " - ")
+    let title = [tab.map { displayTitle($0).text }, host.session?.label].compactMap { $0 }.joined(separator: " - ")
     window?.title = title.nonempty ?? "Saurus"
   }
   func focus() {

@@ -115,24 +115,24 @@ import Testing
   #expect(ProgramActivity(ws, query: "").items.first?.title == "Notes in /tmp")
   ws.prefs["terminal.titles.prefer_generated"] = "true"
   ws.updateAppearance()
-  #expect(window.title == "nvim - Work")
-  #expect(ws.displayTitle(tab).text == "nvim /tmp")
+  #expect(window.title == "Neovim /tmp - Work")
+  #expect(ws.displayTitle(tab).text == "Neovim /tmp")
   let paneTitle = try #require(ws.block)
   #expect(ws.displayTitle(paneTitle) == ws.displayTitle(tab))
   ws.filter = "nvim /tmp"
   #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.first?.id == tab.id)
   let row = try #require(ProgramActivity(ws, query: "nvim").items.first)
-  #expect(row.title == "nvim" && row.detail == "/tmp")
+  #expect(row.title == "Neovim" && row.detail == "/tmp")
   ws.navigation("pane")
-  #expect(ws.palette?.choices.first(where: { $0.id == "editor" })?.title == "nvim /tmp")
+  #expect(ws.palette?.choices.first(where: { $0.id == "editor" })?.title == "Neovim /tmp")
   var active = pane
   active["title_owner"] = ["name": "nvim", "pid": 21]
   active["title"] = "Review @ main"
-  #expect(ws.displayTitle(Block(active)).name == "Review @ main")
+  #expect(ws.displayTitle(Block(active)).text == "Review @ main")
   active["title_owner"] = ["name": "nvim", "pid": 19]
-  #expect(ws.displayTitle(Block(active)).name == "nvim")
+  #expect(ws.displayTitle(Block(active)).name == "Neovim")
   active["title_owner"] = ["name": "-zsh", "pid": 21]
-  #expect(ws.displayTitle(Block(active)).name == "nvim")
+  #expect(ws.displayTitle(Block(active)).name == "Neovim")
   active["foreground"] = ["name": "zsh", "pid": 21]
   active["status_title"] = "Review needed"
   #expect(ws.displayTitle(Block(active)).name == "Review needed")
@@ -140,4 +140,24 @@ import Testing
   #expect(ws.displayTitle(custom).text == "Manual")
   let customTab = Tab(tabData.merging(["label": "Custom"]) { _, new in new })
   #expect(ws.displayTitle(customTab).text == "Custom")
+}
+
+@Test @MainActor func localAndRexGeneratedProgramNames() {
+  let ws = Workspace()
+  ws.prefs = [:]
+  let labels = [
+    "python3.10": "Python", "python": "Python", "python3": "Python", "python-tools": "python-tools",
+    "node": "Node", "npm": "npm", "pip": "pip", "pytest": "pytest", "pi": "Pi",
+    "codex": "Codex", "claude": "Claude Code", "nvim": "Neovim", "vim": "Vim", "git": "Git",
+    "ssh": "ssh", "tmux": "tmux", "zsh": "zsh", "brew": "Homebrew", "cargo": "Rust",
+  ]
+  for (program, expected) in labels {
+    let block = Block(["program": program, "cwd": "/tmp"])
+    #expect(ws.displayTitle(block) == TerminalTitle(name: expected, path: "/tmp"))
+    #expect(block.program == program)
+  }
+  let custom = Block(["program": "python3.10", "title": "Build notes", "cwd": "/tmp"])
+  #expect(ws.displayTitle(custom).text == "Build notes")
+  ws.prefs["terminal.titles.prefer_generated"] = "true"
+  #expect(ws.displayTitle(custom).text == "Build notes")
 }

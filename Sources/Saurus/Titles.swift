@@ -90,6 +90,26 @@ struct TerminalTitle: Equatable {
   let name, path: String
   var text: String { path.isEmpty ? name : name + " " + path }
 
+  // A shared icon doesn't imply the same label. For example, npm and Node
+  // share artwork, but Rex keeps the command name for npm.
+  private static let names = [
+    "pi": "Pi", "codex": "Codex", "claude": "Claude Code", "claude-code": "Claude Code",
+    "nvim": "Neovim", "vim": "Vim", "emacs": "Emacs", "nano": "Nano", "node": "Node",
+    "git": "Git", "gitui": "Git Changes", "gh": "GitHub", "brew": "Homebrew", "ruby": "Ruby",
+    "go": "Go", "cargo": "Rust", "rustc": "Rust", "swift": "Swift", "bun": "Bun", "make": "Gnu",
+    "docker": "Docker", "psql": "Postgres", "sqlite3": "SQLite", "tail": "log", "man": "manual",
+  ]
+
+  static func generatedName(_ program: String) -> String {
+    let command = (program as NSString).lastPathComponent.lowercased()
+    if command.hasPrefix("python"),
+      command.dropFirst(6).allSatisfy({ $0.isNumber || $0 == "." })
+    {
+      return "Python"
+    }
+    return names[command] ?? program
+  }
+
   // Match the process owning an OSC title against the foreground pane.
   // A shell prompt can survive into the next program's first few frames.
   static func isProgramTitle(_ data: Object, displayed: String) -> Bool {
@@ -120,8 +140,11 @@ struct TerminalTitle: Equatable {
 extension Workspace {
   func displayTitle(_ block: Block) -> TerminalTitle {
     if let label = block.label.nonempty { return TerminalTitle(name: label) }
-    let preferProgram = enabled("terminal.titles.prefer_generated") && !block.programTitle
-    let name = preferProgram ? (block.program.nonempty ?? block.name) : block.name
+    if block.programTitle { return TerminalTitle(name: block.title) }
+    if !enabled("terminal.titles.prefer_generated") && block.name != block.program {
+      return TerminalTitle(name: block.name)
+    }
+    let name = TerminalTitle.generatedName(block.program.nonempty ?? block.name)
     let path = block.cwd.shortPath
     return TerminalTitle(name: name, path: name.contains(path) ? "" : path)
   }
