@@ -14,6 +14,9 @@ iconutil -c icns "$stage/Saurus.iconset"
 start_dev() {
     rm -rf "$stage"
     trap - EXIT
+    if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then
+        export HOME="$SAURUS_HOME" CFFIXED_USER_HOME="$SAURUS_HOME"
+    fi
     echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
     exec "$executable" "$@"
 }
@@ -33,7 +36,11 @@ if [[ "${1:-}" == --swift-run ]]; then
     products="$(dirname "$2")"
     shift 2
     destination="$PWD/.build/swift-run/$(basename "$products")"
-    if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then destination="$destination/Test"; fi
+    if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then
+        # A persistent test app can be reopened by macOS without its private
+        # socket and look like a second Saurus connected to a different server.
+        destination="$(mktemp -d "${SAURUS_HOME:?Expected a disposable test home}/launch-check.XXXXXX")"
+    fi
     executable="$destination/Saurus.app/Contents/MacOS/Saurus"
     if [[ -x "$executable" && ! "$products/Saurus" -nt "$executable" ]] &&
        cmp -s "$stage/Saurus.icns" "$destination/Saurus.app/Contents/Resources/Saurus.icns" &&
@@ -85,7 +92,10 @@ if [[ "$running" == 1 ]]; then
     plutil -replace CFBundleIdentifier -string local.saurus.development "$info"
     plutil -insert CFBundleDisplayName -string "Saurus Dev" "$info"
     if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then
-        plutil -replace CFBundleIdentifier -string local.saurus.development.test "$info"
+        plutil -replace CFBundleIdentifier -string "local.saurus.development.test.${destination##*.}" "$info"
+        for key in CFBundleURLTypes CFBundleDocumentTypes NSServices; do
+            plutil -remove "$key" "$info"
+        done
         plutil -replace CFBundleDisplayName -string "Saurus Launch Check" "$info"
     fi
 fi

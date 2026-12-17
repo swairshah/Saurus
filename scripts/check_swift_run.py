@@ -28,9 +28,12 @@ def check():
                     command = subprocess.check_output(["ps", "-p", str(proc.pid), "-o", "comm="], text=True).strip()
                     assert "Saurus.app/Contents/MacOS/Saurus" in command, command
                     app = Path(command).parents[2]
-                    assert app.parent.name == "Test"
+                    assert app.parent.parent.resolve() == lab.home.resolve()
+                    assert app.parent.name.startswith("launch-check.")
                     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-                    assert info["CFBundleIdentifier"] == "local.saurus.development.test"
+                    suffix = app.parent.suffix
+                    assert info["CFBundleIdentifier"] == "local.saurus.development.test" + suffix
+                    assert not {"CFBundleURLTypes", "CFBundleDocumentTypes", "NSServices"} & info.keys()
                     assert info["CFBundleDisplayName"] == "Saurus Launch Check"
                     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
                     assert (app / "Contents/Helpers/saurus").is_file()
@@ -41,9 +44,10 @@ def check():
                         assert (contents / "Resources" / (name + ".icns")).read_bytes() == icon, bundle
                     print("SwiftPM, Saurus and the standalone server share the same app icon")
                     print("SwiftPM app connected to a private server using its packaged helper")
-                    return
+                    break
                 time.sleep(0.35)
-            raise RuntimeError(log.read_text(errors="replace")[-2500:])
+            else:
+                raise RuntimeError(log.read_text(errors="replace")[-2500:])
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -52,6 +56,8 @@ def check():
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+    assert not app.exists()
+    print("Launch check left no test app for macOS to reopen")
 
 
 if __name__ == "__main__":
