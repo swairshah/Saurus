@@ -17,6 +17,7 @@ const maxPreviewBytes = 80 << 20
 const startupLifetime = 3 * time.Second
 const prefetchPrefix = "desktop:prefetch:"
 const maxCompletionRows = 4096
+const previewProbeLimit = 48 << 10
 
 // The bootstrap includes the other tabs, too. Keep one bounded batch until
 // the Mac actually asks to read ahead for this session. The live view at
@@ -392,13 +393,14 @@ func (d *publicDesktop) openPreview(session, bid string) error {
 		resume: d.background[bid].paused,
 	}
 	if p.resume {
-		// A snapshot includes the whole scrollback. Rex's size method
-		// gives only the grid, so check whether one distant cell exists
-		// without formatting or storing a copy of the entire transcript.
+		// A snapshot includes the whole scrollback. Probe one distant
+		// cell, but bound the reply even if the server ignores area.
+		// Untrimmed VT preserves blank lines and physical wraps on API 31.
 		point := M{"tag": "screen", "x": 0, "y": maxCompletionRows}
 		p.history, err = d.sendControl(prefetchPrefix, "block.method", M{
 			"session_id": session, "block_id": bid, "method": "format",
-			"args": M{"area": M{"from": point, "to": point}},
+			"args": M{"area": M{"from": point, "to": point}, "format": "vt",
+				"trim": false, "unwrap": false, "max_bytes": previewProbeLimit},
 		})
 		if err != nil {
 			return err
@@ -454,6 +456,24 @@ func (d *publicDesktop) startPreview(p *prefetchedPane) {
 	}
 }
 
+func shortPreviewHistory(response M) bool {
+	if response["error"] != nil {
+		failure := obj(response, "error")
+		return str(failure, "code") == "bad_request" && strings.Contains(str(failure, "message"), "outside the terminal")
+	}
+	// A successful single-cell selection means the terminal is too tall.
+	// Multiple rows prove that this server returned the entire screen
+	// instead. Never fetch continuation pages for a background preview.
+	page := obj(response, "payload")
+	content := str(page, "content")
+	if !flag(page, "eof", false) || page["id"] != nil || len(content) > previewProbeLimit ||
+		num(page, "total", -1) != float64(len(content)) {
+		return false
+	}
+	breaks := strings.Count(content, "\n")
+	return breaks > 0 && breaks < maxCompletionRows
+}
+
 func (d *publicDesktop) prefetchReply(id string, response M) bool {
 	if !strings.HasPrefix(id, prefetchPrefix) {
 		return false
@@ -462,10 +482,7 @@ func (d *publicDesktop) prefetchReply(id string, response M) bool {
 		switch id {
 		case p.history:
 			p.history = ""
-			// Only the expected out-of-bounds response confirms a short
-			// screen. With large or unknown histories wait for selection.
-			failure := obj(response, "error")
-			if str(failure, "code") != "bad_request" || !strings.Contains(str(failure, "message"), "outside the terminal") {
+			if !shortPreviewHistory(response) {
 				p.request, p.ticket = "", ""
 				p.close()
 				return true

@@ -9,7 +9,7 @@ import socket
 import threading
 import time
 
-from check_remote_latency import delayed
+from check_remote_latency import completed_session, delayed
 from check_rex_desktop import desktop, wait_for
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
@@ -371,12 +371,12 @@ def dropped_display(*, lose_frame=False, retire=False, half_open=False):
             print(f"Recovered {kind} Rex display with {recovery}. Both panes kept input and size ownership.")
 
 
-def parked_input():
+def parked_input(server=REX):
     """A late paste may target a parked tab while the current one stays interactive."""
     meter = Meter()
     gate = threading.Event()
     gate.set()
-    with endpoint(REX) as lab, delayed(
+    with endpoint(server) as lab, delayed(
         lab, .04, meter=meter, reply_gate=lambda: None if gate.is_set() else gate
     ) as address:
         def create(name):
@@ -469,7 +469,7 @@ def completed_history(server):
             reported = meter.bytes
             time.sleep(.4)
             finished = meter.bytes
-            if server == REX:
+            if server != SAURUS:
                 send("saurus.prepare_tab", block_id=job)
             send("saurus.watch", blocks=[job, visible], prefetch_session_id=sid)
             replay = until(lambda m: m["type"] in ("replay", "saurus.completion_preview") and m["block_id"] == job)
@@ -484,7 +484,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also measure a private Rex.app")
     parser.add_argument("--large", action="store_true", help="also check 64 tabs in the selected session")
+    parser.add_argument("--preview-server", help="check background previews only, using this Rex executable")
     args = parser.parse_args()
+    if args.preview_server:
+        parked_input(args.preview_server)
+        completed_history(args.preview_server)
+        for pending in (False, True):
+            completed_session(server=args.preview_server, during_upgrade=pending)
+        raise SystemExit(0)
     if args.large:
         if args.reference:
             unopened_tabs(True)

@@ -1142,7 +1142,7 @@ def input_during_resume():
             print("A paused tab resumed in its new session and released its grid.")
 
 
-def completed_session(*, during_upgrade=False):
+def completed_session(*, during_upgrade=False, server=REX):
     """The last line of a completed job should be ready before selection."""
     gate = threading.Event()
     gate.set()
@@ -1151,7 +1151,7 @@ def completed_session(*, during_upgrade=False):
     def replies():
         return gate if not during_upgrade or not gate.is_set() else None
 
-    with endpoint(REX) as lab, delayed(lab, .04, reply_gate=replies, connections=connections) as address:
+    with endpoint(server) as lab, delayed(lab, .04, reply_gate=replies, connections=connections) as address:
         def create(name):
             info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
                                   "stty raw -echo; printf ready; exec /bin/cat"))

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,9 +153,33 @@ func TestCompletedPreviewOpeningTransfer(t *testing.T) {
 	}
 }
 
+func TestPreviewHistoryWithAndWithoutArea(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		want          bool
+	}{
+		{"single cell", "界", false},
+		{"empty cell", "", false},
+		{"finished shell", "界\r\n\x1b[32mDONE>\x1b[0m\r\n", true},
+		{"last permitted row", strings.Repeat("\r\n", maxCompletionRows-1), true},
+		{"blank scrollback", strings.Repeat("\r\n", maxCompletionRows), false},
+		{"oversized", strings.Repeat("x", previewProbeLimit) + "\r\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := M{"content": tc.content, "eof": true, "total": float64(len(tc.content))}
+			if shortPreviewHistory(M{"payload": page}) != tc.want {
+				t.Fatal("incorrect history decision")
+			}
+		})
+	}
+}
+
 func TestCompletedPreviewDefersLargeAndUnknownHistories(t *testing.T) {
 	for _, result := range []M{
 		{"payload": M{"content": " "}},
+		{"payload": M{"content": "a\r\n", "total": 300.0, "id": 1}},
+		{"payload": M{"content": "a\r\n", "total": 9.0, "eof": true}},
+		{"payload": M{"content": "a\r\n", "total": 3.0, "eof": true, "id": 1}},
 		{"error": M{"code": "unsupported"}},
 		{"error": M{"code": "bad_request", "message": "no such block"}},
 	} {
