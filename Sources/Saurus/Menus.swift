@@ -273,7 +273,7 @@ struct DesktopCommands: Commands {
       action("Decrease Font Size", "client.font.decrease")
         .disabled(menu.fontZoom?.target(.decrease) == nil)
       Divider()
-      action("Toggle Sidebar", "client.sidebar.toggle")
+      action("Toggle Sidebar", "client.sidebar.toggle").disabled(menu.horizontal)
       action(menu.activity ? "Hide Activity" : "Show Activity", "client.sidebar.activity.toggle")
       action("Focus Tab Filter", "client.sidebar.filter.focus")
       action("Reveal Toolbar", "client.toolbar.reveal")

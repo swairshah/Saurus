@@ -277,6 +277,15 @@ struct TabRow: View {
     ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
   }
   var title: TerminalTitle { ws.displayTitle(tab) }
+  var naturalWidth: CGFloat {
+    let text = title
+    let label = text.path.isEmpty ? text.name : text.name + " " + text.path
+    let size = (label as NSString).size(withAttributes: [
+      .font: NSFont.systemFont(ofSize: grid.font, weight: .medium)
+    ])
+    let icon: CGFloat = ws.metric("interface.tabs.count") > 0 && !tab.iconBlocks.isEmpty ? 27 : 0
+    return min(240, max(90, ceil(size.width) + icon + 24))
+  }
   var appearance: some View {
     let indicator = ws.tabIndicator(h, tab)
     let trailing = ws.trailingActivity(h, tab)

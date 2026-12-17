@@ -553,6 +553,7 @@ extension Workspace {
       }
     } else if let performed = performPaneLayout(action, args)
       ?? performFontZoom(action, requireKeyWindow: true)
+      ?? performSidebarToggle(action)
     {
       guard performed else {
         let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
@@ -800,7 +801,7 @@ extension Workspace {
     case "client.scroll.top", "client.scroll.bottom": binding("scroll_to_" + dir)
     case "client.scroll.page_up", "client.scroll.page_down": binding("scroll_" + dir)
     case "client.scroll.lines": binding("scroll_page_lines:" + String(a["count"] as? Int ?? 1))
-    case "client.sidebar.toggle": showSidebar(!sidebar)
+    case "client.sidebar.toggle": _ = performSidebarToggle(name)
     case "client.list.next", "client.list.previous":
       let delta = name == "client.list.next" ? 1 : -1
       if let picker = palette?.pathPicker {
@@ -813,7 +814,7 @@ extension Workspace {
     case "client.sidebar.activity.toggle": toggleActivity()
     case "client.sidebar.filter.focus": focusTabFilter()
     case "client.tab_style.toggle":
-      perform("client.setting.interface.toolbar.layout", ["value": horizontal ? "left" : "above"])
+      setPreference(ToolbarLayout.setting, horizontal ? lastSidebarSide : "above")
     case "client.host.add":
       hostEditor = HostDraft()
     case "client.host.switch": navigation("hosts")

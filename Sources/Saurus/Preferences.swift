@@ -1,6 +1,26 @@
 import GhosttyTheme
 import SwiftUI
 
+enum ToolbarLayout {
+  static let key = "interface.toolbar.layout"
+  static let sideKey = "interface.toolbar.last_side"
+  static let cycle = ["above", "left", "right"]
+  static let setting = Preference(key, "Toolbar layout", "above", cycle + ["below"])
+
+  static func restore(_ saved: String?, defaults: UserDefaults) -> String {
+    if let saved, setting.options.contains(saved) { return saved }
+    if let horizontal = defaults.object(forKey: "horizontal") as? Bool {
+      return horizontal ? "above" : "left"
+    }
+    // Older profiles could use the sidebar for months without explicitly
+    // selecting a layout. Record the choice before the first window saves.
+    let legacy = defaults.object(forKey: "sidebarWidth") != nil
+      || (defaults.bool(forKey: "didOpenWorkspace") && defaults.object(forKey: "fontSize") != nil)
+    defaults.set(!legacy, forKey: "horizontal")
+    return legacy ? "left" : setting.initial
+  }
+}
+
 enum CursorShader {
   static let groups = [
     (title: "Trails", effects: ["warp", "sweep", "comet"]),
@@ -176,8 +196,7 @@ let preferences = [
     "terminal.selection.background", "Selection background", "theme",
     ["theme", "cell_foreground", "cell_background"]),
   Preference(AppearanceMode.key, "Appearance", "auto", AppearanceMode.allCases.map(\.rawValue)),
-  Preference(
-    "interface.toolbar.layout", "Toolbar layout", "left", ["above", "left", "right", "below"]),
+  ToolbarLayout.setting,
   Preference("interface.toolbar.navigation_buttons", "Show Back and Forward buttons", "false"),
   Preference("interface.panes.density", "Pane style", "comfortable", ["comfortable", "compact"]),
   Preference(
@@ -303,8 +322,9 @@ extension Workspace {
   func enabled(_ key: String) -> Bool { option(key) == "true" }
   func metric(_ key: String) -> Double { Double(option(key)) ?? 0 }
   var undoSeconds: Int { max(0, min(600, Int(option("interface.undo_close.time_limit")) ?? 30)) }
-  var bottomToolbar: Bool { horizontal && option("interface.toolbar.layout") == "below" }
-  var sidebarOnRight: Bool { option("interface.toolbar.layout") == "right" }
+  var bottomToolbar: Bool { horizontal && option(ToolbarLayout.key) == "below" }
+  var sidebarOnRight: Bool { option(ToolbarLayout.key) == "right" }
+  var lastSidebarSide: String { prefs[ToolbarLayout.sideKey] == "right" ? "right" : "left" }
   var borderColor: Color {
     switch option("interface.active_panes.active_border_color") {
     case "blue": return .blue
@@ -365,6 +385,10 @@ extension Workspace {
       prefs[CursorTiming.key] = CursorTiming.presets[input].map(String.init) ?? option(CursorTiming.key)
     default: break
     }
+    if key == ToolbarLayout.key {
+      if value == "left" || value == "right" { prefs[ToolbarLayout.sideKey] = value }
+      else if !horizontal { prefs[ToolbarLayout.sideKey] = sidebarOnRight ? "right" : "left" }
+    }
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
     UserDefaults.standard.set(prefs, forKey: "preferences")
     if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
@@ -372,7 +396,7 @@ extension Workspace {
     }
     if key == "general.client.label" { updateClientLabel() }
     if key == "general.client.remote_control" { updateRemoteControl() }
-    if key == "interface.toolbar.layout" {
+    if key == ToolbarLayout.key {
       horizontal = ["above", "below"].contains(value)
       sidebar = !horizontal
       UserDefaults.standard.set(horizontal, forKey: "horizontal")
@@ -439,6 +463,11 @@ extension Workspace {
     if !item.options.isEmpty {
       if args["reset"] as? Bool == true {
         setPreference(item, item.initial)
+      } else if item.id == ToolbarLayout.key && value.isEmpty {
+        // Below is a Saurus extension outside Rex's three-choice cycle.
+        let choices = ToolbarLayout.cycle
+        let next = (choices.firstIndex(of: current) ?? -1) + 1
+        setPreference(item, choices[next % choices.count])
       } else if value.isEmpty, let index = item.options.firstIndex(of: current) {
         setPreference(item, item.options[(index + 1) % item.options.count])
       } else if item.options.contains(value) {

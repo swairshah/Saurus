@@ -4,6 +4,11 @@ import SwiftUI
 enum SidebarWidth {
   static let limits: ClosedRange<CGFloat> = 167...480
 
+  static func initial(in defaults: UserDefaults) -> CGFloat {
+    guard defaults.object(forKey: "sidebarWidth") != nil else { return 240 }
+    return clamp(defaults.double(forKey: "sidebarWidth"))
+  }
+
   static func clamp(_ width: CGFloat) -> CGFloat {
     min(limits.upperBound, max(limits.lowerBound, width))
   }

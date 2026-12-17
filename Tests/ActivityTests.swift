@@ -12,6 +12,7 @@ import Testing
   ws.playActivitySound = { _, _ in }
   ws.shortcutOverrides = [:]
   ws.horizontal = false
+  ws.sidebar = true
   ws.local.connected = true
   ws.local.active = "work"
   ws.local.sessions = [activitySession()]
@@ -168,13 +169,15 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
   #expect(ws.activityPopup != nil)
   #expect(ws.handle(try activityKey("\u{1b}", 53)))
   #expect(ws.activityPopup == nil && ws.block?.id == "build")
+  #expect(ws.performSidebarToggle("client.sidebar.toggle") == false)
+  #expect(!ws.sidebar)
+  ws.horizontal = false
   #expect(ws.handle(try activityKey("j", 38, .control)))
   #expect(ws.sidebar)
   ws.perform("client.palette.toggle")
   #expect(ws.handle(try activityKey("j", 38, .control)))
   #expect(ws.paletteStep == 1 && ws.sidebar)
   ws.dismiss()
-  ws.horizontal = false
   ws.sidebar = false
   ws.perform("client.sidebar.filter.focus")
   #expect(ws.sidebar && ws.filtering && ws.activityPopup == nil)

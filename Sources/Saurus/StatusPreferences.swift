@@ -16,6 +16,12 @@ extension Workspace {
     default: return .easeInOut(duration: 0.20)
     }
   }
+  func performSidebarToggle(_ name: String) -> Bool? {
+    guard name == "client.sidebar.toggle" else { return nil }
+    guard !horizontal, !isQuick else { return false }
+    showSidebar(!sidebar)
+    return true
+  }
   func showSidebar(_ show: Bool) {
     if !show { cancelSidebarDrag?() }
     if !show && filtering { endTabFilter() }

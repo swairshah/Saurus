@@ -53,6 +53,7 @@ import Testing
   ws.dismiss()
   ws.modes.removeAll()
   ws.horizontal = true
+  ws.sidebar = false
   ws.showActivity()
   #expect(ws.listMode == .activity)
   #expect(try press("j", 38))
@@ -65,9 +66,11 @@ import Testing
   #expect(try press("x", 40))  // [KeyK] on another keyboard layout
   #expect(ws.activityPopup?.highlighted(in: list)?.pane.id == "review")
   #expect(try !press("a", 0))
-  #expect(ws.sidebar && ws.paletteStep == 1)
+  #expect(!ws.sidebar && ws.paletteStep == 1)
   #expect(try press(esc, 53))
   #expect(ws.activityPopup == nil)
+  ws.horizontal = false
+  ws.sidebar = true
   #expect(try press("p", 35, .command))
   #expect(try press("e", 14))
   #expect(!ws.sidebar)

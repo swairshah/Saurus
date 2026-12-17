@@ -65,7 +65,9 @@ struct LayerView: View {
           Pane(
             ws: ws, block: block, surface: ws.host.surfaces[part.id], focused: tab.focus == part.id,
             layer: layer,
-            move: { delta = $0 }, finish: finishMove
+            move: { delta = $0 }, finish: finishMove,
+            topLeading: !floating && r.minX == 0 && r.minY == 0,
+            topTrailing: !floating && r.maxX == size.width && r.minY == 0
           )
           .frame(width: max(1, r.width), height: max(1, r.height))
           .offset(x: r.minX, y: r.minY)
@@ -163,6 +165,8 @@ struct Pane: View {
   let layer: Layer
   var move: (CGSize) -> Void
   var finish: () -> Void
+  var topLeading = true
+  var topTrailing = true
   @State var hover = false
   @State var programColor: Color?
   @State var paneSize = CGSize.zero
@@ -347,7 +351,7 @@ struct Pane: View {
   }
   var header: some View {
     HStack(spacing: 5) {
-      if ws.inlineSidebarToggle {
+      if topLeading && ws.inlineSidebarToggle && ws.sidebarExtent < WorkspaceChrome.toggleX + 6 {
         IconButton("sidebar.left", ws.shortcutHelp("Show Sidebar", "client.sidebar.toggle")) {
           ws.showSidebar(true)
         }
@@ -409,13 +413,18 @@ struct Pane: View {
         }
           .disabled(ws.tab?.blocks.count == 1)
       }.opacity(hover ? 1 : 0.89)
+      if topTrailing && ws.usesPaneTitleBar && ws.sidebarOnRight && !ws.sidebar {
+        IconButton("sidebar.right", ws.shortcutHelp("Show Sidebar", "client.sidebar.toggle")) {
+          ws.showSidebar(true)
+        }
+        .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+      }
     }
     .foregroundStyle(ws.ink).padding(.horizontal, 7)
+    .padding(.leading, topLeading && ws.usesPaneTitleBar && ws.sidebarOnRight ? 80 : 0)
     .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
     .frame(height: ws.compactPanes ? 28 : 34)
-    .padding(
-      .top, ws.inlineSidebarToggle ? WorkspaceChrome.centerY - 8 - (ws.compactPanes ? 14 : 17) : 0
-    )
+    .padding(.top, topLeading && ws.usesPaneTitleBar && ws.compactPanes ? 6 : 0)
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }
     .onTapGesture(count: 2) { ws.perform("pane.zoom", ["block_id": block.id]) }

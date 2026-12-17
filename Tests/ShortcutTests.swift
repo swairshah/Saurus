@@ -99,6 +99,7 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
   let ws = Workspace(helperURL: helper)
   ws.shortcutOverrides = [:]
+  ws.horizontal = false
   ws.sidebar = true
   ws.start()
   defer { ws.stop() }
@@ -696,6 +697,7 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
   ws.shortcutOverrides = [:]
+  ws.horizontal = false
   ws.sidebar = true
   ws.activity = false
   ws.start()

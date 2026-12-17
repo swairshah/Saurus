@@ -45,7 +45,7 @@ struct SaurusApp: App {
     }
     .handlesExternalEvents(matching: ["*"])
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 1160, height: 754)
+    .defaultSize(width: 1098, height: 707)
     .commands { DesktopCommands() }
     Window("Saurus Diagnostics", id: "diagnostics") {
       DiagnosticsView()
@@ -114,11 +114,11 @@ enum WorkspaceChrome {
   static let toggleX: CGFloat = 107
   static let toolbarID = NSToolbar.Identifier("Saurus.Workspace")
 
-  @MainActor static func configure(_ window: NSWindow, quick: Bool) {
+  @MainActor static func configure(_ window: NSWindow, quick: Bool, compact: Bool) {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false
-    window.toolbarStyle = .unified
+    window.toolbarStyle = compact ? .unifiedCompact : .unified
     window.tabbingMode = .disallowed
     guard !quick else { return }
     window.titlebarSeparatorStyle = .none
@@ -156,7 +156,7 @@ struct WindowRef: NSViewRepresentable {
         guard let w, let ws, ws.window === w else { return }
         ws.applyAppearanceMode()
         ws.applyWindowOpacity()
-        WorkspaceChrome.configure(w, quick: ws.isQuick)
+        WorkspaceChrome.configure(w, quick: ws.isQuick, compact: ws.horizontal && !ws.bottomToolbar)
         ws.updateTitle()
       }
     }
@@ -180,7 +180,7 @@ struct RootView: View {
   @State private var hoverToolbar = false
   var topBar: Bool {
     !ws.isQuick
-      && !ws.inlineSidebarToggle
+      && !ws.usesPaneTitleBar
       && (ws.revealToolbar
         || (!ws.sidebar || ws.horizontal || ws.sidebarOnRight)
           && ws.option("interface.toolbar.auto_hide_toolbar") == "always_show")
@@ -272,6 +272,9 @@ struct RootView: View {
     .ignoresSafeArea(.container, edges: .top)
     .focusedSceneValue(\.currentWorkspace, ws)
     .focusedSceneValue(\.saurusMenus, menus)
+    .onChange(of: ws.horizontal && !ws.bottomToolbar) { _, compact in
+      if !ws.isQuick { ws.window?.toolbarStyle = compact ? .unifiedCompact : .unified }
+    }
     .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
       notification in
@@ -335,7 +338,14 @@ struct TopBar: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     HStack(spacing: 6) {
-      if !ws.sidebar || ws.sidebarOnRight {
+      if ws.horizontal {
+        if !ws.bottomToolbar { Color.clear.frame(width: 80) }
+        IconButton("rectangle.stack", ws.shortcutHelp("Change Session", "session.switch")) {
+          ws.perform("session.switch")
+        }
+        .padding(.trailing, 12)
+        .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+      } else if !ws.sidebar || ws.sidebarOnRight {
         if !ws.bottomToolbar { Color.clear.frame(width: WorkspaceChrome.toggleX - 8 - 6 - 12) }
         IconButton("sidebar.left", "Toggle Sidebar") { ws.showSidebar(!ws.sidebar) }
           .overlay(alignment: .topTrailing) { if !ws.sidebar { SidebarUnreadIndicator(ws: ws) } }
@@ -344,29 +354,41 @@ struct TopBar: View {
       if ws.horizontal {
         GeometryReader { geo in
           let count = CGFloat(max(1, ws.host.session?.tabs.count ?? 1))
-          let width =
-            ws.enabled("interface.tab_behavior.fill")
-            ? max(90, (geo.size.width - 5 * (count - 1)) / count) : 175
-          ScrollView(.horizontal) {
-            HStack(spacing: 5) {
-              ForEach(ws.host.session?.tabs ?? []) { t in
-                TabRow(ws: ws, h: ws.host, tab: t, horizontalBar: true).frame(width: width)
+          let width = max(90, (geo.size.width - 2 * (count - 1)) / count)
+          ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+              HStack(spacing: 2) {
+                ForEach(ws.host.session?.tabs ?? []) { t in
+                  let row = TabRow(ws: ws, h: ws.host, tab: t, horizontalBar: true)
+                  row.frame(width: ws.enabled("interface.tab_behavior.fill") ? width : row.naturalWidth)
+                    .id(t.id)
+                }
               }
-            }
-          }.scrollIndicators(.hidden)
+            }.scrollIndicators(.hidden).scrollClipDisabled()
+              .onChange(of: ws.tab?.id, initial: true) { _, id in
+                if let id { reader.scrollTo(id) }
+              }
+          }
+          .mask(Rectangle().padding(.vertical, -8))
         }.frame(height: 30)
       } else {
         Spacer()
       }
       if ws.horizontal {
-        IconButton("waveform.path.ecg", ws.shortcutHelp("Show Activity", "client.sidebar.activity.toggle")) {
+        IconButton("eye", ws.shortcutHelp("Show Activity", "client.sidebar.activity.toggle")) {
           ws.toggleActivity()
         }
           .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+        IconButton("command", ws.shortcutHelp("Command Palette", "client.palette.toggle")) {
+          ws.perform("client.palette.toggle")
+        }.padding(.horizontal, 4)
       }
-      IconButton("plus", "New Tab") { ws.perform("client.tab.new") }
-      IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }
-    }.frame(height: ws.bottomToolbar ? 44 : 2 * WorkspaceChrome.centerY).background(
+      IconButton("plus", ws.shortcutHelp("New Tab", "client.tab.new")) { ws.perform("client.tab.new") }
+      if !ws.horizontal {
+        IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }
+      }
+    }.padding(.trailing, ws.horizontal ? 3 : 0)
+    .frame(height: ws.bottomToolbar ? 44 : ws.horizontal ? 46 : 2 * WorkspaceChrome.centerY).background(
       WindowDragArea())
   }
 }

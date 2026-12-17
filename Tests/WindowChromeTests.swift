@@ -126,3 +126,44 @@ private struct WindowChromeFixture: View {
     }.background(ws.chrome).background(WindowRef(ws: ws)).ignoresSafeArea(.container, edges: .top)
   }
 }
+
+@Test func toolbarLayoutRestoresSavedAndLegacyChoices() throws {
+  let suite = "local.saurus.layout." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  #expect(ToolbarLayout.restore(nil, defaults: defaults) == "above")
+  #expect(SidebarWidth.initial(in: defaults) == 240)
+  defaults.set(true, forKey: "didOpenWorkspace")
+  defaults.set(12, forKey: "fontSize")
+  #expect(ToolbarLayout.restore(nil, defaults: defaults) == "above")
+  defaults.removeObject(forKey: "horizontal")
+  #expect(ToolbarLayout.restore(nil, defaults: defaults) == "left")
+  defaults.set(179, forKey: "sidebarWidth")
+  #expect(SidebarWidth.initial(in: defaults) == 179)
+  for layout in ToolbarLayout.setting.options {
+    #expect(ToolbarLayout.restore(layout, defaults: defaults) == layout)
+  }
+}
+
+@Test @MainActor func switchingTabStylesRemembersTheSidebarEdge() {
+  let ws = activityFixture()
+  ws.perform("client.setting.interface.toolbar.layout", ["value": "above"])
+  #expect(ws.horizontal && !ws.sidebar && !ws.bottomToolbar)
+  for expected in ["left", "right", "above"] {
+    ws.perform("client.setting.interface.toolbar.layout")
+    #expect(ws.option(ToolbarLayout.key) == expected)
+    #expect(ws.sidebar == (expected != "above"))
+  }
+  ws.perform("client.tab_style.toggle")
+  #expect(ws.sidebar && ws.sidebarOnRight && !ws.horizontal)
+  #expect(ws.usesPaneTitleBar)
+  ws.perform("client.sidebar.toggle")
+  #expect(!ws.sidebar && ws.usesPaneTitleBar)
+  ws.perform("client.tab_style.toggle")
+  #expect(ws.horizontal && !ws.sidebar)
+  ws.perform("client.tab_style.toggle")
+  #expect(ws.sidebar && ws.sidebarOnRight)
+  ws.perform("client.setting.interface.toolbar.layout", ["value": "below"])
+  #expect(ws.bottomToolbar && !ws.sidebar)
+  ws.perform("client.setting.interface.toolbar.layout", ["value": "above"])
+}

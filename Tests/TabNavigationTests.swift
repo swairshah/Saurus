@@ -47,6 +47,8 @@ import Testing
   let folder = try #require(env["SAURUS_TEST_FOLDER"])
   let ws = Workspace(helperURL: helper)
   ws.prefs = ["interface.undo_close.time_limit": "10"]
+  ws.horizontal = false
+  ws.sidebar = true
   ws.shortcutOverrides = [:]
   ws.start()
   defer { ws.stop() }

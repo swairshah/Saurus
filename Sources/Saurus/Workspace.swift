@@ -130,7 +130,7 @@ final class Workspace: ObservableObject {
       }
     }
   }
-  @Published var horizontal = UserDefaults.standard.bool(forKey: "horizontal") {
+  @Published var horizontal = true {
     didSet {
       if oldValue != horizontal {
         activityPopup = nil
@@ -192,7 +192,7 @@ final class Workspace: ObservableObject {
   @Published var headers = !UserDefaults.standard.bool(forKey: "hideHeaders")
   var blinking: Bool { metric(CursorTiming.key) > 0 }
   @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "block"
-  @Published var width = SidebarWidth.clamp(UserDefaults.standard.double(forKey: "sidebarWidth"))
+  @Published var width = SidebarWidth.initial(in: .standard)
   @Published var dark = true
   private var initial = true
   private var offerOnboarding = false
@@ -207,11 +207,12 @@ final class Workspace: ObservableObject {
   var cancelSidebarDrag: (() -> Void)?
   @Published var sidebarPreview: CGFloat?
   var sidebarExtent: CGFloat { sidebarPreview ?? (sidebar ? width : 0) }
-  var inlineSidebarToggle: Bool {
-    !isQuick && !horizontal && !sidebarOnRight && headers && !revealToolbar
-      && tab?.blocks.count == 1 && tab?.layers.first?.floating == false
+  var usesPaneTitleBar: Bool {
+    !isQuick && !horizontal && headers && !revealToolbar
+      && tab?.layers.first?.floating == false && tab?.blocks.contains(where: \.onboarding) == false
       && option("interface.toolbar.auto_hide_toolbar") == "always_show"
   }
+  var inlineSidebarToggle: Bool { usesPaneTitleBar && !sidebarOnRight }
   var recentCloses = [ClosedTab]()
   private var selectedBefore: PaneAddress?
   init(
@@ -226,7 +227,10 @@ final class Workspace: ObservableObject {
     host = local
     hosts = [local]
     if size == 0 { size = TerminalTypography.defaultSize }
-    if horizontal { sidebar = false }
+    let placement = ToolbarLayout.restore(prefs[ToolbarLayout.key], defaults: .standard)
+    prefs[ToolbarLayout.key] = placement
+    horizontal = placement == "above" || placement == "below"
+    sidebar = !horizontal
     dark = appearanceMode.isDark(in: NSApp?.effectiveAppearance)
     NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)
       .map { _ in NSScroller.preferredScrollerStyle }
