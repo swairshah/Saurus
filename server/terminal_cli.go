@@ -169,23 +169,46 @@ func (r *publicClient) terminalCLI(verb string, opts map[string]string, parts []
 		}
 		text = string(data)
 	}
-	method := "write"
-	var args M
+	var result M
 	if opts["--submit"] == "true" {
 		text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
-		method = "input"
-		args = M{"parts": []M{{"paste": text}, {"key": "enter"}}}
+		result, err = r.submit(sid, bid, text)
 	} else {
 		if opts["--enter"] == "true" {
 			text += "\r"
 		}
-		args = M{"data": text}
+		result, err = r.terminal(sid, bid, "write", M{"data": text})
 	}
-	result, err := r.terminal(sid, bid, method, args)
 	if err == nil && opts["--json"] == "true" {
 		return json.NewEncoder(out).Encode(result)
 	}
 	return err
+}
+
+func (r *publicClient) submit(sid, bid, text string) (M, error) {
+	result, err := r.terminal(sid, bid, "input", M{"parts": []M{{"paste": text}, {"key": "enter"}}})
+	// Falling back after a lost acknowledgment could run a command twice.
+	// Only retry when the server explicitly lacks the input method.
+	if failure, ok := err.(*requestError); !ok || failure.code != "method_not_found" {
+		return result, err
+	}
+	// Older servers encode bracketed paste and keyboard modes themselves.
+	// Pin every event to the original pane and wait for paste to succeed
+	// before sending Enter. Direct events bypass Lua shortcuts.
+	event := func(kind string, payload M) (M, error) {
+		return r.call("block.event", M{
+			"session_id": sid, "block_id": bid,
+			"event": M{"type": kind, "payload": payload},
+		})
+	}
+	if _, err := event("paste", M{"text": text}); err != nil {
+		return nil, err
+	}
+	enter := inputKey{name: "enter"}
+	if _, err := event("key", enter.event("press")); err != nil {
+		return nil, err
+	}
+	return event("key", enter.event("release"))
 }
 
 func (r *publicClient) captureCLI(sid, bid string, opts map[string]string, out io.Writer) error {
