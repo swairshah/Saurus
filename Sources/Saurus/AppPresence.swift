@@ -295,7 +295,15 @@ final class AppPresence: NSObject, NSMenuDelegate {
   @objc func quit() { NSApp.terminate(nil) }
 
   static func icon(_ name: String) -> NSImage {
-    if name == "default" { return NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
+    if name == "default" {
+      // Launch Services can still have the old icon cached after a rebuild.
+      if let url = Bundle.main.url(forResource: "Saurus", withExtension: "icns"),
+        let image = NSImage(contentsOf: url)
+      {
+        return image
+      }
+      return NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+    }
     let choices: [String: ([NSColor], String)] = [
       "bright": ([.systemPink, .systemOrange], "chevron.right"),
       "twilight": ([.systemIndigo, .systemPurple], "moon.stars.fill"),

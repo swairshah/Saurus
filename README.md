@@ -807,6 +807,8 @@ python3 scripts/reverse.py
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 
+The local build produces `dist/Saurus.app` and `dist/SaurusServer.app`. Both use the ten Mac icon sizes in [AppIcon.appiconset](Resources/AppIcon/AppIcon.appiconset). The [editable SVG and layers](Resources/AppIcon/svg) are included in the source archive. To change the artwork, replace the PNGs in the icon set and rebuild.
+
 With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to compare all 41 built-in themes across both Mac apps and both servers. This launches temporary copies with separate preferences. A program inside each terminal queries all 256 palette entries plus the foreground, background and cursor colors.
 
 Run `python3 scripts/check_toolbar_layout.py --cross` to compare fresh windows, toolbar placement, sidebar toggles and split grids on both servers.

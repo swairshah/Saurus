@@ -2,6 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+# Package the supplied 1x and 2x artwork for Finder, the Dock and Settings.
+mkdir "$stage/Saurus.iconset"
+for size in 16 32 128 256 512; do
+    cp "Resources/AppIcon/AppIcon.appiconset/icon_${size}x${size}"{,@2x}.png "$stage/Saurus.iconset/"
+done
+iconutil -c icns "$stage/Saurus.iconset"
+
+start_dev() {
+    rm -rf "$stage"
+    trap - EXIT
+    echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
+    exec "$executable" "$@"
+}
 products="$PWD/.build/release"
 destination="$PWD/dist"
 running=0
@@ -21,18 +36,16 @@ if [[ "${1:-}" == --swift-run ]]; then
     if [[ "${SAURUS_TEST_SWIFT_RUN:-}" == 1 ]]; then destination="$destination/Test"; fi
     executable="$destination/Saurus.app/Contents/MacOS/Saurus"
     if [[ -x "$executable" && ! "$products/Saurus" -nt "$executable" ]] &&
+       cmp -s "$stage/Saurus.icns" "$destination/Saurus.app/Contents/Resources/Saurus.icns" &&
        diff -qr "$products/Saurus_Saurus.bundle/Contents/Resources" \
          "$destination/Saurus.app/Contents/Resources/Saurus_Saurus.bundle/Contents/Resources" >/dev/null &&
        [[ -z "$(find server audio scripts -type f ! -name '*.pyc' ! -name '*.py' -newer "$executable" -print -quit)" ]] &&
        codesign --verify --strict --deep "$destination/Saurus.app" 2>/dev/null; then
-        echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
-        exec "$executable" "$@"
+        start_dev "$@"
     fi
     echo 'Preparing Saurus development app and server helper…'
 fi
 mkdir -p "$destination"
-stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
 app="$stage/Saurus.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 if [[ "$distribution" == 1 ]]; then
@@ -97,11 +110,7 @@ if [[ "$running" == 0 && -n "${SAURUS_UPDATE_FEED:-}" ]]; then
     [[ "$SAURUS_UPDATE_FEED" == https://* ]] || { echo 'Use an HTTPS appcast URL' >&2;exit 1; }
     plutil -insert SUFeedURL -string "$SAURUS_UPDATE_FEED" "$info"
 fi
-if [ ! -e .build/Saurus.icns ] || [ scripts/icon.swift -nt .build/Saurus.icns ]; then
-    swift scripts/icon.swift
-    iconutil -c icns .build/Saurus.iconset
-fi
-cp .build/Saurus.icns "$app/Contents/Resources/"
+mv "$stage/Saurus.icns" "$app/Contents/Resources/"
 install -m 0644 docs/Ghostty-LICENSE docs/QR-LICENSE scripts/Saurus.sdef "$app/Contents/Resources/"
 if [[ "$distribution" == 1 ]]; then
     scripts/app-intents.sh "$products" "$app/Contents/Resources" --required
@@ -128,9 +137,13 @@ plutil -extract api_revision raw -expect integer -o - "$manifest" >/dev/null
 ln -s saurus "$app/Contents/Helpers/saurus-open"
 codesign --force "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
-if [[ "$distribution" == 1 ]]; then
-    scripts/server-bundle.sh "$app" "$stage/SaurusServer.app"
-    scripts/check-universal.sh "$app" "$stage/SaurusServer.app"
+if [[ "$running" == 0 ]]; then
+    if [[ "$distribution" == 1 ]]; then
+        scripts/server-bundle.sh "$app" "$stage/SaurusServer.app"
+        scripts/check-universal.sh "$app" "$stage/SaurusServer.app"
+    else
+        scripts/server-bundle.sh "$app" "$stage/SaurusServer.app" --development
+    fi
     if [[ -e "$destination/SaurusServer.app" ]]; then
         mv "$destination/SaurusServer.app" "$stage/previous-server.app"
     fi
@@ -143,10 +156,7 @@ if ! mv "$app" "$target"; then
     exit 1
 fi
 if [[ "$running" == 1 ]]; then
-    rm -rf "$stage"
-    trap - EXIT
-    echo "Starting Saurus Dev. Quit with ⌘Q to return to this shell."
-    exec "$executable" "$@"
+    start_dev "$@"
 fi
 ln -sfn Saurus.app/Contents/Helpers/saurus "$destination/saurus"
 ln -sfn Saurus.app/Contents/Helpers/saurus-open "$destination/saurus-open"

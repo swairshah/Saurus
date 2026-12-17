@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import time
 from compare import endpoint, ROOT, SAURUS
@@ -30,6 +31,12 @@ def check():
                     assert app.parent.name == "Test"
                     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
                     assert (app / "Contents/Helpers/saurus").is_file()
+                    icon = (ROOT / "dist/Saurus.app/Contents/Resources/Saurus.icns").read_bytes()
+                    for bundle in (app, ROOT / "dist/Saurus.app", ROOT / "dist/SaurusServer.app"):
+                        contents = bundle / "Contents"
+                        name = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleIconFile"]
+                        assert (contents / "Resources" / (name + ".icns")).read_bytes() == icon, bundle
+                    print("SwiftPM, Saurus and the standalone server share the same app icon")
                     print("SwiftPM app connected to a private server using its packaged helper")
                     return
                 time.sleep(0.35)
