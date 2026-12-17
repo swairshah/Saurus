@@ -66,7 +66,15 @@ final class PathPicker: ObservableObject {
   let session: String
   let inserting: Bool
   let key: String
-  var request = UUID()
+  private let generation: UInt64
+  private var request: UUID?
+  private var inFlight = 0
+  private var needsLoad = false
+  private enum Navigation {
+    case enter, parent, current(newTab: Bool)
+  }
+  private var navigation: Navigation?
+  private var steps = 0
   @Published var query = ""
   @Published var folder = ""
   @Published var options = [BrowserPath]()
@@ -89,6 +97,7 @@ final class PathPicker: ObservableObject {
   init(_ ws: Workspace, inserting: Bool, block: String) {
     self.ws = ws
     host = ws.host
+    generation = host.connectionGeneration
     self.block = block
     session = ws.host.session?.id ?? ""
     self.inserting = inserting
@@ -99,19 +108,40 @@ final class PathPicker: ObservableObject {
     refresh()
   }
   func refresh() {
-    let token = UUID()
-    request = token
-    let (directory, prefix) = BrowserPath.query(query)
+    request = UUID()
+    navigation = nil
+    steps = 0
     note = "Loading…"
     folder = ""
     options = []
     selected = 0
-    host.terminal(
-      "list_dir", ["path": directory, "prefix": prefix, "files": inserting, "limit": 500],
-      block: block
+    needsLoad = true
+    load()
+  }
+  private var active: Bool {
+    ws?.palette?.pathPicker === self && ws?.host === host && ws?.block?.id == block
+      && host.connectionGeneration == generation && host.connected && host.hasPane(block)
+  }
+  private func load() {
+    // Allow a new prefix to overtake a slow listing. Under sustained
+    // typing, send only the latest remaining prefix when a slot opens.
+    guard needsLoad, inFlight < 2, let token = request else { return }
+    needsLoad = false
+    guard active else { unavailable(); return }
+    inFlight += 1
+    let (directory, prefix) = BrowserPath.query(query)
+    host.listDirectory(
+      session: session, block: block, path: directory, prefix: prefix, files: inserting,
+      deadline: .now() + 5
     ) { [weak self] data in
-      guard let self, self.request == token else { return }
-      guard data.text("status") == "ok" else {
+      guard let self else { return }
+      self.inFlight -= 1
+      guard self.active else { self.unavailable(); return }
+      guard self.request == token else { self.load(); return }
+      self.request = nil
+      let navigation = self.navigation
+      self.navigation = nil
+      guard data.text("status") == "ok", data.text("path").hasPrefix("/") else {
         self.note =
           [
             "denied": "Permission denied", "not_dir": "Not a directory",
@@ -130,25 +160,49 @@ final class PathPicker: ObservableObject {
       self.note =
         data["truncated"] as? Bool == true
         ? "Type more to narrow the results" : (results.isEmpty ? "No matches" : "")
+      self.step(self.steps)
+      switch navigation {
+      case .enter: self.enter()
+      case .parent: self.parent()
+      case .current(let newTab): self.current(newTab: newTab)
+      case nil: break
+      }
     }
   }
-  func step(_ delta: Int) { selected = max(0, min(options.count - 1, selected + delta)) }
+  private func unavailable() {
+    request = nil
+    navigation = nil
+    needsLoad = false
+    note = "The original pane is no longer selected."
+  }
+  func step(_ delta: Int) {
+    if request != nil {
+      steps = max(0, steps + delta)
+    } else {
+      selected = max(0, min(options.count - 1, selected + delta))
+    }
+  }
   func enter(_ index: Int? = nil) {
+    if request != nil {
+      if index == nil { navigation = .enter }
+      return
+    }
     let i = index ?? selected
     guard options.indices.contains(i) else { return }
     let value = options[i]
     if value.directory { browse(value.path) } else { accept(value) }
   }
   func parent() {
+    if request != nil { navigation = .parent; return }
     guard !folder.isEmpty else { return }
     browse((folder as NSString).deletingLastPathComponent)
   }
   func accept(_ value: BrowserPath, newTab: Bool = false) {
-    guard let ws, ws.host === host, ws.block?.id == block,
+    guard let ws, active, let bridge = host.bridge,
       let quoted = BrowserPath.quoted(value.path), value.path.hasPrefix("/"),
       let s = host.sessions.first(where: { $0.id == session })
     else {
-      note = "The original pane is no longer selected."
+      unavailable()
       return
     }
     if inserting && !newTab {
@@ -158,10 +212,16 @@ final class PathPicker: ObservableObject {
     if newTab {
       ws.newTab(host, s, cwd: value.path)
     } else {
-      host.terminal("write", ["data": inserting ? quoted : "cd -- " + quoted + "\r"], block: block)
+      // A preceding image paste or Finder drop can still be in flight.
+      // Queue the complete command, including Return, behind that transfer.
+      let text = inserting ? quoted : "cd -- " + quoted + "\r"
+      bridge.send("block.method", [
+        "session_id": session, "block_id": block, "method": "write", "args": ["data": text],
+      ], id: UUID().uuidString, keyboard: true)
     }
   }
   func current(newTab: Bool = false) {
+    if request != nil { navigation = .current(newTab: newTab); return }
     guard !folder.isEmpty else { return }
     accept(BrowserPath(path: folder, directory: true), newTab: newTab)
   }

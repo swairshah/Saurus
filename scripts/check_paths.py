@@ -3,10 +3,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
 import os
+import subprocess
 import sys
 import time
 
-from compare import REX, SAURUS, endpoint
+from compare import REX, ROOT, SAURUS, endpoint
+from check_remote_latency import delayed
 from reverse import bridge
 
 
@@ -106,5 +108,30 @@ def check():
               "symlinks, ordering and truncated results.")
 
 
+def desktop(binary):
+    with endpoint(binary) as lab, delayed(lab, .12) as address:
+        folder = (lab.home / "Paths").resolve()
+        folder.mkdir()
+        for i in range(625):
+            (folder / f"Project {i}").mkdir()
+        (folder / "loop").symlink_to("loop")
+        (folder / "O'Brien.txt").touch()
+        (folder / "Other.txt").touch()
+        output = lab.home / "input"
+        # Record the exact bytes received by the pane. Never execute a cd.
+        lab("new", "Picker", "--cwd", str(folder), "--shell=none", "--", "/bin/sh", "-c",
+            'stty raw -echo && exec /bin/cat > "$1"', "picker", str(output))
+        env = dict(lab.env, SAURUS_PATH_LAB=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_PATH_ROOT=str(folder), SAURUS_PATH_INPUT=str(output))
+        run = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopPathPicker"],
+                             cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=45)
+        assert run.returncode == 0 and "desktopPathPicker() passed" in run.stdout, run.stdout[-2500:]
+        print(f"{Path(binary).name} path picker handled delayed replies, cancellation and errors at 120 ms RTT.")
+
+
 if __name__ == "__main__":
     check()
+    if "--desktop" in sys.argv:
+        for binary in (SAURUS, REX):
+            desktop(binary)
