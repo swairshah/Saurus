@@ -62,7 +62,7 @@ func (f fixture) call(method string, m M) M {
 	return r
 }
 func leaf(command ...string) M {
-	return M{"block": M{"options": M{"command": command, "shell": "none"}}}
+	return M{"block": M{"flavor": terminal + ".shell", "options": M{"command": command, "shell": "none"}}}
 }
 func (f fixture) create() string {
 	return str(f.call("session.create", M{"label": "test", "layout": leaf("/bin/cat")}), "block_id")

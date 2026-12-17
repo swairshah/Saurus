@@ -12,7 +12,7 @@ items = [Path(name) for name in (".gitignore", "README.md", "Package.swift", "Pa
 items.extend(Path(name) for name in ("Sources/Saurus/Success.wav", "Sources/Saurus/X11Colors.txt", "scripts/Saurus.sdef"))
 for pattern in ("Sources/Saurus/*.swift", "Sources/Saurus/*.json", "Tests/*.swift", "docs/*.md", "docs/*-LICENSE", "examples/*.lua", "examples/plugins/*.lua", "examples/*.go",
                 "Resources/AppIcon/AppIcon.appiconset/*.png", "Resources/AppIcon/AppIcon.appiconset/Contents.json", "Resources/AppIcon/svg/**/*.svg",
-                "docs/screenshots/*.png", "audio/*.c", "audio/*.h", "audio/*.plist", "server/*.go", "server/*.m", "server/*.lua", "server/*.terminfo", "server/go.mod", "server/go.sum", "scripts/*.sh",
+                "docs/screenshots/*.png", "audio/*.c", "audio/*.h", "audio/*.plist", "server/*.go", "server/internal/**/*.go", "server/*.m", "server/*.lua", "server/*.terminfo", "server/go.mod", "server/go.sum", "scripts/*.sh",
                 "scripts/*.py", "scripts/fixtures/*.go", "scripts/*.swift", "scripts/Info.plist"):
     items.extend(sorted(Path(".").glob(pattern)))
 archive = base / "Saurus-source.zip"

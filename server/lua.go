@@ -287,8 +287,12 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 	})
 	register("_rpc", func(L *lua.LState) int {
 		method := L.CheckString(1)
+		params := table(L, 2)
+		if err := validateLayoutInput(method, params); err != nil {
+			return push(L, nil, err)
+		}
 		if target := L.OptString(3, ""); target != "" {
-			v, e := r.routedCall(L, target, method, table(L, 2))
+			v, e := r.routedCall(L, target, method, params)
 			return push(L, v, e)
 		}
 		if method == "client.action" || method == "client.key" || method == "client.set_script" || method == "lua.run" || method == "server.config_reload" {
@@ -298,10 +302,10 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 			return push(L, nil, fmt.Errorf("no active client"))
 		}
 		if r.public != nil {
-			v, e := r.public.request(method, table(L, 2))
+			v, e := r.public.request(method, params)
 			return push(L, v, e)
 		}
-		result, e := d.call(r.peer, method, table(L, 2))
+		result, e := d.call(r.peer, method, params)
 		return push(L, result, e)
 	})
 	if kind == fileRuntime {

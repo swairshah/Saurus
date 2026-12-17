@@ -211,6 +211,11 @@ func (d *Server) client(peer *Peer, key string) *Peer {
 	return nil
 }
 func (d *Server) request(peer *Peer, method string, p M) (any, error) {
+	if peer != nil && peer.revision > 0 && !peer.gui {
+		if err := validateLayoutInput(method, p); err != nil {
+			return nil, err
+		}
+	}
 	ok := M{}
 	switch method {
 	case "saurus.plugins":
@@ -443,13 +448,16 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			return nil, err
 		}
 		pending := len(d.blocks)
-		for _, item := range specs {
+		for i, item := range specs {
 			opts, _ := item.(M)
 			if _, e := normalizedLabel(opts, "window_label"); e != nil {
 				return nil, e
 			}
-			size, e := layoutSize(obj(opts, "layout"), 0)
+			size, e := d.layoutSize(obj(opts, "layout"), 0)
 			if e != nil {
+				if failure, ok := e.(*requestError); ok {
+					return nil, &requestError{failure.code, fmt.Sprintf("initial_windows[%d]: %s", i, failure.message), failure.status}
+				}
 				return nil, e
 			}
 			if e = capacity("panes", d.opts.maxPanes, 0, size); e != nil {

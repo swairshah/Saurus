@@ -546,7 +546,7 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 	if depth > 16 {
 		return nil, fmt.Errorf("layout is too deep")
 	}
-	if _, ok := layout["split"]; ok {
+	if layout["split"] != nil {
 		split := obj(layout, "split")
 		a, e := d.layout(obj(split, "before"), cwd, depth+1, sid, owner)
 		if e != nil {
@@ -580,14 +580,11 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 		return d.newPluginBlock(spec, sid, owner)
 	}
 	options := obj(spec, "options")
-	b := &Block{ID: id("block"), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: 80, Rows: 24}
-	if size := obj(options, "size"); len(size) > 0 {
-		cols, rows := num(size, "columns", 80), num(size, "rows", 24)
-		if cols < 1 || cols > 1024 || rows < 1 || rows > 512 || cols != float64(int(cols)) || rows != float64(int(rows)) {
-			return nil, badRequest("invalid terminal size")
-		}
-		b.Cols, b.Rows = int(cols), int(rows)
+	cols, rows, err := paneGrid(options)
+	if err != nil {
+		return nil, err
 	}
+	b := &Block{ID: id("block"), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: cols, Rows: rows}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}

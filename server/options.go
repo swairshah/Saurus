@@ -127,28 +127,31 @@ func capacity(name string, limit, used, added int) error {
 }
 
 // Check the whole proposed tree before starting any child processes.
-func layoutSize(layout M, depth int) (int, error) {
+func (d *Server) layoutSize(layout M, depth int) (int, error) {
 	if depth > 16 {
 		return 0, fmt.Errorf("layout is too deep")
 	}
-	if _, ok := layout["split"]; !ok {
-		_, err := normalizedLabel(obj(layout, "block"), "label")
-		return 1, err
+	if layout["split"] == nil {
+		spec := obj(layout, "block")
+		if _, err := normalizedLabel(spec, "label"); err != nil {
+			return 0, err
+		}
+		return 1, d.checkPaneOptions(spec)
 	}
 	split := obj(layout, "split")
 	if err := validateSplitRatio(split); err != nil {
 		return 0, err
 	}
-	n, err := layoutSize(obj(split, "before"), depth+1)
+	n, err := d.layoutSize(obj(split, "before"), depth+1)
 	if err != nil {
 		return 0, err
 	}
-	m, err := layoutSize(obj(split, "after"), depth+1)
+	m, err := d.layoutSize(obj(split, "after"), depth+1)
 	return n + m, err
 }
 
 func (d *Server) allowLayout(used int, layout M) error {
-	count, err := layoutSize(layout, 0)
+	count, err := d.layoutSize(layout, 0)
 	if err != nil {
 		return err
 	}

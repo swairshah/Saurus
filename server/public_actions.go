@@ -18,7 +18,7 @@ func fields(m M, keys string) M {
 	return o
 }
 func addFlavor(layout M) {
-	if _, ok := layout["split"]; ok {
+	if layout["split"] != nil {
 		s := obj(layout, "split")
 		addFlavor(obj(s, "before"))
 		addFlavor(obj(s, "after"))

@@ -9,7 +9,7 @@ func (d *Server) newPluginBlock(spec M, sid, owner string) (*Node, error) {
 	flavor := str(spec, "flavor")
 	host, creator := d.pluginFlavor(flavor)
 	if host == nil {
-		return nil, fmt.Errorf("unknown block flavor %q", flavor)
+		return nil, missingBlockFlavor(flavor)
 	}
 	b := &Block{ID: id("block"), Creator: str(creator, "name"), Flavor: flavor, Host: d.HostID, Session: sid, Owner: owner, Label: first(str(spec, "label"), strings.TrimPrefix(flavor, str(creator, "name")+".")), Program: str(creator, "title"), Generation: 1}
 	b.plugin = &pluginBlock{api: obj(creator, "api"), saved: pluginState{Options: spec["options"]}}
