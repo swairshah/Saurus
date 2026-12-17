@@ -214,7 +214,9 @@ Drag a session heading to move its tabs as a group. Drag an individual tab up or
 
 The [light](docs/screenshots/workspace-light.png) and [dark](docs/screenshots/workspace-dark.png) screenshots show the sidebar with sample sessions. Tab shortcuts follow the sidebar across sessions and visible connected hosts. Quick Terminal stays separate. When the target tab is already open in a window on a different macOS Space, Saurus asks macOS to bring that window forward.
 
-Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 30 seconds. Choose **Off** or a duration up to 5 minutes. You can also run **Change Undo Close Time** in the command palette and enter seconds. Disconnecting releases those processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
+Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 1 minute. Saurus keeps your saved duration. Choose **Off** or a duration up to 5 minutes. You can also run **Change Undo Close Time** in the command palette and enter seconds.
+
+Rex Server versions through API 32 support **Off** and a fixed hold of about a minute. On those versions, any positive duration enables that hold. API 33 and later accept the number of seconds you select. Disconnecting releases the held processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
 
 You can start typing as soon as you press ⇧⌘T. Saurus holds your keys until the restored terminal is ready, even if it’s on another host. Selecting a different tab before the restore finishes discards those pending keys.
 

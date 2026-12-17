@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// The boolean close option predates configurable durations.
+const legacyUndoSeconds = 60
+
 // Only a long-lived connection can undo its closes. The native app subscribes
 // to all sessions. The public API explicitly attaches to individual sessions.
 type undoHold struct {
@@ -24,7 +27,7 @@ func undoRequest(peer *Peer, sid string, p M) (*undoHold, error) {
 		return &undoHold{peer.ID, int(min(n, 600))}, nil
 	}
 	if flag(p, "undoable", flag(p, "undo", false)) {
-		return &undoHold{peer.ID, 30}, nil
+		return &undoHold{peer.ID, legacyUndoSeconds}, nil
 	}
 	return nil, nil
 }

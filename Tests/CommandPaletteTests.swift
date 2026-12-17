@@ -102,12 +102,14 @@ private func namedSession(_ name: String, _ titles: [String]) -> Session {
   defer { UserDefaults.standard.set(saved, forKey: "preferences") }
   let ws = paletteWorkspace()
   let setting = UndoCloseTime.setting
+  #expect(ws.undoSeconds == 60 && UndoCloseTime.label(ws.undoSeconds) == "1 min")
+  ws.prefs[setting.id] = "30"
   #expect(ws.undoSeconds == 30)
   ws.prefs[setting.id] = "600"
   #expect(ws.undoSeconds == 300 && ws.option(setting.id) == "300")
   #expect(UndoCloseTime.label(ws.undoSeconds) == "5 min")
   ws.prefs[setting.id] = "nan"
-  #expect(ws.undoSeconds == 30)
+  #expect(ws.undoSeconds == 60)
   let model = try #require(ws.palette)
   let row = try #require(CommandResults(ws, model: model, query: "change undo close time").rows.first)
   #expect(row.id == .command(setting.action))
@@ -119,7 +121,7 @@ private func namedSession(_ name: String, _ titles: [String]) -> Session {
   prompt("75")
   #expect(UndoCloseTime.label(ws.undoSeconds) == "1 min 15 sec")
   for (args, expected) in [(["value": 1.7] as Object, 2), (["increase": 500], 300),
-                           (["decrease": 350], 0), (["reset": true], 30)] {
+                           (["decrease": 350], 0), (["reset": true], 60)] {
     try #require(ClientActions.accepts(setting.action, args))
     ws.change(setting, args)
     #expect(ws.undoSeconds == expected && ws.prefs[setting.id] == String(expected))

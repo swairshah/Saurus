@@ -36,7 +36,7 @@ enum CursorShader {
 enum UndoCloseTime {
   static let key = "interface.undo_close.time_limit"
   static let limits = 0...300
-  static let standard = 30
+  static let standard = 60
   static let setting = Preference(key, "Time limit", String(standard), [], limits)
 
   static func seconds(_ text: String?) -> Int {

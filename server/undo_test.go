@@ -62,6 +62,12 @@ func TestUndoSessionExpiry(t *testing.T) {
 
 func TestUndoDuration(t *testing.T) {
 	peer := &Peer{ID: "client:1", attached: map[string]bool{"one": true}}
+	if hold, err := undoRequest(peer, "one", M{"undoable": true}); err != nil || hold == nil || hold.seconds != 60 {
+		t.Fatalf("legacy close should keep the process for one minute: %v, %v", hold, err)
+	}
+	if hold, err := undoRequest(peer, "one", M{"undoable": true, "undoable_for_secs": float64(0)}); err != nil || hold != nil {
+		t.Fatalf("an explicit Off must win: %v, %v", hold, err)
+	}
 	for _, tc := range []struct {
 		session string
 		n       float64

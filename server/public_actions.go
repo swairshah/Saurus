@@ -355,7 +355,7 @@ func (r *publicClient) request(method string, params M) (M, error) {
 		p["window_id"] = wid
 	}
 	if p["undoable_for_secs"] == nil && flag(p, "undo", flag(p, "undoable", false)) {
-		p["undoable_for_secs"] = 30
+		p["undoable_for_secs"] = legacyUndoSeconds
 	}
 	var keys string
 	switch method {
