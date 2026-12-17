@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -45,6 +46,7 @@ type publicDesktop struct {
 	notifyPaused   bool
 	noticeSession  string
 	previews       map[string]*prefetchedPane
+	previewBytes   atomic.Int64
 	previewSession string
 	startupTabs    startupTickets
 	completedPane  string

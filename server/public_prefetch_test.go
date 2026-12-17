@@ -22,7 +22,11 @@ func TestReadAheadOutputNotice(t *testing.T) {
 		noticeSession: p.sid, notifyPaused: true, encoder: json.NewEncoder(&out),
 	}
 	d.keepPreview(p)
-	go d.readAhead(p, base64.RawURLEncoding.EncodeToString(make([]byte, 16)))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.readAhead(p, base64.RawURLEncoding.EncodeToString(make([]byte, 16)))
+	}()
 	if _, _, err := server.ReadMessage(); err != nil {
 		t.Fatal(err)
 	}
@@ -41,9 +45,12 @@ func TestReadAheadOutputNotice(t *testing.T) {
 	write([]byte("second"))
 	server.Close()
 	select {
-	case <-p.stop:
+	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("read-ahead did not finish")
+	}
+	if d.previewBytes.Load() != 0 {
+		t.Fatal("closed preview still holds memory")
 	}
 	if len(d.packets) != 1 || (<-d.packets).unseen != p {
 		t.Fatal("expected one notice for two writes")
@@ -54,6 +61,13 @@ func TestReadAheadOutputNotice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	check()
+	var notice M
+	if json.Unmarshal(out.Bytes(), &notice) != nil || len(notice) != 2 ||
+		notice["type"] != "saurus.background_output" || notice["block_id"] != p.bid {
+		t.Fatalf("wrong notice %s", out.Bytes())
+	}
+	out.Reset()
 	d.notifyPaused = false
 	check()
 	d.notifyPaused = true
@@ -66,13 +80,6 @@ func TestReadAheadOutputNotice(t *testing.T) {
 	check()
 	if out.Len() != 0 {
 		t.Fatal("superseded, disabled or promoted preview emitted a late notice")
-	}
-	d.keepPreview(p)
-	check()
-	var notice M
-	if json.Unmarshal(out.Bytes(), &notice) != nil || len(notice) != 2 ||
-		notice["type"] != "saurus.background_output" || notice["block_id"] != p.bid {
-		t.Fatalf("wrong notice %s", out.Bytes())
 	}
 }
 
@@ -245,6 +252,51 @@ func TestCompletedPreviewStopsOnRenewedTraffic(t *testing.T) {
 	}
 }
 
+func TestReadAheadBufferBudget(t *testing.T) {
+	var d publicDesktop
+	// Simulate other panes already using all but 64 bytes of this window's
+	// replay budget. The slice length alone would undercount both buffers.
+	const baseline = maxPreviewBytes - 64
+	d.previewBytes.Store(baseline)
+	preview := func(id string, capacity int) *prefetchedPane {
+		t.Helper()
+		p := &prefetchedPane{bid: id, stop: make(chan struct{})}
+		d.keepPreview(p)
+		if err := p.capture(make([]byte, 1, capacity)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := preview("one", 32)
+	if !first.ready() || d.previewBytes.Load() != baseline+32 {
+		t.Fatal("snapshot backing storage was not counted")
+	}
+	if err := first.feed([]byte("first"), false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d.previewBytes.Load() != baseline+32+int64(cap(first.output)) {
+		t.Fatal("live bytes were not charged to the same budget")
+	}
+	second := preview("two", 32)
+	if second.ready() || second.closed || second.reserved != 0 {
+		t.Fatal("full budget should allow monitoring without caching history")
+	}
+	if err := first.feed(make([]byte, 64), false, nil); err == nil || first.ready() {
+		t.Fatal("accepted output beyond the shared limit")
+	}
+	first.close()
+	first.close()
+	second.close()
+	if d.previewBytes.Load() != baseline {
+		t.Fatal("closing must release retained memory exactly once")
+	}
+	third := preview("three", 64)
+	if !third.ready() || d.previewBytes.Load() != maxPreviewBytes {
+		t.Fatal("freed memory was not available for the next preview")
+	}
+	third.close()
+}
+
 func TestPrefetchedPaneBoundary(t *testing.T) {
 	source := newScreen(80, 24)
 	defer source.free()
@@ -256,7 +308,12 @@ func TestPrefetchedPaneBoundary(t *testing.T) {
 	for _, text := range []string{"rain 界", "\x1b[48;2;12;13;14mwrapped", "\x1b]2;title\x07ready", "\x1b[?1049h\x1b[Htable"} {
 		for split := 0; split <= len(text); split++ {
 			s := &terminalStream{}
-			p := &prefetchedPane{stream: s, frame: frame}
+			var d publicDesktop
+			p := &prefetchedPane{stream: s}
+			d.keepPreview(p)
+			if err := p.capture(frame); err != nil {
+				t.Fatal(err)
+			}
 			var output []byte
 			emit := func(_ bool, b []byte) error { output = append(output, b...); return nil }
 			if err := p.feed([]byte(text[:split]), false, emit); err != nil || len(output) != 0 {
@@ -266,6 +323,9 @@ func TestPrefetchedPaneBoundary(t *testing.T) {
 			stream, replay, _ := p.activate(size, "client")
 			if stream != s || !bytes.Equal(replay, replayAtResize(frame, []byte(text[:split]), size)) || p.frame != nil || p.output != nil {
 				t.Fatalf("lost preselection state at split %d in %q", split, text)
+			}
+			if d.previewBytes.Load() != 0 {
+				t.Fatal("live terminal still charged to read-ahead budget")
 			}
 			if err := p.feed([]byte(text[split:]), false, emit); err != nil || string(output) != text[split:] {
 				t.Fatalf("lost live stream at split %d in %q: %q %v", split, text, output, err)

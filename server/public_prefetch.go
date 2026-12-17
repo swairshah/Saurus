@@ -5,13 +5,15 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // When the Mac opens a session, read the other terminals without claiming
 // their grids or sending input. Keep the snapshot in its native format until
 // AppKit measures the destination. Limit both concurrent opens and memory.
-const maxPrefetchedPanes = 16
+const maxPrefetchedPanes = 64
+const maxPreviewBytes = 80 << 20
 const startupLifetime = 3 * time.Second
 const prefetchPrefix = "desktop:prefetch:"
 const maxCompletionRows = 4096
@@ -68,9 +70,40 @@ type prefetchedPane struct {
 	claim         chan *terminalStream
 	stream        *terminalStream
 	frame, output []byte
+	budget        *atomic.Int64
+	reserved      int64
 	cache         replayCache
 	cols, rows    int
 	live, closed  bool
+}
+
+// A session with many quiet shells can keep their streams open without
+// multiplying the memory limit for large scrollbacks. Count backing arrays
+// until a preview is discarded or handed off to a real terminal view.
+// The pane lock protects reserved. Each socket has its own reader.
+func (p *prefetchedPane) reserve(bytes int) bool {
+	if p.budget == nil || bytes == 0 {
+		return true
+	}
+	n := int64(bytes)
+	for {
+		used := p.budget.Load()
+		if used+n > maxPreviewBytes {
+			return false
+		}
+		if p.budget.CompareAndSwap(used, used+n) {
+			p.reserved += n
+			return true
+		}
+	}
+}
+
+func (p *prefetchedPane) releaseBuffers() {
+	p.frame, p.output = nil, nil
+	if p.reserved != 0 {
+		p.budget.Add(-p.reserved)
+		p.reserved = 0
+	}
 }
 
 func (p *prefetchedPane) ready() bool {
@@ -109,7 +142,7 @@ func (p *prefetchedPane) closeLocked() {
 		if p.claim != nil {
 			close(p.claim)
 		}
-		p.frame, p.output = nil, nil
+		p.releaseBuffers()
 		if p.dial != nil {
 			p.dial.cancel()
 		}
@@ -141,10 +174,14 @@ func (p *prefetchedPane) takeOpening(o *terminalOpen) <-chan *terminalStream {
 func (p *prefetchedPane) capture(frame []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed || cap(frame) > maxReplayFrame {
+	if p.closed {
 		return io.ErrClosedPipe
 	}
-	p.frame = frame
+	// Even without space for a replay, keep listening until the first
+	// write so the app can warn before closing a tab with fresh output.
+	if cap(frame) <= maxReplayFrame && p.reserve(cap(frame)) {
+		p.frame = frame
+	}
 	return nil
 }
 
@@ -181,11 +218,16 @@ func (p *prefetchedPane) feed(data []byte, metadata bool, emit func(bool, []byte
 	if p.resume {
 		limit = backgroundOutputLimit
 	}
-	if len(data) > limit-len(p.output) {
+	if p.frame == nil || len(data) > limit-len(p.output) {
 		p.frame = nil
 		return io.ErrShortBuffer
 	}
-	p.output = append(p.output, data...)
+	next := append(p.output, data...)
+	if !p.reserve(cap(next) - cap(p.output)) {
+		p.frame = nil
+		return io.ErrShortBuffer
+	}
+	p.output = next
 	return nil
 }
 
@@ -218,7 +260,7 @@ func (p *prefetchedPane) activate(size terminalSizeRequest, clientID string) (*t
 		p.cache.start(p.frame)
 	}
 	p.live = true
-	p.frame, p.output = nil, nil
+	p.releaseBuffers()
 	return p.stream, replay, alternate
 }
 
@@ -336,6 +378,7 @@ func (d *publicDesktop) keepPreview(p *prefetchedPane) {
 		d.previews = map[string]*prefetchedPane{}
 		d.openSlots = make(chan struct{}, maxTerminalOpens)
 	}
+	p.budget = &d.previewBytes
 	d.previews[p.bid] = p
 }
 
