@@ -27,12 +27,12 @@ rex.set("resume.trust.reader", {
 
 
 @contextmanager
-def server(exe, home):
+def server(exe, home, *, profile=None, client=REX):
     address = "unix://" + str(home / "server.sock")
     conf = home / "init.lua"
     env = {
         k: v
-        for k, v in os.environ.items()
+        for k, v in (os.environ if profile is None else profile).items()
         if not k.startswith(("SAURUS_", "REX_", "LAB_", "XDG_", "OSC7577"))
     }
     env.update(
@@ -48,7 +48,7 @@ def server(exe, home):
 
     def lab(*args):
         p = subprocess.run(
-            [REX, "-S", address, "--autostart=false", "--timeout=3s", *args],
+            [client, "-S", address, "--autostart=false", "--timeout=3s", *args],
             cwd=home,
             env=env,
             capture_output=True,
