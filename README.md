@@ -869,10 +869,13 @@ python3 scripts/check_resume.py
 python3 scripts/check_config_reload.py
 python3 scripts/check_resources.py
 python3 scripts/check_input.py
+python3 scripts/check_send_key.py
 python3 scripts/check_agent_forward.py
 python3 scripts/check_reconnect.py
 python3 scripts/reverse.py
 ```
+
+With Rex installed, `check_input.py` and `check_send_key.py` compare the bytes delivered to programs on disposable servers. To include the portable server, build it with `(cd server && CGO_ENABLED=0 go build -o ../.build/portable-cli .)` and set `SAURUS_PORTABLE="$PWD/.build/portable-cli"` for both checks.
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 

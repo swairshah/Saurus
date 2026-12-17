@@ -169,6 +169,18 @@ def forwarded_keys(server):
         ("arrow_up", "alt", "", 0, "alt"),
         ("key_b", "shift+alt", "B", 98, "shift"),
         ("key_a", "alt", "å", 97, "alt", "release"),
+        ("key_y", "shift", "A", 97, "shift"),
+        ("key_a", "ctrl+shift", "A", 97, "shift"),
+        ("key_y", "ctrl", "я", 1103),
+        ("key_y", "shift", "a界", 97),
+        ("key_e", "", "e\u0301", 101),
+        ("key_a", "alt", "å", 97, "alt", "repeat"),
+        ("key_a", "super", "a", 97, "", "release"),
+        ("control_left", "ctrl", "", 0),
+        ("shift_right", "shift", "", 0, "", "release"),
+        ("tab", "shift", "", 0),
+        ("backspace", "ctrl", "", 0),
+        ("numpad_1", "num_lock", "1", 49),
         *(("key_x", "", "x", 120, "", action) for action in (0, 1, 2, "0", "1", "2", 3, "down")),
     ]
     recorded = []
@@ -524,15 +536,18 @@ if __name__ == "__main__":
         focus_reports(server)
     compare_pointers(builds)
     input_actions(REX)
-    input_actions(SAURUS)
-    expected, actual = block_events(REX), block_events(SAURUS)
-    assert expected == actual, (expected, actual)
-    print("Focus, paste, key, mouse and wheel bytes matched across four terminal modes.")
+    expected = block_events(REX)
+    reference = forwarded_keys(REX)
+    for server in builds:
+        input_actions(server)
+        actual = block_events(server)
+        assert expected == actual, (server, expected, actual)
+        print(server, "matched focus, paste, key, mouse and wheel bytes across four terminal modes.")
+        local = forwarded_keys(server)
+        differences = [(a, b[-1]) for a, b in zip(reference, local) if a != b]
+        assert reference == local, (server, differences)
+        print(server, "matched Rex on", len(local), "individual client.key events on a raw PTY.")
     for cli, server in [(REX, REX), (SAURUS, SAURUS), (SAURUS, REX), (REX, SAURUS)]:
         exercise(cli, server)
-    reference, local = forwarded_keys(REX), forwarded_keys(SAURUS)
-    differences = [(a, b[-1]) for a, b in zip(reference, local) if a != b]
-    assert reference == local, differences
-    print(len(local), "individual client.key events matched Rex on a raw PTY.")
     if os.environ.get("SAURUS_PORTABLE"):
         exercise(SAURUS, os.environ["SAURUS_PORTABLE"])

@@ -85,6 +85,8 @@ rex.bind("cmd+p>e", function() return true end)
                 keys("bound " + action, "--action=" + action, "ctrl+g")
             keys("physical", "[Slash]", "[Digit1]", "shift+[KeyA]", "[Numpad4]",
                  "numpad_add", "alt+shift+a", "plus", ">", "shift+space", "f25")
+            keys("modified", "ctrl+i", "ctrl+m", "ctrl+s", "shift+f3", "ctrl+alt+[Comma]",
+                 "ctrl+[Numpad1]", "alt+numpad_enter")
             keys("separator", "a", "--", "-")
             keys("session", "b", target=("-s", "keyboard"))
             keys("block alias", "--action", "press", "a", "b", command=("block", "send-key"))
@@ -126,15 +128,100 @@ rex.bind("cmd+p>e", function() return true end)
         return records
 
 
+MODIFIERS = ("", "ctrl+", "shift+", "alt+", "cmd+")
+# Each program command is followed by its expected active Kitty flags.
+MODES = [(f"\x1b[={flags}u", flags) for flags in range(32)] + [
+    ("\x1b[=0u\x1b[>4;2m", 0),   # xterm modifyOtherKeys
+    ("\x1b[>31u", 31),            # temporarily override it
+    ("\x1b[<u", 0),               # restore xterm behavior
+    ("\x1b[>4n", 0),              # return to legacy input
+    ("\x1b=\x1b[?1035l", 0),      # application keypad
+]
+
+# The query reply comes from the daemon. Wait for it before each batch so
+# the test does not race parser timing or need an attached graphical client.
+NEGOTIATE = r"""
+import os, pathlib, sys, tty
+tty.setraw(0)
+home = pathlib.Path(sys.argv[1])
+def receive(marker):
+    data = bytearray()
+    while not data.endswith(marker):
+        buf = os.read(0, 8192)
+        if not buf:
+            raise EOFError("PTY closed")
+        data.extend(buf)
+    return data
+for index, command in enumerate(sys.argv[2:]):
+    os.write(1, command.encode() + b"\x1b[?u")
+    (home / f"flags-{index}").write_bytes(receive(b"u"))
+    (home / f"keys-{index}").write_bytes(receive(b"|done|"))
+os.read(0, 1)
+"""
+
+
+def keyboard_modes(server, positions):
+    """Check every combination of the five Kitty flags and legacy input."""
+    def read(path, suffix):
+        for _ in range(300):
+            if path.exists() and (data := path.read_bytes()).endswith(suffix):
+                return data
+            time.sleep(.01)
+        raise AssertionError((server, path.name, "no PTY boundary"))
+
+    records = {}
+    with endpoint(server) as lab:
+        info = json.loads(lab("new", "flags", "--json", "--shell=none", "--",
+                              sys.executable, "-I", "-c", NEGOTIATE, str(lab.home),
+                              *(cmd for cmd, _ in MODES)))
+        sid = info["session_id"]
+        bid = info["initial_windows"][0]["block_ids"][0]
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (send, _):
+            send("session.attach", session_id=sid)
+
+            def method(name, **args):
+                return send("block.method", session_id=sid, block_id=bid, method=name, args=args)
+
+            for index, (_, flags) in enumerate(MODES):
+                reply = read(lab.home / f"flags-{index}", b"u")
+                assert reply == f"\x1b[?{flags}u".encode(), (flags, reply)
+                vt = method("format", format="vt", trim=True, extra_kitty_keyboard=True)["content"]
+                assert vt == (f"\x1b[={flags};1u" if flags else ""), (flags, vt)
+                size = 0
+                for mod in MODIFIERS:
+                    parts = [part for key in positions for part in (dict(key=mod + key), dict(text=":|:"))]
+                    size += method("input", parts=parts)["bytes_written"]
+                method("write", data="|done|")
+                raw = read(lab.home / f"keys-{index}", b"|done|").removesuffix(b"|done|")
+                assert len(raw) == size, (flags, len(raw), size)
+                groups = raw.split(b":|:")
+                assert len(groups) == len(MODIFIERS) * len(positions) + 1 and not groups[-1]
+                records[index] = groups[:-1]
+    return records
+
+
 if __name__ == "__main__":
     positions = physical_keys()
     for mode in ("plain", "kitty"):
         reference = exercise(REX, REX, mode, positions)
         pairs = [(REX, SAURUS), (SAURUS, REX), (SAURUS, SAURUS)]
-        if mode == "plain" and os.environ.get("SAURUS_PORTABLE"):
+        if os.environ.get("SAURUS_PORTABLE"):
             pairs.append((SAURUS, os.environ["SAURUS_PORTABLE"]))
         for cli, server in pairs:
             actual = exercise(cli, server, mode, positions)
             for label, expected in reference.items():
                 assert actual[label] == expected, (mode, label, actual[label], expected)
             print(f"{Path(cli).name} → {Path(server).name} matched {len(reference)} {mode} checks, including {len(positions)} keys.")
+
+    expected = keyboard_modes(REX, positions)
+    for server in (SAURUS, os.environ.get("SAURUS_PORTABLE")):
+        if not server:
+            continue
+        actual = keyboard_modes(server, positions)
+        for index, events in expected.items():
+            for i, data in enumerate(events):
+                mod, key = divmod(i, len(positions))
+                assert actual[index][i] == data, (server, MODES[index], MODIFIERS[mod] + positions[key],
+                                                  data, actual[index][i])
+        print(server, "matched Rex across", len(MODES), "keyboard states, including replies, VT captures and",
+              sum(map(len, expected.values())), "key presses with releases.")

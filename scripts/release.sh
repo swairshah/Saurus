@@ -86,6 +86,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   (cd server && CGO_ENABLED=0 go build -o ../.build/portable-cli .)
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_terminal_modes.py
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_input.py
+  SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_send_key.py
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_mouse_desktop.py
   python3 scripts/reverse.py
   python3 scripts/check_remote_latency.py
