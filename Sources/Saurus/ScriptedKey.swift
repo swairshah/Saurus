@@ -60,20 +60,27 @@ struct ScriptedKey {
       "consumed_mods": "", "composing": false,
     ]
   }
+
+  func send(on bridge: Bridge, session: String, block: String) {
+    for action in ["press", "release"] {
+      bridge.send("client.key", [
+        "session_id": session, "block_id": block, "key": payload(action),
+      ], id: UUID().uuidString, keyboard: true)
+    }
+  }
 }
 
 extension Host {
   @discardableResult
-  func sendScriptedKey(_ key: ScriptedKey, to id: String) -> Bool {
+  func sendScriptedKey(_ key: ScriptedKey, to id: String, afterNativeInput surface: Surface? = nil) -> Bool {
     guard let bridge, !id.isEmpty, !closingBlocks.contains(id) else { return false }
     let pane = block?.id == id ? block : sessions.lazy.flatMap(\.tabs).flatMap(\.blocks)
       .first { $0.id == id }
     guard let pane, !pane.session.isEmpty, !pane.onboarding, !pane.exited else { return false }
-    for action in ["press", "release"] {
-      bridge.send("client.key", [
-        "session_id": pane.session, "block_id": id, "key": key.payload(action),
-      ], id: UUID().uuidString, keyboard: true)
+    if let surface {
+      return surface.output.enqueue(key, session: pane.session, via: surface.state)
     }
+    key.send(on: bridge, session: pane.session, block: id)
     return true
   }
 }

@@ -118,17 +118,23 @@ extension Host {
       workspace.show("Too much input while opening the terminal. Pending input was discarded.")
       return
     }
+    var usedGhostty = false
     for event in launch.events {
       switch event {
       case .native(let key):
+        usedGhostty = true
         if key.type == .keyUp { view.keyUp(with: key) } else { view.keyDown(with: key) }
       case .named(let key):
-        sendScriptedKey(key, to: id)
+        guard sendScriptedKey(key, to: id, afterNativeInput: usedGhostty ? surface : nil) else {
+          workspace.show("The terminal could not accept the remaining input.")
+          return
+        }
       case .paste(let change, let plain):
         guard NSPasteboard.general.changeCount == change else {
           workspace.show("The clipboard changed while opening the terminal. Paste cancelled.")
           return
         }
+        usedGhostty = true
         if plain { view.pasteAsPlainText(nil) } else { view.paste(nil) }
       }
     }

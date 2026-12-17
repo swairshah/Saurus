@@ -777,10 +777,7 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
     let bid = try #require(host.block?.id)
     let output = SurfaceOutput()
     func type(_ text: String) {
-      output.send(host.bridge, [
-        "block_id": bid, "method": "write",
-        "args": ["base64": Data(text.utf8).base64EncodedString()],
-      ])
+      output.send(host.bridge, bid, Data(text.utf8))
     }
     try stroke("/", 44, .command)
     type("π")

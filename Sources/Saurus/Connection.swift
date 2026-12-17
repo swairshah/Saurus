@@ -855,6 +855,7 @@ final class Host: Identifiable {
       else { continue }
       mounts.append((id, surface.output, args))
     }
+    var subscribed = false
     SurfaceOutput.mount(
       mounts, waitForSiblings: supportsTabPreparation && !allowPartial ? waitForSplitPanes : nil,
       retry: { [weak self] in self?.mountReadyPanes() }
@@ -868,9 +869,13 @@ final class Host: Identifiable {
       }
       let active = block.flatMap { sizes[$0.id] == nil ? nil : $0.id }
       subscribeReadyPanes(activating: active, sizes: sizes)
-      deliverLaunchInput()
-      workspace?.completeMountedSessionAction(on: self)
+      subscribed = true
     }
+    // Mount locks each output through subscription. Release those locks
+    // before replaying input that needs the same outputs.
+    guard subscribed else { return }
+    deliverLaunchInput()
+    workspace?.completeMountedSessionAction(on: self)
   }
   // Ghostty's IO threads can finish a few milliseconds apart. Let the
   // final callback open the whole group in one trip. A stalled sibling
@@ -1061,6 +1066,7 @@ final class AccessibleTerminal: TerminalInputView {
 final class SurfaceOutput: @unchecked Sendable {
   private let lock = NSLock()
   private var active = true
+  private var queuedKeys = [Data: (key: ScriptedKey, session: String)]()
   private var grid = Grid()
   private var onResize: (@MainActor @Sendable () -> Void)?
 
@@ -1107,14 +1113,32 @@ final class SurfaceOutput: @unchecked Sendable {
     }
     return args
   }
-  func send(_ bridge: Bridge?, _ payload: Object) {
+  // Native keys are encoded asynchronously by Ghostty. A script key still
+  // needs server-side client.key semantics, but must not pass earlier input.
+  // The in-memory backend calls receive_buffer once per nonempty write.
+  // Put a one-use token on that queue and consume it here, before the bridge.
+  @MainActor func enqueue(_ key: ScriptedKey, session: String, via state: TerminalViewState) -> Bool {
+    let token = UUID().uuidString
+    let bytes = Data(token.utf8)
+    lock.withLock { queuedKeys[bytes] = (key, session) }
+    if state.performBindingAction("text:" + token) { return true }
+    lock.withLock { queuedKeys[bytes] = nil }
+    return false
+  }
+
+  func send(_ bridge: Bridge?, _ id: String, _ bytes: Data) {
     lock.withLock {
+      if !queuedKeys.isEmpty, let entry = queuedKeys.removeValue(forKey: bytes) {
+        if active, let bridge { entry.key.send(on: bridge, session: entry.session, block: id) }
+        return
+      }
       guard active else { return }
       // The pane may no longer be watched when pending input reaches the
       // bridge. Preserve its terminal identity across a tab switch.
-      var input = payload
-      input["creator_name"] = "com.superlogical.terminal"
-      bridge?.send("block.method", input, keyboard: true)
+      bridge?.send("block.method", [
+        "block_id": id, "creator_name": "com.superlogical.terminal",
+        "method": "write", "args": ["base64": bytes.base64EncodedString()],
+      ], keyboard: true)
     }
   }
   // AppKit can measure the new view before Ghostty's IO thread has applied
@@ -1224,9 +1248,7 @@ final class Surface {
     let gate = output
     session = InMemoryTerminalSession(
       write: { [weak bridge] bytes in
-        gate.send(
-          bridge,
-          ["block_id": id, "method": "write", "args": ["base64": bytes.base64EncodedString()]])
+        gate.send(bridge, id, bytes)
       },
       resize: { [weak bridge] size in
         gate.resize(bridge, id, size)
