@@ -5,6 +5,69 @@ import (
 	"testing"
 )
 
+func TestUnopenedPaneNotices(t *testing.T) {
+	f := setup(t)
+	id := f.create()
+	f.d.Lock()
+	block := f.d.blocks[id]
+	sid := block.Session
+	f.d.Unlock()
+	write := func() {
+		f.d.Lock()
+		defer f.d.Unlock()
+		f.d.output(block, []byte("private text"))
+	}
+	watch := func(session string, notify bool, blocks ...string) {
+		f.call("saurus.watch", M{"blocks": blocks, "prefetch_session_id": session, "notify_paused": notify})
+	}
+	expectNotice := func() {
+		t.Helper()
+		select {
+		case raw := <-f.p.out:
+			var m M
+			if json.Unmarshal(raw, &m) != nil || len(m) != 2 ||
+				m["type"] != "saurus.background_output" || m["block_id"] != id {
+				t.Fatalf("expected only a pane ID, got %s", raw)
+			}
+		default:
+			t.Fatal("missed a new write in an unopened tab")
+		}
+	}
+	watch(sid, false)
+	write()
+	watch("other", true)
+	write()
+	watch(sid, true)
+	f.terminalFrame("") // Existing output is history.
+	write()
+	expectNotice()
+	watch(sid, true)
+	for range 200 {
+		write()
+	}
+	f.terminalFrame("")
+	f.d.Lock()
+	if block.Owner != "" || len(block.desired) != 0 || block.responders.Load() != 0 || f.p.watch[id] != nil {
+		t.Error("output notification must not acquire a terminal")
+	}
+	f.d.Unlock()
+	watch(sid, true, id)
+	f.terminalFrame("replay")
+	write()
+	f.terminalFrame("output")
+	watch(sid, true)
+	write()
+	expectNotice()
+	f.call("block.close", M{"block_id": id, "undoable": true})
+	write()
+	f.terminalFrame("")
+	f.d.Lock()
+	defer f.d.Unlock()
+	if len(f.p.reportedOutput) != 0 {
+		t.Error("retained a closed pane")
+	}
+}
+
 func TestBackgroundWatch(t *testing.T) {
 	f := setup(t)
 	bid := f.create()

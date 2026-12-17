@@ -60,6 +60,7 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 		b.waiters = nil
 		b.takers = nil
 		for _, peer := range d.peers {
+			delete(peer.reportedOutput, id)
 			if peer.watch[id] != nil {
 				delete(peer.watch, id)
 				delete(peer.background, id)

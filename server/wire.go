@@ -57,6 +57,8 @@ type Peer struct {
 	background     backgroundPanes
 	subscription   *desktopSubscription
 	notifyPaused   bool
+	noticeSession  string
+	reportedOutput map[string]bool
 	offerPreviews  bool
 	nextPreview    time.Time
 	responders     map[string]*Block
@@ -238,6 +240,7 @@ func (d *Server) output(b *Block, data []byte) {
 	var packet []byte
 	for _, p := range d.peers {
 		if p.watch[b.ID] == nil {
+			p.noteUnwatchedOutput(b)
 			continue
 		}
 		if p.deferOutput(b.ID, data) {

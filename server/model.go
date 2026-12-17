@@ -680,6 +680,9 @@ func (d *Server) discard(keys []string) {
 			b.closePlugin()
 			b.kill()
 			delete(d.blocks, k)
+			for _, peer := range d.peers {
+				delete(peer.reportedOutput, k)
+			}
 		}
 	}
 }

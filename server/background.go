@@ -25,6 +25,32 @@ type deferredOutput struct {
 
 type backgroundPanes map[string]backgroundPane
 
+// A tab doesn't need a viewer, scrollback or grid ownership for Close
+// Other Tabs to know that a command has printed something since selection.
+func (p *Peer) watchUnopened(selected string) {
+	if !p.notifyPaused {
+		selected = ""
+	}
+	if p.noticeSession != selected {
+		p.noticeSession, p.reportedOutput = selected, nil
+	}
+	for bid := range p.watch {
+		delete(p.reportedOutput, bid)
+	}
+}
+
+func (p *Peer) noteUnwatchedOutput(b *Block) {
+	if p.noticeSession == "" || p.noticeSession != b.Session || b.held ||
+		b.Placement != "placed" || b.Creator != terminal || p.reportedOutput[b.ID] {
+		return
+	}
+	if p.reportedOutput == nil {
+		p.reportedOutput = make(map[string]bool)
+	}
+	p.reportedOutput[b.ID] = true
+	p.send(encoded(M{"type": "saurus.background_output", "block_id": b.ID}))
+}
+
 func (next backgroundPanes) retain(previous backgroundPanes, selected, sid, bid string) {
 	// Clients that explicitly watch a list without a selected session
 	// expect continuous output for every entry.
