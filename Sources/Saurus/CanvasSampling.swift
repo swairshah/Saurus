@@ -67,7 +67,7 @@ final class CanvasSampler: ObservableObject {
         let read = VTRead(
           host: host, block: id, region: VTRegion(rows: screen.rows),
           current: { [weak sampler] in sampler?.generation == generation }
-        ) { [weak sampler] content in
+        ) { [weak sampler] content, _ in
           guard let sampler else { return }
           if let content {
             screen.read(content)

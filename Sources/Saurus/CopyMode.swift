@@ -21,6 +21,7 @@ struct CopyBuffer {
     let top, columns, page: Int
   }
   var viewport: Viewport { Viewport(id: snapshotID, top: top, columns: columns, page: page) }
+  var formattedHistory: VTRead.History?
   var pendingStyles = [String: ClosedRange<Point>]()
 
   var sample: CopySample { sample(neighbors: false) }
@@ -174,6 +175,7 @@ struct CopyBuffer {
   mutating func resize(columns: Int, rows: Int) {
     guard columns > 0, rows > 0 else { return }
     if self.columns != columns {
+      formattedHistory = nil
       let first = starts[top]
       let caret = logical(cursor)
       let origin = anchor.map(logical)

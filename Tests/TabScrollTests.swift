@@ -634,11 +634,15 @@ private struct ScrollTestTabs: View {
   let first = try #require(large.lines.firstIndex(of: "styled-00000 界界界界界"))
   let middle = first + 8000
   #expect(large.lines[middle] == "styled-08000 界界界界界")
+  #expect(large.lines[last - 1].isEmpty)
+  #expect(large.lines[last - 2].hasSuffix("界 wrap"))
   try press("g", 5)
   try await wait("last colored prompt and first colored history page") {
     ws.copyBuffer?.spans(last).first?.style.ink == .rgb(0x0c2238)
       && ws.copyBuffer?.spans(first).first?.style.ink == .index(1)
   }
+  #expect(ws.copyBuffer?.spans(last - 2).first?.style.ink == .index(5))
+  #expect(ws.copyBuffer?.spans(last - 2).first?.style.italic == true)
   let midStart = ProcessInfo.processInfo.systemUptime
   ws.copyBuffer?.top = middle
   ws.copyBuffer?.cursor = .init(row: middle, col: 0)
@@ -652,6 +656,15 @@ private struct ScrollTestTabs: View {
   print("Middle page in \(Int(elapsed * 1000)) ms")
   #expect(ws.copyBuffer?.selected == selected)
   #expect(ws.copyBuffer?.spans(middle + 1).first?.style.ink == .index(1))
+  // Neither jump hits a decoded style page. The older server already
+  // supplied both regions in the same snapshot as the previous reads.
+  for row in [first + 7500, first + 15_750] {
+    ws.copyBuffer?.top = row
+    ws.copyBuffer?.cursor = .init(row: row, col: 0)
+    try await wait("jump outside the last decoded pages") {
+      ws.copyBuffer?.spans(row).first?.style.ink == .index(1)
+    }
+  }
   try press("q", 12)
   print("Copy Mode kept colors at both ends and in the middle of 16,000 styled rows")
 }

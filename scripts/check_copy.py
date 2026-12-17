@@ -75,6 +75,7 @@ import sys
 sys.stdout.write("\033c")
 for i in range(16000):
     sys.stdout.write("\033[3%dmstyled-%05d 界界界界界\033[0m\n" % (i%3+1,i))
+sys.stdout.write("\033[3;35m" + "W"*242 + "界 wrap\033[0m\n\n")
 sys.stdout.write("\033[38;2;12;34;56mLARGE END\033[0m")
 sys.stdout.flush()
 sys.stdin.readline()

@@ -64,3 +64,53 @@ import Testing
   #expect(host.routes.isEmpty)
   #expect(ws.copyBuffer?.styledPages.isEmpty == true)
 }
+
+@Test @MainActor func copyRegionReusesHistoryUntilResize() async throws {
+  let ws = activityFixture()
+  let host = ws.local
+  host.bridge = Bridge("")
+  let rows = (0..<40).map { "row \($0)" }
+  var buf = CopyBuffer(rows.joined(separator: "\n"), columns: 40)
+  buf.page = 2
+  ws.copyBuffer = buf
+  ws.sampleCopyStyles()
+  let key = try #require(ws.copyBuffer?.pendingStyles.keys.first)
+  let full = rows.map { "\u{1b}[36m\($0)\u{1b}[0m" }.joined(separator: "\r\n")
+  host.routes.removeValue(forKey: key)?(["payload": ["content": full]])
+  func waitForStyle(_ row: Int) async throws {
+    for _ in 0..<100 where ws.copyBuffer?.pendingStyles.isEmpty == false {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(ws.copyBuffer?.spans(row).first?.style.ink == .index(6))
+  }
+  try await waitForStyle(0)
+  #expect(ws.copyBuffer?.formattedHistory != nil)
+  for row in [15, 31, 9, 38, 1] {
+    ws.copyBuffer?.top = row
+    ws.sampleCopyStyles()
+    #expect(host.routes.isEmpty)
+    try await waitForStyle(row)
+  }
+  ws.copyBuffer?.resize(columns: 24, rows: 3)
+  #expect(ws.copyBuffer?.formattedHistory == nil)
+}
+
+@Test @MainActor func copyRegionRefetchesAnExpiredBlobOnce() throws {
+  let ws = activityFixture()
+  let host = ws.local
+  host.bridge = Bridge("")
+  var buf = CopyBuffer("a\nb\nc\nd\ne\nf\ng\nh\ni", columns: 40)
+  buf.page = 1
+  buf.top = 3
+  buf.formattedHistory = .init(blob: 42, total: 17, head: "a\nb\n")
+  ws.copyBuffer = buf
+  ws.sampleCopyStyles(neighbors: false)
+  let blob = try #require(host.routes.keys.first)
+  #expect(ws.copyBuffer?.pendingStyles[blob] == nil)
+  host.routes.removeValue(forKey: blob)?(["error": ["message": "expired"]])
+  let fresh = try #require(host.routes.keys.first)
+  #expect(ws.copyBuffer?.pendingStyles[fresh] != nil)
+  #expect(ws.copyBuffer?.formattedHistory == nil)
+  host.routes.removeValue(forKey: fresh)?(["error": ["message": "offline"]])
+  #expect(host.routes.isEmpty && ws.copyBuffer?.pendingStyles.isEmpty == true)
+}

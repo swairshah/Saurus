@@ -97,15 +97,26 @@ extension Workspace {
     let connection = owner.connectionGeneration
     let key = UUID().uuidString
     copyBuffer?.pendingStyles[key] = sample.coverage
-    let finish: (CopyStyles?) -> Void = { [weak self, weak owner] styles in
+    let cached = snapshot.formattedHistory
+    let finish: (CopyStyles?, VTRead.History?) -> Void = { [weak self, weak owner] styles, history in
       guard let self, let owner, self.host === owner, owner.connectionGeneration == connection,
         self.block?.id == blockID, var current = self.copyBuffer, current.snapshotID == viewport.id,
         current.pendingStyles.removeValue(forKey: key) != nil
       else { return }
-      if let styles { current.remember(styles) }
+      if let styles {
+        current.remember(styles)
+        if current.columns == sample.columns, let history {
+          current.formattedHistory = history
+        }
+      } else if cached != nil {
+        current.formattedHistory = nil
+      }
       self.copyBuffer = current
       if current.viewport != viewport {
         self.sampleCopyStyles()
+      } else if styles == nil && cached != nil {
+        // The stored result may have expired. Reissue this area once.
+        self.sampleCopyStyles(neighbors: neighbors)
       } else if styles == nil && expanded {
         // A trimmed replay can have different absolute row numbers on the
         // server. Retry just the visible rows, relative to the live screen
@@ -121,14 +132,14 @@ extension Workspace {
           && self.block?.id == blockID && self.copyBuffer?.snapshotID == viewport.id
           && self.copyBuffer?.pendingStyles[key] != nil
       }
-    ) { content in
-      guard let content else { return finish(nil) }
+    ) { content, history in
+      guard let content else { return finish(nil, nil) }
       Task { @MainActor in
         let styles = await Task.detached(priority: .userInitiated) { sample.decode(content) }.value
-        finish(styles)
+        finish(styles, history)
       }
     }
-    read.start(args, key: key)
+    read.start(args, key: key, reusing: cached)
   }
 }
 

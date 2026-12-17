@@ -17,7 +17,8 @@ struct VTRegion {
   func extract(_ source: String, part: Part = .complete) -> String? {
     guard rows > 0 else { return nil }
     var text = source
-    let backwards = fromEnd
+    let backwards = part == .complete ? fromEnd : part == .suffix
+    guard backwards || above != nil else { return nil }
     let skip = backwards ? below : (above ?? 0)
     return text.withUTF8 { bytes in
       var start = 0
@@ -42,7 +43,7 @@ struct VTRegion {
         if breaks < rows { return source }
         guard breaks >= skip + rows - 1 else { return nil }
       } else {
-        guard (part == .suffix) == backwards, breaks == skip + rows else { return nil }
+        guard breaks == skip + rows else { return nil }
       }
       return String(decoding: bytes[start..<end], as: UTF8.self)
     }
@@ -59,16 +60,23 @@ final class VTRead {
   private let block: String
   private let region: VTRegion
   private let current: () -> Bool
-  private let finish: (String?) -> Void
+  private let finish: (String?, History?) -> Void
   private var remaining = 10
-  private var blob = 0
-  private var total = 0
-  private var first = ""
+  // Keep at most one prefix and one suffix for this frozen copy. Only
+  // return a History when we saw rows outside the requested area.
+  struct History {
+    let blob: Int?
+    let total: Int
+    var head: String
+    var tail = ""
+  }
+  private var history = History(blob: nil, total: 0, head: "")
+  private var backwards = false
   private var prefix = ""
 
   init(
     host: Host, block: String, region: VTRegion, current: @escaping () -> Bool,
-    finish: @escaping (String?) -> Void
+    finish: @escaping (String?, History?) -> Void
   ) {
     self.host = host
     self.block = block
@@ -77,29 +85,61 @@ final class VTRead {
     self.finish = finish
   }
 
-  func start(_ args: Object, key: String = UUID().uuidString) {
+  func start(_ args: Object, key: String = UUID().uuidString, reusing cached: History? = nil) {
+    if let cached {
+      history = cached
+      return locate()
+    }
     request("format", args, key: key) { [self] reply in
       guard let content = reply["content"] as? String,
         content.utf8.count <= Self.limit
-      else { return finish(nil) }
+      else { return finish(nil, nil) }
       let count = content.utf8.count
-      total = reply["total"] as? Int ?? count
-      if total == count, reply["id"] == nil, reply["eof"] as? Bool != false {
-        return finish(region.extract(content))
-      }
-      guard let id = reply["id"] as? Int, total > count else { return finish(nil) }
-      first = content
-      blob = id
-      if !region.fromEnd, let rows = region.extract(content, part: .prefix) {
-        return finish(rows)
-      }
-      // One 64 KiB suffix fits even after JSON escaping. Only expand
-      // the read if the suffix cuts into the requested rows.
-      if region.fromEnd && total > Self.suffix {
-        page(total - Self.suffix, probe: true)
+      let total = reply["total"] as? Int ?? count
+      let id = reply["id"] as? Int
+      if total == count {
+        guard reply["id"] == nil, reply["eof"] as? Bool != false else { return finish(nil, nil) }
       } else {
-        expand()
+        guard total > count, let id, id > 0 else { return finish(nil, nil) }
       }
+      history = History(blob: id, total: total, head: content)
+      locate()
+    }
+  }
+
+  private func locate() {
+    if history.head.utf8.count == history.total {
+      let rows = region.extract(history.head)
+      let extra = (rows?.utf8.count ?? history.total) < history.total
+      return finish(rows, extra ? history : nil)
+    }
+    // For a jump near the middle, credit the rows we already have at
+    // the start. This avoids a seek and realignment inside a UTF-8 scalar.
+    backwards = region.fromEnd
+    if backwards, let above = region.above, region.below > 0 {
+      var missing = above - region.below
+      for byte in history.head.utf8 where byte == 10 {
+        missing -= 1
+        if missing == 0 {
+          backwards = false
+          break
+        }
+      }
+    }
+    if !backwards, let rows = region.extract(history.head, part: .prefix) {
+      return finish(rows, history)
+    }
+    if backwards, !history.tail.isEmpty,
+      let rows = region.extract(history.tail, part: .suffix)
+    {
+      return finish(rows, history)
+    }
+    // One 64 KiB suffix fits even after JSON escaping. Only expand
+    // the read if the suffix cuts into the requested rows.
+    if backwards && history.total > Self.suffix && history.tail.isEmpty {
+      page(history.total - Self.suffix, probe: true)
+    } else {
+      expand()
     }
   }
 
@@ -107,7 +147,7 @@ final class VTRead {
     _ method: String, _ args: Object, key: String = UUID().uuidString,
     reply: @escaping (Object) -> Void
   ) {
-    guard let host, let bridge = host.bridge else { return finish(nil) }
+    guard let host, let bridge = host.bridge else { return finish(nil, nil) }
     host.routes[key] = { [self] message in
       guard current() else { return }
       reply(message.object("payload"))
@@ -119,28 +159,33 @@ final class VTRead {
   }
 
   private func expand() {
-    let skip = region.fromEnd ? max(0, total - Self.limit) : 0
-    prefix = skip == 0 ? first : ""
+    let skip = backwards ? max(0, history.total - Self.limit) : 0
+    prefix = skip == 0 ? history.head : ""
     page(skip + prefix.utf8.count)
   }
 
   private func page(_ offset: Int, probe: Bool = false) {
+    guard let blob = history.blob else { return finish(nil, nil) }
+    let total = history.total
     let budget = Self.limit - prefix.utf8.count
-    guard remaining > 0, budget > 0 else { return finish(nil) }
+    guard remaining > 0, budget > 0 else { return finish(nil, nil) }
     remaining -= 1
     // max_bytes counts escaped JSON. Once the raw remainder fits, let
     // the server use a full message even for the last few control bytes.
     let encoded = total - offset <= budget ? Self.limit : budget
     request("blob_read", ["id": blob, "offset": offset, "max_bytes": encoded]) { [self] reply in
       let data = reply["data"] as? String
+      if data != nil && (reply["id"] as? Int != blob || reply["total"] as? Int != total) {
+        return finish(nil, nil)
+      }
       // Offsets count unescaped UTF-8 bytes. A suffix can start inside
       // a character. Rex replaces invalid bytes and Saurus rejects them.
       if probe {
-        if reply["id"] as? Int == blob, reply["total"] as? Int == total,
-          reply["eof"] as? Bool == true, let data, data.utf8.count <= budget,
+        if reply["eof"] as? Bool == true, let data, data.utf8.count <= budget,
           let text = region.extract(data, part: .suffix)
         {
-          return finish(text)
+          history.tail = data
+          return finish(text, history)
         }
         return expand()
       }
@@ -149,15 +194,22 @@ final class VTRead {
       {
         return page(offset + 1)
       }
-      guard reply["id"] as? Int == blob, reply["total"] as? Int == total,
-        let data, !data.isEmpty, data.utf8.count <= min(budget, total - offset)
-      else { return finish(nil) }
+      guard let data, !data.isEmpty, data.utf8.count <= min(budget, total - offset)
+      else { return finish(nil, nil) }
       let next = offset + data.utf8.count
       prefix.append(data)
       if next == total {
-        finish(region.extract(prefix, part: next > prefix.utf8.count ? .suffix : .complete))
-      } else if !region.fromEnd, let rows = region.extract(prefix, part: .prefix) {
-        finish(rows)
+        if next == prefix.utf8.count {
+          history.head = prefix
+          history.tail = ""
+          locate()
+        } else {
+          history.tail = prefix
+          finish(region.extract(prefix, part: .suffix), history)
+        }
+      } else if !backwards, let rows = region.extract(prefix, part: .prefix) {
+        history.head = prefix
+        finish(rows, history)
       } else {
         page(next)
       }
