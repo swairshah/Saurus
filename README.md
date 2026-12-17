@@ -286,8 +286,11 @@ Shortcuts keep the arguments you passed to `rex.bind`, even if you reuse that Lu
 
 List server actions with `./dist/saurus actions`. Use `./dist/saurus actions -C CLIENT` for the commands a connected app offers. The final column lists argument names. A trailing `?` marks an optional argument. Add `--json` to see the full schemas.
 
+Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane. Use `pane:process()` to inspect its program or `pane:event{type="paste", text="hello"}` to paste text. The handle stays with that pane when focus changes. If the pane closes or moves to another session, the old handle returns an error. In a CLI script, select a pane with `-b` or look one up by label within the selected session.
+
 ```sh
 ./dist/saurus do -e 'return rex.args' word=hello count=3
+./dist/saurus do -s work -b tests -e 'return assert(rex.block()):process()'
 ./dist/saurus do -e 'return rex.args' --args '{"word":"007","count":3}'
 ./dist/saurus do -s work examples/jobs.lua --json
 ./dist/saurus do --all --for 30s -e 'rex.on("session_created", function(c,e) print(e.session.label) end)'
