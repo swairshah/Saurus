@@ -193,7 +193,7 @@ To see macOS banners from tools that send OSC 9 or OSC 777, enable **Settings �
 
 Enable **Settings → Interface → Show Back and Forward buttons** to put history controls in the sidebar or toolbar. Click to step through visits or press and hold to pick a destination. History remembers the focused pane and zoom, and skips panes that were closed.
 
-Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
+Shift-click a tab in the same session to select the range from the focused tab. Use the sidebar or horizontal tab bar. Drag the selection, use its menu to mute or move the tabs, or press ⌥⌘W to close them. Move the selection with ⌃⇧↑ or ⌃⇧↓ to wrap around either end of the session. ⇧⌘T reopens one tab at a time, starting with the tab that had focus. Click a single tab or press Escape to clear the selection.
 
 Drag a session heading to move its tabs as a group. Drag an individual tab up or down to change its position or move it into another session on the same host. Neighboring rows make room before you drop. A short drag back to the original position leaves the order unchanged. Click the heading to collapse or expand it. Clear the tab filter and leave Activity to use the full list for reordering.
 

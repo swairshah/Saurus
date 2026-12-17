@@ -142,7 +142,7 @@ struct CommandResults {
   @MainActor static func commands(_ choices: [Choice], in ws: Workspace) -> [Choice] {
     let multipleHosts = ws.hosts.count > 1
     let tabs = ws.host.session?.tabs ?? []
-    let position = tabs.firstIndex { $0.id == ws.tab?.id }
+    let selected = ws.tabSelection.flatMap { $0.matches(ws.host) ? $0.ids.count : nil } ?? 1
     let applicable = choices.filter { item in
       switch item.id {
       case "client.palette.toggle": return false
@@ -151,9 +151,8 @@ struct CommandResults {
       case "client.host.disconnect": return ws.hosts.contains { $0 !== ws.local && $0.connected }
       case "client.host.forward_port": return ws.host !== ws.local && ws.host.connected
       case "client.host.close_port_forward": return !PortForwards.shared.items.isEmpty
-      case "client.tab.close_others": return tabs.count > 1
-      case "client.tab.move.backward": return (position ?? 0) > 0
-      case "client.tab.move.forward": return (position ?? tabs.count) + 1 < tabs.count
+      case "client.tab.close_others", "client.tab.move.backward", "client.tab.move.forward":
+        return tabs.count > selected
       default: return true
       }
     }

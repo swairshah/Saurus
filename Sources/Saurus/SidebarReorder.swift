@@ -165,11 +165,15 @@ struct SidebarReorder {
 }
 
 extension Session {
-  func adjacentMove(_ id: String, forward: Bool) -> SidebarReorder.Move? {
-    guard let i = tabs.firstIndex(where: { $0.id == id }),
-      tabs.indices.contains(i + (forward ? 1 : -1))
+  func adjacentMove(_ id: String, forward: Bool, count: Int = 1) -> SidebarReorder.Move? {
+    guard count > 0, count < tabs.count, let i = tabs.firstIndex(where: { $0.id == id }),
+      i <= tabs.count - count
     else { return nil }
-    let anchor = forward ? i + 2 : i - 1
+    // Wrap among insertion positions after lifting the selection. The
+    // server needs an anchor from the original order, outside the range.
+    let slots = tabs.count - count + 1
+    let target = (i + (forward ? 1 : -1) + slots) % slots
+    let anchor = target > i ? target + count : target
     return SidebarReorder.Move(
       id: id, session: self.id, destination: self.id,
       before: tabs.indices.contains(anchor) ? tabs[anchor].id : nil)

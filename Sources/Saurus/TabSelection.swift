@@ -131,13 +131,11 @@ extension Workspace {
     case "client.tab.close_others":
       requestClose(host, session.tabs.filter { !range.ids.contains($0.id) }.map { .tab($0.id) })
     case "client.tab.move.forward", "client.tab.move.backward":
-      guard let index = session.tabs.firstIndex(where: { $0.id == range.ids.first }) else { break }
-      let after = index + range.ids.count
-      if command.hasSuffix(".forward"), after < session.tabs.count {
-        let before = after + 1 < session.tabs.count ? session.tabs[after + 1].id : nil
-        moveRange(range, to: session.id, before: before)
-      } else if command.hasSuffix(".backward"), index > 0 {
-        moveRange(range, to: session.id, before: session.tabs[index - 1].id)
+      if let first = range.ids.first,
+        let move = session.adjacentMove(
+          first, forward: command.hasSuffix(".forward"), count: range.ids.count)
+      {
+        moveRange(range, to: session.id, before: move.before)
       }
     case "client.tab.move_to_next_session", "client.tab.move_to_previous_session":
       let sessions = sidebarSessions(on: host)

@@ -254,8 +254,17 @@ import Testing
 
 @Test func singleTabMoveBoundaries() throws {
   let s = Session(["session_id": "s", "windows": ["a", "b", "c"].map { ["window_id": $0] }])
-  #expect(s.adjacentMove("a", forward: false) == nil)
-  #expect(s.adjacentMove("c", forward: true) == nil)
+  let wrap = try #require(s.adjacentMove("a", forward: false))
+  #expect(wrap.before == nil && wrap.destination == s.id)
+  #expect(s.adjacentMove("c", forward: true)?.before == "a")
+  let range = try #require(s.adjacentMove("a", forward: false, count: 2))
+  #expect(range.before == nil)
+  #expect(s.adjacentMove("b", forward: true, count: 2)?.before == "a")
+  #expect(s.adjacentMove("c", forward: true, count: 2) == nil)
+  #expect(s.adjacentMove("a", forward: true, count: 3) == nil)
+  let single = Session(["session_id": "s", "windows": [["window_id": "a"]]])
+  #expect(single.adjacentMove("a", forward: true) == nil)
+  #expect(single.adjacentMove("a", forward: false) == nil)
   #expect(s.adjacentMove("stale", forward: true) == nil)
   #expect(s.adjacentMove("a", forward: true)?.before == "c")
   #expect(s.adjacentMove("c", forward: false)?.before == "b")
@@ -301,6 +310,13 @@ import Testing
   ws.horizontal = true
   ws.perform("client.tab.move.backward", ["window_id": moved.id])
   try await waitFor("move left") { h.routes.isEmpty && order(source) == tabs.map(\.id) }
+  ws.perform("client.tab.move.backward", ["window_id": moved.id])
+  try await waitFor("wrap left") {
+    h.routes.isEmpty && order(source) == [tabs[1].id, selected.id, moved.id]
+  }
+  ws.perform("client.tab.move", ["window_id": moved.id, "direction": "forward"])
+  try await waitFor("wrap right") { h.routes.isEmpty && order(source) == tabs.map(\.id) }
+  #expect(h.tab?.id == selected.id)
   #expect(ws.transferTab(moved.id, on: h, to: target.id))
   try await waitFor("background transfer") {
     order(target).last == moved.id && order(source) == [tabs[1].id, selected.id]
