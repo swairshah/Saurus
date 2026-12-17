@@ -5,6 +5,30 @@ import (
 	"time"
 )
 
+// Start the data transport and fetch a ticket alongside the view only for
+// a confirmed terminal. A coalesced close and Undo still has a live watch
+// and must go through restoreStreams to retire the old reader first.
+func (d *publicDesktop) prepareUndo(hints, result M) {
+	sid, bid := str(result, "session_id"), str(result, "block_id")
+	terminals := list(hints, "restore_terminals")
+	if sid == "" || bid == "" || sid != str(hints, "restore_session") ||
+		!slices.Contains(terminals, any(bid)) || d.watched[bid] {
+		return
+	}
+	d.cancelUpgrade()
+	d.upgrade, d.prepared, d.preparedAt = d.startTerminalDial(), bid, time.Now()
+	launch := terminalLaunch{session: sid}
+	for _, raw := range terminals {
+		if id, ok := raw.(string); ok && id != "" && id != bid && !d.watched[id] {
+			launch.siblings = append(launch.siblings, id)
+		}
+	}
+	if d.launches == nil {
+		d.launches = map[string]terminalLaunch{}
+	}
+	d.launches[bid] = launch
+}
+
 // Run on the desktop loop after snapshot has joined. The Mac still has
 // the original view, so there will be no mount callback or new watch.
 // Retire stale readers first. Their queued packets carry the old pointer

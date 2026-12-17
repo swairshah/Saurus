@@ -70,6 +70,7 @@ type streamPacket struct {
 
 type terminalLaunch struct {
 	session, cwd string
+	siblings     []string
 }
 
 type paneInspection struct {
@@ -383,7 +384,7 @@ func (d *publicDesktop) readSnapshot(force bool, initial M, layoutFirst bool) (M
 		d.clientID = str(initial, "client_id")
 		initial = obj(initial, "attach_all")
 	}
-	// A creation reply already identifies the shell. Ask for its metadata
+	// A creation or Undo reply identifies the shell. Ask for its metadata
 	// alongside the view, even when the server has not sent a revision yet.
 	var views, metadata controlBatch
 	var keys *controlQuery
@@ -430,6 +431,16 @@ func (d *publicDesktop) readSnapshot(force bool, initial M, layoutFirst bool) (M
 			}
 		}
 		early[bid] = views.inspect(sid, M{"block_id": bid, "creator_name": terminal})
+		// A restored tab can contain several splits. Leave room for
+		// the directory request and validate each reply against the view.
+		for _, other := range launch.siblings {
+			if len(views)+3 >= maxControlBatch {
+				break
+			}
+			if early[other].process == nil {
+				early[other] = views.inspect(sid, M{"block_id": other, "creator_name": terminal})
+			}
+		}
 	}
 	// A shell from the previous launch often finishes starting up just
 	// as the user opens the next tab. Inspect known, changed terminals in
@@ -700,6 +711,15 @@ func launchOptions(method string, params M) M {
 // Start only the transport while the server is creating the shell. Redeem
 // the ticket after AppKit has actually selected and measured this pane.
 func (d *publicDesktop) layoutRequest(method string, params M) (M, error) {
+	if method == "client.undo_close" {
+		// The hints are local to this window. Undo always pops the
+		// server's own stack, which may have expired or changed.
+		result, err := d.request(method, M{})
+		if err == nil {
+			d.prepareUndo(params, result)
+		}
+		return result, err
+	}
 	if method == "saurus.close_empty_session" ||
 		(method == "session.close_window" || method == "block.close") && len(list(params, "last_tab_blocks")) > 0 {
 		return d.closeLastTab(method, params)

@@ -211,7 +211,13 @@ extension Workspace {
       }
       restored(item, h, message.object("payload"))
     }
-    bridge.send("client.undo_close", [:], id: token)
+    // The bridge can inspect these terminals with the restored layout. Only
+    // the server's Undo reply identifies the pane that should receive input.
+    var hints: Object = [:]
+    if h.usesPublicBridge, !item.terminalIDs.isEmpty {
+      hints = ["restore_session": item.sessionID, "restore_terminals": Array(item.terminalIDs)]
+    }
+    bridge.send("client.undo_close", hints, id: token)
   }
 
   private func restored(_ item: ClosedTab, _ h: Host, _ payload: Object, newShell: Bool = false) {
