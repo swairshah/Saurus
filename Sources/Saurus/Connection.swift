@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import GhosttyTerminal
 import SwiftUI
@@ -924,9 +925,38 @@ final class AccessibleTerminal: AppTerminalView {
 final class SurfaceOutput: @unchecked Sendable {
   private let lock = NSLock()
   private var active = true
-  private var parserGrid: (columns: Int, rows: Int)?
+  private var grid = Grid()
   private var onResize: (@MainActor @Sendable () -> Void)?
-  private var lastSize: [String: Int]?
+
+  // Ghostty's IO thread tells us when reflow is complete, but only the
+  // platform view reports cell pixels. Either callback can arrive first.
+  struct Grid {
+    var parser: InMemoryTerminalViewport?
+    var measured: InMemoryTerminalViewport?
+    var sent: [String: Int]?
+
+    func matches(_ args: [String: Int]) -> Bool {
+      guard let parser else { return false }
+      return args["cols"] == Int(parser.columns) && args["rows"] == Int(parser.rows)
+    }
+
+    mutating func nextResize() -> [String: Int]? {
+      guard let parser, let sent else { return nil }
+      let viewport: InMemoryTerminalViewport
+      if let measured, measured.columns == parser.columns, measured.rows == parser.rows,
+        measured.cellWidthPixels > 0, measured.cellHeightPixels > 0
+      {
+        viewport = measured
+      } else {
+        viewport = parser
+      }
+      guard let next = SurfaceOutput.resizeArguments(viewport),
+        SurfaceOutput.needsResize(from: sent, to: next) else { return nil }
+      self.sent = sent.merging(next) { _, new in new }
+      return next
+    }
+  }
+
   var enabled: Bool {
     get { lock.withLock { active } }
     set { lock.withLock { active = newValue } }
@@ -964,9 +994,7 @@ final class SurfaceOutput: @unchecked Sendable {
     var sizes = [String: [String: Int]]()
     for (id, output, args) in mounts {
       output.lock.lock()
-      guard let grid = output.parserGrid,
-        args["cols"] == grid.columns, args["rows"] == grid.rows
-      else {
+      guard output.grid.matches(args) else {
         output.onResize = retry
         continue
       }
@@ -979,7 +1007,7 @@ final class SurfaceOutput: @unchecked Sendable {
       waitForSiblings()
       return
     }
-    for (id, output, args) in mounts where sizes[id] != nil { output.lastSize = args }
+    for (id, output, args) in mounts where sizes[id] != nil { output.grid.sent = args }
     subscribe(sizes)
   }
   static func needsResize(from previous: [String: Int], to next: [String: Int]) -> Bool {
@@ -989,16 +1017,24 @@ final class SurfaceOutput: @unchecked Sendable {
   }
   func resize(_ bridge: Bridge?, _ id: String, _ size: InMemoryTerminalViewport) {
     lock.withLock {
-      parserGrid = (Int(size.columns), Int(size.rows))
+      grid.parser = size
       if let onResize {
         self.onResize = nil
         DispatchQueue.main.async(execute: onResize)
       }
-      guard let args = Self.resizeArguments(size) else { return }
-      guard active, let previous = lastSize, Self.needsResize(from: previous, to: args) else { return }
-      lastSize = previous.merging(args) { _, new in new }
-      bridge?.send("block.method", ["block_id": id, "method": "resize", "args": args])
+      sendResizeIfNeeded(bridge, id)
     }
+  }
+  func measure(_ bridge: Bridge?, _ id: String, _ size: InMemoryTerminalViewport) {
+    lock.withLock {
+      grid.measured = size
+      sendResizeIfNeeded(bridge, id)
+    }
+  }
+  // Hold the output lock through enqueue so the two callbacks cannot swap order.
+  private func sendResizeIfNeeded(_ bridge: Bridge?, _ id: String) {
+    guard active, let args = grid.nextResize() else { return }
+    bridge?.send("block.method", ["block_id": id, "method": "resize", "args": args])
   }
 }
 
@@ -1008,6 +1044,7 @@ final class Surface {
   weak var scroller: TerminalScroller?
   let session: InMemoryTerminalSession
   let state: TerminalViewState
+  private var measurements: AnyCancellable?
   let display = TerminalDisplay()
   var selectionBackground: CGColor?
   var pasteAttachment: ((NSPasteboard, Bool) -> Bool)?
@@ -1036,6 +1073,11 @@ final class Surface {
         gate.resize(bridge, id, size)
       }, suppressesPixelOnlyResizes: false)
     state = TerminalViewState(controller: controller)
+    measurements = state.$surfaceSize.compactMap { $0 }.sink { [weak bridge] size in
+      gate.measure(bridge, id, InMemoryTerminalViewport(
+        columns: size.columns, rows: size.rows,
+        cellWidthPixels: size.cellWidthPixels, cellHeightPixels: size.cellHeightPixels))
+    }
     state.makePlatformView = { [weak self, weak session, weak state] in
       if let view = self?.parkedView {
         self?.parkedView = nil

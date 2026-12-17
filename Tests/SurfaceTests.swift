@@ -73,6 +73,35 @@ import Testing
   #expect(SurfaceOutput.resizeArguments(size) == nil)
 }
 
+@Test func terminalCellPixelsFollowParserReflow() {
+  let initial = InMemoryTerminalViewport(columns: 120, rows: 42, cellWidthPixels: 14, cellHeightPixels: 28)
+  let larger = InMemoryTerminalViewport(columns: 74, rows: 26, cellWidthPixels: 23, cellHeightPixels: 44)
+  let first = InMemoryTerminalViewport(columns: 120, rows: 42)
+  let second = InMemoryTerminalViewport(columns: 74, rows: 26)
+  var grid = SurfaceOutput.Grid(parser: first, measured: initial)
+  #expect(grid.nextResize() == nil)  // No live subscription yet.
+  grid.sent = SurfaceOutput.resizeArguments(initial)
+  #expect(grid.nextResize() == nil)
+
+  // AppKit first. Never resize the PTY while Ghostty still uses the old grid.
+  grid.measured = larger
+  #expect(grid.nextResize() == nil)
+  grid.parser = second
+  #expect(grid.nextResize() == SurfaceOutput.resizeArguments(larger))
+  #expect(grid.nextResize() == nil)
+
+  // IO first. Forward the new grid, then add its measured pixels exactly once.
+  grid.parser = first
+  #expect(grid.nextResize() == ["cols": 120, "rows": 42])
+  grid.measured = initial
+  #expect(grid.nextResize() == SurfaceOutput.resizeArguments(initial))
+  grid.measured?.cellHeightPixels = 29
+  #expect(grid.nextResize()?["cell_height_px"] == 29)
+  grid.measured?.cellWidthPixels = 0
+  #expect(grid.nextResize() == nil)
+  #expect(grid.sent?["cell_height_px"] == 29)
+}
+
 @Test func linkDecisions() throws {
   let app = try #require(URL(string: "test-saurus://example.local/file"))
   let web = try #require(URL(string: "https://example.local/file"))
