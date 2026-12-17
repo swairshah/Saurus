@@ -760,8 +760,10 @@ func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecove
 			// An SSH failure also closes stdin. Only an explicit disconnect
 			// from the desktop should relinquish the server's recovery window.
 			if desktopRecovery && bytes.Equal(msg, []byte(`{"type":"saurus.disconnect"}`)) {
-				gracefulClose(c)
-				done <- io.EOF
+				// Let the caller close the connection after selecting this
+				// result. Otherwise the reader can report our own socket close
+				// as a transport failure before the writer reports success.
+				done <- nil
 				return
 			}
 			if e := c.WriteMessage(websocket.TextMessage, msg); e != nil {
@@ -786,7 +788,9 @@ func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecove
 			}
 		}
 	}()
-	if err := <-done; err != io.EOF {
+	if err := <-done; err == nil {
+		gracefulClose(c)
+	} else if err != io.EOF {
 		return err
 	}
 	return nil
