@@ -52,6 +52,12 @@ local schema={type="object",properties={value={type="string"}}}
 rex.action{name="schema",title="Schema",args=schema,repeats=false,category="",run=function()end}
 schema.properties.value.type="integer"
 rex.action{name="schema",title="Invalid schema",args={type="object",x=function()end},run=function()end}
+rex.action{name="bad-name"}
+rex.action{name="bad",category=42,run=1}
+rex.action{name="bad",run=1,category=42}
+rex.action{name="bad",args=42}
+rex.action{name="bad",run=""}
+rex.action{name="bad",run=function()end}
 """
 
 
@@ -65,7 +71,7 @@ def check(server):
         parsed = json.loads(report.stdout)
         assert not parsed["settings_incomplete"], parsed["diagnostics"]
         lines = [int(row["source"].split(":")[-1]) for row in parsed["diagnostics"]]
-        assert lines == [2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 26, 45], parsed["diagnostics"]
+        assert lines == [2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 26, 45, 46, 47, 48, 49, 50, 51], parsed["diagnostics"]
 
         cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
         with bridge(cmd, lab.env, raw=True) as (call, _):

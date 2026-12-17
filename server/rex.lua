@@ -69,9 +69,6 @@ end
 -- client.keymap and the CLI. The schema guides KEY=VALUE parsing at the caller.
 local argumentTypes={string=true,number=true,integer=true,boolean=true,array=true,object=true,any=true}
 local function argumentSchema(args)
-  if type(args)~="table" then
-    return nil,('field "args" must be a table, got %s'):format(type(args))
-  end
   if args.type~=nil then
     -- Full schemas, like shorthand, belong to the action as registered.
     local json,err=_encode(args)
@@ -103,8 +100,8 @@ local function argumentSchema(args)
   return schema
 end
 local actionOrigins = {}
-local actionFields={name=true,title=true,run=true,description=true,category=true,
-                    keywords=true,args=true,repeats=true}
+local actionFields={name="string",title="string",run="function",description="string",
+                    category="string",keywords="string",args="table",repeats="boolean"}
 local function nonempty(s)
   if s~="" then return s end
 end
@@ -113,32 +110,26 @@ function rex.action(a)
   local at = source()
   local function problem(msg) _diagnostic("error",at,"rex.action: "..msg) end
   if type(a)~="table" then return problem("expected a table, got "..type(a)) end
-  for _,field in ipairs({"name","title","run"}) do
-    local want = field=="run" and "function" or "string"
-    if a[field]==nil or a[field]=="" then
-      return problem(('field %q is required'):format(field))
-    end
-    if type(a[field])~=want then
-      return problem(('field %q must be a %s, got %s'):format(field,want,type(a[field])))
+  -- Validate the fields supplied by the plugin before checking omissions.
+  local unsupported={}
+  for field,value in pairs(a) do
+    if type(field)~="string" then return problem("field names must be strings, got "..type(field)) end
+    local want=actionFields[field]
+    if not want then
+      table.insert(unsupported,field)
+    elseif type(value)~=want then
+      return problem(('field %q must be a %s, got %s'):format(field,want,type(value)))
     end
   end
+  if not nonempty(a.name) then return problem('field "name" is required') end
   if a.name:find(".",1,true) then
     return problem(('action name %q: a dotted name belongs to a client or a block type'):format(a.name))
   end
   if not a.name:match("^[a-z0-9_]+$") then
     return problem(('action name %q must match [a-z0-9_]+'):format(a.name))
   end
-  for _,field in ipairs({"repeats","category","description","keywords"}) do
-    local kind=field=="repeats" and "boolean" or "string"
-    if a[field]~=nil and type(a[field])~=kind then
-      return problem(('field %q must be a %s, got %s'):format(field,kind,type(a[field])))
-    end
-  end
-  local unsupported={}
-  for field in pairs(a) do
-    if type(field)~="string" then return problem("field names must be strings, got "..type(field)) end
-    if not actionFields[field] then table.insert(unsupported,field) end
-  end
+  if not nonempty(a.title) then return problem('field "title" is required') end
+  if not a.run then return problem('field "run" is required') end
   local schema,err
   if a.args~=nil then
     schema,err=argumentSchema(a.args)
