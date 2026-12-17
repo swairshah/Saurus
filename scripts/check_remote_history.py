@@ -2,6 +2,7 @@
 
 import argparse
 from base64 import b64decode
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import subprocess
@@ -9,19 +10,23 @@ import sys
 import time
 
 from check_remote_latency import delayed
-from check_rex_desktop import wait_for
+from check_rex_desktop import desktop, wait_for
+from check_session_traffic import Meter, metered_profile
 from compare import REX, ROOT, SAURUS, endpoint
 from reverse import bridge
 
 
 HISTORY = r"""
-import os, sys, tty
+import os, sys, time, tty
 
 tty.setraw(0)
 for i in range(int(sys.argv[1])):
     os.write(1, ("%06d " % i + "0123456789abcdef" * 4 + "\r\n").encode())
 os.write(1, b"LASTLOG>")
 while key := os.read(0, 1):
+    if len(sys.argv) == 3:
+        with open(sys.argv[2], "ab", buffering=0) as log:
+            log.write(("%f " % time.monotonic()).encode() + key + b"\n")
     os.write(1, key)
 """
 
@@ -56,11 +61,71 @@ def check(server, count):
             print(next(line for line in proc.stdout.splitlines() if line.startswith("History viewport")), flush=True)
 
 
+def packaged(reference):
+    """Use the same action queue and actual history delivery on each Mac app."""
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(REX))
+        meter = Meter()
+        address = stack.enter_context(delayed(lab, 0, meter=meter))
+        local = metered_profile(stack, lab, primary=True, address=address)
+        sessions = []
+        for i in range(4):
+            path = lab.home / f"received-{i}"
+            path.touch()
+            created = json.loads(lab("new", f"Log{i}", "--shell=none", "--json", "--",
+                                     sys.executable, "-I", "-c", HISTORY, "20000", str(path)))
+            sessions.append((created["session_id"], created["initial_windows"][0]["block_ids"][0], path))
+        for _, bid, _ in sessions:
+            wait_for("history generation", lambda: "LASTLOG>" in lab("capture", "-b", bid, "--trim"), 20)
+        client = stack.enter_context(desktop(local, reference, relay_pids=meter,
+                                             fresh=reference, test_actions=reference))
+
+        def owner(bid):
+            return json.loads(lab("block", "call", "size", "-b", bid)).get("owner")
+
+        first = wait_for("active terminal", lambda: next((s for s in sessions if owner(s[1]) == client), None), 15)
+        sessions.remove(first)
+        send, _ = stack.enter_context(bridge([SAURUS, "-S", lab.address, "--autostart=false"], local.env, raw=True))
+        time.sleep(1.6)
+        for key, (sid, bid, path) in zip("abc", sessions):
+            assert not owner(bid)
+            before = meter.data()[1]
+            start = time.monotonic()
+            select = send.start("client.perform", client_id=client, action="session.select",
+                                args={"session_id": sid})
+            # Anchor the key to the start of actual transfer, independent of
+            # when each app acknowledges the selection.
+            while meter.data()[1] - before < 100 * 1024:
+                if time.monotonic() - start > 5:
+                    raise TimeoutError("missing terminal history")
+                time.sleep(.001)
+            delivery = time.monotonic()
+            time.sleep(.055)
+            typed = time.monotonic()
+            send("client.perform", client_id=client, action="pane.send_key", args={"key": key})
+            send.finish(select)
+            wait_for("missing input", lambda: path.stat().st_size)
+            received, actual = path.read_text().split()
+            assert actual == key and owner(bid) == client
+            print("Rex" if reference else "Saurus", key,
+                  f"selection to first 100 KiB {(delivery - start) * 1000:.1f} ms, "
+                  f"scripted key to PTY {(float(received) - typed) * 1000:.1f} ms", flush=True)
+            time.sleep(.15)
+        assert not first[2].read_bytes()
+        for key, (_, _, path) in zip("abc", sessions):
+            assert path.read_text().split()[1:] == [key]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--desktop", action="store_true", help="compare packaged Saurus and Rex on Rex Server")
     args = parser.parse_args()
     for _ in range(args.repeat):
+        if args.desktop:
+            packaged(False)
+            packaged(True)
+            continue
         for executable in (REX, SAURUS):
             for lines in (8000, 20000):
                 check(executable, lines)
