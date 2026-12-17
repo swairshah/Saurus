@@ -169,6 +169,40 @@ def check():
             assert median(samples) < rtt * 3, samples
 
 
+def input_during_path_lookup():
+    # Quick Look can request up to 24 folders from the same viewport. Typing
+    # must not wait for a round trip per folder, even when one is missing.
+    rtt = .12
+    with endpoint(REX) as lab, delayed(lab, rtt) as address:
+        folders = [f"folder-{i}" for i in range(12)]
+        for name in folders[1:]:
+            (lab.home / name).mkdir()
+            (lab.home / name / (name + ".txt")).touch()
+        session = json.loads(lab("new", "Lookup", "--json", "--cwd", str(lab.home),
+                                 "--shell=none", "--", "/bin/sh", "-c",
+                                 "stty raw -echo; printf ready; exec /bin/cat"))
+        bid = session["initial_windows"][0]["block_ids"][0]
+        with bridge([SAURUS, "-S", address], lab.env) as (send, until):
+            send("saurus.subscribe", label="Path lab")
+            until(lambda m: m["type"] == "state")
+            send("saurus.watch", blocks=[bid])
+            until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            start = time.monotonic()
+            reads = [send.start("block.method", block_id=bid, method="list_dir",
+                                args=dict(path=name, files=True, limit=2000)) for name in folders]
+            key = send.start("block.method", block_id=bid, method="write", args={"data": "k"})
+            echoed = until(lambda m: m["type"] == "output" and m["block_id"] == bid)
+            elapsed = time.monotonic() - start
+            assert b64decode(echoed["data"]) == b"k" and send.finish(key)["bytes_written"] == 1
+            assert send.finish(reads[0])["status"] == "missing"
+            for name, token in zip(folders[1:], reads[1:]):
+                result = send.finish(token)
+                assert result["status"] == "ok" and result["entries"] == [
+                    dict(name=name + ".txt", file=True)], result
+            print(f"Key echo behind {len(reads)} directory reads at 120 ms RTT: {elapsed:.3f}s", flush=True)
+            assert elapsed < 4 * rtt
+
+
 def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
     # One server and the same terminal state for each helper. Preflight
     # each executable so first-run macOS checks don't count as network time.
@@ -1296,6 +1330,7 @@ wait(b"x")
 
 if __name__ == "__main__":
     check()
+    input_during_path_lookup()
     many_sessions(count=1)
     many_sessions()
     many_sessions(restore=True)

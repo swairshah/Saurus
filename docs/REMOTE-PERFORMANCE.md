@@ -275,6 +275,10 @@ These are single runs of the same Mac client with different helpers. The check p
 
 The helper sends compatible requests in order without waiting for each reply. A second run moved 35 tabs across the helper’s 32-request limit. On Rex Server the two reorders took 417 and 436 ms, and the two transfers took 692 and 677 ms. Both servers kept all 39 original processes. The server still processes one request per tab. Disconnecting partway through a move can leave only some tabs transferred.
 
+## Typing during Quick Look
+
+On a private Rex Server with 120 ms of simulated round-trip latency, we requested 12 directory listings and immediately sent a key to a terminal running `cat`. Echo took 1.838 s when the bridge waited for each reply in turn and 0.139 s when it sent the bounded reads together. These are single runs. The [test](../scripts/check_remote_latency.py) also checks the reply for each folder, including one missing folder, and the byte count for the key.
+
 ## Reproduce on macOS
 
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.

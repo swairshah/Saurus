@@ -1435,12 +1435,15 @@ func (d *publicDesktop) listen(bid string, stream *terminalStream) {
 	}()
 }
 
-// Size queries and bounded VT previews (copy mode and Canvas) are
-// independent reads. A late preview must not hold the user's next key.
+// A late preview must not hold the user's next key. The path picker
+// and Quick Look can send many independent reads for a single pane.
 func desktopRead(p M) bool {
 	switch str(p, "method") {
 	case "size":
 		return true
+	case "list_dir":
+		limit := num(obj(p, "args"), "limit", 0)
+		return str(p, "block_id") != "" && limit > 0 && limit <= 2000
 	case "format":
 		a := obj(p, "args")
 		limit := num(a, "max_bytes", 0)

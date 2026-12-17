@@ -38,17 +38,21 @@ func TestCoalesceQueuedTerminalWrites(t *testing.T) {
 	}
 }
 
-func TestDesktopReadsOnlyPipelineBoundedCaptures(t *testing.T) {
+func TestDesktopReadsOnlyPipelineBoundedQueries(t *testing.T) {
 	area := M{"from": M{"tag": "screen", "y": 20}, "to": M{"tag": "screen", "y": 70}}
 	capture := func(args M) M {
 		return M{"block_id": "block:demo", "method": "format", "args": args}
 	}
-	if !desktopRead(M{"method": "size"}) || !desktopRead(capture(M{
+	list := func(limit float64) M {
+		return M{"block_id": "block:demo", "method": "list_dir", "args": M{"limit": limit}}
+	}
+	if !desktopRead(M{"method": "size"}) || !desktopRead(list(2000)) || !desktopRead(capture(M{
 		"format": "vt", "max_bytes": float64(512 << 10), "area": area,
 	})) {
 		t.Fatal("viewport reads would stall input")
 	}
 	for _, p := range []M{
+		list(0), list(-1), list(2001), {"method": "list_dir", "args": M{"limit": 500.0}},
 		capture(M{"format": "vt", "area": area}),
 		capture(M{"format": "vt", "max_bytes": float64(1024)}),
 		capture(M{"format": "vt", "max_bytes": float64(1 << 20), "area": area}),
