@@ -4,6 +4,28 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func horizontalTabsShareTheStripBeforeScrolling() {
+  // In a 1098 pt window the tab strip runs from x=136 to x=980.
+  let available: CGFloat = 844
+  for fill in [false, true] {
+    func width(_ count: Int) -> CGFloat {
+      HorizontalTabs.width(available: available, count: count, fill: fill)
+    }
+    #expect(width(0) == 0)
+    #expect(width(1) == (fill ? 844 : 240))
+    #expect(width(3) == (fill ? CGFloat(842) / 3 : 240))
+    #expect(width(4) == 210.25)
+    #expect(width(13) == 64)
+    #expect(width(14) == 64)
+    for count in 4...13 {
+      let total = width(count) * CGFloat(count) + HorizontalTabs.gap * CGFloat(count - 1)
+      #expect(abs(total - available) < 0.01)
+    }
+    #expect(HorizontalTabs.width(available: 396, count: 6, fill: fill) == CGFloat(391) / 6)
+    #expect(HorizontalTabs.width(available: 396, count: 7, fill: fill) == 64)
+  }
+}
+
 // Load the real title bar and pane header in a private window. The position
 // of each native control is measured in window coordinates, not local frames.
 @Test @MainActor func windowControlAlignment() async throws {

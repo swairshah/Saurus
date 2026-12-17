@@ -281,32 +281,24 @@ struct TabRow: View {
     ws.host === h && (ws.tab?.id == tab.id || ws.rangeIncluding(h, tab.id) != nil)
   }
   var title: TerminalTitle { ws.displayTitle(tab) }
-  var naturalWidth: CGFloat {
-    let text = title
-    let label = text.path.isEmpty ? text.name : text.name + " " + text.path
-    let size = (label as NSString).size(withAttributes: [
-      .font: NSFont.systemFont(ofSize: grid.font, weight: .medium)
-    ])
-    let icon: CGFloat = ws.metric("interface.tabs.count") > 0 && !tab.iconBlocks.isEmpty ? 27 : 0
-    return min(240, max(90, ceil(size.width) + icon + 24))
-  }
   var appearance: some View {
     let indicator = ws.tabIndicator(h, tab)
     let trailing = ws.trailingActivity(h, tab)
     let animate = !lifted && !reordering && ws.animatedAttention(trailing, on: h, reduceMotion: reduceMotion)
-    return HStack(spacing: 7 * grid.scale) {
-      let icons = tab.iconBlocks
-      let maximum = max(0, Int(ws.metric("interface.tabs.count")))
-      TabIconStack(count: min(maximum, icons.count)) { index in
+    let icons = tab.iconBlocks
+    let count = min(max(0, Int(ws.metric("interface.tabs.count"))), icons.count)
+    let iconWidth = horizontalBar ? 24 : 20 * grid.scale
+    return HStack(spacing: horizontalBar ? 8 : 7 * grid.scale) {
+      TabIconStack(count: count) { index in
         let icon = icons[index]
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
       }.scaleEffect(grid.scale)
         .modifier(AttentionBounce(enabled: animate, scale: grid.scale))
         .frame(
-          width: maximum > 0 && !icons.isEmpty ? 20 * grid.scale : indicator == nil ? nil : 8 * grid.scale,
+          width: count > 0 ? iconWidth : indicator == nil ? nil : 8 * grid.scale,
           height: 22 * grid.scale
         )
-        .overlay(alignment: maximum > 0 ? .topTrailing : .center) {
+        .overlay(alignment: count > 0 ? .topTrailing : .center) {
           if let indicator {
             ProgramIndicator(reason: indicator, dark: ws.dark,
                              background: selected ? ws.selectedTab : ws.tabStrip, scale: grid.scale)
@@ -323,7 +315,7 @@ struct TabRow: View {
               ws.ink.opacity(selected ? 0.60 : 0.42)))
             .fixedSize(horizontal: true, vertical: false)
         }
-      }.clipped()
+      }.clipped().padding(.leading, count == 0 && indicator == nil ? 4 : 0)
     }
     .font(.system(size: grid.font, weight: .medium))
     .lineLimit(1)

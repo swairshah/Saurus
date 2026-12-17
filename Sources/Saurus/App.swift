@@ -367,6 +367,51 @@ struct IconButton: View {
     }.buttonStyle(.plain).onHover { hover = $0 }.help(title).accessibilityLabel(title)
   }
 }
+struct HorizontalTabs: View {
+  @ObservedObject var ws: Workspace
+  static let gap: CGFloat = 1
+
+  // Reserve a full hit target even when the strip needs to scroll. Keep the
+  // same width for every tab so a new process title can't move its neighbours.
+  static func width(available: CGFloat, count: Int, fill: Bool) -> CGFloat {
+    guard count > 0 else { return 0 }
+    let share = (available - CGFloat(count - 1) * gap) / CGFloat(count)
+    return max(64, fill ? share : min(240, share))
+  }
+
+  var body: some View {
+    let tabs = ws.host.session?.tabs ?? []
+    let selected = Set(ws.tabSelection?.ids ?? [ws.tab?.id].compactMap { $0 })
+    GeometryReader { geo in
+      let width = Self.width(
+        available: geo.size.width, count: tabs.count, fill: ws.enabled("interface.tab_behavior.fill"))
+      ScrollViewReader { reader in
+        ScrollView(.horizontal) {
+          HStack(spacing: Self.gap) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+              TabRow(ws: ws, h: ws.host, tab: tab, horizontalBar: true)
+                .frame(width: width)
+                .overlay(alignment: .leading) {
+                  if index > 0, !selected.contains(tab.id), !selected.contains(tabs[index - 1].id) {
+                    Rectangle().fill(ws.ink.opacity(0.15)).frame(width: Self.gap, height: 18)
+                      .offset(x: -Self.gap).allowsHitTesting(false)
+                  }
+                }
+                .id(tab.id)
+            }
+          }
+        }.scrollIndicators(.hidden).scrollClipDisabled()
+          .onChange(of: ws.tab?.id, initial: true) { _, id in
+            if let id { reader.scrollTo(id) }
+          }
+          .onChange(of: geo.size.width) { _, _ in
+            if let id = ws.tab?.id { reader.scrollTo(id) }
+          }
+      }
+      .mask(Rectangle().padding(.vertical, -8))
+    }.frame(height: 30)
+  }
+}
 struct TopBar: View {
   @ObservedObject var ws: Workspace
   var body: some View {
@@ -385,25 +430,7 @@ struct TopBar: View {
       }
       if ws.showsHistoryButtons && (ws.horizontal || !ws.sidebar) { HistoryButtons(ws: ws) }
       if ws.horizontal {
-        GeometryReader { geo in
-          let count = CGFloat(max(1, ws.host.session?.tabs.count ?? 1))
-          let width = max(90, (geo.size.width - 2 * (count - 1)) / count)
-          ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-              HStack(spacing: 2) {
-                ForEach(ws.host.session?.tabs ?? []) { t in
-                  let row = TabRow(ws: ws, h: ws.host, tab: t, horizontalBar: true)
-                  row.frame(width: ws.enabled("interface.tab_behavior.fill") ? width : row.naturalWidth)
-                    .id(t.id)
-                }
-              }
-            }.scrollIndicators(.hidden).scrollClipDisabled()
-              .onChange(of: ws.tab?.id, initial: true) { _, id in
-                if let id { reader.scrollTo(id) }
-              }
-          }
-          .mask(Rectangle().padding(.vertical, -8))
-        }.frame(height: 30)
+        HorizontalTabs(ws: ws).padding(.trailing, 9)
       } else {
         Spacer()
       }
