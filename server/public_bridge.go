@@ -1698,6 +1698,17 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
+			// An addressed reply completes a server-initiated call. Rex
+			// queues the next action behind it, so do not wait for a
+			// display snapshot or a pane activation to finish first.
+			if method == "client.reply" && str(p, "call_id") != "" {
+				id, err := d.sendControl("desktop:", method, p)
+				if err != nil {
+					return err
+				}
+				pending[id] = msg["id"]
+				continue
+			}
 			// Explicitly addressed input messages share Rex's ordered queue
 			// with client.action writes. Do not wait a round trip per event
 			// or resolve the pane again after a tab switch.

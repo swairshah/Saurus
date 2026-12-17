@@ -34,8 +34,8 @@ func (q *controlQuery) receive(reply M) {
 	q.result = obj(reply, "payload")
 }
 
-// Only the desktop input path can write while a refresh is in progress.
-// Its replies go to desktop, separate from batch results on responses.
+// Desktop input and client replies may be sent while a refresh is in
+// progress. Their acknowledgements stay separate from batch results.
 func (r *publicClient) sendControl(prefix, method string, params M) (string, error) {
 	return r.sendRequest(prefix, method, params, nil)
 }

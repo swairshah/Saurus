@@ -184,8 +184,9 @@ def rapid(helper, *, hold, interval=.060):
     with endpoint(REX) as lab, delayed(lab, .120, reply_gate=gate, meter=meter) as address:
         tabs = [job(lab, f"Tab{i}", screen="alternate") for i in range(4)]
         ids = [bid for _, bid, _ in tabs]
-        with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
-            send("saurus.subscribe")
+        with ExitStack() as stack:
+            send, until = stack.enter_context(bridge([helper, "-S", address, "--autostart=false"], lab.env))
+            send("saurus.subscribe", label="Rapid returns")
             for i, (sid, bid, _) in enumerate(tabs):
                 grid = dict(cols=84+i, rows=30+i, cell_width_px=9, cell_height_px=18)
                 send("saurus.watch", blocks=ids[:i+1], visible_blocks=[bid],
@@ -194,6 +195,15 @@ def rapid(helper, *, hold, interval=.060):
             send("saurus.state")
             requests, typed = [], []
             if hold:
+                controller, _ = stack.enter_context(bridge(
+                    [helper, "-S", lab.address, "--autostart=false"], lab.env, raw=True))
+                clients = controller("client.list")["clients"]
+                target = next(c["client_id"] for c in clients if c["info"].get("label") == "Rapid returns")
+                action = controller.start("client.perform", client_id=target, action="session.select",
+                                          args={"session_id": tabs[-2][0]}, timeout_ms=3000)
+                event = until(lambda m: m["type"] == "event" and
+                              m["payload"]["type"] == "client_perform_requested")
+                call_id = event["payload"]["payload"]["call_id"]
                 gate.clear()
             try:
                 for i, (sid, bid, _) in enumerate(tabs[:-1]):
@@ -206,6 +216,10 @@ def rapid(helper, *, hold, interval=.060):
                     if i < 2:
                         time.sleep(interval)
                 if hold:
+                    # A script can submit its next action as soon as the app
+                    # replies, even though the final display is still blocked.
+                    reply_id = send.start("client.reply", call_id=call_id, result=None)
+                    assert controller.finish(action)["performed_by"] == target
                     wait_for("typing waited for a previous display",
                              lambda: all(path.read_bytes() for _, _, path in tabs[:-1]), seconds=2)
             finally:
@@ -216,6 +230,8 @@ def rapid(helper, *, hold, interval=.060):
                 msg = until(lambda m: m["type"] in ("replay", "output") and m["block_id"] == last)
                 frame += b64decode(msg["data"])
             echo = round(1000 * (time.monotonic() - typed[-1]))
+            if hold:
+                send.finish(reply_id)
             for index, request in enumerate(requests):
                 reply = send.finish(request)
                 if index % 4 == 3:
