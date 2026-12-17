@@ -10,6 +10,8 @@ from compare import REX, SAURUS, endpoint
 # The helper is resolved once per VM. An action can lazily load more files
 # after the original script has returned, even from a different directory.
 ENTRY = '''
+assert(_context == nil and _keys == nil and _rpc == nil)
+_context, _keys, _rpc = "plugin context", {"key"}, "custom"
 local first = require("helper")
 local function describe()
   assert(first == require("helper"))
@@ -18,6 +20,7 @@ local function describe()
   return {root=first.name, nested=nested, path=package.path, source=first.source}
 end
 rex.action{name="describe",title="Describe",run=function()
+  assert(_context == "plugin context" and _keys[1] == "key" and _rpc == "custom")
   assert(require("lazy") == first.name)
   return describe()
 end}
@@ -25,6 +28,8 @@ return describe()
 '''
 
 INLINE = '''
+assert(_script_log == nil and _end_script == nil and _drain == nil)
+_drain = 42
 local ok, why = pcall(require, "helper")
 assert(not ok and why:find("package.path is empty",1,true))
 assert(not pcall(require, "ambient"))

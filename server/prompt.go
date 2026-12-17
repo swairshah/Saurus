@@ -343,7 +343,7 @@ func (r *Runtime) canPark(L *lua.LState) bool { return L == r.L && L != r.root }
 
 func (r *Runtime) park(L *lua.LState) func() {
 	frame, peer, work := r.frame, r.peer, r.work
-	L.CallByParam(lua.P{Fn: L.GetGlobal("_save_context"), NRet: 1})
+	L.CallByParam(lua.P{Fn: r.api.RawGetString("_save_context"), NRet: 1})
 	restore := L.Get(-1)
 	L.Pop(1)
 	if frame != nil {

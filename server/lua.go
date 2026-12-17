@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -25,6 +24,7 @@ type Runtime struct {
 	loading      bool
 	plugins      map[string]pluginSpec
 	root         *lua.LState
+	api          *lua.LTable
 	frame        *actionFrame
 	scriptMode   bool
 	scriptCaller *Peer
@@ -160,11 +160,27 @@ func (r *Runtime) invoke(name string, args ...any) (result any, err error) {
 	for _, arg := range args {
 		vals = append(vals, toLua(L, arg))
 	}
-	if e := L.CallByParam(lua.P{Fn: L.GetGlobal(name), NRet: 1, Protect: true}, vals...); e != nil {
+	if e := L.CallByParam(lua.P{Fn: r.api.RawGetString(name), NRet: 1, Protect: true}, vals...); e != nil {
 		return nil, e
 	}
 	return fromLua(L.Get(-1), 0), nil
 }
+
+// Keep the two embedded libraries in their own namespace. User modules
+// can define globals like _keys and _context without replacing dispatch.
+func (r *Runtime) loadLibrary(code, name string) error {
+	chunk, err := r.L.Load(strings.NewReader(code), name)
+	if err != nil {
+		return err
+	}
+	r.L.SetFEnv(chunk, r.api)
+	return r.L.CallByParam(lua.P{Fn: chunk, Protect: true})
+}
+
+func (r *Runtime) register(name string, f lua.LGFunction) {
+	r.api.RawSetString(name, r.L.NewFunction(f))
+}
+
 func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, "") }
 func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
@@ -173,7 +189,9 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	ctx, cancel := context.WithCancel(context.Background())
 	L.SetContext(ctx)
 	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, stop: ctx.Done(), cancel: cancel}
-	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
+	r.api = L.NewTable()
+	L.Get(lua.GlobalsIndex).(*lua.LTable).ForEach(r.api.RawSet)
+	register := r.register
 	register("_encode", encodeLua)
 	register("_block_handle", r.luaBlockHandle)
 	register("_setting", r.setResume)
@@ -190,7 +208,6 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 		e := json.Unmarshal([]byte(L.CheckString(1)), &v)
 		return push(L, v, e)
 	})
-	register("_sleep", func(L *lua.LState) int { time.Sleep(time.Duration(float64(L.CheckNumber(1)) * 1e9)); return 0 })
 	register("_servers", func(L *lua.LState) int {
 		if r.frame == nil {
 			return push(L, []string{}, nil)
@@ -220,9 +237,11 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	register("_start", func(L *lua.LState) int { return r.runProcess(L, true, false) })
 	register("_session_exec", func(L *lua.LState) int { return r.runProcess(L, false, true) })
 	register("_prompt", r.promptLua)
-	if e := L.DoString(bootstrap); e != nil {
+	if e := r.loadLibrary(bootstrap, "rex.lua"); e != nil {
 		panic(e)
 	}
+	L.SetGlobal("rex", r.api.RawGetString("rex"))
+	L.SetGlobal("saurus", r.api.RawGetString("rex"))
 	// Only a file opened by this process supplies a module root. In
 	// particular, script names in RPC payloads are display names, not paths.
 	pkg := L.GetGlobal("package").(*lua.LTable)

@@ -18,7 +18,6 @@ function _keys()
 end
 local ctx, queue = {}, {}
 rex = { json={encode=_encode,decode=_decode}, ui={}, layout={}, args={} }
-saurus = rex
 function io.popen() error("io.popen is unavailable, use rex.exec instead",2) end
 function os.execute() error("os.execute is unavailable, use rex.exec instead",2) end
 function _context(c, args, contextOnly)

@@ -25,11 +25,11 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		}
 		return 0
 	}
-	L.SetGlobal("_script_log", L.NewFunction(setLog))
+	r.register("_script_log", setLog)
 	started := time.Now()
 	stopped := false
 	code := 0
-	set := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
+	set := r.register
 	if cmd != nil {
 		set("_script_notice", func(L *lua.LState) int {
 			r.scriptLog(L.CheckString(1))
@@ -119,14 +119,15 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		}
 		return 0
 	})
-	if e := L.DoString(scriptLibrary); e != nil {
+	L.SetGlobal("print", r.api.RawGetString("print"))
+	if e := r.loadLibrary(scriptLibrary, "scripts.lua"); e != nil {
 		return nil, e
 	}
 	chunk, loadError := L.Load(strings.NewReader(str(p, "script")), first(str(p, "script_name"), "-e"))
 	if loadError != nil {
 		return nil, loadError
 	}
-	L.SetGlobal("__script", chunk)
+	r.api.RawSetString("__script", chunk)
 	if !flag(p, "all", false) {
 		r.eventSession = str(ctx, "session_id")
 	}
