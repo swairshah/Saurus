@@ -76,6 +76,7 @@ struct ShortcutBindings {
   // Preserve declaration order in the editor, but keep a one-stroke
   // shortcut visible in menus and hints when a sequence is added.
   private(set) var preferredKeys = [String: String]()
+  private var paletteKeys = [String: String]()
   private var alternatives = [String: [String]]()
   private var paths = [String: ShortcutSequence]()
   private(set) var applied = [ShortcutEdit: Binding]()
@@ -261,6 +262,7 @@ struct ShortcutBindings {
       definitions[target, default: []].append(
         Binding(action: original.action, args: original.args, order: order))
     }
+    paletteKeys = Self.paletteLabels(definitions, hiding: hiddenDefaults)
     // A removal suppresses just the corresponding key, never its children.
     let winners = definitions.compactMap { path, bindings in bindings.last.map { (path, $0) } }
       .sorted { $0.1.order < $1.1.order }
@@ -343,6 +345,41 @@ struct ShortcutBindings {
         preferredKeys[id] = single
       }
     }
+  }
+
+  // Rex's palette lists configured shortcuts even when a newer binding or
+  // a sequence prefix takes the key. Menus and the recorder need live keys.
+  private static func paletteLabels(
+    _ definitions: [ShortcutSequence: [Binding]], hiding hidden: Set<String>
+  ) -> [String: String] {
+    var singles = [String: String]()
+    var sequences = [String: String]()
+    func removed(_ key: String) -> Bool {
+      definitions[ShortcutSequence(keys: [key])]?.first?.action.isEmpty == true
+    }
+    for command in commands where !command.key.isEmpty && !removed(command.key) {
+      if command.key == directoryKey && hidden.contains(command.id) { continue }
+      singles[command.id] = command.key
+    }
+    for (key, id) in aliases where !removed(key) {
+      if id == "client.font.increase" && singles[id] != nil { continue }
+      singles[id] = key
+    }
+    let configured = definitions.filter { $0.key.mode.isEmpty }
+      .flatMap { path, rows in rows.map { (path, $0) } }
+      .sorted { $0.1.order < $1.1.order }
+    for (path, binding) in configured where !binding.action.isEmpty {
+      if path.keys.count == 1 {
+        singles[binding.action] = path.chord
+      } else {
+        sequences[binding.action] = path.chord
+      }
+    }
+    return singles.merging(sequences) { single, _ in single }
+  }
+
+  func paletteKey(for id: String) -> String? {
+    paletteKeys[id] ?? displayKey(for: id)
   }
 
   func keys(for id: String) -> [String] {

@@ -48,7 +48,7 @@ struct CommandPaletteView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                         .padding(.top, 6).accessibilityAddTraits(.isHeader)
                     }
-                    let key = row.isNewSession ? keys.displayKey(for: "session.new") : row.choice.flatMap { keys.displayKey(for: $0.id) }
+                    let key = row.isNewSession ? keys.paletteKey(for: "session.new") : row.choice.flatMap { keys.paletteKey(for: $0.id) }
                     result(row, selected: current?.id == row.id, shortcut: pretty(key ?? ""))
                   }.id(row.id)
                 }
@@ -63,7 +63,7 @@ struct CommandPaletteView: View {
         }
         if let create = results.pinned {
           separator
-          result(create, selected: current?.id == create.id, shortcut: pretty(keys.displayKey(for: "session.new") ?? ""))
+          result(create, selected: current?.id == create.id, shortcut: pretty(keys.paletteKey(for: "session.new") ?? ""))
             .padding(5)
         } else if model.editsShortcuts {
           separator

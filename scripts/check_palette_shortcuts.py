@@ -37,6 +37,19 @@ rex.bind("ctrl+q>t", "session.undo_close")
 rex.bind("ctrl+g>h>j", "session.undo_close")
 """
 
+# Palette labels survive even when a newer command or prefix gets the key.
+CONFLICTS = """
+rex.bind("cmd+t>a", "client.tab.new")
+rex.bind("cmd+n", "session.refresh")
+rex.bind("ctrl+x", "session.rename")
+rex.bind("ctrl+x", "client.tab.rename")
+rex.bind("ctrl+x>e", "session.switch")
+rex.bind("ctrl+b>d", "session.close")
+rex.bind("ctrl+b>d>j", "client.window.new")
+rex.bind("ctrl+z", "client.tab.close")
+rex.bind("ctrl+z>q", "session.undo_close")
+"""
+
 
 def sample(image, width):
     scale = image.width / width
@@ -60,20 +73,21 @@ def measure(reference, target=None):
     results = {}
     with endpoint(REX if reference else SAURUS) as lab:
         lab("new", "Shortcuts", "--shell=none", "--", "/bin/cat")
-        (lab.home / "init.lua").write_text(CONFIG)
-        lab("config", "reload")
         with desktop(lab, reference, fresh=reference, test_actions=reference, window_size=target) as client:
             _, size = lab_window(lab.home, name)
             assert target is None or size == target
             assert size[1] >= 600, "The window must fit all 15 rows."
             wait_for("registered actions", lambda: json.loads(lab("-C", client, "actions", "--json")).get("actions"))
-            for mode in ("light", "dark"):
-                lab("-C", client, "do", "client.appearance.switch_mode", "mode=" + mode)
-                time.sleep(.55)
-                lab("-C", client, "do", "client.palette.toggle")
-                time.sleep(.65)
-                results[mode] = sample(capture(lab.home, name), size[0])
-                lab("-C", client, "do", "client.palette.toggle")
+            for case, config in (("additional", CONFIG), ("conflicting", CONFLICTS)):
+                (lab.home / "init.lua").write_text(config)
+                lab("config", "reload")
+                for mode in ("light", "dark"):
+                    lab("-C", client, "do", "client.appearance.switch_mode", "mode=" + mode)
+                    time.sleep(.55)
+                    lab("-C", client, "do", "client.palette.toggle")
+                    time.sleep(.65)
+                    results[case, mode] = sample(capture(lab.home, name), size[0])
+                    lab("-C", client, "do", "client.palette.toggle")
     return results, size
 
 

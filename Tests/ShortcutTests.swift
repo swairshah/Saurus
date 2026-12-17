@@ -837,8 +837,10 @@ extension WorkspaceInteractionTests {
     #expect(ShortcutBindings.defaultCommand(alias) == id)
     #expect(ShortcutBindings.defaultCommand(original) == id)
     #expect(defaults.displayKey(for: id) == alias)
+    #expect(defaults.paletteKey(for: id) == alias)
     let removed = ShortcutBindings(config: ["key_steps": [bind([alias], id, remove: true)]], overrides: [:])
     #expect(removed.displayKey(for: id) == original)
+    #expect(removed.paletteKey(for: id) == original)
     let remapped = ShortcutBindings(config: ["key_steps": [bind(["ctrl+b", "a"], id)]], overrides: [:])
     #expect(remapped.displayKey(for: id) == alias)
     #expect(remapped.keys(for: id).contains("ctrl+b>a"))
@@ -883,6 +885,43 @@ extension WorkspaceInteractionTests {
   #expect(removed.keys(for: id) == ["cmd+p>r", "ctrl+u"])
   let displaced = compile([first, long, bind(["ctrl+u"], "client.tab.new")])
   #expect(displaced.displayKey(for: id) == "cmd+p>s>r")
+  #expect(displaced.paletteKey(for: id) == "ctrl+u")
+  #expect(removed.paletteKey(for: id) == "ctrl+u")
+}
+
+@Test func paletteShowsConfiguredKeysWhileMenusAndDispatchFollowWinners() {
+  let steps = [
+    bind(["cmd+t", "a"], "client.tab.new"),
+    bind(["cmd+n"], "session.refresh"),
+    bind(["ctrl+x"], "session.rename"), bind(["ctrl+x"], "client.tab.rename"),
+    bind(["ctrl+x", "e"], "session.switch"),
+    bind(["ctrl+b", "d"], "session.close"), bind(["ctrl+b", "d", "j"], "client.window.new"),
+    bind(["ctrl+u"], "session.rename", mode: "custom"),
+  ]
+  let map = ShortcutBindings(config: ["key_steps": steps], overrides: [:])
+  #expect(map.paletteKey(for: "client.tab.new") == "cmd+t")
+  #expect(map.displayKey(for: "client.tab.new") == "cmd+t>a")
+  #expect(map.paletteKey(for: "session.new") == "cmd+n")
+  #expect(map.paletteKey(for: "session.refresh") == "cmd+n")
+  #expect(map.displayKey(for: "session.new") == nil)
+  for id in ["session.rename", "client.tab.rename"] {
+    #expect(map.paletteKey(for: id) == "ctrl+x")
+    #expect(map.keys(for: id).isEmpty)
+  }
+  #expect(map.paletteKey(for: "session.close") == "ctrl+b>d")
+  #expect(map.keys(for: "session.close").isEmpty)
+  guard case .prefix = map.resolve("ctrl+x", physical: "", modes: [], sequence: ShortcutSequence()),
+    case .run(let binding, _) = map.resolve("cmd+n", physical: "", modes: [], sequence: ShortcutSequence())
+  else {
+    Issue.record("Palette labels must not change key routing")
+    return
+  }
+  #expect(binding.action == "session.refresh")
+  let removed = ShortcutBindings(
+    config: ["key_steps": steps + [bind(["cmd+t"], "client.tab.new", remove: true)]],
+    overrides: ["client.window.new": "ctrl+n"])
+  #expect(removed.paletteKey(for: "client.tab.new") == "cmd+t>a")
+  #expect(removed.paletteKey(for: "client.window.new") == "ctrl+n")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_KEY_FALLBACK"] != nil))
