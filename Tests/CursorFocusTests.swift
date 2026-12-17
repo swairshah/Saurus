@@ -58,7 +58,7 @@ private final class CursorTestWindow: NSWindow {
     !display.blinking && !cursor.isHidden && cursor.backgroundColor == nil
       && cursor.borderColor != nil && cursor.borderWidth > 0
   }
-  try await wait("active") { filled() }
+  try await wait("active") { filled() && surface.state.isFocused }
   let bar = cursor.frame
   try #require(window.makeFirstResponder(nil))
   try await wait("other pane") { outline() }
@@ -70,10 +70,15 @@ private final class CursorTestWindow: NSWindow {
   #expect(cursor.animation(forKey: "cursorGlide") == nil)
   window.active = false
   NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-  try await wait("inactive window") { outline() }
+  try await wait("inactive window") { outline() && !surface.state.isFocused }
+  try #require(window.makeFirstResponder(nil))
+  try #require(window.makeFirstResponder(view))
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(window.firstResponder === view)
+  #expect(!surface.state.isFocused && outline())
   window.active = true
   NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-  try await wait("active window") { filled() }
+  try await wait("active window") { filled() && surface.state.isFocused }
   display.receive(Data("\u{1b}[?25l".utf8), replay: false)
   try await wait("application hides cursor") { cursor.isHidden && !display.blinking }
   try #require(window.makeFirstResponder(nil))

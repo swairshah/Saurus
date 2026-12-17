@@ -861,12 +861,28 @@ final class AccessibleTerminal: AppTerminalView {
     super.selectAll(sender)
     selectionCorners.update(self)
   }
+  // Ghostty starts a new surface focused. AppKit may attach every split
+  // after the window's last key notification, without a responder change.
+  // Reconcile once per surface, including a rebuild after the first layout.
+  private weak var focusSurface: TerminalSurface?
+  private func syncInitialFocus() {
+    guard let window, let surface = terminalState?.surface, surface !== focusSurface else { return }
+    focusSurface = surface
+    if window.isKeyWindow && window.firstResponder === self && !isHiddenOrHasHiddenAncestor {
+      _ = super.becomeFirstResponder()
+    } else {
+      _ = super.resignFirstResponder()
+    }
+  }
   override func layout() {
     super.layout()
+    syncInitialFocus()
     linkSurface?.display.sampleAfterOutput()
   }
   override func becomeFirstResponder() -> Bool {
-    let accepted = super.becomeFirstResponder()
+    // A background window can remember its keyboard target. The superclass
+    // will focus that target when the window actually becomes key.
+    let accepted = window?.isKeyWindow == true ? super.becomeFirstResponder() : acceptsFirstResponder
     if accepted { linkSurface?.display.focusChanged() }
     return accepted
   }
@@ -877,14 +893,20 @@ final class AccessibleTerminal: AppTerminalView {
   }
   override func viewDidHide() {
     super.viewDidHide()
+    if window?.firstResponder === self { _ = super.resignFirstResponder() }
+    focusSurface = nil
     linkSurface?.display.focusChanged()
   }
   override func viewDidUnhide() {
     super.viewDidUnhide()
+    focusSurface = nil
+    syncInitialFocus()
     linkSurface?.display.focusChanged()
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    focusSurface = nil
+    syncInitialFocus()
     linkSurface?.display.moved(to: window)
     selectionCorners.update(self)
   }
