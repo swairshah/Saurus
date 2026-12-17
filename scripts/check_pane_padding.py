@@ -149,11 +149,23 @@ def measure(reference):
             setting("pane_padding.color", "off")
             sample("off with program background", "o")
             sample("reset", "r")
-            for n in ("0", "60"):
-                setting("pane_padding.vertical", n)
-                setting("pane_padding.horizontal", n)
+            # At zero padding a 708 pt window fits one more row than a
+            # 707 pt one. At the upper limit 1099 pt fits an extra column.
+            # Verify the exact grid against each window's actual size.
+            for value, inset in (("0", 0), ("60", 48)):
+                setting("pane_padding.vertical", value)
+                setting("pane_padding.horizontal", value)
                 time.sleep(.4)
-                results["limit " + n] = wait_for("live grid", size)
+                image = capture(lab.home, name)
+                scale = round(image.width / 1098)
+                grid = json.loads(lab("block", "call", "size", "-b", block))
+                # 8 pt on each side, 46 pt tab strip, 36 pt pane header,
+                # and a 2 pt gap above the first row.
+                expected = ((image.width - scale * (16 + 2 * inset)) // grid["cell_width_px"],
+                            (image.height - scale * (92 + inset)) // grid["cell_height_px"])
+                actual = wait_for("live grid", size)
+                assert actual == expected, (name, value, image.size, actual, expected)
+                print(name, "limit", value, image.size, actual, flush=True)
     return results
 
 
@@ -162,4 +174,4 @@ if __name__ == "__main__":
     actual = measure(False)
     for key, expected in reference.items():
         assert expected == actual[key], (key, expected, actual[key])
-    print(f"Matched {len(reference)} live grid and padding cases.")
+    print(f"Matched {len(reference)} padding cases and verified both live grid limits.")
