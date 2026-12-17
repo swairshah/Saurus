@@ -140,10 +140,10 @@ func acknowledgeWrites(enc *json.Encoder, reply M, receipts []writeReceipt) erro
 	return nil
 }
 
-// A full-screen split gets an interactive watch just after the focus call.
+// A full-screen split gets an interactive watch just after focus or resume.
 // Only a reactivation of the existing set qualifies. A new size, a release
 // or a session switch must remain a barrier to later input.
-func (d *publicDesktop) liveSelection(method string, p M) bool {
+func (d *publicDesktop) liveSelection(method string, p M, mounting *mountBatch) bool {
 	switch method {
 	case "session.focus_block":
 		bid := str(p, "block_id")
@@ -151,10 +151,18 @@ func (d *publicDesktop) liveSelection(method string, p M) bool {
 		return s != nil && d.background[bid].session == "" && first(str(p, "session_id"), s.sid) == s.sid
 	case "saurus.watch":
 		bid := str(p, "interactive")
-		s := d.streams[bid]
+		sid := str(p, "prefetch_session_id")
+		if d.streams[bid] == nil {
+			// The previous watch already selected this session. Its data
+			// socket is still opening, so prefetch hasn't started yet.
+			if sid == "" || mounting == nil || mounting.session != sid || mounting.restoringSession(bid) != sid {
+				return false
+			}
+		} else if sid != d.previewSession {
+			return false
+		}
 		blocks := list(p, "blocks")
-		if s == nil || d.background[bid].session != "" || len(obj(p, "sizes")) != 0 ||
-			str(p, "prefetch_session_id") != d.previewSession || len(blocks) != len(d.watched) {
+		if d.background[bid].session != "" || len(obj(p, "sizes")) != 0 || len(blocks) != len(d.watched) {
 			return false
 		}
 		seen := make(map[string]bool, len(blocks))

@@ -170,8 +170,22 @@ func TestLiveSplitSelection(t *testing.T) {
 		previewSession: "s",
 	}
 	watch := M{"blocks": []any{"right", "hidden", "left"}, "interactive": "left", "prefetch_session_id": "s"}
-	if !d.liveSelection("saurus.watch", watch) || !d.liveSelection("session.focus_block", M{"block_id": "right"}) {
+	if !d.liveSelection("saurus.watch", watch, nil) || !d.liveSelection("session.focus_block", M{"block_id": "right"}, nil) {
 		t.Fatal("existing split would stall input")
+	}
+	resume := &mountBatch{session: "s", restoring: []*terminalOpen{{sid: "s", bid: "left"}}}
+	returning := &publicDesktop{watched: d.watched, background: d.background}
+	if !returning.liveSelection("saurus.watch", watch, resume) || returning.liveSelection("saurus.watch", watch, nil) {
+		t.Fatal("only the restoring pane should allow early activation")
+	}
+	for _, other := range []*mountBatch{
+		{session: "s", restoring: []*terminalOpen{{sid: "t", bid: "left"}}},
+		{session: "t", restoring: resume.restoring},
+		{session: "s", restoring: []*terminalOpen{{sid: "s", bid: "right"}}},
+	} {
+		if returning.liveSelection("saurus.watch", watch, other) {
+			t.Fatal("accepted unrelated mount")
+		}
 	}
 	for _, override := range []M{
 		{"blocks": []any{"left", "right"}}, {"blocks": []any{"left", "left", "right"}},
@@ -182,12 +196,12 @@ func TestLiveSplitSelection(t *testing.T) {
 		for k, v := range override {
 			p[k] = v
 		}
-		if d.liveSelection("saurus.watch", p) {
+		if d.liveSelection("saurus.watch", p, nil) || returning.liveSelection("saurus.watch", p, resume) {
 			t.Fatalf("treated %v as a reactivation", p)
 		}
 	}
 	for _, p := range []M{{"block_id": "absent"}, {"block_id": "left", "session_id": "t"}, {"block_id": "hidden"}, {}} {
-		if d.liveSelection("session.focus_block", p) {
+		if d.liveSelection("session.focus_block", p, nil) {
 			t.Fatal(p)
 		}
 	}

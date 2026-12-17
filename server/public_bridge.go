@@ -1649,11 +1649,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				watchedSID = s.sid
 			}
 			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
-			if requests != selections && (refreshed != nil || len(writes) > 0) && d.liveSelection(method, p) {
+			if requests != selections && (refreshed != nil || len(writes) > 0) && d.liveSelection(method, p, mounting) {
 				selections <- msg
 				continue
 			}
-			liveInput := method == "block.method" && d.streams[bid] != nil && first(str(p, "session_id"), watchedSID) == watchedSID &&
+			liveInput := method == "block.method" && watchedSID != "" && first(str(p, "session_id"), watchedSID) == watchedSID &&
 				(str(p, "method") == "write" || str(p, "method") == "input")
 			if requests != selections && len(selections) > 0 && !orderedEvent && !liveInput {
 				deferred <- msg
