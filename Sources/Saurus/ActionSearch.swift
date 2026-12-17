@@ -42,17 +42,44 @@ struct ActionSearch: Decodable {
     return tokens.allSatisfy { name.contains($0) } ? 3 : 4
   }
 
-  // Session initials need not be contiguous. Prefer compact matches near
-  // the start of a name, after all direct substring and word matches.
-  static func fuzzyCost(_ query: String, in title: String) -> Int? {
-    var remaining = title.lowercased()[...]
-    var cost = 0
-    for character in query where !character.isWhitespace {
-      guard let hit = remaining.firstIndex(of: character) else { return nil }
-      cost += remaining.distance(from: remaining.startIndex, to: hit)
-      remaining = remaining[remaining.index(after: hit)...]
+  // Only the command and session pickers support abbreviated titles. Keep
+  // matching literal in Lua prompts, settings and shortcut searches.
+  struct Query {
+    typealias Score = (tier: Int, cost: Int, length: Int)
+    let tokens: [Substring]
+    let needle: String
+    var isEmpty: Bool { tokens.isEmpty }
+
+    init(_ text: String) {
+      tokens = text.lowercased().split(whereSeparator: \.isWhitespace)
+      needle = tokens.joined(separator: " ")
     }
-    return cost
+
+    func score(_ title: String, context: @autoclosure () -> String) -> Score? {
+      if isEmpty { return (0, 0, 0) }
+      let tier = ActionSearch.rank(title, needle: needle, tokens: tokens)
+      if tier < 4 { return (tier, 0, title.count) }
+      // Keep aliases, paths and host names searchable, but never build
+      // initials from unrelated fields or the letters of a long path.
+      if ActionSearch.matches(tokens, in: title + " " + context()) { return (4, 0, 0) }
+      guard tokens.count == 1 else { return nil }
+      let name = title.lowercased()
+      var remaining = name[...]
+      var cost = 0
+      for character in needle {
+        guard let hit = remaining.firstIndex(of: character) else { return nil }
+        let skipped = remaining.distance(from: remaining.startIndex, to: hit)
+        if remaining.startIndex == name.startIndex {
+          // Prefer the N in “Next Tab” to one inside “Rename Tab”.
+          let boundary = hit == name.startIndex || !name[name.index(before: hit)].isLetter
+          cost += skipped + (boundary ? 0 : 8)
+        } else {
+          cost += skipped * 2
+        }
+        remaining = remaining[remaining.index(after: hit)...]
+      }
+      return (5, cost, name.count)
+    }
   }
 }
 

@@ -58,24 +58,12 @@ struct SessionPicker {
     if let transfer, !transfer.isCurrent(in: ws) { return [] }
     let hosts = transfer.map { [$0.host] } ?? ws.sidebarHosts.filter(\.connected)
     let label = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let tokens = label.lowercased().split(whereSeparator: \.isWhitespace)
-    let needle = tokens.joined(separator: " ")
-    var matches = [(row: Row, rank: Int)]()
+    let search = ActionSearch.Query(label)
+    var matches = [(row: Row, rank: ActionSearch.Query.Score)]()
     for host in hosts {
       let machine = transfer == nil && ws.hosts.count > 1 ? host.label : ""
       for session in ws.sidebarSessions(on: host) where session.id != transfer?.sessionID {
-        let rank: Int
-        if tokens.isEmpty {
-          rank = 0
-        } else if ActionSearch.matches(tokens, in: session.label) {
-          rank = ActionSearch.rank(session.label, needle: needle, tokens: tokens)
-        } else if ActionSearch.matches(tokens, in: session.label + " " + machine) {
-          rank = 4
-        } else if let cost = ActionSearch.fuzzyCost(needle, in: session.label) {
-          rank = 5 + cost
-        } else {
-          continue
-        }
+        guard let rank = search.score(session.label, context: machine) else { continue }
         let row = Row(
           id: .session(host.id, session.id), title: session.label, subtitle: machine,
           host: host, current: transfer == nil && ws.host === host && host.session?.id == session.id,
@@ -84,7 +72,7 @@ struct SessionPicker {
         matches.append((row, rank))
       }
     }
-    if !tokens.isEmpty {
+    if !search.isEmpty {
       matches.sort {
         if $0.rank != $1.rank { return $0.rank < $1.rank }
         return $0.row.title.localizedStandardCompare($1.row.title) == .orderedAscending

@@ -148,7 +148,7 @@ struct CommandPaletteView: View {
 
   private func result(_ row: CommandResults.Row, selected: Bool, shortcut: String) -> some View {
     let color = selected ? highlight.legibleInk : textColor
-    let preference = row.choice.flatMap { item in preferences.first { $0.action == item.id } }
+    let preference = row.choice.flatMap { CommandResults.settings[$0.id] }
     let disclosure = preference.map { !$0.toggle }
       ?? (row.choice?.title.hasSuffix("…") == true || row.choice?.id == "session.rename"
         || row.choice?.id == "client.tab.rename" || row.choice?.id == "client.host.switch"
@@ -174,7 +174,7 @@ struct CommandPaletteView: View {
         if row.block == nil && !row.subtitle.isEmpty {
           Text(row.subtitle).font(.caption).lineLimit(1).opacity(0.67)
         }
-        if let preference, !preference.options.isEmpty {
+        if let preference, !preference.options.isEmpty || preference.limits != nil {
           Text(preference.choiceTitle(ws.option(preference.id)))
             .font(.system(size: 12)).lineLimit(1).opacity(0.58).frame(maxWidth: 98, alignment: .trailing)
         }

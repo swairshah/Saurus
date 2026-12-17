@@ -11,6 +11,7 @@ struct CommandResults {
       case tab(String, String)
       case createSession(String)
       case moveTab
+      case setting(String, String)
     }
     let id: ID
     let title: String
@@ -22,6 +23,16 @@ struct CommandResults {
     var current = false
     var unread = false
     var transfer: SessionPicker.Transfer?
+    var searchContext: String {
+      if let choice {
+        return [choice.title, choice.subtitle, choice.detail, choice.keywords].joined(separator: " ")
+      }
+      switch id {
+      case .moveTab: return "transfer window"
+      case .setting("client.setting.interface.appearance.scheme", "auto"): return "system appearance"
+      default: return ""
+      }
+    }
     var height: CGFloat { block == nil ? 28 : 42 }
     var isNewSession: Bool {
       if case .createSession = id { return true }
@@ -35,6 +46,10 @@ struct CommandResults {
       }
       if id == .command("session.switch"), !ws.enabled("developer.experimental.new_quick_switcher") {
         ws.openSessions(SessionPicker(parent: .init(text: query, selection: id)))
+        return
+      }
+      if case .setting(let action, let value) = id {
+        if let item = CommandResults.settings[action] { ws.change(item, ["value": value]) }
         return
       }
       if let choice { choice.run(); return }
@@ -59,11 +74,12 @@ struct CommandResults {
       case .createSession(let name):
         guard ws.host === host else { return }
         ws.newSession(host, name)
-      case .command, .moveTab: break
+      case .command, .moveTab, .setting: break
       }
     }
   }
 
+  static let settings = Dictionary(uniqueKeysWithValues: preferences.map { ($0.action, $0) })
   let rows: [Row]
   var pinned: Row? { rows.last?.isNewSession == true && rows.count > 1 ? rows.last : nil }
   var scrolling: ArraySlice<Row> { rows.dropLast(pinned == nil ? 0 : 1) }
@@ -121,94 +137,123 @@ struct CommandResults {
       rows = picker.rows(in: ws, query: query)
       return
     }
-    let tokens = query.lowercased().split(whereSeparator: \.isWhitespace)
-    var results = [Row]()
-    func append(_ group: [Row], _ heading: Section) {
-      guard !group.isEmpty else { return }
-      let start = results.count
-      results.append(contentsOf: group)
-      if !tokens.isEmpty { results[start].heading = heading }
+    let search = ActionSearch.Query(query)
+    let commands = Self.commandRows(model.choices, in: ws)
+    if search.isEmpty {
+      rows = commands
+      return
     }
-    if !tokens.isEmpty {
-      var sessions = [Row]()
-      var tabs = [Row]()
-      for host in ws.sidebarHosts where host.connected {
-        let machine = ws.hosts.count > 1 ? host.label : ""
-        for session in ws.sidebarSessions(on: host) {
-          let context = machine.isEmpty ? session.label : session.label + " · " + machine
-          let selected = ws.host === host && host.session?.id == session.id
-          let active = session.tabs.filter { tab in
-            tab.blocks.contains { !host.closingBlocks.contains($0.id) }
-          }
-          if ActionSearch.matches(tokens, in: context) {
-            sessions.append(Row(
-              id: .session(host.id, session.id), title: session.label, subtitle: machine,
-              host: host, current: selected, unread: active.contains { ws.tabUnread(host, $0) }))
-          }
-          for tab in active {
-            guard let block = tab.focused else { continue }
-            let title = ws.displayTitle(tab).text
-            guard ActionSearch.matches(tokens, in: [title, context, block.program, block.cwd].joined(separator: " "))
-            else { continue }
-            tabs.append(Row(
-              id: .tab(host.id, tab.id), title: title, subtitle: context, host: host, block: block,
-              current: selected && ws.tab?.id == tab.id, unread: ws.tabUnread(host, tab)))
-          }
+
+    typealias Match = (row: Row, score: ActionSearch.Query.Score)
+    var groups = [(section: Section, matches: [Match])]()
+    var sessions = [Match]()
+    var tabs = [Match]()
+    for host in ws.sidebarHosts where host.connected {
+      let machine = ws.hosts.count > 1 ? host.label : ""
+      for session in ws.sidebarSessions(on: host) {
+        let context = machine.isEmpty ? session.label : session.label + " · " + machine
+        let selected = ws.host === host && host.session?.id == session.id
+        let active = session.tabs.filter { tab in
+          tab.blocks.contains { !host.closingBlocks.contains($0.id) }
+        }
+        let sessionScore = search.score(session.label, context: machine)
+        if let sessionScore {
+          let row = Row(
+            id: .session(host.id, session.id), title: session.label, subtitle: machine,
+            host: host, current: selected, unread: active.contains { ws.tabUnread(host, $0) })
+          sessions.append((row, sessionScore))
+        }
+        for tab in active {
+          guard let block = tab.focused else { continue }
+          let title = ws.displayTitle(tab)
+          // Include children of matching sessions even for an abbreviated
+          // session name. A direct title match still wins within the group.
+          let match = search.score(title.name, context: [title.path, context, block.program, block.cwd]
+            .joined(separator: " "))
+          guard let score = match ?? sessionScore else { continue }
+          let row = Row(
+            id: .tab(host.id, tab.id), title: title.text, subtitle: context, host: host, block: block,
+            current: selected && ws.tab?.id == tab.id, unread: ws.tabUnread(host, tab))
+          tabs.append((row, score))
         }
       }
-      let needle = tokens.joined(separator: " ")
-      func rank(_ row: Row) -> Int { ActionSearch.rank(row.title, needle: needle, tokens: tokens) }
-      sessions.sort {
-        let a = rank($0), b = rank($1)
-        return a == b ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : a < b
-      }
-      tabs.sort {
-        let a = rank($0), b = rank($1)
-        return a == b ? $0.subtitle.localizedStandardCompare($1.subtitle) == .orderedAscending : a < b
-      }
-      append(sessions, .sessions)
-      append(tabs, .tabs)
     }
-    let matches = model.visibleChoices(query)
-    let unread = ws.attentionCount() > 0
-    func command(_ choice: Choice) -> Row {
-      Row(id: .command(choice.id), title: choice.title, choice: choice,
-          unread: choice.id == "session.switch" && unread)
+    sessions.sort {
+      $0.score == $1.score ? $0.row.title.localizedStandardCompare($1.row.title) == .orderedAscending
+        : $0.score < $1.score
     }
-    func withTransfer(_ commands: [Row]) -> [Row] {
-      let title = "Move Tab to Session…"
-      guard ActionSearch.matches(tokens, in: title + " transfer window"),
-        let transfer = SessionPicker.Transfer(ws) else { return commands }
-      var result = commands
-      let index: Int
-      if tokens.isEmpty {
-        index = result.firstIndex { $0.id == .command("client.tab.move_to_new_window") }
-          .map { $0 + 1 } ?? result.endIndex
+    tabs.sort {
+      $0.score == $1.score ? $0.row.subtitle.localizedStandardCompare($1.row.subtitle) == .orderedAscending
+        : $0.score < $1.score
+    }
+    if !sessions.isEmpty { groups.append((.sessions, sessions)) }
+    if !tabs.isEmpty { groups.append((.tabs, tabs)) }
+
+    var general = [Match]()
+    var pane = [Match]()
+    for row in commands {
+      let choice = row.choice
+      guard let score = search.score(row.title, context: row.searchContext) else { continue }
+      if choice?.detail == "Pane" && choice?.id != "pane.go_to_directory" {
+        pane.append((row, score))
       } else {
-        let needle = tokens.joined(separator: " ")
-        let rank = ActionSearch.rank(title, needle: needle, tokens: tokens)
-        index = result.firstIndex { ActionSearch.rank($0.title, needle: needle, tokens: tokens) > rank }
-          ?? result.endIndex
+        general.append((row, score))
       }
-      result.insert(Row(id: .moveTab, title: title, transfer: transfer), at: index)
-      return result
     }
-    if tokens.isEmpty {
-      append(withTransfer(matches.map(command)), .commands)
-    } else {
-      func pane(_ choice: Choice) -> Bool {
-        choice.detail == "Pane" && choice.id != "pane.go_to_directory"
-      }
-      let general = withTransfer(matches.filter { !pane($0) }.map(command))
-      let contextual = matches.filter(pane).map(command)
-      if let first = matches.first, pane(first) {
-        append(contextual, .pane)
-        append(general, .commands)
-      } else {
-        append(general, .commands)
-        append(contextual, .pane)
-      }
+    if !general.isEmpty { groups.append((.commands, general.sorted { $0.score < $1.score })) }
+    if !pane.isEmpty { groups.append((.pane, pane.sorted { $0.score < $1.score })) }
+    // Keep related results together. Don't let a partial session name
+    // intercept Return for a command or tab whose title matches exactly.
+    groups.sort { $0.matches[0].score.tier < $1.matches[0].score.tier }
+    var results = [Row]()
+    for group in groups {
+      let start = results.count
+      results.append(contentsOf: group.matches.map(\.row))
+      results[start].heading = group.section
     }
     rows = results
+  }
+
+  @MainActor private static func commandRows(_ choices: [Choice], in ws: Workspace) -> [Row] {
+    let unread = ws.attentionCount() > 0
+    var rows = [Row]()
+    for choice in choices {
+      var title = choice.title
+      func option(_ value: String, _ label: String) {
+        guard let item = settings[choice.id] else { return }
+        rows.append(Row(id: .setting(item.action, value), title: label, current: ws.option(item.id) == value))
+      }
+      switch choice.id {
+      case ToolbarLayout.setting.action:
+        for (position, name) in [
+          ("above", "Tabs Above"), ("below", "Tabs Below"),
+          ("left", "Tabs on the Left"), ("right", "Tabs on the Right"),
+        ] {
+          option(position, name)
+        }
+      case "client.setting.interface.appearance.scheme":
+        for mode in AppearanceMode.allCases {
+          option(mode.rawValue, (mode == .system ? "Auto" : mode.title) + " Color Scheme")
+        }
+      case "client.setting.interface.tab_behavior.fill":
+        title = ws.enabled("interface.tab_behavior.fill") ? "Use Compact Tabs" : "Fill Available Space with Tabs"
+      case "client.setting.interface.splits_focus.autobalance":
+        title = (ws.enabled("interface.splits_focus.autobalance") ? "Disable" : "Enable") + " Autobalance Splits"
+      case "client.setting.general.client.label": title = "Change Client Label"
+      case "client.setting.terminal.advanced_fonts.bold_italic": title = "Change Bold and Italic Style"
+      case "client.setting.interface.tabs.count": title = "Change Tab Icon Count"
+      case "client.setting.interface.tabs.color": title = "Change Tab Icon Color"
+      case "client.setting.interface.tab_closing.last_tab": title = "Change Closing Last Tab"
+      case "client.setting.notifications.activity.tab_activity":
+        title = ws.enabled("notifications.activity.tab_activity") ? "Hide Activity in Tabs" : "Show Activity in Tabs"
+      default: break
+      }
+      rows.append(Row(id: .command(choice.id), title: title, choice: choice,
+                      unread: choice.id == "session.switch" && unread))
+      if choice.id == "client.tab.move_to_new_window", let transfer = SessionPicker.Transfer(ws) {
+        rows.append(Row(id: .moveTab, title: "Move Tab to Session…", transfer: transfer))
+      }
+    }
+    return rows
   }
 }

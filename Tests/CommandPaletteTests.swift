@@ -97,6 +97,56 @@ private func namedSession(_ name: String, _ titles: [String]) -> Session {
   #expect(ws.host === remote && ws.tab?.label == "Atlas tests")
 }
 
+@Test @MainActor func commandPaletteAbbreviations() throws {
+  let ws = paletteWorkspace()
+  let model = try #require(ws.palette)
+  func results(_ query: String) -> [CommandResults.Row] {
+    CommandResults(ws, model: model, query: query).rows
+  }
+  #expect(results("zPb").map(\.title) == ["zephyr-build", "Builder"])
+  #expect(results("atls").first?.title == "Atlas tests")
+  #expect(results("atls").contains { $0.title == "Auto Color Scheme" && $0.current })
+  #expect(results("system color scheme").first?.title == "Auto Color Scheme")
+  #expect(results("ntb").prefix(2).map(\.title) == ["New Tab", "Show Next Tab"])
+  #expect(results("mtssn").contains { $0.id == .moveTab })
+  #expect(results("tab").prefix(8).map(\.title) == [
+    "Tabs Above", "Tabs Below", "Tabs on the Left", "Tabs on the Right",
+    "New Tab", "Mute Tab", "Close Tab", "Rename Tab",
+  ])
+  #expect(results("tab icon count").first?.title == "Change Tab Icon Count")
+  #expect(results("restore split").first?.id == .command("session.undo_close"))
+  #expect(results("zpb").last?.id == .tab(ws.local.id, "zephyr-build-0"))
+  // A literal tab title wins over an accidental subsequence in a session.
+  ws.local.sessions.append(namedSession("alphabet-list", ["atls"]))
+  let exact = try #require(results("atls").first)
+  #expect(exact.id == .tab(ws.local.id, "alphabet-list-0"))
+  exact.open(in: ws)
+  #expect(ws.tab?.label == "atls")
+  // Don't match a long path or an alias by taking unrelated initials.
+  let search = ActionSearch.Query("zpb")
+  #expect(search.score("zsh", context: "/Users/zed/project/build") == nil)
+  #expect(Palette(title: "Pick", choices: model.choices).visibleChoices("ntb").isEmpty)
+}
+
+@Test @MainActor func commandPaletteTabPlacement() throws {
+  let ws = paletteWorkspace()
+  let model = try #require(ws.palette)
+  func rows() -> [CommandResults.Row] { CommandResults(ws, model: model, query: "tab").rows }
+  for layout in ["right", "above", "below", "left"] {
+    let row = try #require(rows().first { $0.id == .setting(ToolbarLayout.setting.action, layout) })
+    #expect(row.choice == nil)
+    row.open(in: ws)
+    #expect(ws.option(ToolbarLayout.key) == layout)
+    #expect(rows().filter(\.current).map(\.id) == [.setting(ToolbarLayout.setting.action, layout)])
+    #expect(ws.sidebar == ["left", "right"].contains(layout))
+    #expect(ws.bottomToolbar == (layout == "below"))
+  }
+  let activity = try #require(rows().first { $0.title == "Hide Activity in Tabs" })
+  activity.open(in: ws)
+  #expect(!ws.enabled("notifications.activity.tab_activity"))
+  #expect(rows().contains { $0.title == "Show Activity in Tabs" })
+}
+
 extension WorkspaceInteractionTests {
   @Test @MainActor func commandPaletteKeyboardAndLayout() async throws {
     let ws = paletteWorkspace()
@@ -137,7 +187,7 @@ extension WorkspaceInteractionTests {
         ws.dark = dark
         ws.theme = dark ? "Charcoal Atelier" : "Buttercream Diner"
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        for query in ["", "zephyr", "new tab", "zzzqqq000000"] {
+        for query in ["", "zephyr", "new tab", "zzzqqq000000", "zpb", "atls", "ntb", "tab"] {
           try await search(query)
           let area = view.convert(card.bounds, from: card)
           let rep = try #require(view.bitmapImageRepForCachingDisplay(in: area))
