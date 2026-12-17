@@ -547,6 +547,14 @@ Press and release ⌘P, then press **E** for Files, **M** for Monitor, **O** for
 
 Use the Mac app for these two-step shortcuts. The desktop remembers the ⌘P prefix. Both CLIs treat `send-key cmd+p e` as independent keystrokes, so the program in the pane receives an `e`.
 
+**Files and Monitor on remote hosts.** The standard rex-stack bindings launch the helper at the path configured on **This Mac**. If your other machines use different installation paths, install rex-stack on each server and copy [remote_stack.lua](examples/plugins/remote_stack.lua) into `plugins/` beside your local `init.lua`. Add this line after rexd loads the plugin and reload the local configuration.
+
+```lua
+require("plugins.remote_stack")
+```
+
+This optional example assigns ⌘P then E and ⌘P then M to the current host’s Files and Monitor actions. Local tabs continue to use the local plugin. Remote tabs pass the selected session and pane IDs to that host, which runs its own installed helper. A missing remote action reports an error. The other rex-stack shortcuts keep their existing bindings.
+
 If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, run `scripts/rexstack-legacy.sh --install` after setup and installation. This wraps only the private rex-stack executable so it uses Saurus’s CLI and pane ID. Run `scripts/rexstack-legacy.sh --remove` after switching to the updated server or before updating the plugin. This preserves running shells but cannot add newer server APIs to an older process.
 
 The wrapper defaults to the current local Saurus socket and skips login service installation. It keeps plugins, logs, daemon state and a private `rex` link under `$SAURUS_HOME/rexd` (by default `~/.local/state/saurus/rexd`). Ordinary shells keep their PATH. With this integration enabled, new panes receive Rex block and session identifiers. On macOS they may use a shorter TMPDIR alias pointing to the same directory so the TUI can open its Unix socket. After moving the app, rerun setup to refresh the link.

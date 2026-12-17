@@ -10,11 +10,15 @@ import Testing
   let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
   let address = try #require(env["SAURUS_STACK_REMOTE"])
   let original = try #require(env["SAURUS_STACK_BLOCK"])
+  let perHost = env["SAURUS_STACK_HOST_ACTIONS"] == "1"
   let suite = "local.saurus.remote.stack." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let profile = HostPreferences(defaults)
   profile.macHosts = [["id": "lab", "label": "Project", "endpoints": [address]]]
+  if let empty = env["SAURUS_STACK_EMPTY"] {
+    profile.macHosts += [["id": "empty", "label": "Unconfigured", "endpoints": [empty]]]
+  }
   let ws = Workspace(hostPreferences: profile, helperURL: helper)
   ws.local.address = try #require(env["SAURUS_STACK_LOCAL"])
   ws.prefs = [:]
@@ -32,9 +36,9 @@ import Testing
   }
   try await waitFor("load") {
     ws.local.config.object("actions")["rexstack_files"] != nil
-      && ws.remoteServers.first?.hasPane(original) == true
+      && ws.remoteServers.contains { $0.id == "lab" && $0.hasPane(original) }
   }
-  let host = try #require(ws.remoteServers.first)
+  let host = try #require(ws.remoteServers.first { $0.id == "lab" })
   let tab = try #require(host.tab)
   let initial = Set(tab.blocks.map(\.id))
   try #require(initial.count == 2)
@@ -50,8 +54,21 @@ import Testing
       characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
     try #require(ws.handle(event))
   }
+  func expectDisplay(_ marker: String) async throws {
+    let pane = try #require(ws.block?.id)
+    for _ in 0..<40 {
+      var content: String?
+      ws.host.terminal("format", ["trim": true], block: pane) { content = $0.text("content") }
+      try await waitFor("capture \(marker)") { content != nil }
+      if content?.contains(marker) == true { return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    Issue.record("Missing \(marker) on \(ws.host.label)")
+  }
   try await focusOriginal()
   for (label, key, code) in [("files", "e", UInt16(14)), ("monitor", "m", UInt16(46))] {
+    let action = (perHost ? "host_stack_" : "rexstack_") + label
+    try #require(ws.shortcuts.shortcuts[action] == "cmd+p>" + key)
     func toggle() throws {
       try press("p", 35, flags: .command)
       try #require(ws.sequence.keys == ["cmd+p"])
@@ -63,6 +80,7 @@ import Testing
       ws.block?.label == label && ws.block?.exited == false && host.tab?.blocks.count == 3
     }
     let side = try #require(ws.block?.id)
+    try await expectDisplay(label == "files" ? "remote-marker.md" : "CPU")
     try await focusOriginal()
     try toggle()
     try await waitFor("refocus \(label)") { ws.block?.id == side }
@@ -72,5 +90,30 @@ import Testing
     #expect(ws.host === host && ws.local.tab?.blocks.map(\.id) == [local])
     #expect(ws.notice.isEmpty)
     try await focusOriginal()
+  }
+  if perHost {
+    ws.select(ws.local, try #require(ws.local.tab), block: local)
+    try await waitFor("focus local") { ws.local.pendingTabFocus == nil && ws.block?.id == local }
+    try press("p", 35, flags: .command)
+    try press("e", 14)
+    try await waitFor("local Files") { ws.block?.label == "files" && ws.local.tab?.blocks.count == 2 }
+    try await expectDisplay("local-marker.md")
+    try press("p", 35, flags: .command)
+    try press("e", 14)
+    try await waitFor("close local Files") { ws.block?.id == local && ws.local.tab?.blocks.count == 1 }
+    #expect(Set(host.tab?.blocks.map(\.id) ?? []) == initial)
+    #expect(ws.notice.isEmpty)
+
+    // A host without the plugin should explain the failure. Never retry
+    // on This Mac, where the same shortcut would affect a different pane.
+    try await waitFor("empty host") { ws.remoteServers.contains { $0.id == "empty" && $0.tab != nil } }
+    let empty = try #require(ws.remoteServers.first { $0.id == "empty" })
+    ws.select(empty, try #require(empty.tab))
+    try await waitFor("focus empty host") { ws.host === empty && empty.pendingTabFocus == nil }
+    try press("p", 35, flags: .command)
+    try press("e", 14)
+    try await waitFor("missing action") { !ws.notice.isEmpty }
+    #expect(ws.notice.contains("Unconfigured"))
+    #expect(ws.local.tab?.blocks.map(\.id) == [local] && empty.tab?.blocks.count == 1)
   }
 }

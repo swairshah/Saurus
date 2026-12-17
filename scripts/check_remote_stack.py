@@ -1,5 +1,6 @@
 """Run the installed Files and Monitor Lua modules across two disposable servers."""
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import shlex
@@ -10,13 +11,14 @@ from check_remote_latency import delayed
 from compare import REX, ROOT, SAURUS, endpoint
 
 
-def check(plugin, source, destination):
+def check(plugin, source, destination, *, per_host=False):
     binary = plugin / "bin/rexstack.saurus-original"
     if not binary.exists():
         binary = plugin / "bin/rexstack"
     assert binary.is_file()
     with endpoint(source) as local, endpoint(destination) as remote, delayed(remote, .085) as address:
-        local("new", "Local", "--shell=none", "--", "/bin/cat")
+        (local.home / "local-marker.md").touch()
+        local("new", "Local", "--cwd", str(local.home.resolve()), "--shell=none", "--", "/bin/cat")
         project = (remote.home / "Remote project's files").resolve()
         project.mkdir()
         (project / "remote-marker.md").touch()
@@ -28,9 +30,8 @@ def check(plugin, source, destination):
         initial = layer["layout"]
         assert initial["split"]["direction"] == "vertical"
 
-        # Share the helper path just as on two Macs with identical installs.
-        # Bind every subprocess to its private socket, including the pause
-        # command issued by the plugin on the configuration server.
+        # Bind every subprocess to its private socket. In the shared-path
+        # case the plugin executes pause locally and the TUI remotely.
         for target in (local, remote):
             folder = target.home / "bin"
             folder.mkdir()
@@ -38,39 +39,61 @@ def check(plugin, source, destination):
             cli.write_text("#!/bin/sh\nexec " + shlex.join(
                 [SAURUS, "-S", target.address, "--autostart=false"]) + ' "$@"\n')
             cli.chmod(0o700)
-        helper = local.home / "bin/rexstack"
-        helper.write_text(f"""#!/bin/sh
+
+        def configure(target, pane_host):
+            helper = target.home / "bin/rexstack"
+            helper.write_text(f"""#!/bin/sh
 set -eu
 case "$1" in
-  pause) export REX_BIN_DIR={shlex.quote(str(local.home / 'bin'))} ;;
+  pause) export REX_BIN_DIR={shlex.quote(str(target.home / 'bin'))} ;;
   tree|monitor)
-    export REX_BIN_DIR={shlex.quote(str(remote.home / 'bin'))}
-    printf '%s\\n' "$@" >> {shlex.quote(str(remote.home / 'commands'))} ;;
+    export REX_BIN_DIR={shlex.quote(str(pane_host.home / 'bin'))}
+    printf '%s\\n' "$@" >> {shlex.quote(str(pane_host.home / 'commands'))} ;;
   *) exit 1 ;;
 esac
 export CFFIXED_USER_HOME="$HOME"
 exec {shlex.quote(str(binary))} "$@"
 """)
-        helper.chmod(0o700)
-        shutil.copytree(plugin / "rex/lua/rexstack", local.home / "rexstack")
-        (local.home / "init.lua").write_text(f"""
-local plugin = {{dir={json.dumps(str(local.home))},options={{leader="cmd+p"}}}}
+            helper.chmod(0o700)
+            shutil.copytree(plugin / "rex/lua/rexstack", target.home / "rexstack")
+            config = f"""
+local plugin = {{dir={json.dumps(str(target.home))},options={{leader="cmd+p"}}}}
 require("rexstack.files")(plugin)
 require("rexstack.monitor")(plugin)
-""")
-        local("config", "reload")
+"""
+            if per_host and target is local:
+                (local.home / "plugins").mkdir()
+                shutil.copy(ROOT / "examples/plugins/remote_stack.lua", local.home / "plugins")
+                config += 'require("plugins.remote_stack")\n'
+            (target.home / "init.lua").write_text(config)
+            target("config", "reload")
+
+        configure(local, local if per_host else remote)
+        if per_host:
+            configure(remote, remote)
         env = dict(local.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_STACK_LOCAL=local.address, SAURUS_STACK_REMOTE=address,
-                   SAURUS_STACK_BLOCK=block)
-        result = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopRemoteStack"],
-                                env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=45)
+                   SAURUS_STACK_BLOCK=block, SAURUS_STACK_HOST_ACTIONS=str(int(per_host)))
+        with (endpoint(destination) if per_host else nullcontext()) as empty:
+            if empty:
+                empty("new", "Unconfigured", "--shell=none", "--", "/bin/cat")
+                env["SAURUS_STACK_EMPTY"] = empty.address
+            result = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopRemoteStack"],
+                                    env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=45)
+            if empty:
+                blocks = json.loads(empty("block", "ls", "-s", "Unconfigured", "--json"))["blocks"]
+                assert len(blocks) == 1
         assert result.returncode == 0 and "desktopRemoteStack() passed" in result.stdout, result.stdout[-2200:]
         assert (remote.home / "commands").read_text().splitlines() == [
             "tree", "--dir", str(project), "monitor", "--pane", block]
+        if per_host:
+            assert (local.home / "commands").read_text().splitlines() == [
+                "tree", "--dir", str(local.home.resolve())]
         current = json.loads(remote("session", "inspect", "Project", "--json"))["windows"][0]["layers"][0]
         assert current["layout"] == initial
-        print(f"{Path(source).name} → {Path(destination).name} toggled Files and Monitor around two panes at 85 ms RTT.", flush=True)
+        mode = "separate installs" if per_host else "shared path"
+        print(f"{Path(source).name} → {Path(destination).name} toggled Files and Monitor at 85 ms RTT ({mode}).", flush=True)
 
 
 if __name__ == "__main__":
@@ -80,3 +103,4 @@ if __name__ == "__main__":
     for left in (SAURUS, REX):
         for right in (REX, SAURUS):
             check(options.plugin.resolve(), left, right)
+            check(options.plugin.resolve(), left, right, per_host=True)
