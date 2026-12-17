@@ -620,6 +620,37 @@ private struct ScrollTestTabs: View {
     == primaryViewport)
   try press("q", 12)
   print("Copy Mode tracked Unicode cells on the alternate screen and restored shell history")
+
+  // Exercise a legacy server that ignores the area argument. Leave its
+  // scrollback intact, including enough VT to require more than one reply.
+  h.terminal("write", ["data": "large\n"])
+  try await wait("large history") {
+    s.session.readViewportText()?.contains("LARGE END") == true
+      && (s.state.scrollbar?.total ?? 0) > 15_900
+  }
+  try press("c", 8, [.command, .shift])
+  let large = try #require(ws.copyBuffer)
+  let last = try #require(large.lines.firstIndex(of: "LARGE END"))
+  let first = try #require(large.lines.firstIndex(of: "styled-00000 界界界界界"))
+  let middle = first + 8000
+  #expect(large.lines[middle] == "styled-08000 界界界界界")
+  try press("g", 5)
+  try await wait("last colored prompt and first colored history page") {
+    ws.copyBuffer?.spans(last).first?.style.ink == .rgb(0x0c2238)
+      && ws.copyBuffer?.spans(first).first?.style.ink == .index(1)
+  }
+  ws.copyBuffer?.top = middle
+  ws.copyBuffer?.cursor = .init(row: middle, col: 0)
+  try press("v", 9, .shift)
+  let selected = try #require(ws.copyBuffer?.selected)
+  #expect(selected == "styled-08000 界界界界界\n")
+  try await wait("middle of colored scrollback") {
+    ws.copyBuffer?.spans(middle).first?.style.ink == .index(3)
+  }
+  #expect(ws.copyBuffer?.selected == selected)
+  #expect(ws.copyBuffer?.spans(middle + 1).first?.style.ink == .index(1))
+  try press("q", 12)
+  print("Copy Mode kept colors at both ends and in the middle of 16,000 styled rows")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PROMPTS_ADDRESS"] != nil))

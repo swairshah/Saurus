@@ -1,8 +1,10 @@
-"""Exercise Find and copy mode with two delayed private servers."""
+"""Exercise Find and copy mode on delayed, private servers."""
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -65,7 +67,16 @@ def check(exe):
             printf 'é👩🏽‍💻🇯🇵界\033[4;1H⏰︎कि\033[32mZ\033[0m'
             read -r leave
             printf '\033[?1049l\r\nBACK TO SHELL'
-            exec /bin/cat""")
+            read -r large
+            exec "$1" -I -u -c '
+import sys
+sys.stdout.write("\033c")
+for i in range(16000):
+    sys.stdout.write("\033[3%dmstyled-%05d 界界界界界\033[0m\n" % (i%3+1,i))
+sys.stdout.write("\033[38;2;12;34;56mLARGE END\033[0m")
+sys.stdout.flush()
+sys.stdin.readline()
+'""", "fixture", sys.executable)
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_COPY_ADDRESS=address)
         result = subprocess.run(
@@ -77,6 +88,9 @@ def check(exe):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rex-server", default=REX)
+    args = parser.parse_args()
     input_during_copy()
     check(SAURUS)
-    check(REX)
+    check(args.rex_server)
