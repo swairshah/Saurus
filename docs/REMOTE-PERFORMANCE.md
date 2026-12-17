@@ -19,6 +19,22 @@ Every connection starts with complete data. A client can reference a session onl
 
 During a [paced 512 KiB job](../scripts/check_session_traffic.py), Saurus Server sent 10,185 bytes to a Mac viewing another session before the change and 93 bytes afterward. Both active runs transferred more than 512 KiB. The 93-byte message tells the desktop that the hidden pane has unread output. The server keeps less than 8 KiB of changes per hidden pane and viewer. Larger bursts and intervening grid changes use a fresh screen on return. Sending input directly to a hidden pane re-enables short echoes for that viewer.
 
+## Terminal output on a Saurus connection
+
+The [traffic test](../scripts/check_session_traffic.py) sent the same 524,288 bytes through a private Saurus server with 20 ms of simulated round-trip delay. The test included colors, Unicode, NULs and arbitrary high bytes. It compared every byte at the Mac helper’s output. The relay counted 746,626 downstream bytes with the legacy subscription and 535,109 with binary output, a 28% reduction. The totals include control traffic and can vary with the output chunk sizes. They measure transferred bytes. Display latency over a real network still needs separate measurement.
+
+In a separate run with the packaged Mac apps, a paced 512 KiB job in the visible tab sent 745,069 bytes from Saurus Server before the change and 535,076 after it. The same job sent 535,079 bytes from Rex Server to Rex Mac. The Saurus background notification stayed at 93 bytes.
+
+The [Saurus bridge](../server/desktop_frames.go) requests version 1 of `terminal_frames` on `saurus.subscribe` only when Saurus Server advertises the option. Older helpers and servers keep JSON. Rex clients and servers continue to use the public terminal stream. The Mac still receives its usual JSON messages from the helper.
+
+On an opted-in connection each binary message carries a one-byte kind, the 16 bytes of the block UUID and the original terminal bytes. Kind 1 means live output, 2 means a replacement screen and 3 means deferred output. These messages share the ordered queue with the layout updates. Other messages, including completion previews, keep their existing format.
+
+## Reconnecting while the old socket is still open
+
+[Display tests](../scripts/check_terminal_stream.py) replaced an active connection twice, including in the middle of a color escape sequence, while another client observed the same pane. Saurus waits for the old writer to report how much it sent. A matching byte position preserves the parser state and resumes at the next byte. A mismatch requires a fresh snapshot. [Concurrent claims](../server/data_resume_test.go) allow just one reconnect to use the key.
+
+In [private Mac profiles](../scripts/check_session_traffic.py) with 40 ms of simulated round-trip delay, the relay cut the link to the app without sending EOF to the server. Rex Mac build 2443 recovered twice against each server with one new connection per interruption and under 1 KiB of traffic before the next echo. The Saurus bridge kept both panes responsive on Rex Server. When a byte had already been sent but never reached the client, the bridge restored the missing output from a new snapshot.
+
 ## Opening a terminal while the sidebar loads
 
 On a fresh connection to Rex Server, the Mac can measure the selected terminal as soon as the server supplies the session layouts. Pane titles, programs, directories and agent status arrive in a second update. Onboarding and plugin views still wait for their setup data. A reconnect with a visible workspace keeps the existing sidebar while it refreshes.
