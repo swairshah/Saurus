@@ -396,9 +396,12 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		method := str(msg, "method")
-		args := obj(msg, "payload")
+		args, valid := msg["payload"].(M)
+		if msg["payload"] == nil {
+			args, valid = M{}, true
+		}
 		var pending *performance
-		if method == "client.perform" {
+		if valid && method == "client.perform" {
 			pending = d.beginPerform(p, args)
 		}
 		after := previous
@@ -408,7 +411,9 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			if release != nil {
 				defer release()
 			}
-			if pending != nil {
+			if !valid {
+				err = badRequest("expected an object for the request payload")
+			} else if pending != nil {
 				result, err = pending.wait()
 			} else if method == "client.action" {
 				result, err = d.actionWithYield(p, method, args, release)

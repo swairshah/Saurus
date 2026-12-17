@@ -405,3 +405,32 @@ func TestFirstInputOverTLS(t *testing.T) {
 		}
 	}
 }
+
+func TestControlRejectsNonObjectRequests(t *testing.T) {
+	f := setup(t)
+	srv := httptest.NewServer(f.d.mux())
+	defer srv.Close()
+	c, err := handshake(websocket.Dialer{Subprotocols: []string{controlProtocol}}, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/control", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for _, method := range []string{"client.keymap", "client.perform", "client.action", "session.create"} {
+		for _, payload := range []any{[]string{}, "invalid", true, 2} {
+			if err := c.WriteJSON(M{"type": "request", "id": "malformed", "method": method, "payload": payload}); err != nil {
+				t.Fatal(err)
+			}
+			var response M
+			if err := c.ReadJSON(&response); err != nil {
+				t.Fatal(err)
+			}
+			if response["id"] != "malformed" || str(obj(response, "error"), "code") != "bad_request" {
+				t.Fatalf("%s %v: %v", method, payload, response)
+			}
+		}
+	}
+	if sessions, err := rpc(c, "session.list", nil); err != nil || len(list(sessions, "sessions")) != 0 {
+		t.Fatal("expected a usable connection with no sessions", sessions, err)
+	}
+}
