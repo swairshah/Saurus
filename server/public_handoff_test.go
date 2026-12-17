@@ -3,11 +3,43 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"io"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestReopenDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		retry bool
+	}{
+		{&websocket.CloseError{Code: websocket.CloseAbnormalClosure}, true},
+		{&websocket.CloseError{Code: websocket.CloseTryAgainLater, Text: reconnectTerminal}, true},
+		{&net.OpError{Op: "read", Err: errors.New("reset")}, true},
+		{io.ErrUnexpectedEOF, true},
+		{errLaunchGrid, true},
+		{&websocket.CloseError{Code: 4000, Text: "block closed"}, false},
+		{&websocket.CloseError{Code: websocket.CloseGoingAway}, false},
+		{&websocket.CloseError{Code: websocket.CloseNormalClosure}, false},
+		{&websocket.CloseError{Code: websocket.ClosePolicyViolation}, false},
+		{&websocket.CloseError{Code: websocket.CloseTryAgainLater, Text: "unavailable"}, false},
+		{errors.New("invalid snapshot"), false},
+		{io.EOF, false},
+	} {
+		stream := &terminalStream{}
+		if stream.canReopen(tc.err) != tc.retry {
+			t.Errorf("retry %q, want %t", tc.err, tc.retry)
+		}
+		stream.awaitingReplay = true
+		if stream.canReopen(tc.err) {
+			t.Errorf("retried twice on %q", tc.err)
+		}
+	}
+}
 
 func TestGridHandoff(t *testing.T) {
 	for _, tc := range []struct {

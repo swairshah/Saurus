@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"io"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -326,6 +328,22 @@ func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 }
 
 var errLaunchGrid = errors.New("initial full-screen snapshot preceded the measured grid")
+
+// Losing one display doesn't invalidate the control connection or sibling
+// panes. Give a replacement one chance to deliver a complete snapshot.
+// An explicit close, policy failure or malformed frame must not retry.
+func (s *terminalStream) canReopen(err error) bool {
+	if s.awaitingReplay {
+		return false
+	}
+	var closed *websocket.CloseError
+	if errors.As(err, &closed) {
+		return closed.Code == websocket.CloseAbnormalClosure ||
+			closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal
+	}
+	var op *net.OpError
+	return errors.Is(err, errLaunchGrid) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op)
+}
 
 func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	cache := replayCache{stream: s}

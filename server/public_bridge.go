@@ -1516,12 +1516,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if d.streams[chunk.id] != chunk.source {
 					continue
 				}
-				// Recover just this data channel if a peer ran out of safe
-				// metadata boundaries or a full-screen app opened on the
-				// provisional grid. Retry once per completed replay.
-				var closed *websocket.CloseError
-				reconnect := errors.As(chunk.err, &closed) && closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal
-				if !chunk.source.awaitingReplay && (reconnect || errors.Is(chunk.err, errLaunchGrid)) {
+				if chunk.source.canReopen(chunk.err) {
 					handoff = &gridHandoff{
 						old: chunk.source, reconnect: true, retiring: make(chan struct{}),
 						next: terminalOpen{sid: chunk.source.sid, bid: chunk.id},

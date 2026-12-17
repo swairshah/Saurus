@@ -4,6 +4,7 @@ from base64 import b64decode
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import socket
 import threading
 import time
 
@@ -149,6 +150,60 @@ def measured(server, reference):
                      lambda: not owner(first) and not owner(second))
 
 
+def dropped_display():
+    """Interrupt just one pane, holding the replacement while both PTYs receive keys."""
+    meter = Meter()
+    opened = []
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(
+        lab, .04, meter=meter, connections=opened, reply_gate=lambda: None if gate.is_set() else gate
+    ) as address:
+        command = ["--shell=none", "--", "/bin/sh", "-c", "stty raw -echo; printf 'ready>'; exec /bin/cat"]
+        info = json.loads(lab("new", "Loss", "--json", *command))
+        first = info["initial_windows"][0]["block_ids"][0]
+        lab("split", "-b", first, *command)
+        second, = [b["block_id"] for b in json.loads(lab("block", "ls", "--json"))["blocks"]
+                   if b["block_id"] != first]
+        with bridge([SAURUS, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            def read(bid, kind):
+                return b64decode(until(lambda m: m["type"] == kind and m["block_id"] == bid)["data"])
+
+            def write(bid, key):
+                assert send("block.method", block_id=bid, method="write", args={"data": key})["bytes_written"] == 1
+
+            send("saurus.subscribe", label="Display loss")
+            grid = {"cols": 86, "rows": 25, "cell_width_px": 9, "cell_height_px": 18}
+            send("saurus.watch", blocks=[first], sizes={first: grid})
+            assert b"ready>" in read(first, "replay")
+            original, = meter.data()[0]
+            send("saurus.watch", blocks=[first, second], sizes={second: grid})
+            assert b"ready>" in read(second, "replay")
+            sibling, = meter.data()[0] - {original}
+            owner = json.loads(lab("block", "call", "size", "-b", first))["owner"]
+            before = len(opened)
+            gate.clear()
+            try:
+                original.shutdown(socket.SHUT_RDWR)
+                wait_for("lost display socket", lambda: original not in meter.data()[0])
+                write(second, "x")
+                assert read(second, "output") == b"x"
+                wait_for("replacement display socket", lambda: len(meter.data()[0]) == 2)
+                write(first, "y")
+                wait_for("input during reconnect", lambda: "ready>y" in lab("capture", "-b", first, "--trim"))
+                write(second, "z")
+                assert read(second, "output") == b"z"
+            finally:
+                gate.set()
+            assert read(first, "replay").count(b"ready>y") == 1
+            write(first, "!")
+            assert read(first, "output") == b"!"
+            assert sibling in meter.data()[0] and len(opened) == before + 1
+            assert owner and all(json.loads(lab("block", "call", "size", "-b", bid))["owner"] == owner
+                                 for bid in (first, second))
+            print("One dropped Rex display reconnected without interrupting either pane's input or ownership.")
+
+
 def parked_input():
     """A late paste may target a parked tab while the current one stays interactive."""
     meter = Meter()
@@ -260,5 +315,6 @@ if __name__ == "__main__":
         measured(REX, True)
     for executable in (REX, SAURUS):
         measured(executable, False)
+    dropped_display()
     parked_input()
     completed_history()
