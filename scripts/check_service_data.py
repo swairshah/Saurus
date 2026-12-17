@@ -78,10 +78,12 @@ def check(server):
         options = dict(entries=1, roots=1, size=len(data), path=str(dest))
         ws, second = transfer("upload", **options)
         with closing(ws):
+            # The file provider ends its output before receiving the archive.
+            # Only the final close confirms the destination was committed.
+            assert ws.recv() == b""
             for i in range(0, len(archive), 8192):
                 ws.send_binary(archive[i:i + 8192])
             ws.send_binary(b"")
-            assert ws.recv() == b""
             expect_close(ws, 1000, b"")
         assert dest.read_bytes() == data
         ended(second, 0)
