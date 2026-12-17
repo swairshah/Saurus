@@ -43,6 +43,7 @@ type publicDesktop struct {
 	restored       map[string]string
 	background     backgroundPanes
 	notifyPaused   bool
+	noticeSession  string
 	previews       map[string]*prefetchedPane
 	previewSession string
 	startupTabs    startupTickets
@@ -56,6 +57,7 @@ type publicDesktop struct {
 type streamPacket struct {
 	source  *terminalStream
 	preview *prefetchedPane
+	unseen  *prefetchedPane
 	id      string
 	replay  bool
 	data    []byte
@@ -1168,6 +1170,9 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	d.background = background
 	d.watched = desired
 	d.notifyPaused = flag(p, "notify_paused", false)
+	// Sibling streams can produce output before the first mount finishes
+	// and enables ordinary prefetch for this session.
+	d.noticeSession = selected
 	var opens, promoted []*terminalOpen
 	for _, o := range planned {
 		preview := d.previews[o.bid]
@@ -1739,6 +1744,12 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return err
 			}
 		case chunk := <-d.packets:
+			if chunk.unseen != nil {
+				if err := d.notePreviewOutput(chunk.unseen); err != nil {
+					return err
+				}
+				continue
+			}
 			if chunk.preview != nil {
 				if err := d.showInputPreview(chunk.preview); err != nil {
 					return err

@@ -3,11 +3,78 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestReadAheadOutputNotice(t *testing.T) {
+	client, server := testSocketPair(t, dataProtocol)
+	dial := &terminalDial{ready: make(chan *websocket.Conn, 1), cancel: func() {}}
+	dial.ready <- client
+	p := &prefetchedPane{bid: "hidden", sid: "work", dial: dial, stop: make(chan struct{})}
+	var out bytes.Buffer
+	d := &publicDesktop{
+		publicClient: &publicClient{}, packets: make(chan streamPacket, 8),
+		noticeSession: p.sid, notifyPaused: true, encoder: json.NewEncoder(&out),
+	}
+	d.keepPreview(p)
+	go d.readAhead(p, base64.RawURLEncoding.EncodeToString(make([]byte, 16)))
+	if _, _, err := server.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	write := func(data []byte) {
+		t.Helper()
+		if err := server.WriteMessage(websocket.BinaryMessage, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	welcome := make([]byte, 32)
+	welcome[0], welcome[24] = 0x81, 42
+	write(welcome)
+	write(append([]byte("GHOSTSNP\x01\x00\x06"), make([]byte, 9)...))
+	write([]byte("\x1b_rex1;42;{\"type\":\"resize\",\"cols\":80,\"rows\":24}\x1b\\"))
+	write([]byte("first"))
+	write([]byte("second"))
+	server.Close()
+	select {
+	case <-p.stop:
+	case <-time.After(3 * time.Second):
+		t.Fatal("read-ahead did not finish")
+	}
+	if len(d.packets) != 1 || (<-d.packets).unseen != p {
+		t.Fatal("expected one notice for two writes")
+	}
+	check := func() {
+		t.Helper()
+		if err := d.notePreviewOutput(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.notifyPaused = false
+	check()
+	d.notifyPaused = true
+	d.noticeSession = "elsewhere"
+	check()
+	d.noticeSession = p.sid
+	d.previews[p.bid] = &prefetchedPane{sid: p.sid, bid: p.bid}
+	check()
+	delete(d.previews, p.bid)
+	check()
+	if out.Len() != 0 {
+		t.Fatal("superseded, disabled or promoted preview emitted a late notice")
+	}
+	d.keepPreview(p)
+	check()
+	var notice M
+	if json.Unmarshal(out.Bytes(), &notice) != nil || len(notice) != 2 ||
+		notice["type"] != "saurus.background_output" || notice["block_id"] != p.bid {
+		t.Fatalf("wrong notice %s", out.Bytes())
+	}
+}
 
 func TestDesktopParkedViewsRestoreOnlyVisibleSplit(t *testing.T) {
 	const sid = "session:one"

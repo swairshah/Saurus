@@ -444,6 +444,16 @@ func (d *publicDesktop) prefetchReply(id string, response M) bool {
 	return true
 }
 
+// A read-ahead stream may be promoted, moved or discarded while its
+// notification waits in the desktop queue. Only the original hidden pane
+// can make a close require review. Explicit input has its own notice.
+func (d *publicDesktop) notePreviewOutput(p *prefetchedPane) error {
+	if !d.notifyPaused || d.previews[p.bid] != p || p.inputSize.cols != 0 || p.sid != d.noticeSession {
+		return nil
+	}
+	return d.encoder.Encode(M{"type": "saurus.background_output", "block_id": p.bid})
+}
+
 func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	select {
 	case d.openSlots <- struct{}{}:
@@ -482,6 +492,7 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	emit := func(replay bool, data []byte) error {
 		return d.queuePacket(streamPacket{source: s, id: p.bid, replay: replay, data: data})
 	}
+	reported := false
 	err = s.readTerminal(maxReplayFrame, func(frame []byte) error {
 		release()
 		if err := p.capture(frame); err != nil {
@@ -492,6 +503,14 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 		}
 		return nil
 	}, func(data []byte, metadata bool) error {
+		// Ignore the snapshot and grid markers. Report the first subsequent
+		// write even if it exceeds the replay budget and retires this stream.
+		if !reported && !metadata && len(data) != 0 {
+			reported = true
+			if err := d.queuePacket(streamPacket{unseen: p}); err != nil {
+				return err
+			}
+		}
 		return p.feed(data, metadata, emit)
 	})
 	p.close()
