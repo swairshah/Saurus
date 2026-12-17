@@ -164,3 +164,62 @@ func TestAgentGuideUpgradePreservesNamingAndEdits(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityKeepsOtherHandlersAndSharedNaming(t *testing.T) {
+	p := skillProfile{base: t.TempDir(), scope: "user", agents: []string{"agy"}}
+	dir, hook, _ := p.locations("agy")
+	if hook != filepath.Join(p.base, ".gemini/config/hooks.json") {
+		t.Fatal(hook)
+	}
+	if err := os.MkdirAll(filepath.Dir(hook), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const other = `{"saurus":{"SessionStart":[{"type":"command","command":"echo keep-me"}],"Stop":[]},"other":{"Stop":[]}}`
+	if err := os.WriteFile(hook, []byte(other), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillGuide(true)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.apply("setup"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(hook)
+	if err != nil || !bytes.Contains(data, []byte("SessionStart --agent agy --session-naming=true")) ||
+		bytes.Contains(data, []byte("UserPromptSubmit")) || !bytes.Contains(data, []byte("echo keep-me")) {
+		t.Fatalf("wrong hook: %s %v", data, err)
+	}
+	if _, changes, err := p.plan("setup"); err != nil || len(changes) != 0 {
+		t.Fatal("second setup", changes, err)
+	}
+	if _, err := p.apply("remove"); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	format := formatForAgent("agy")
+	before, _, err := format.config([]byte(other))
+	after, _, err2 := format.config(data)
+	if err != nil || err2 != nil || !bytes.Equal(encoded(before), encoded(after)) {
+		t.Fatalf("lost unrelated hooks: %s", data)
+	}
+	p.scope = "project"
+	_, project, _ := p.locations("agy")
+	if project != filepath.Join(p.base, ".agents/hooks.json") {
+		t.Fatal(project)
+	}
+	if err := os.WriteFile(project, []byte(`{"saurus":{"SessionStart":"broken"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.apply("setup"); err == nil {
+		t.Fatal("accepted malformed hooks")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatal("partial install")
+	}
+}

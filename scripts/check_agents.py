@@ -15,8 +15,10 @@ def compare(executable):
         def skill(*args):
             return json.loads(subprocess.check_output([executable,"skill",*args,"--json"],cwd=home,env=env,timeout=10))
         def status():
-            return {a["id"]: [i["state"] for i in a["items"]] for a in skill("status")["harnesses"]}
-        agents = [part for name in ("claude","codex","opencode","pi") for part in ("--agent",name)]
+            return {a["id"]: [i["state"] for i in a["items"]] for a in skill("status")["harnesses"] if a["id"] in common}
+        # The installed Rex build predates the documented agy integration.
+        common = ("claude", "codex", "opencode", "pi")
+        agents = [part for name in common for part in ("--agent",name)]
         missing = status()
         preview = skill("setup",*agents,"--dry-run")
         assert not (home/".agents").exists() and status() == missing

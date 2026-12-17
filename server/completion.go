@@ -32,7 +32,7 @@ var completionWords = map[string]string{
 	"completion":       "bash zsh fish powershell nu",
 }
 var completionValues = map[string]string{
-	"--agent":      "claude codex opencode pi",
+	"--agent":      strings.Join(agentIDs, " "),
 	"--format":     "text html vt",
 	"--origin":     "cli api key palette",
 	"--split":      "left right above below",

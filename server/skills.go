@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 )
 
-var agentIDs = []string{"claude", "codex", "opencode", "pi"}
+var sharedAgents = []string{"codex", "opencode", "pi", "agy"}
+var agentIDs = append([]string{"claude"}, sharedAgents...)
 var agentEvents = []string{"SessionStart", "UserPromptSubmit"}
 
 // Only an exact match to a shipped guide is eligible for updates.
@@ -53,11 +55,35 @@ func managedNaming(data []byte) bool {
 	return string(data) == skillGuide(true) || string(data) == originalSkillGuide(true)
 }
 
-func skillHook(event string, names bool) string {
+// Antigravity uses named top-level groups with direct handlers. Claude
+// and Codex instead nest handlers inside per-event matcher groups.
+type hookFormat struct {
+	section string
+	events  []string
+	direct  bool
+}
+
+func formatForAgent(id string) hookFormat {
+	if id == "agy" {
+		return hookFormat{"saurus", []string{"SessionStart"}, true}
+	}
+	return hookFormat{"hooks", agentEvents, false}
+}
+
+func (format hookFormat) entry(event string, names bool) M {
 	if event == "UserPromptSubmit" {
 		names = false
 	}
-	return fmt.Sprintf(`if [ -n "$SAURUS_BLOCK" ]; then saurus skill context %s --session-naming=%t 2>/dev/null || true; fi`, event, names)
+	option := ""
+	if format.direct {
+		option = " --agent agy"
+	}
+	cmd := fmt.Sprintf(`if [ -n "$SAURUS_BLOCK" ]; then saurus skill context %s%s --session-naming=%t 2>/dev/null || true; fi`, event, option, names)
+	handler := M{"type": "command", "command": cmd}
+	if format.direct {
+		return handler
+	}
+	return M{"hooks": []any{handler}}
 }
 func agentContext(block string, target M, names bool) string {
 	text := "You are running in a Saurus terminal. Your shell’s SAURUS_BLOCK identifies your pane. Never send input to your own pane."
@@ -78,15 +104,29 @@ func agentContext(block string, target M, names bool) string {
 	return text
 }
 
-func skillContext(event string, names bool) error {
-	if !slices.Contains(agentEvents, event) {
+func skillContext(event string, names bool, agents []string) error {
+	if len(agents) > 1 || len(agents) == 1 && !slices.Contains(agentIDs, agents[0]) {
+		return fmt.Errorf("unknown hook agent")
+	}
+	agent := ""
+	if len(agents) == 1 {
+		agent = agents[0]
+	}
+	if !slices.Contains(formatForAgent(agent).events, event) {
 		return fmt.Errorf("unknown hook event")
 	}
 	block := os.Getenv("SAURUS_BLOCK")
 	if block == "" {
 		return nil
 	}
-	var target M
+	if agent == "agy" {
+		// A resumed Antigravity conversation may now be in another pane.
+		// SessionStart does not repeat there. Never freeze the original IDs.
+		message := agentContext("", nil, names)
+		fmt.Println(string(encoded(M{"injectSteps": []M{{"systemMessage": M{"systemMessage": message}}}})))
+		return nil
+	}
+	var text string
 	if event == "SessionStart" {
 		id := ""
 		if os.Getenv("OSC7577_TOKEN") != "" {
@@ -94,16 +134,14 @@ func skillContext(event string, names bool) error {
 				id = hookConversation(os.Stdin)
 			}
 		}
-		target = hookTarget(block, id)
-	}
-	context := agentContext(block, target, event == "SessionStart" && names)
-	if event == "UserPromptSubmit" {
-		context = "Check saurus whoami --json if the current Saurus pane has changed."
+		text = agentContext(block, hookTarget(block, id), names)
+	} else {
+		text = "Check saurus whoami --json if the current Saurus pane has changed."
 		if hookID("block", block) {
-			context += " Current SAURUS_BLOCK=" + block
+			text += " Current SAURUS_BLOCK=" + block
 		}
 	}
-	fmt.Println(string(encoded(M{"hookSpecificOutput": M{"hookEventName": event, "additionalContext": context}})))
+	fmt.Println(string(encoded(M{"hookSpecificOutput": M{"hookEventName": event, "additionalContext": text}})))
 	return nil
 }
 
@@ -126,6 +164,11 @@ func (p skillProfile) locations(id string) (skill, hook, reason string) {
 			root = first(os.Getenv("CLAUDE_CONFIG_DIR"), root)
 		}
 		return filepath.Join(root, "skills", "saurus"), filepath.Join(root, config), ""
+	case "agy":
+		if p.scope == "project" {
+			return shared, filepath.Join(p.base, ".agents", "hooks.json"), ""
+		}
+		return shared, filepath.Join(p.base, ".gemini", "config", "hooks.json"), ""
 	case "codex":
 		if p.scope == "project" {
 			return shared, "", "Install Codex hooks in your account instead of a repository."
@@ -136,14 +179,27 @@ func (p skillProfile) locations(id string) (skill, hook, reason string) {
 	}
 }
 func (p skillProfile) detected(id string) bool {
-	dir := map[string]string{"claude": ".claude", "codex": ".codex", "opencode": ".config/opencode", "pi": ".pi/agent"}[id]
+	dir := map[string]string{"claude": ".claude", "codex": ".codex", "opencode": ".config/opencode", "pi": ".pi/agent", "agy": ".gemini/antigravity-cli"}[id]
 	if _, err := exec.LookPath(id); err == nil {
 		return true
+	}
+	// Finder launches lack most of a login shell's PATH.
+	if p.scope == "user" {
+		for _, bin := range []string{".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".claude/local"} {
+			if checkedFile(filepath.Join(p.base, bin, id)) {
+				return true
+			}
+		}
 	}
 	if path, err := os.Stat(filepath.Join(p.base, dir)); err == nil && path.IsDir() {
 		return true
 	}
 	_, hook, _ := p.locations(id)
+	if id == "agy" {
+		// The shared .gemini/config directory alone does not imply agy.
+		_, err := os.Stat(hook)
+		return err == nil
+	}
 	if hook != "" {
 		if path, err := os.Stat(filepath.Dir(hook)); err == nil && path.IsDir() {
 			return true
@@ -164,7 +220,7 @@ func skillState(data []byte) string {
 	}
 	return "foreign"
 }
-func hookConfig(raw []byte) (M, M, error) {
+func (format hookFormat) config(raw []byte) (M, M, error) {
 	config := M{}
 	if len(raw) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -173,14 +229,14 @@ func hookConfig(raw []byte) (M, M, error) {
 			return nil, nil, fmt.Errorf("expected a single settings object")
 		}
 	}
-	hooks, ok := config["hooks"].(M)
-	if _, exists := config["hooks"]; exists && !ok {
-		return nil, nil, fmt.Errorf("expected a hooks object")
+	hooks, ok := config[format.section].(M)
+	if _, exists := config[format.section]; exists && !ok {
+		return nil, nil, fmt.Errorf("expected a %s object", format.section)
 	}
 	if hooks == nil {
 		hooks = M{}
 	}
-	for _, event := range agentEvents {
+	for _, event := range format.events {
 		if entries, exists := hooks[event]; exists {
 			if _, ok := entries.([]any); !ok {
 				return nil, nil, fmt.Errorf("expected a %s hook list", event)
@@ -189,40 +245,34 @@ func hookConfig(raw []byte) (M, M, error) {
 	}
 	return config, hooks, nil
 }
-func ours(entry any, event string) (bool, bool) {
-	group, ok := entry.(M)
-	if !ok || len(group) != 1 {
-		return false, false
-	}
-	cmds := asMaps(group, "hooks")
-	if len(cmds) != 1 || len(list(group, "hooks")) != 1 || len(cmds[0]) != 2 || str(cmds[0], "type") != "command" {
-		return false, false
-	}
+func (format hookFormat) ours(entry any, event string) (bool, bool) {
 	for _, names := range []bool{false, true} {
-		if str(cmds[0], "command") == skillHook(event, names) {
+		if reflect.DeepEqual(entry, format.entry(event, names)) {
 			return true, names
 		}
 	}
 	return false, false
 }
-func (p skillProfile) hooks(path, verb string) ([]M, *settingsEdit, error) {
+
+func (p skillProfile) hooks(id, path, verb string, guideNames bool) ([]M, *settingsEdit, error) {
+	format := formatForAgent(id)
 	edit, e := inspectSettings(path)
 	if e != nil {
 		return nil, nil, e
 	}
-	config, hooks, e := hookConfig(edit.before)
+	config, hooks, e := format.config(edit.before)
 	if e != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, e)
 	}
 	rows := []M{}
 	changed := false
-	for _, event := range agentEvents {
+	for _, event := range format.events {
 		state, change := "missing", "absent"
 		entries := list(hooks, event)
 		keep := []any{}
 		names := false
 		for _, entry := range entries {
-			if match, choice := ours(entry, event); match {
+			if match, choice := format.ours(entry, event); match {
 				state = "current"
 				names = choice
 			} else {
@@ -234,11 +284,12 @@ func (p skillProfile) hooks(path, verb string) ([]M, *settingsEdit, error) {
 		case "setup":
 			if p.names != nil {
 				names = *p.names
+			} else if state == "missing" {
+				names = guideNames
 			}
-			desired := M{"hooks": []any{M{"type": "command", "command": skillHook(event, names)}}}
-			if state == "current" && len(keep)+1 == len(entries) && slices.ContainsFunc(entries, func(v any) bool {
-				match, n := ours(v, event)
-				return match && skillHook(event, n) == skillHook(event, names)
+			desired := format.entry(event, names)
+			if len(keep)+1 == len(entries) && slices.ContainsFunc(entries, func(v any) bool {
+				return reflect.DeepEqual(v, desired)
 			}) {
 				change = "unchanged"
 			} else {
@@ -267,9 +318,9 @@ func (p skillProfile) hooks(path, verb string) ([]M, *settingsEdit, error) {
 		return rows, nil, nil
 	}
 	if len(hooks) == 0 {
-		delete(config, "hooks")
+		delete(config, format.section)
 	} else {
-		config["hooks"] = hooks
+		config[format.section] = hooks
 	}
 	// Preserve an empty settings file rather than deleting a user's profile.
 	out, e := json.MarshalIndent(config, "", "  ")
@@ -293,6 +344,12 @@ func (p skillProfile) plan(verb string) (M, []settingsEdit, error) {
 			}
 		}
 	}
+	if verb == "setup" && len(agents) == 0 {
+		// No supported program detected. Install only the shared guide.
+		dir, _, _ := p.locations("pi")
+		paths = append(paths, dir)
+		groups[dir] = sharedAgents
+	}
 	for _, id := range agents {
 		if !slices.Contains(agentIDs, id) {
 			return nil, nil, fmt.Errorf("unknown agent %q", id)
@@ -312,7 +369,7 @@ func (p skillProfile) plan(verb string) (M, []settingsEdit, error) {
 				items = append(items, M{"kind": "hook", "event": event, "state": "unsupported", "change": "skipped", "reason": reason})
 			}
 		} else {
-			rows, edit, err := p.hooks(hook, verb)
+			rows, edit, err := p.hooks(id, hook, verb, managedNaming(skill.before))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -397,7 +454,7 @@ func skillCommand(args, agents []string, o map[string]string) error {
 		if len(args) != 3 {
 			return fmt.Errorf("missing agent event")
 		}
-		return skillContext(args[2], o["--session-naming"] == "true")
+		return skillContext(args[2], o["--session-naming"] == "true", agents)
 	case "status", "setup", "remove":
 	default:
 		return fmt.Errorf("unknown skill command %q", verb)
