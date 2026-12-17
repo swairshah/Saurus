@@ -13,17 +13,23 @@ final class VTRead {
   private let current: () -> Bool
   private let finish: (String?, History?) -> Void
   private var remaining = 10
-  // Keep at most one prefix and one suffix for this frozen copy. Only
+  // Keep at most one sliding window and one suffix for this frozen copy. Only
   // return a History when we saw rows outside the requested area.
   struct History {
     let blob: Int?
     let total: Int
     var head: String
     var tail = ""
+    var firstRow = 0
+    var offset = 0
+
+    mutating func advance(to region: VTRegion) {
+      region.advance(&head, firstRow: &firstRow, offset: &offset)
+    }
   }
   private var history = History(blob: nil, total: 0, head: "")
   private var backwards = false
-  private var prefix = ""
+  private var suffixBytes = ""
 
   init(
     host: Host, block: String, region: VTRegion, current: @escaping () -> Bool,
@@ -64,22 +70,46 @@ final class VTRead {
       let extra = (rows?.utf8.count ?? history.total) < history.total
       return finish(rows, extra ? history : nil)
     }
-    backwards = region.readFromEnd(after: history.head)
-    if !backwards, let rows = region.extract(history.head, part: .prefix) {
+    if !history.tail.isEmpty, let rows = region.extract(history.tail, part: .suffix) {
       return finish(rows, history)
     }
-    if backwards, !history.tail.isEmpty,
-      let rows = region.extract(history.tail, part: .suffix)
-    {
-      return finish(rows, history)
-    }
-    // One 64 KiB suffix fits even after JSON escaping. Only expand
-    // the read if the suffix cuts into the requested rows.
-    if backwards && history.total > Self.suffix && history.tail.isEmpty {
-      page(history.total - Self.suffix, probe: true)
+    if region.readFromEnd(after: history.head) {
+      // The first 64 KiB from the end fits in one reply even with
+      // maximum JSON escaping. Expand only for more distant or dense rows.
+      if history.total > Self.suffix && history.tail.isEmpty {
+        backwards = true
+        page(history.total - Self.suffix, probe: true)
+      } else {
+        readTail()
+      }
     } else {
-      expand()
+      readForward()
     }
+  }
+
+  private func readForward() {
+    backwards = false
+    if let above = region.above, above < history.firstRow {
+      history.head = ""
+      history.firstRow = 0
+      history.offset = 0
+    }
+    if let rows = region.extract(history.head, part: .prefix, firstRow: history.firstRow) {
+      return finish(rows, history)
+    }
+    let next = history.offset + history.head.utf8.count
+    guard next < history.total else { return finish(nil, nil) }
+    if history.total > Self.limit {
+      history.advance(to: region)
+    }
+    page(next)
+  }
+
+  private func readTail() {
+    backwards = true
+    let skip = max(0, history.total - Self.limit)
+    suffixBytes = skip == 0 ? history.head : ""
+    page(skip + suffixBytes.utf8.count)
   }
 
   private func request(
@@ -97,16 +127,10 @@ final class VTRead {
     }
   }
 
-  private func expand() {
-    let skip = backwards ? max(0, history.total - Self.limit) : 0
-    prefix = skip == 0 ? history.head : ""
-    page(skip + prefix.utf8.count)
-  }
-
   private func page(_ offset: Int, probe: Bool = false) {
     guard let blob = history.blob else { return finish(nil, nil) }
     let total = history.total
-    let budget = Self.limit - prefix.utf8.count
+    let budget = Self.limit - (backwards ? suffixBytes : history.head).utf8.count
     guard remaining > 0, budget > 0 else { return finish(nil, nil) }
     remaining -= 1
     // max_bytes counts escaped JSON. Once the raw remainder fits, let
@@ -126,9 +150,9 @@ final class VTRead {
           history.tail = data
           return finish(text, history)
         }
-        return expand()
+        return readTail()
       }
-      if offset > 0, prefix.isEmpty, offset < total - Self.limit + 3,
+      if backwards, offset > 0, suffixBytes.isEmpty, offset < total - Self.limit + 3,
         data == nil || data?.hasPrefix("\u{FFFD}") == true
       {
         return page(offset + 1)
@@ -136,21 +160,29 @@ final class VTRead {
       guard let data, !data.isEmpty, data.utf8.count <= min(budget, total - offset)
       else { return finish(nil, nil) }
       let next = offset + data.utf8.count
-      prefix.append(data)
-      if next == total {
-        if next == prefix.utf8.count {
-          history.head = prefix
-          history.tail = ""
-          locate()
-        } else {
-          history.tail = prefix
-          finish(region.extract(prefix, part: .suffix), history)
-        }
-      } else if !backwards, let rows = region.extract(prefix, part: .prefix) {
-        history.head = prefix
-        finish(rows, history)
-      } else {
+      if !backwards {
+        history.head.append(data)
+        if history.head.utf8.count == total { locate() } else { readForward() }
+        return
+      }
+      suffixBytes.append(data)
+      if next < total {
         page(next)
+      } else if next == suffixBytes.utf8.count {
+        history.head = suffixBytes
+        history.tail = ""
+        locate()
+      } else {
+        history.tail = suffixBytes
+        if let rows = region.extract(suffixBytes, part: .suffix) {
+          finish(rows, history)
+        } else if region.above != nil {
+          // The jump was too far back for a single suffix. Count from
+          // the start rather than estimating offsets from row lengths.
+          readForward()
+        } else {
+          finish(nil, nil)
+        }
       }
     }
   }

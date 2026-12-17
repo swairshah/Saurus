@@ -5,7 +5,7 @@ import Foundation
 // count physical lines (including soft wraps) before decoding the styles.
 package struct VTRegion {
   let rows: Int
-  let above: Int?
+  package let above: Int?
   let below: Int
 
   package init(rows: Int, above: Int? = nil, below: Int = 0) {
@@ -30,14 +30,36 @@ package struct VTRegion {
     return true
   }
 
+  // Walk longer histories with a bounded window. A page can end in the
+  // middle of an escape sequence or a soft-wrapped line. Drop only rows
+  // whose terminating LF we have already seen, up to the requested row.
+  package func advance(_ text: inout String, firstRow: inout Int, offset: inout Int) {
+    guard let above, firstRow < above else { return }
+    let kept: String? = text.withUTF8 { bytes in
+      var drop = 0
+      var count = 0
+      for i in bytes.indices where bytes[i] == 10 {
+        count += 1
+        drop = i + 1
+        if firstRow + count == above { break }
+      }
+      guard count > 0 else { return nil }
+      firstRow += count
+      offset += drop
+      return String(decoding: bytes[drop...], as: UTF8.self)
+    }
+    if let kept { text = kept }
+  }
+
   package enum Part { case complete, prefix, suffix }
 
-  package func extract(_ source: String, part: Part = .complete) -> String? {
+  package func extract(_ source: String, part: Part = .complete, firstRow: Int = 0) -> String? {
     guard rows > 0 else { return nil }
     var text = source
     let backwards = part == .complete ? fromEnd : part == .suffix
     guard backwards || above != nil else { return nil }
-    let skip = backwards ? below : (above ?? 0)
+    let skip = backwards ? below : (above ?? 0) - firstRow
+    guard skip >= 0 else { return nil }
     return text.withUTF8 { bytes in
       var start = 0
       var end = bytes.count

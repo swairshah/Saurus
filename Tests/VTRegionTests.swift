@@ -1,6 +1,6 @@
 import Foundation
-import Testing
 import TerminalStream
+import Testing
 
 @testable import Saurus
 
@@ -133,4 +133,23 @@ import TerminalStream
   #expect(ws.copyBuffer?.pendingStyles.isEmpty == true)
   #expect(ws.copyBuffer?.formattedHistory == nil)
   #expect(host.routes.isEmpty)
+}
+
+@Test func copyRegionAdvancesOnlyPastCompleteRowsBeforeTheSelection() {
+  let region = VTRegion(rows: 2, above: 3, below: 15)
+  let dropped = "界\r\n\r\n"
+  var text = dropped + "\u{1b}[38;2;"
+  var offset = 0
+  var row = 0
+  region.advance(&text, firstRow: &row, offset: &offset)
+  #expect(offset == dropped.utf8.count && row == 2)
+  #expect(text == "\u{1b}[38;2;")
+  let third = "\u{1b}[38;2;12;34;56m👩🏽‍💻\u{1b}[0m\n"
+  text = third + "a\n界"
+  region.advance(&text, firstRow: &row, offset: &offset)
+  #expect(offset == (dropped + third).utf8.count && row == 3)
+  #expect(region.extract(text, part: .prefix, firstRow: row) == nil)
+  text += "\nmore"
+  #expect(region.extract(text, part: .prefix, firstRow: row) == "a\n界")
+  #expect(region.extract(text, part: .prefix, firstRow: row + 1) == nil)
 }

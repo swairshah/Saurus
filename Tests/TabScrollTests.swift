@@ -652,6 +652,9 @@ private struct ScrollTestTabs: View {
   try await wait("middle of colored scrollback") {
     ws.copyBuffer?.spans(middle).first?.style.ink == .index(3)
   }
+  if env["SAURUS_COPY_DENSE"] == "1" {
+    #expect(ws.copyBuffer?.spans(middle).last?.style.ink == .rgb(0x84b290))
+  }
   let elapsed = ProcessInfo.processInfo.systemUptime - midStart
   print("Middle page in \(Int(elapsed * 1000)) ms")
   #expect(ws.copyBuffer?.selected == selected)

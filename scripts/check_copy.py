@@ -50,7 +50,7 @@ def input_during_copy():
             print("Rex received input before either copy-mode response was released.", flush=True)
 
 
-def check(exe):
+def check(exe, *, dense=False):
     meter = Meter()
     with endpoint(exe) as lab, delayed(lab, 0.120, meter=meter) as address:
         # Write only after attach, so this exercises live output instead of a
@@ -73,23 +73,32 @@ def check(exe):
             exec "$1" -I -u -c '
 import sys
 sys.stdout.write("\033c")
+wide = "界界界界界"
+if sys.argv[1] == "dense":
+    wide = "".join("\033[38;2;132;178;%dm界" % n for n in range(140,145))
 for i in range(16000):
-    sys.stdout.write("\033[3%dmstyled-%05d 界界界界界\033[0m\n" % (i%3+1,i))
+    sys.stdout.write("\033[3%dmstyled-%05d %s\033[0m\n" % (i%3+1,i,wide))
 sys.stdout.write("\033[3;35m" + "W"*242 + "界 wrap\033[0m\n\n")
 sys.stdout.write("\033[38;2;12;34;56mLARGE END\033[0m")
 sys.stdout.flush()
 sys.stdin.readline()
-'""", "fixture", sys.executable)
+' "$2"
+""", "fixture", sys.executable, "dense" if dense else "plain")
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
-                   SAURUS_COPY_ADDRESS=address)
+                   SAURUS_COPY_ADDRESS=address, SAURUS_COPY_DENSE="1" if dense else "0")
         result = subprocess.run(
             ["swift", "test", "--disable-xctest", "--skip-build", "--filter", "desktopCopyViewport"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=60)
         revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
-        print(Path(exe).name, "API", revision, result.stdout, flush=True)
-        print(meter.bytes - meter.data()[1], "bytes of control traffic including setup", flush=True)
+        print(Path(exe).name, "API", revision, "dense" if dense else "normal", result.stdout, flush=True)
+        control = meter.bytes - meter.data()[1]
+        print(control, "bytes of control traffic including setup", flush=True)
         assert not result.returncode and "desktopCopyViewport() passed" in result.stdout
+        if revision == 31:
+            # Re-reading history from scratch at each jump would exceed
+            # this even if all selected rows ultimately looked correct.
+            assert control < (3072 if dense else 1280) * 1024, control
 
 
 if __name__ == "__main__":
@@ -97,5 +106,6 @@ if __name__ == "__main__":
     parser.add_argument("--rex-server", default=REX)
     args = parser.parse_args()
     input_during_copy()
-    check(SAURUS)
-    check(args.rex_server)
+    for server in (SAURUS, args.rex_server):
+        check(server)
+        check(server, dense=True)
