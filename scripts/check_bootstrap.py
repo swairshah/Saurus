@@ -18,6 +18,7 @@ def placed_panes(exe):
                       "options": {"command": ["/bin/cat"], "shell": "none"}}}
     protocol = "rex.data.terminal.v1"
     explicit = dict(TERMINAL, subprotocol=protocol)
+    preview = dict(TERMINAL, data_ref_id="preview")
     with endpoint(exe) as lab, bridge(cli(lab), lab.env, raw=True) as (send, _):
         created = send("session.create", label="work", initial_windows=[{"layout": leaf}] * 2)
         sid = created["session_id"]
@@ -38,11 +39,12 @@ def placed_panes(exe):
             for opts in ({"preferred_session_id": sid}, {"attach_session_ids": [sid]}):
                 with bridge(cli(lab), lab.env, raw=True) as (ask, _):
                     result = ask("session.bootstrap", event_scope="session", **opts,
-                                 data_tickets=[TERMINAL, explicit, explicit])
+                                 data_tickets=[TERMINAL, preview, explicit, preview, explicit])
                     tickets = result["data_tickets"]
-                    assert [(t["block_id"], t.get("subprotocol")) for t in tickets] == [
-                        (bid, prop) for bid in order for prop in (None, protocol)]
-                    assert all(t["session_id"] == sid and t["data_ref_id"] == "terminal" for t in tickets)
+                    assert [(t["block_id"], t["data_ref_id"], t.get("subprotocol")) for t in tickets] == [
+                        (bid, spec["data_ref_id"], spec.get("subprotocol"))
+                        for bid in order for spec in (TERMINAL, preview, explicit)]
+                    assert all(t["session_id"] == sid for t in tickets)
                     assert len({t["ticket"] for t in tickets}) == len(tickets)
 
         verify()
@@ -99,6 +101,8 @@ def check(exe):
             {}, {"event_scope": "other"}, {"event_scope": "all", "attach_session_ids": ["bad"]},
             {"event_scope": "all", "preferred_session_id": "session:bad"},
             {"event_scope": "all", "data_tickets": [{}]},
+            {"event_scope": "all", "data_tickets": [dict(TERMINAL, data_ref_id="界" * 86)]},
+            {"event_scope": "all", "data_tickets": [dict(TERMINAL, subprotocol="a b")]},
             {"event_scope": "all", "data_tickets": [TERMINAL] * 9},
         ]
         with bridge(cli(lab), lab.env, raw=True) as (send, _):

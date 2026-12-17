@@ -44,8 +44,8 @@ func (u undoItem) keys() []string {
 func (d *Server) remember(item undoItem, hold *undoHold) {
 	item.owner = hold.owner
 	item.sessionIndex = slices.Index(d.Sessions, item.session)
-	// A hidden PTY keeps running. All observers must request a fresh stream
-	// after undo, even if they still have an old ticket for the same UUID.
+	// A hidden PTY keeps running. End all active streams and invalidate
+	// transfers. Unused display tickets check the live placement on redemption.
 	for _, id := range item.keys() {
 		b := d.blocks[id]
 		if b == nil {

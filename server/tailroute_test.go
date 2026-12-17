@@ -190,6 +190,7 @@ func TestTailnetHTTPChannels(t *testing.T) {
 	f := setup(t)
 	k := f.create()
 	f.d.Lock()
+	sid := f.d.blocks[k].Session
 	supportsSnapshots := f.d.blocks[k].ghost.render(3) != nil
 	f.d.Unlock()
 	routeFixture(t, f.d)
@@ -219,7 +220,10 @@ func TestTailnetHTTPChannels(t *testing.T) {
 			t.Fatal(endpoint)
 		}
 		control.SetReadDeadline(time.Now().Add(3 * time.Second))
-		result, err := rpc(control, "data.connect", M{"block_id": k, "subprotocol": dataProtocol, "data_ref_id": "terminal"})
+		if _, err := rpc(control, "session.attach", M{"session_id": sid}); err != nil {
+			t.Fatal(err)
+		}
+		result, err := rpc(control, "data.connect", M{"session_id": sid, "block_id": k, "subprotocol": dataProtocol, "data_ref_id": "terminal"})
 		if err != nil {
 			t.Fatal(err)
 		}

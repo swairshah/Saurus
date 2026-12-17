@@ -390,20 +390,18 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	if len(requests) > 8 {
 		return nil, badRequest("too many data ticket requests")
 	}
-	var protocols []string
+	var references []dataReference
 	for i, v := range requests {
 		req, _ := v.(M)
-		if str(req, "creator_name") == "" || str(req, "data_ref_id") == "" {
-			return nil, badRequest(fmt.Sprintf("data_tickets[%d] requires a creator_name and data_ref_id", i))
+		if str(req, "creator_name") == "" {
+			return nil, badRequest(fmt.Sprintf("data_tickets[%d] requires a creator_name", i))
 		}
-		if str(req, "creator_name") == terminal && str(req, "data_ref_id") == "terminal" {
-			protocol := str(req, "subprotocol")
-			if protocol != "" && protocol != dataProtocol {
-				return nil, badRequest("unsupported data protocol")
-			}
-			if !slices.Contains(protocols, protocol) {
-				protocols = append(protocols, protocol)
-			}
+		ref, err := parseDataReference(req)
+		if err != nil {
+			return nil, badRequest(fmt.Sprintf("session.bootstrap request: data_tickets[%d]: %s", i, err))
+		}
+		if str(req, "creator_name") == terminal && !slices.Contains(references, ref) {
+			references = append(references, ref)
 		}
 	}
 	// Omitted and null select a single session. An explicit list, even
@@ -461,7 +459,7 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 		// A reconnecting desktop can restore a different tab than the
 		// server's active one. Follow the complete view in layout order,
 		// including minimized and zoom-hidden panes, excluding detached jobs.
-		if len(protocols) > 0 {
+		if len(references) > 0 {
 			for _, b := range s.placedBlocks() {
 				if b.Creator == terminal {
 					panes = append(panes, b)
@@ -472,17 +470,17 @@ func (d *Server) bootstrap(peer *Peer, p M) (any, error) {
 	if len(attached) > 0 {
 		result["attached_sessions"] = attached
 	}
-	if count := len(panes) * len(protocols); count != 0 {
+	if count := len(panes) * len(references); count != 0 {
 		if err := d.reserveTickets(count); err != nil {
 			return nil, err
 		}
 		tickets := make([]M, 0, count)
 		for _, b := range panes {
-			for _, protocol := range protocols {
-				t := d.newTicket(peer, b, nil)
-				t["block_id"], t["session_id"], t["data_ref_id"] = b.ID, b.Session, "terminal"
-				if protocol != "" {
-					t["subprotocol"] = protocol
+			for _, ref := range references {
+				t := d.terminalTicket(peer, b, ref)
+				t["block_id"], t["session_id"], t["data_ref_id"] = b.ID, b.Session, ref.name
+				if ref.protocol != "" {
+					t["subprotocol"] = ref.protocol
 				}
 				tickets = append(tickets, t)
 			}

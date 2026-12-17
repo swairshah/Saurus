@@ -33,14 +33,23 @@ def attach(lab, a, pane):
     return open_stream(lab, protocol, ticket)
 
 
-def open_stream(lab, protocol, ticket):
+def open_stream(lab, protocol, ticket, *, reject=None, unavailable=False):
     sock = socket.socket(socket.AF_UNIX)
     sock.connect(str(lab.home / "server.sock"))
     ws = websocket.create_connection("ws://localhost/api/data", socket=sock, timeout=4,
                                      suppress_origin=True, subprotocols=[protocol])
     ws.send_binary(b"\x01" + urlsafe_b64decode(ticket + "=="))
     greeting = ws.recv()
+    if reject is not None:
+        with closing(ws):
+            assert greeting == bytes([0x82, reject]), greeting
+            expect_close(ws, 1008, b"data handshake rejected")
+        return
     assert len(greeting) == 32 and greeting[0] == 0x81
+    if unavailable:
+        with closing(ws):
+            expect_close(ws, 1008, b"data provider unavailable")
+        return
     nonce = int.from_bytes(greeting[24:], "little")
     assert nonce
     prefix = f"\033_rex1;{nonce};".encode()
@@ -230,9 +239,12 @@ def transfer(server):
         (a, first, _), (b, second, _) = viewers
         other = json.loads(lab("new", "other", "--shell=none", "--json", "--", "/bin/cat"))["session_id"]
         b("session.attach", session_id=other)
+        protocol = "rex.data.terminal.v1"
+        old = b("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)
         a("session.transfer_window", session_id=pane["session_id"], window_id=wid, to_session_id=other)
         for ws in (first, second):
             expect_close(ws, 4000, b"block closed")
+        open_stream(lab, protocol, old["ticket"], reject=3)
         moved = dict(session_id=other, block_id=pane["block_id"])
         stream, _, _ = attach(lab, b, moved)
         with closing(stream):
@@ -254,7 +266,7 @@ def child_exit(server):
                 while True:
                     opcode, frame = ws.recv_data_frame()
                     if opcode == websocket.ABNF.OPCODE_CLOSE:
-                        assert frame.data == b"\x0f\xa0block closed"
+                        assert frame.data == (4000).to_bytes(2, "big") + b"block closed"
                         break
                     assert opcode == websocket.ABNF.OPCODE_BINARY
                     chunks.extend(frame.data)
@@ -283,9 +295,50 @@ def child_exit(server):
     print(f"{Path(server).name} delivered final output, canceled partial sequences and replayed a retained exit.")
 
 
+def display_tickets(server):
+    protocol = "rex.data.terminal.v1"
+    with watched(server) as (lab, pane, _, viewers):
+        (a, original, _), (b, second, _) = viewers
+
+        def ticket(name, proto=protocol):
+            return a("data.connect", **pane, data_ref_id=name, subprotocol=proto)["ticket"]
+
+        for invalid in ({"data_ref_id": ""}, {"data_ref_id": "界" * 86},
+                        {"data_ref_id": "view", "subprotocol": "a b"},
+                        {"data_ref_id": "view", "subprotocol": "x" * 129}):
+            a.finish(a.start("data.connect", **pane, **invalid), "bad_request")
+        duplicate = ticket("terminal")
+        open_stream(lab, protocol, duplicate, reject=2)
+        open_stream(lab, protocol, duplicate, reject=1)
+        open_stream(lab, protocol, ticket("other", "other.v1"), reject=7)
+        # A valid but unsupported reference gets a welcome followed by
+        # provider failure. Never deliver a snapshot on that channel.
+        open_stream(lab, protocol, ticket("界" * 85 + "a"), unavailable=True)
+        b("block.method", **pane, method="write", args={"data": "Q"})
+        for stream in (original, second):
+            assert stream.recv() == b"Q"
+        detached, restored = ticket("terminal"), ticket("terminal")
+        a("session.detach", session_id=pane["session_id"])
+        expect_close(original, 1001, b"data provider canceled")
+        a.finish(a.start("data.connect", **pane, data_ref_id="terminal"), "conflict")
+        open_stream(lab, protocol, detached, reject=1)
+        a("session.attach", session_id=pane["session_id"])
+        held = ticket("terminal")
+        a("block.close", **pane, undoable_for_secs=10)
+        expect_close(second, 4000, b"block closed")
+        open_stream(lab, protocol, held, reject=3)
+        a("client.undo_close")
+        stream, _, _ = open_stream(lab, protocol, restored)
+        with closing(stream):
+            a("block.method", **pane, method="write", args={"data": "X"})
+            assert stream.recv() == b"X"
+    print(f"{Path(server).name} matched named streams, duplicate and stale tickets, detach and Undo.")
+
+
 if __name__ == "__main__":
     for exe in REX, SAURUS:
         check(exe)
         closures(exe)
         transfer(exe)
         child_exit(exe)
+        display_tickets(exe)

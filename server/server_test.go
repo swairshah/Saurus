@@ -289,6 +289,7 @@ func TestBinaryChannel(t *testing.T) {
 	f := setup(t)
 	k := f.create()
 	f.d.Lock()
+	sid := f.d.blocks[k].Session
 	buf := f.d.blocks[k].ghost.render(3)
 	f.d.Unlock()
 	if buf == nil {
@@ -315,7 +316,10 @@ func TestBinaryChannel(t *testing.T) {
 	if e := ctrl.ReadJSON(&response); e != nil || str(response, "type") != "welcome" {
 		t.Fatal(e, response)
 	}
-	reply, e := rpc(ctrl, "data.connect", M{"block_id": k, "subprotocol": dataProtocol, "data_ref_id": "terminal"})
+	if _, err := rpc(ctrl, "session.attach", M{"session_id": sid}); err != nil {
+		t.Fatal(err)
+	}
+	reply, e := rpc(ctrl, "data.connect", M{"session_id": sid, "block_id": k, "subprotocol": dataProtocol, "data_ref_id": "terminal"})
 	if e != nil {
 		t.Fatal(e)
 	}

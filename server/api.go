@@ -474,6 +474,19 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return result, nil
 	}
 	sid, wid, key := str(p, "session_id"), str(p, "window_id"), str(p, "block_id")
+	// Public data requests must name the session and block explicitly.
+	// Don't resolve a missing ID to whichever pane happens to have focus.
+	if method == "data.connect" && peer.revision > 0 && !peer.gui {
+		if s := d.session(sid); sid == "" || s == nil || s.ID != sid {
+			return nil, &requestError{"session_not_found", "session " + first(sid, "session:00000000-0000-0000-0000-000000000000") + " not found", 404}
+		}
+		if !peer.attached[sid] {
+			return nil, &requestError{"conflict", "stream is not attached to session " + sid, 409}
+		}
+		if b := d.blocks[key]; b == nil || b.Session != sid || b.held {
+			return nil, &requestError{"not_found", "block not found: " + first(key, "block:00000000-0000-0000-0000-000000000000"), 404}
+		}
+	}
 	if method == "block.close" && peer.revision > 0 && !peer.gui && (key == "") == (wid == "") {
 		return nil, badRequest("send a block_id or a window_id")
 	}

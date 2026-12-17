@@ -149,6 +149,11 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 }
 
 func (d *Server) clientLeft(id string, principal M, attached map[string]bool) {
+	for key, t := range d.tickets {
+		if t.terminal != nil && t.terminal.clientID == id {
+			delete(d.tickets, key)
+		}
+	}
 	for sid := range attached {
 		if s := d.session(sid); s != nil {
 			s.viewers = remove(s.viewers, id)

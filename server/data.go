@@ -16,7 +16,43 @@ import (
 const dataProtocol = "rex.data.terminal.v1"
 const maxOutstandingTickets = 2048
 
+// A terminal can outlive its control socket or be restored with Undo.
+// Keep only identifiers in its single-use ticket. Resolve the live pane
+// and session membership again when the display actually connects.
+type terminalTicket struct {
+	clientID, principal, sessionID, blockID string
+	dataReference
+}
+
+type dataReference struct {
+	name, protocol string
+}
+
+func parseDataReference(p M) (dataReference, error) {
+	req := dataReference{str(p, "data_ref_id"), str(p, "subprotocol")}
+	switch {
+	case req.name == "":
+		return req, fmt.Errorf("invalid data reference: reference is empty")
+	case len(req.name) > 256:
+		return req, fmt.Errorf("invalid data reference: reference is %d bytes, maximum is 256", len(req.name))
+	case len(req.protocol) > 128:
+		return req, fmt.Errorf("invalid data subprotocol: name is %d bytes, maximum is 128", len(req.protocol))
+	}
+	if _, ok := p["subprotocol"].(string); !ok && p["subprotocol"] != nil {
+		return req, fmt.Errorf("invalid data subprotocol: expected a string")
+	}
+	// WebSocket subprotocol names use the HTTP token alphabet.
+	for i := 0; i < len(req.protocol); i++ {
+		c := req.protocol[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0) {
+			return req, fmt.Errorf("invalid data subprotocol: byte 0x%02x at offset %d is not allowed", c, i)
+		}
+	}
+	return req, nil
+}
+
 type ticket struct {
+	terminal *terminalTicket
 	audio    *audioPipe
 	ref      string
 	transfer *transfer
@@ -41,22 +77,38 @@ func (d *Server) ticketFor(peer *Peer, b *Block, p M) (any, error) {
 		}
 		return d.issue(peer, b, nil, ref)
 	}
-	if v := str(p, "subprotocol"); v != "" && v != dataProtocol {
-		return nil, fmt.Errorf("unsupported data protocol")
-	}
-	if ref := str(p, "data_ref_id"); ref != "" && ref != "terminal" {
-		return nil, fmt.Errorf("unknown data reference")
-	}
 	if b.Creator != terminal {
 		return nil, fmt.Errorf("not a terminal")
 	}
-	return d.issue(peer, b, nil)
+	if !peer.attached[b.Session] {
+		return nil, &requestError{"conflict", "stream is not attached to session " + b.Session, 409}
+	}
+	req, err := parseDataReference(p)
+	if err != nil {
+		return nil, badRequest(err.Error())
+	}
+	if err := d.reserveTickets(1); err != nil {
+		return nil, err
+	}
+	return d.terminalTicket(peer, b, req), nil
 }
+
+func (d *Server) terminalTicket(peer *Peer, b *Block, req dataReference) M {
+	return d.storeTicket(ticket{terminal: &terminalTicket{
+		clientID: peer.ID, principal: peer.principal(),
+		sessionID: b.Session, blockID: b.ID, dataReference: req,
+	}})
+}
+
 func (d *Server) issue(peer *Peer, b *Block, x *transfer, refs ...string) (M, error) {
 	if err := d.reserveTickets(1); err != nil {
 		return nil, err
 	}
-	return d.newTicket(peer, b, x, refs...), nil
+	ref := ""
+	if len(refs) > 0 {
+		ref = refs[0]
+	}
+	return d.storeTicket(ticket{ref: ref, block: b, audio: b.audio, owner: peer, transfer: x}), nil
 }
 
 // The server lock spans reservation and issuance. Expire old entries once
@@ -67,7 +119,7 @@ func (d *Server) reserveTickets(count int) error {
 	}
 	now := time.Now()
 	for k, t := range d.tickets {
-		if t.expires.Before(now) || t.block.closed {
+		if t.expires.Before(now) || t.block != nil && t.block.closed {
 			delete(d.tickets, k)
 		}
 	}
@@ -77,15 +129,12 @@ func (d *Server) reserveTickets(count int) error {
 	return nil
 }
 
-func (d *Server) newTicket(peer *Peer, b *Block, x *transfer, refs ...string) M {
+func (d *Server) storeTicket(t ticket) M {
 	key := make([]byte, 16)
 	rand.Read(key)
-	ref := ""
-	if len(refs) > 0 {
-		ref = refs[0]
-	}
 	const lifetime = time.Minute
-	d.tickets[string(key)] = ticket{ref: ref, block: b, audio: b.audio, expires: time.Now().Add(lifetime), owner: peer, transfer: x}
+	t.expires = time.Now().Add(lifetime)
+	d.tickets[string(key)] = t
 	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}
 }
 
@@ -238,6 +287,72 @@ func (b *Block) stream(buf []byte) {
 		ch.push(data)
 	}
 }
+
+// Consume a ticket under the same lock as reserving its stream. The
+// failure byte is part of the binary greeting, before the WebSocket close.
+func (d *Server) takeTicket(key, principal, protocol string) (ticket, byte) {
+	t, ok := d.tickets[key]
+	if !ok {
+		return ticket{}, 1
+	}
+	issuedTo := t.owner.principal()
+	if t.terminal != nil {
+		issuedTo = t.terminal.principal
+	}
+	if issuedTo != principal {
+		return ticket{}, 1
+	}
+	delete(d.tickets, key)
+	if time.Now().After(t.expires) {
+		return ticket{}, 1
+	}
+	if target := t.terminal; target != nil {
+		if protocol != dataProtocol || target.protocol != "" && target.protocol != protocol {
+			return ticket{}, 7
+		}
+		attached := false
+		if p := d.peers[target.clientID]; p != nil {
+			attached = p.attached[target.sessionID]
+		} else if lost := d.lost[target.clientID]; lost != nil && time.Now().Before(lost.until) {
+			attached = lost.attached[target.sessionID]
+		}
+		if !attached {
+			return ticket{}, 1
+		}
+		b := d.blocks[target.blockID]
+		if b == nil || b.closed || b.held || b.Session != target.sessionID || b.Creator != terminal {
+			return ticket{}, 3
+		}
+		for ch := range b.channels {
+			if target.name == "terminal" && ch.clientID == target.clientID {
+				return ticket{}, 2
+			}
+		}
+		t.block = b
+		return t, 0
+	}
+	expected := byteProtocol
+	if t.block.Creator == audio {
+		expected = t.block.audioProtocol(t.ref)
+	}
+	if t.block.closed || protocol != expected {
+		return ticket{}, 1
+	}
+	return t, 0
+}
+
+func rejectData(conn *websocket.Conn, response []byte, reason string) {
+	deadline := time.Now().Add(time.Second)
+	conn.SetWriteDeadline(deadline)
+	if conn.WriteMessage(websocket.BinaryMessage, response) != nil {
+		return
+	}
+	if conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason), deadline) == nil {
+		conn.SetReadDeadline(deadline)
+		_, _, _ = conn.ReadMessage()
+	}
+}
+
 func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	up := websocket.Upgrader{CheckOrigin: d.checkOrigin, Subprotocols: []string{dataProtocol, byteProtocol, micProtocol, speakerProtocol, deviceProtocol}, HandshakeTimeout: 5 * time.Second}
 	conn, err := up.Upgrade(w, r, nil)
@@ -256,25 +371,15 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadDeadline(time.Time{})
-	key := string(hello[1:])
-	d.Lock()
-	t, ok := d.tickets[key]
 	principal := "local"
 	if source != nil {
 		principal = source.principal
 	}
-	if ok && t.owner.principal() == principal {
-		delete(d.tickets, key)
-	}
-	expected := dataProtocol
-	if ok && t.block.Creator == audio {
-		expected = t.block.audioProtocol(t.ref)
-	} else if t.transfer != nil || t.ref != "" {
-		expected = byteProtocol
-	}
-	if !ok || conn.Subprotocol() != expected || t.owner.principal() != principal || time.Now().After(t.expires) || t.block.closed {
+	d.Lock()
+	t, reason := d.takeTicket(string(hello[1:]), principal, conn.Subprotocol())
+	if reason != 0 {
 		d.Unlock()
-		conn.WriteMessage(websocket.BinaryMessage, []byte{0x82, 1})
+		rejectData(conn, []byte{0x82, reason}, "data handshake rejected")
 		return
 	}
 	if t.block.Creator == audio {
@@ -292,18 +397,28 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		d.bytes(conn, t)
 		return
 	}
-	b := t.block
-	snapshot := b.ghost.render(3)
-	if len(snapshot) == 0 {
-		d.Unlock()
-		conn.WriteMessage(websocket.BinaryMessage, []byte{0x82, 2})
-		return
-	}
 	welcome := make([]byte, 32)
 	welcome[0] = 0x81
 	rand.Read(welcome[24:])
 	welcome[24] |= 1
-	ch := &dataChannel{conn: conn, clientID: t.owner.ID, out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:])}
+	// A valid ticket can still name a provider the terminal doesn't
+	// implement. Complete the greeting but never send it screen content.
+	if t.terminal.name != "terminal" {
+		d.Unlock()
+		rejectData(conn, welcome, "data provider unavailable")
+		return
+	}
+	b := t.block
+	snapshot := b.ghost.render(3)
+	if len(snapshot) == 0 {
+		d.Unlock()
+		rejectData(conn, []byte{0x82, 2}, "data handshake rejected")
+		return
+	}
+	ch := &dataChannel{
+		conn: conn, clientID: t.terminal.clientID,
+		out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:]),
+	}
 	// Capture the state under the same lock as the snapshot, before any
 	// later PTY data or owner changes can reach this connection.
 	snapshot = append(snapshot, ch.metadata(b.resizeMetadata())...)

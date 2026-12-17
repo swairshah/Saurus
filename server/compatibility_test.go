@@ -76,7 +76,7 @@ func TestBootstrapReservesAllWindowTicketsTogether(t *testing.T) {
 	for i, bid := range []string{first, second} {
 		key, err := base64.RawURLEncoding.DecodeString(str(tickets[i], "ticket"))
 		entry := f.d.tickets[string(key)]
-		if err != nil || entry.owner != f.p || entry.block != f.d.blocks[bid] || tickets[i]["block_id"] != bid {
+		if err != nil || entry.terminal == nil || entry.terminal.clientID != f.p.ID || entry.terminal.blockID != bid || tickets[i]["block_id"] != bid {
 			t.Fatalf("misrouted ticket for %s", bid)
 		}
 	}
