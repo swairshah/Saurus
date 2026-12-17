@@ -677,6 +677,25 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(hidden.matchingKey(ShortcutFilter("cmd+d"), for: item) == nil)
 }
 
+@Test func paletteShortcutAliasesFollowRebinding() {
+  let defaults = ShortcutBindings(config: [:], overrides: [:])
+  #expect(defaults.displayKey(for: "session.new") == "cmd+n")
+  #expect(defaults.displayKey(for: "client.window.new") == "shift+cmd+n")
+  for (id, alias, original) in [
+    ("client.tab.previous", "ctrl+shift+tab", "shift+cmd+["),
+    ("client.tab.next", "ctrl+tab", "shift+cmd+]"),
+    ("session.new.on_host", "alt+shift+cmd+n", "alt+cmd+n"),
+  ] {
+    #expect(ShortcutBindings.defaultCommand(alias) == id)
+    #expect(ShortcutBindings.defaultCommand(original) == id)
+    #expect(defaults.displayKey(for: id) == alias)
+    let removed = ShortcutBindings(config: ["key_steps": [bind([alias], id, remove: true)]], overrides: [:])
+    #expect(removed.displayKey(for: id) == original)
+    let remapped = ShortcutBindings(config: ["key_steps": [bind(["ctrl+b", "a"], id)]], overrides: [:])
+    #expect(remapped.displayKey(for: id) == "ctrl+b>a")
+  }
+}
+
 @Test @MainActor func shortcutHelpFollowsWorkspace() {
   _ = NSApplication.shared
   let ws = Workspace()

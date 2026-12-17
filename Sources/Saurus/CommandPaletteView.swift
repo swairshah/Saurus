@@ -26,7 +26,7 @@ struct CommandPaletteView: View {
     let defaultID = !model.editsShortcuts && query.isEmpty ? rows.first(where: \.current)?.id : nil
     let index = rows.firstIndex { $0.id == (selected ?? defaultID) } ?? 0
     let current = rows.isEmpty ? nil : rows[index]
-    let keys = ws.shortcuts.shortcuts
+    let keys = ws.shortcuts
     GeometryReader { geometry in
       let top = min(76, geometry.size.height * 0.13)
       let limit = min(500, geometry.size.height - top - 12)
@@ -47,7 +47,7 @@ struct CommandPaletteView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                         .padding(.top, 6).accessibilityAddTraits(.isHeader)
                     }
-                    let key = row.isNewSession ? keys["session.new"] : row.choice.flatMap { keys[$0.id] }
+                    let key = row.isNewSession ? keys.displayKey(for: "session.new") : row.choice.flatMap { keys.displayKey(for: $0.id) }
                     result(row, selected: current?.id == row.id, shortcut: pretty(key ?? ""))
                   }.id(row.id)
                 }
@@ -62,7 +62,7 @@ struct CommandPaletteView: View {
         }
         if let create = results.pinned {
           Divider()
-          result(create, selected: current?.id == create.id, shortcut: pretty(keys["session.new"] ?? ""))
+          result(create, selected: current?.id == create.id, shortcut: pretty(keys.displayKey(for: "session.new") ?? ""))
             .padding(5)
         } else if model.editsShortcuts {
           Divider()
@@ -96,7 +96,9 @@ struct CommandPaletteView: View {
     .onChange(of: ws.paletteConfirm) { _, _ in
       if ws.palette?.id == model.id { editing = current?.choice }
     }
-    .sheet(item: $editing) { choice in ShortcutSheet(ws: ws, choice: choice) }
+    .sheet(item: $editing) { choice in
+      ShortcutSheet(ws: ws, choice: choice, preferring: keys.displayKey(for: choice.id))
+    }
   }
 
   private func searchField(_ current: CommandResults.Row?, index: Int, rows: [CommandResults.Row]) -> some View {

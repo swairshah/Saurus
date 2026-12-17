@@ -61,6 +61,7 @@ struct ShortcutBindings {
   static let aliases = [
     "cmd+d": "pane.split.right", "shift+cmd+d": "pane.split.down", "ctrl+tab": "client.tab.next",
     "ctrl+shift+tab": "client.tab.previous", "shift+cmd+=": "client.font.increase",
+    "alt+shift+cmd+n": "session.new.on_host",
   ]
   static func defaultCommand(_ key: String, searching: Bool = false) -> String? {
     if key == directoryKey { return searching ? "client.find.previous" : "pane.go_to_directory" }
@@ -295,6 +296,22 @@ struct ShortcutBindings {
     }
   }
 
+  // Prefer the palette alias only while both defaults are active.
+  // A recorded binding or a Lua removal takes precedence.
+  func displayKey(for id: String) -> String? {
+    guard let primary = shortcuts[id]?.nonempty else { return nil }
+    let alias: String
+    switch (id, primary) {
+    case ("pane.split.right", "shift+cmd+right"): alias = "cmd+d"
+    case ("pane.split.down", "shift+cmd+down"): alias = "shift+cmd+d"
+    case ("client.tab.next", "shift+cmd+]"): alias = "ctrl+tab"
+    case ("client.tab.previous", "shift+cmd+["): alias = "ctrl+shift+tab"
+    case ("session.new.on_host", "alt+cmd+n"): alias = "alt+shift+cmd+n"
+    default: return primary
+    }
+    return alternatives[id]?.contains(alias) == true ? alias : primary
+  }
+
   func path(for id: String, key: String) -> ShortcutSequence {
     let mode = CopyShortcut.byID[id] == nil ? "" : "copy"
     let fallback = ShortcutSequence(mode: mode, keys: [key])
@@ -396,15 +413,7 @@ extension Workspace {
   }
 
   func shortcutHelp(_ title: String, _ action: String) -> String {
-    let available = shortcuts
-    guard var key = available.shortcuts[action]?.nonempty else { return title }
-    // The split buttons advertise the short alias when both defaults
-    // are available. A recorded shortcut or a Lua removal takes precedence.
-    if action == "pane.split.right" && key == "shift+cmd+right" && available.keys(for: action).contains("cmd+d") {
-      key = "cmd+d"
-    } else if action == "pane.split.down" && key == "shift+cmd+down" && available.keys(for: action).contains("shift+cmd+d") {
-      key = "shift+cmd+d"
-    }
+    guard let key = shortcuts.displayKey(for: action) else { return title }
     return title + " (" + pretty(key) + ")"
   }
 

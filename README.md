@@ -90,6 +90,7 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | Mac shortcut | Action |
 | --- | --- |
 | ⌘N · ⌘T · ⇧⌘N | New session · tab · window |
+| ⌥⇧⌘N · ⌥⌘N | New session on a connected host |
 | ⌘D · ⇧⌘D | Split right · down |
 | ⌘[ · ⌘] | Previous · next pane |
 | ⌥⌘← · ⌥⌘↑ · ⌥⌘→ · ⌥⌘↓ | Focus a pane in that direction |
