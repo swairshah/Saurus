@@ -322,6 +322,8 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
 	reloadViews := force || d.reloadViews
+	newSessions := d.createdIDs
+	d.createdIDs = nil
 	closed := d.closedIDs
 	d.closedIDs = make(map[string]bool)
 	foregrounds := d.foregrounds
@@ -413,6 +415,17 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 			directory := bootstrap
 			if directory == nil {
 				directory = views.add("session.list", M{})
+			}
+			// Another client can create a session and select it immediately.
+			// Its event already identifies the session. Fetch the attachment
+			// with the directory, which still decides membership and order.
+			for sid := range newSessions {
+				if len(views) >= maxControlBatch {
+					break
+				}
+				if !d.attached[sid] && (bootstrap == nil || d.launches[d.prepared].session != sid) {
+					requestView(sid)
+				}
 			}
 			// A directory event changes membership or order. Attached
 			// sessions report their own layout revisions independently.

@@ -74,10 +74,9 @@ func TestPublicDirectoryRefresh(t *testing.T) {
 	refresh(func() {
 		d.event(wireEvent("session_view_changed", M{"session_id": "d", "revision": 3}))
 	}, map[string]M{
-		"session.list:":  directory,
-		"session.view:a": layout("a", "renamed", 2),
-		"session.view:b": layout("b", "b", 2),
-	}, map[string]M{
+		"session.list:":    directory,
+		"session.view:a":   layout("a", "renamed", 2),
+		"session.view:b":   layout("b", "b", 2),
 		"session.attach:e": {"client_id": "client:1", "view": layout("e", "new", 1)},
 	})
 	if !slices.Equal(d.sessions, []string{"d", "a", "b", "e"}) || d.active != "d" ||
@@ -105,11 +104,23 @@ func TestPublicDirectoryRefresh(t *testing.T) {
 	// call would return the layout without restoring event delivery.
 	d.event(wireEvent("session_destroyed", M{"session_id": "b"}))
 	d.event(wireEvent("session_created", M{"session_id": "b", "label": "b"}))
-	refresh(nil, map[string]M{"session.list:": directory}, map[string]M{
+	d.event(wireEvent("session_created", M{"session_id": "gone"}))
+	d.event(wireEvent("session_destroyed", M{"session_id": "gone"}))
+	refresh(nil, map[string]M{
+		"session.list:":    directory,
 		"session.attach:b": {"client_id": "client:1", "view": layout("b", "b", 5)},
 	})
 	if !d.attached["b"] || num(d.views["b"], "revision", 0) != 5 {
 		t.Fatal("reused a stale attachment after Undo")
+	}
+	// A delete can race the two requests, including when attach replies first.
+	d.event(wireEvent("session_created", M{"session_id": "lost"}))
+	refresh(nil, map[string]M{
+		"session.list:":       directory,
+		"session.attach:lost": {"client_id": "client:1", "view": layout("lost", "lost", 1)},
+	})
+	if d.attached["lost"] || d.views["lost"] != nil {
+		t.Fatal("new attachment outlived its directory entry")
 	}
 
 	// A recovery request, unlike a directory event, has no reliable

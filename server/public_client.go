@@ -32,6 +32,7 @@ type publicClient struct {
 	// Events are coalesced by session, not discarded during reconciliation.
 	mu          sync.Mutex
 	revisions   map[string]bool
+	createdIDs  map[string]bool
 	closedIDs   map[string]bool
 	refreshList bool
 	reloadViews bool
@@ -123,7 +124,18 @@ func (r *publicClient) event(e M) {
 		}
 	}
 	switch name {
-	case "session_created", "session_destroyed", "session_moved":
+	case "session_created":
+		r.refreshList = true
+		if id := str(obj(p, "session"), "session_id"); id != "" && !sessionEvent && len(r.createdIDs) < maxControlBatch {
+			if r.createdIDs == nil {
+				r.createdIDs = make(map[string]bool)
+			}
+			r.createdIDs[id] = true
+		}
+	case "session_destroyed":
+		r.refreshList = true
+		delete(r.createdIDs, sid)
+	case "session_moved":
 		r.refreshList = true
 	case "session_label_changed", "session_state_changed":
 		r.refreshList = true
