@@ -23,6 +23,17 @@ def check(server):
         cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
         with bridge(cmd, lab.env, raw=True) as (watch, until):
             one, two = [watch("session.create", label=name)["session_id"] for name in ("One", "Two")]
+            # A scoped participant query must never broaden to the full directory.
+            def rejected(method, code, status, **args):
+                error = watch.finish(watch.start(method, **args), error=code)
+                assert error["status"] == status, error
+
+            participants = "session.list_clients"
+            rejected(participants, "bad_request", 400)
+            rejected(participants, "bad_request", 400, session_id="One")
+            rejected(participants, "conflict", 409, session_id=one)
+            rejected("client.list", "bad_request", 400, session_id="")
+            rejected("client.list", "bad_request", 400, kinds="app")
             watch("session.attach_all", event_scope="all")
             joined = {}
 
@@ -83,8 +94,8 @@ def check(server):
                         and got[simultaneous:] == names[simultaneous:]), (got, names)
                 assert set(joined) == set(sessions)
                 for sid, stamp in joined.items():
-                    participants = watch("session.list_clients", session_id=sid)["clients"]
-                    participant, = [p for p in participants if p["client_id"] == cid]
+                    rows = watch(participants, session_id=sid)["clients"]
+                    participant, = [p for p in rows if p["client_id"] == cid]
                     assert "session_ids" not in participant and participant["connected_at"] == stamp
                     assert participant["connection_state"] == state and participant["principal"] == principal
 
@@ -100,6 +111,9 @@ def check(server):
                 expect([("client_joined", None)])
                 send("saurus.subscribe", label="Desktop")
                 expect([change, (connect, one), (connect, two)], [one, two])
+                upper = "session:" + one.removeprefix("session:").upper()
+                assert watch(participants, session_id=upper, kinds=["cli"])["clients"][0]["client_id"] == cid
+                assert watch("client.list", session_id=upper, kinds=["app"])["clients"][0]["client_id"] == cid
                 send("saurus.subscribe", label="Desktop")
                 expect([], [one, two])
                 # Close the final tab via the same reviewed request used by the Mac.
@@ -114,6 +128,8 @@ def check(server):
                 expect([(added, sid), (connect, sid)], [one, two, sid])
                 watch("session.destroy", session_id=two)
                 expect([(leave, two), (removed, two)], [one, sid])
+                rejected(participants, "session_not_found", 404, session_id=two)
+                assert watch("client.list", session_id=two)["clients"] == []
 
             # EOF simulates transport loss. An explicit quit is tested after recovery.
             expect([(status, one), (status, sid)], [one, sid], "lost", simultaneous=2)

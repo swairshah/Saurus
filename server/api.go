@@ -139,7 +139,9 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	// Check the stream before consulting idempotency receipts. The native CLI
 	// also has shorthand commands with no session or with an unresolved label.
 	if sid := str(p, "session_id"); peer != nil && !peer.gui && peer.revision > 0 && strings.HasPrefix(sid, "session:") {
-		scoped := peer.attached != nil && strings.HasPrefix(method, "session.") &&
+		// list_clients validates and canonicalizes its required ID before
+		// checking the stream, including on the first request.
+		scoped := peer.attached != nil && method != "session.list_clients" && strings.HasPrefix(method, "session.") &&
 			method != "session.attach" && method != "session.bootstrap" && method != "session.attach_all"
 		if scoped || blockOperation(method) {
 			if err := peer.requireSession(sid); err != nil {
@@ -405,8 +407,23 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "client.actions":
 		return d.config.meta, nil
 	case "client.list", "session.list_clients":
-		clients := d.clients(str(p, "session_id"), method == "session.list_clients")
-		if kinds := list(p, "kinds"); len(kinds) > 0 {
+		participants := method == "session.list_clients"
+		sid, err := directorySessionID(method, p)
+		if err != nil {
+			return nil, err
+		}
+		if participants {
+			if s := d.session(sid); s == nil || s.ID != sid {
+				return nil, &requestError{"session_not_found", "session " + sid + " not found", 404}
+			}
+			if err := peer.requireSession(sid); err != nil {
+				return nil, err
+			}
+		} else if _, ok := p["kinds"].([]any); p["kinds"] != nil && !ok {
+			return nil, badRequest("client.list: kinds must be an array")
+		}
+		clients := d.clients(sid, participants)
+		if kinds := list(p, "kinds"); !participants && len(kinds) > 0 {
 			clients = slices.DeleteFunc(clients, func(c M) bool {
 				kind := str(obj(c, "info"), "kind")
 				return !slices.Contains(kinds, any(kind))

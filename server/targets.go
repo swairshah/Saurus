@@ -255,15 +255,40 @@ func (m targetMatch) result(q string) M {
 // Labels and abbreviated IDs belong to target.resolve. An addressed call
 // must not select another client just because its label looks like an ID.
 func canonicalTargetID(method, kind, id string) (string, error) {
+	invalid := func(message string) error {
+		if method == "session.list_clients" {
+			message = "session_id: " + message
+		}
+		return badRequest(fmt.Sprintf("netapi: decoding args for %q: %s", method, message))
+	}
 	raw, ok := strings.CutPrefix(id, kind+":")
 	if !ok {
-		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: %s ID must start with %q: %q", method, kind, kind+":", id))
+		return "", invalid(fmt.Sprintf("%s ID must start with %q: %q", kind, kind+":", id))
 	}
 	parsed, err := uuid.Parse(raw)
 	if err != nil {
-		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: invalid %s ID UUID: invalid uuid", method, kind))
+		return "", invalid(fmt.Sprintf("invalid %s ID UUID: invalid uuid", kind))
 	}
 	return kind + ":" + parsed.String(), nil
+}
+
+// The directory takes an optional filter. A session participant query must
+// always name one session, including when the caller attached to all of them.
+func directorySessionID(method string, p M) (string, error) {
+	if raw := p["session_id"]; raw != nil {
+		value, ok := raw.(string)
+		if !ok {
+			return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: session_id must be a string", method))
+		}
+		sid, err := canonicalTargetID(method, "session", value)
+		if err != nil || sid != "session:00000000-0000-0000-0000-000000000000" {
+			return sid, err
+		}
+	}
+	if method == "session.list_clients" {
+		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: session_id is required", method))
+	}
+	return "", nil
 }
 
 func (d *Server) targetRequest(method string, p M) (M, error) {
