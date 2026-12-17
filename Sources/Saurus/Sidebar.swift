@@ -498,11 +498,19 @@ struct GroupLine: View {
 }
 struct SidebarUnreadIndicator: View {
   @ObservedObject var ws: Workspace
+  var offset = CGSize(width: -1, height: 1)
   var body: some View {
     if ws.attentionCount() > 0 {
-      Circle().fill(ProgramIndicator.completionColor(dark: ws.dark)).frame(width: 7, height: 7)
-        .overlay(Circle().stroke(ws.chrome, lineWidth: 1))
-        .offset(x: -1, y: 1).allowsHitTesting(false)
+      let blue = ProgramIndicator.completionColor(dark: ws.dark)
+      Circle().fill(blue)
+        .overlay(Circle().fill(LinearGradient(
+          colors: [.white.opacity(0.16), .black.opacity(0.10)], startPoint: .top, endPoint: .bottom)))
+        .overlay(Circle().strokeBorder(LinearGradient(
+          colors: [.white.opacity(0.45), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom),
+          lineWidth: 1))
+        .frame(width: 7, height: 7)
+        .background(Circle().fill(ws.chrome).padding(-1))
+        .offset(offset).allowsHitTesting(false)
     }
   }
 }

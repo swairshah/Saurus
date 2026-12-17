@@ -116,8 +116,10 @@ extension WorkspaceInteractionTests {
     let ws = activityFixture()
     ws.sidebar = true
     ws.width = 167
-    ws.dark = false
     ws.dayTheme = "Coastal Linen"
+    ws.dark = true
+    ws.unreadPanes[PaneAddress(host: ws.local.id, block: "review")] = .program("done")
+    #expect(ws.attentionCount() == 1)
     let win = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 900, height: 492),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -138,11 +140,11 @@ extension WorkspaceInteractionTests {
       win.orderOut(nil)
       win.close()
     }
-    func click(_ x: CGFloat) async throws {
+    func click(_ x: CGFloat, up: CGFloat = 0) async throws {
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = try #require(
           NSEvent.mouseEvent(
-            with: type, location: NSPoint(x: x, y: 492 - WorkspaceChrome.centerY),
+            with: type, location: NSPoint(x: x, y: 492 - WorkspaceChrome.centerY + up),
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: win.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
             pressure: 1))
@@ -150,7 +152,7 @@ extension WorkspaceInteractionTests {
         try await Task.sleep(for: .milliseconds(60))
       }
     }
-    for width: CGFloat in [167, 222, 480] {
+    func checkHeader(_ width: CGFloat, clickBadge: Bool = false) async throws {
       ws.width = width
       try await Task.sleep(for: .milliseconds(125))
       view.layoutSubtreeIfNeeded()
@@ -174,7 +176,11 @@ extension WorkspaceInteractionTests {
             probe, selector: #selector(SidebarMenuProbe.opened(_:)),
             name: NSMenu.didBeginTrackingNotification, object: nil)
           defer { NotificationCenter.default.removeObserver(probe) }
-          try await click(center.x)
+          if clickBadge {
+            try await click(center.x + 8, up: 4.5)
+          } else {
+            try await click(center.x)
+          }
           menu = try #require(probe.menu)
           if #available(macOS 26, *) {
             let frame = win.convertToScreen(button.convert(button.bounds, to: nil))
@@ -210,15 +216,25 @@ extension WorkspaceInteractionTests {
           #expect(!ws.collapsed.contains("work"))
         }
       }
+      let area = NSRect(x: 0, y: view.isFlipped ? 0 : 492 - 86, width: width, height: 86)
+      let pixels = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+      view.cacheDisplay(in: area, to: pixels)
+      let buttonX = width - (width == 167 ? 24 : width == 222 ? 54 : 84)
+      let dot = try #require(pixels.colorAt(
+        x: Int((buttonX + 8) * CGFloat(pixels.pixelsWide) / width),
+        y: Int((WorkspaceChrome.centerY - 4.5) * CGFloat(pixels.pixelsHigh) / area.height)
+      )?.usingColorSpace(.sRGB))
+      #expect(dot.alphaComponent > 0.9 && dot.blueComponent > dot.redComponent + 0.08)
       if let dir = ProcessInfo.processInfo.environment["SAURUS_HEADER_RENDER"] {
-        let area = NSRect(x: 0, y: view.isFlipped ? 0 : 492 - 86, width: width, height: 86)
-        let pixels = try #require(view.bitmapImageRepForCachingDisplay(in: area))
-        view.cacheDisplay(in: area, to: pixels)
         let data = try #require(pixels.representation(using: .png, properties: [:]))
-        try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("header-\(Int(width)).png"))
+        let file = clickBadge ? "header-restored.png" : "header-\(Int(width)).png"
+        try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
       }
     }
-    try await click(397)
+    try await checkHeader(167)
+    try await checkHeader(222)
+    try await checkHeader(480)
+    try await click(396 + 8, up: 4.5)
     #expect(ws.showsActivity)
     try await click(397)
     #expect(!ws.showsActivity)
@@ -228,6 +244,11 @@ extension WorkspaceInteractionTests {
     ws.collapsed.insert("work")
     try await click(456)
     #expect(!ws.collapsed.contains("work"))
+    // Shrinking a previously expanded sidebar recreates the AppKit button.
+    // A click over the unread badge must still open its three-item menu.
+    ws.dark = false
+    ws.unreadPanes[PaneAddress(host: ws.local.id, block: "review")] = .program("done")
+    try await checkHeader(167, clickBadge: true)
     ws.prefs["interface.window.window_width"] = "true"
     try await click(107)
     #expect(!ws.sidebar)

@@ -138,6 +138,11 @@ struct SidebarHeader: View {
     }
   }
 
+  // Keep the dot next to the glyph when the eye collapses into More.
+  private var badge: some View {
+    SidebarUnreadIndicator(ws: ws, offset: CGSize(width: 8, height: -4.5))
+  }
+
   private var activity: some View {
     SidebarCommandButton(
       symbol: ws.showsActivity ? "eye.fill" : "eye",
@@ -147,9 +152,7 @@ struct SidebarHeader: View {
     ) {
       ws.toggleActivity()
     }
-    .overlay(alignment: .topTrailing) {
-      if !ws.showsActivity { SidebarUnreadIndicator(ws: ws) }
-    }
+    .overlay { if !ws.showsActivity { badge } }
     .contextMenu {
       Button("Group by Priority") { ws.showActivity(priority: true) }
       Button("Group by Session") { ws.showActivity(priority: false) }
@@ -195,7 +198,7 @@ struct SidebarHeader: View {
                 .frame(width: 28, height: 28)
                 .background(ws.ink.opacity(hoveringMore ? 0.10 : 0), in: Circle())
                 .onHover { hoveringMore = $0 }
-                .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+                .overlay { badge }
             }
             if layout != .compact { add }
           }.frame(width: layout.trailingWidth, alignment: .leading)
