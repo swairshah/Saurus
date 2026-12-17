@@ -41,6 +41,7 @@ struct CommandResults {
     enum ID: Hashable {
       case command(String)
       case session(String, String)
+      case host(HostCommand, String, UInt64)
       case tab(String, String)
       case createSession(String)
       case moveTab
@@ -82,6 +83,14 @@ struct CommandResults {
         ws.openSessions(SessionPicker(parent: location))
         return
       }
+      if case .command(let action) = id, let command = HostCommand(rawValue: action) {
+        ws.chooseHost(command, parent: location)
+        return
+      }
+      if case .host(let command, _, let generation) = id {
+        if let host, host.connectionGeneration == generation { command.apply(host, in: ws) }
+        return
+      }
       if case .command(let action) = id, let item = CommandResults.settings[action],
         let picker = SettingPicker(item, parent: location) {
         ws.palette = Palette(title: "Choose…", listMode: .palette, settingPicker: picker)
@@ -113,7 +122,7 @@ struct CommandResults {
       case .createSession(let name):
         guard ws.host === host else { return }
         ws.newSession(host, name)
-      case .command, .moveTab, .setting: break
+      case .command, .moveTab, .setting, .host: break
       }
     }
   }
@@ -140,15 +149,8 @@ struct CommandResults {
   ]
 
   @MainActor static func commands(_ choices: [Choice], in ws: Workspace) -> [Choice] {
-    let multipleHosts = ws.hosts.count > 1
-    let applicable = choices.filter { item in
-      switch item.id {
-      case "client.palette.toggle": return false
-      case "client.host.switch", "client.host.remove", "session.new.on_host": return multipleHosts
-      case "client.host.connect": return ws.hosts.contains { $0 !== ws.local && !$0.connected }
-      case "client.host.disconnect": return ws.hosts.contains { $0 !== ws.local && $0.connected }
-      default: return ws.commandAvailable(item.id)
-      }
+    let applicable = choices.filter {
+      $0.id != "client.palette.toggle" && ws.commandAvailable($0.id)
     }
     let ranked = Dictionary(grouping: applicable, by: \.id)
     let first = priority.compactMap { id -> Choice? in
@@ -165,6 +167,10 @@ struct CommandResults {
   }
 
   @MainActor init(_ ws: Workspace, model: Palette, query: String) {
+    if let picker = model.hostPicker {
+      rows = picker.rows(in: ws, query: query)
+      return
+    }
     if let picker = model.settingPicker {
       rows = picker.rows(in: ws, query: query)
       return

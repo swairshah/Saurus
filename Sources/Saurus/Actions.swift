@@ -169,7 +169,7 @@ extension Workspace {
       let action = shortcuts.overlayAction(key, physical: physical)
       if let model = palette, model.isCommandList, key == "escape" {
         if !model.text.isEmpty { palette?.text = "" }
-        else if let parent = model.sessionPicker?.parent ?? model.settingPicker?.parent {
+        else if let parent = model.sessionPicker?.parent ?? model.hostPicker?.parent ?? model.settingPicker?.parent {
           openCommands(restoring: parent)
         } else { dismiss() }
         return true
@@ -452,20 +452,10 @@ extension Workspace {
     return items
   }
   func navigation(_ kind: String) {
-    let unified = kind != "hosts" && enabled("developer.experimental.new_quick_switcher")
+    let unified = enabled("developer.experimental.new_quick_switcher")
     if kind == "session" && !unified { openSessions(); return }
     var items = [Choice]()
     for h in hosts {
-      if kind == "hosts" {
-        items.append(
-          Choice(
-            id: h.id, title: h.label, detail: h.status, icon: "desktopcomputer",
-            run: {
-              self.host = h
-              self.refresh()
-            }))
-        continue
-      }
       for s in h.sessions {
         if unified {
           items.append(
@@ -487,9 +477,7 @@ extension Workspace {
       }
     }
     palette = Palette(
-      title: unified
-        ? "Go to Anything"
-        : kind == "hosts" ? "Switch Host" : "Go to Pane",
+      title: unified ? "Go to Anything" : "Go to Pane",
       choices: items, listMode: unified ? .switcher : nil)
     if unified, let id = palette?.id { appendPrograms(to: id) }
   }
@@ -650,7 +638,7 @@ extension Workspace {
       } else {
         openCommands()
       }
-    case "session.new", "session.new.on_host": newSession(h, label ?? "")
+    case "session.new": newSession(h, label ?? "")
     case "session.switch": navigation("session")
     case "session.select":
       for remote in hosts {
@@ -834,7 +822,6 @@ extension Workspace {
       setPreference(ToolbarLayout.setting, horizontal ? lastSidebarSide : "above")
     case "client.host.add":
       hostEditor = HostDraft()
-    case "client.host.switch": navigation("hosts")
     case "client.window.fullscreen.toggle": window?.toggleFullScreen(nil)
     case "client.settings":
       SettingsPanel.show(self, section: a.text("section").nonempty ?? "General")

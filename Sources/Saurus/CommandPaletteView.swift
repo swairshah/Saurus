@@ -101,7 +101,7 @@ struct CommandPaletteView: View {
 
   private func searchField(_ current: CommandResults.Row?, index: Int, rows: [CommandResults.Row]) -> some View {
     HStack(spacing: 6) {
-      if let prefix = model.sessionPicker?.prefix ?? model.settingPicker?.item.title {
+      if let prefix = model.sessionPicker?.prefix ?? model.hostPicker?.prefix ?? model.settingPicker?.item.title {
         Text(prefix).font(.system(size: 12, weight: .medium)).foregroundStyle(textColor)
           .lineLimit(1).truncationMode(.tail).padding(.horizontal, 7).frame(height: 20)
           .frame(maxWidth: 185, alignment: .leading).fixedSize(horizontal: true, vertical: false)
@@ -156,6 +156,9 @@ struct CommandPaletteView: View {
         || row.id == .moveTab)
     return Button { choose(row) } label: {
       HStack(spacing: 9) {
+        if case .host = row.id, let host = row.host {
+          Image(systemName: host.icon).frame(width: 20)
+        }
         if let block = row.block {
           ProgramIcon(ws: ws, block: block, selected: row.current, focused: true, host: row.host)
             .frame(width: 20, height: 20).overlay(alignment: .topTrailing) {

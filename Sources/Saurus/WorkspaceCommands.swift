@@ -55,38 +55,14 @@ let workspaceCommands: [Command] = [
   Command("client.config.reload", "Reload Server Configuration", "", "arrow.clockwise"),
 ]
 extension Workspace {
-  func chooseHost(_ name: String, _ target: String) {
-    let list = hosts.filter { name == "session.new.on_host" || $0 !== local }
-    func apply(_ h: Host) {
-      switch name {
-      case "client.host.disconnect": disconnectHost(h)
-      case "client.host.connect":
-        reconnectHost(h)
-        host = h
-        refresh()
-      case "client.host.remove": confirmRemoveHost(h)
-      default: newSession(h)
-      }
-    }
-    if let h = list.first(where: { $0.label == target || $0.id == target }) {
-      apply(h)
-      return
-    }
-    if list.isEmpty {
-      show("No saved remote hosts.")
-      return
-    }
-    palette = Palette(
-      title: "Choose Host",
-      choices: list.map { h in
-        Choice(
-          id: h.id, title: h.label, detail: h.status, icon: "desktopcomputer", run: { apply(h) })
-      })
-  }
   func extraCommand(_ name: String, _ a: Object) -> Bool {
     let h = host
     let key = a.text("block_id").nonempty ?? block?.id ?? ""
     let wid = a.text("window_id").nonempty ?? tab?.id ?? ""
+    if let command = HostCommand(rawValue: name) {
+      chooseHost(command, target: a["host"] as? String)
+      return true
+    }
     if let applied = performThemeAction(name, a) {
       if !applied { show("Unknown theme " + (a.text("name").nonempty ?? a.text("value"))) }
       return true
@@ -139,9 +115,6 @@ extension Workspace {
     case "client.config.copy_path":
       local.call(local.statusMethod) { data in copy(data.object("config").text("path")) }
     case "client.url.open": activateLink(a.text("url"))
-    case "session.new.on_host", "client.host.connect", "client.host.disconnect",
-      "client.host.remove":
-      chooseHost(name, a.text("host"))
     case "client.tab.close_others":
       requestClose(h, (h.session?.tabs ?? []).filter { $0.id != wid }.map { .tab($0.id) })
     case "client.tab.mute":

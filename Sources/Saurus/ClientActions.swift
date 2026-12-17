@@ -108,6 +108,9 @@ extension Workspace {
   // Registration is stable for Lua and the shortcut editor. Availability
   // depends on the live window and can change after a command was listed.
   func commandAvailable(_ action: String, args: Object? = nil) -> Bool {
+    if let command = HostCommand(rawValue: action) {
+      return !command.candidates(in: self, target: args?["host"] as? String).isEmpty
+    }
     switch action {
     case "client.navigate.forward", "client.navigate.back":
       return !paneNavigation.choices(
