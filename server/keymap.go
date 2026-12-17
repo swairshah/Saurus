@@ -118,18 +118,23 @@ type keyMode struct {
 	blocked   [][]string
 	source    string
 }
+type shortcutCheck struct {
+	slot      int
+	binding   shortcut
+	validator *actionValidator
+}
 type shortcutTable struct {
-	entries  []shortcut
-	modes    map[string]*keyMode
-	order    []string
-	warnings []M
-	known    map[string]bool
+	entries    []shortcut
+	modes      map[string]*keyMode
+	order      []string
+	warnings   []M
+	known      map[string]bool
+	checks     []shortcutCheck
+	validators map[string]*actionValidator
+	validate   bool
 }
 
-func (t *shortcutTable) warn(b shortcut, message string) {
-	if b.builtin {
-		return
-	}
+func (b shortcut) warning(message string) M {
 	w := M{"severity": "warning", "source": b.source, "message": message}
 	if len(b.keys) > 0 {
 		w["key"] = strings.Join(b.keys, " ")
@@ -140,8 +145,35 @@ func (t *shortcutTable) warn(b shortcut, message string) {
 	if b.mode != "" {
 		w["mode"] = b.mode
 	}
-	t.warnings = append(t.warnings, w)
+	return w
 }
+func (t *shortcutTable) warn(b shortcut, message string) {
+	if !b.builtin {
+		t.warnings = append(t.warnings, b.warning(message))
+	}
+}
+
+// Check every declaration in source order, even when a later layer
+// removes it. Reserve the position for a schema error, but validate after
+// releasing the server lock so a slow schema can't stall terminal input.
+func (t *shortcutTable) check(b shortcut) {
+	if b.builtin || !t.validate {
+		return
+	}
+	if !t.known[b.action] {
+		t.warn(b, fmt.Sprintf("unknown action %q", b.action))
+		return
+	}
+	validator := t.validators[b.action]
+	if validator == nil {
+		validator = blockArgChecks[b.action]
+	}
+	if validator != nil {
+		t.checks = append(t.checks, shortcutCheck{len(t.warnings), b, validator})
+		t.warnings = append(t.warnings, nil)
+	}
+}
+
 func (t *shortcutTable) mode(name string) *keyMode {
 	if t.modes[name] == nil {
 		t.modes[name] = &keyMode{}
@@ -198,6 +230,7 @@ func (t *shortcutTable) apply(op string, b shortcut, seen map[string]bool) error
 	if b.action == "" {
 		return badRequest("binding requires action")
 	}
+	t.check(b)
 	if seen != nil {
 		// Canonicalize before comparison. An identical action in another
 		// layer or with different arguments is a separate binding.
@@ -238,6 +271,7 @@ func (t *shortcutTable) script(r *Runtime) error {
 				}
 			}
 			if op == "duplicate" {
+				t.check(b)
 				t.duplicate(b, str(entry, "previous"))
 				continue
 			}
@@ -276,26 +310,19 @@ func (t *shortcutTable) layers(rows []M, names map[string]bool, builtin bool) er
 	}
 	return nil
 }
-func (t *shortcutTable) finish(result M, checks bool, validators map[string]*actionValidator) {
+func (t *shortcutTable) finish(result M) {
+	for _, check := range t.checks {
+		b := check.binding
+		if err := check.validator.validate(b.args); err != nil {
+			t.warnings[check.slot] = b.warning(fmt.Sprintf("arguments for %q: %v", b.action, err))
+		}
+	}
+	t.warnings = slices.DeleteFunc(t.warnings, func(w M) bool { return w == nil })
 	modes := []M{}
 	used := map[string]bool{}
 	bindings := []M{}
 	for _, b := range t.entries {
 		used[b.mode] = true
-		if checks && !t.known[b.action] {
-			t.warn(b, fmt.Sprintf("unknown action %q", b.action))
-		}
-		if checks && !b.builtin {
-			validator := validators[b.action]
-			if validator == nil {
-				validator = blockArgChecks[b.action]
-			}
-			if validator != nil {
-				if err := validator.validate(b.args); err != nil {
-					t.warn(b, fmt.Sprintf("arguments for %q: %v", b.action, err))
-				}
-			}
-		}
 		bindings = append(bindings, b.row())
 	}
 	// Report empty modes in declaration order, before sorting the output
@@ -403,7 +430,11 @@ func (d *Server) keymap(peer *Peer, p M) (M, error) {
 		return nil, badRequest("send bindings in defaults")
 	}
 	offered := asMaps(p, "actions")
-	table := shortcutTable{modes: map[string]*keyMode{}, warnings: append([]M{}, d.config.diagnostics...), known: map[string]bool{"client.key.forward": true}}
+	table := shortcutTable{
+		modes: map[string]*keyMode{}, warnings: append([]M{}, d.config.diagnostics...),
+		known:    map[string]bool{"client.key.forward": true},
+		validate: len(offered) != 0, validators: d.config.argChecks,
+	}
 	for _, a := range offered {
 		if str(a, "name") == "" {
 			return nil, badRequest("action name is required")
@@ -451,9 +482,8 @@ func (d *Server) keymap(peer *Peer, p M) (M, error) {
 	}
 	// The table now owns a snapshot of this request. Do schema work
 	// without holding up terminal input or a subsequent keymap request.
-	validators := d.config.argChecks
 	d.Unlock()
 	defer d.Lock()
-	table.finish(result, len(offered) > 0, validators)
+	table.finish(result)
 	return result, nil
 }

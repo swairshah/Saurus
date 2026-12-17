@@ -159,3 +159,37 @@ rex.bind("a", "client.mode.enter")`
 		t.Fatalf("diagnostics: %v", got)
 	}
 }
+
+func TestKeymapChecksDeclarationsBeforeDiscardingThem(t *testing.T) {
+	f := setup(t)
+	const source = `rex.action{name="slot", title="Slot", args={i="integer"}, run=function() end}
+rex.bind("a","missing")
+rex.bind("b","slot",{i=1})
+rex.bind("b","slot",{i="x"})
+rex.bind("b","slot",{i="x"})`
+	if err := os.WriteFile(configPath(), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.call("server.config_reload", M{})
+	reply := f.call("client.keymap", M{
+		"actions": []M{{"name": "client.demo"}},
+		"overrides": []M{{"name": "settings", "removals": []M{
+			{"keys": []string{"a"}}, {"keys": []string{"x"}},
+		}}},
+	})
+	warnings := asMaps(reply, "diagnostics")
+	got := []string{}
+	for _, warning := range warnings {
+		got = append(got, str(warning, "source")+" "+str(warning, "message"))
+	}
+	want := []string{
+		`init.lua:2 unknown action "missing"`,
+		`init.lua:4 arguments for "slot": "i" must be integer, not string`,
+		`init.lua:5 arguments for "slot": "i" must be integer, not string`,
+		`init.lua:5 "b" is already bound to "slot" at init.lua:4, so the duplicate at init.lua:5 is ignored`,
+		`settings nothing is bound to "x"`,
+	}
+	if !reflect.DeepEqual(got, want) || len(list(reply, "bindings")) != 2 {
+		t.Fatal(reply)
+	}
+}
