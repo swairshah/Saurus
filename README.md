@@ -57,7 +57,7 @@ Switching leaves sessions on their original server. Each server remembers its ow
 
 With Rex Server selected as **This Mac**, Saurus shows Rex’s saved hosts in **Settings → Remote Hosts**. Edits sync across open windows. For a host imported from Rex, click **Connect** and review its addresses once. If another client changes the addresses, Saurus asks again before connecting. Renaming the host or changing its icon keeps the connection open.
 
-**This Mac** supplies the app’s Lua shortcuts. If you switch to Rex Server, Saurus loads bindings from Rex’s configuration and follows its reloads. For example, ⌘P then E opens Files if rex-stack is configured with that leader on the selected server. Saved hosts can add actions to the palette without replacing your local shortcuts.
+**This Mac** supplies the app’s Lua shortcuts. If you switch to Rex Server, Saurus loads bindings from Rex’s configuration and follows its reloads. For example, ⌘P then E opens Files if rex-stack is configured with that leader on the selected server. Saved hosts can add actions to the palette. To use one with an existing Mac shortcut, select the host’s tab and open **Settings → Shortcuts → Lua Shortcuts**.
 
 **Saurus** and **Saurus Dev** (`swift run`) save the choice separately. Development and test builds show their name below the picker and on the relaunch button. If you want both apps to use Rex Server, select it in each one. An explicit `SAURUS_SOCKET` or `SAURUS_HOME` overrides the app preference.
 
@@ -614,7 +614,11 @@ Press and release ⌘P, then press **E** for Files, **M** for Monitor, **O** for
 
 Use the Mac app for these two-step shortcuts. The desktop remembers the ⌘P prefix. Both CLIs treat `send-key cmd+p e` as independent keystrokes, so the program in the pane receives an `e`.
 
-**Files and Monitor on remote hosts.** The standard rex-stack bindings launch the helper at the path configured on **This Mac**. If your other machines use different installation paths, install rex-stack on each server and copy [remote_stack.lua](examples/plugins/remote_stack.lua) into `plugins/` beside your local `init.lua`. Add this line after rexd loads the plugin and reload the local configuration.
+**Use the remote host’s installation.** By default the Mac loads its local Lua actions. If your servers use different plugin paths, install rex-stack on each one. In a remote tab, open **Settings → Shortcuts → Lua Shortcuts → Choose Actions…** and select the actions to run on that host. For example, select **Claude Code: Start With Rex Review** and press ⌘P then A. The server launches its own helper beside your active pane. Switch to a local tab and the same keys run the local plugin.
+
+Only actions with a matching name and a shortcut on the Mac are offered. You can keep different keys on the server. Saurus sends the arguments configured for your Mac shortcut to the chosen host. **Select All Matching Actions** applies to the current list. New actions require a new selection. The choice stays on this Mac and is tied to the host’s addresses. If a selected action disappears, the Mac reports it as unavailable. Remote Control can stay off.
+
+**Files and Monitor through Lua.** If you prefer to route these two shortcuts in `init.lua`, copy [remote_stack.lua](examples/plugins/remote_stack.lua) into `plugins/` beside your local `init.lua`. Add this line after rexd loads the plugin and reload the local configuration.
 
 ```lua
 require("plugins.remote_stack")
@@ -624,7 +628,7 @@ This optional example assigns ⌘P then E and ⌘P then M to the current host’
 
 **Checkpoints on remote hosts.** Select a remote tab where rex-stack is installed, open the command palette and choose **Checkpoints: Browse…** with the remote host’s name. Pick a checkpoint, then choose **Review this turn** or **Compare with now**. Press Q to close the diff. Remote Control can stay off for these pickers.
 
-To use ⌘P then C on that host, highlight its action in the palette, press ⌘Return and select **Record sequence**. Press and release ⌘P, press C, then click **Save**. You can assign the same sequence on another server. Switching back to a local tab restores the local binding.
+To give that host a separate shortcut, highlight its action in the palette, press ⌘Return and select **Record sequence**. Press and release ⌘P, press C, then click **Save**. You can assign the same sequence on another server. Switching back to a local tab restores the local binding.
 
 If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, run `scripts/rexstack-legacy.sh --install` after setup and installation. This wraps only the private rex-stack executable so it uses Saurus’s CLI and pane ID. Run `scripts/rexstack-legacy.sh --remove` after switching to the updated server or before updating the plugin. This preserves running shells but cannot add newer server APIs to an older process.
 
@@ -636,7 +640,7 @@ To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-
 
 With Pi 1.9.1 and Node available, run `python3 scripts/check_live_pi.py` to exercise the interactive agent against both servers using an isolated profile and a loopback model. Add `--live-pi` to the rex-stack integration test to check background recovery and a real Lua checkpoint. With Claude Code installed, add `--claude-mcp` to register rex-tui in a temporary home, read its pane over MCP and activate its button. This runs the local Claude CLI without a model request. Run `python3 scripts/check_rexd_background.py --desktop` after `swift test` to verify server restart, manual daemon ownership and the Mac settings controller.
 
-To test Claude Review, run `python3 scripts/check_claude_review.py /path/to/rex-stack` with a trusted checkout and Claude Code installed. A loopback model proposes two files in a temporary project. The test accepts the first edit, restarts the server and rejects the second. Add `--legacy` to exercise the older launcher.
+To test Claude Review, run `python3 scripts/check_claude_review.py /path/to/rex-stack` with a trusted checkout and Claude Code installed. A loopback model proposes two files in a temporary project. The test accepts the first edit, restarts the server and rejects the second. Add `--legacy` to exercise the older launcher. After running `swift test`, add `--desktop` to start the first review with ⌘P then A on a second server. The Mac test checks that the diff opens in a floating pane and that focus returns to Claude after accepting.
 
 To check how rexd itself handles Saurus, run `python3 scripts/check_rexd_upstream.py /path/to/rexd` with a trusted checkout of [rexd 0.4.0](https://github.com/swairshah/rexd/tree/f5a20cd1f5d13d2f58f9948008e8f300c73ce5ad). This runs 19 of its integration tests against `dist/saurus` in temporary profiles. It skips tests that manage macOS login services.
 
