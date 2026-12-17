@@ -398,6 +398,7 @@ final class Host: Identifiable {
     address = values[((values.firstIndex(of: address) ?? -1) + 1) % values.count]
   }
   var sessions = [Session]()
+  var sessionsEndpoint: String?
   var active = ""
   var config = Object() {
     didSet {

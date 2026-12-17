@@ -418,7 +418,12 @@ final class Workspace: ObservableObject {
     }
     h.connectionGeneration &+= 1
     let token = h.tokenForConnection()
-    let pipe = Bridge(token.isEmpty ? h.address : h.activeAddress, helperURL: helperURL, agent: SSHAgent(prefs))
+    let endpoint = token.isEmpty ? h.address : h.activeAddress
+    // An implicit HTTPS port can land on different servers. The bundled
+    // helper reports the winner before it reads the subscription. Legacy
+    // SSH helpers still need the subscription before their first reply.
+    let waitForServerPort = endpoint.hasPrefix("https://") && URLComponents(string: endpoint)?.port == nil
+    let pipe = Bridge(endpoint, helperURL: helperURL, agent: SSHAgent(prefs))
     h.bridge = pipe
     h.status = "Connecting…"
     objectWillChange.send()
@@ -426,36 +431,47 @@ final class Workspace: ObservableObject {
       try pipe.start(
         recoveryToken: token,
         receive: { [weak self, weak h, weak pipe] msg in
-          if let self, let h, let pipe, h.bridge === pipe { self.receive(msg, h) }
+          guard let self, let h, let pipe, h.bridge === pipe else { return }
+          self.receive(msg, h)
+          if waitForServerPort && msg.text("type") == "saurus.recovery" { self.subscribe(h) }
         },
         ended: { [weak self, weak h, weak pipe] problem in
           if let self, let h, let pipe, h.bridge === pipe { self.disconnected(h, problem) }
         })
-      var subscription: Object = [
-        "label": clientLabel,
-        "remote_control": enabled("general.client.remote_control"),
-        "terminal_notifications": true,
-        "actions": h === local
-          ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
-      ]
-      // Only the selected remote needs a display while the sidebar loads.
-      // All other hosts stay on their control connections until selection.
-      if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {
-        let target = pendingTarget?.host == h.id ? pendingTarget : nil
-        subscription["prepare_selected"] = true
-        subscription["startup_window_id"] = target?.tab ?? h.tab?.id
-        subscription["preferred_session_id"] = target?.session ?? h.active.nonempty
-      }
-      // After a disconnect the server can return fresh views for the known
-      // sessions with its directory. An empty ID list would select nothing.
-      if h !== local, !h.sessions.isEmpty {
-        subscription["attach_session_ids"] = h.sessions.map(\.id)
-        if subscription["preferred_session_id"] == nil {
+      if !waitForServerPort { subscribe(h) }
+    } catch { disconnected(h, error.localizedDescription) }
+  }
+
+  private func subscribe(_ h: Host) {
+    var subscription: Object = [
+      "label": clientLabel,
+      "remote_control": enabled("general.client.remote_control"),
+      "terminal_notifications": true,
+      "actions": h === local
+        ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
+    ]
+    // Only the selected remote needs a display while the sidebar loads.
+    // All other hosts stay on their control connections until selection.
+    if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {
+      let target = pendingTarget?.host == h.id ? pendingTarget : nil
+      subscription["prepare_selected"] = true
+      subscription["startup_window_id"] = target?.tab ?? h.tab?.id
+      subscription["preferred_session_id"] = target?.session ?? h.active.nonempty
+    }
+    // The helper can request these views alongside the saved tab. An
+    // empty explicit list disables the server's normal initial selection.
+    if h !== local || usesRex {
+      let current = h.sessionsEndpoint == h.activeAddress
+      let known = current && !h.sessions.isEmpty
+        ? h.sessions.map(\.id) : hostPreferences.sessionHints(for: h)
+      if !known.isEmpty {
+        subscription["attach_session_ids"] = known
+        if subscription["preferred_session_id"] == nil && current {
           subscription["preferred_session_id"] = h.active.nonempty
         }
       }
-      h.call("saurus.subscribe", subscription)
-    } catch { disconnected(h, error.localizedDescription) }
+    }
+    h.call("saurus.subscribe", subscription)
   }
   func disconnected(_ h: Host, _ issue: String) {
     if host === h { endFind(restoreFocus: false) }
@@ -561,6 +577,10 @@ final class Workspace: ObservableObject {
         }
         return session
       }
+      if (h !== local || usesRex) && (!h.connected || !previous.elementsEqual(h.sessions, by: { $0.id == $1.id })) {
+        hostPreferences.rememberSessions(h.usesPublicBridge ? h.sessions.map(\.id) : [], for: h)
+      }
+      h.sessionsEndpoint = h.activeAddress
       h.dividerMoves.reconcile(h.sessions)
       h.reconcileLayerBounds()
       for (block, queue) in h.uploads where !queue.attached {

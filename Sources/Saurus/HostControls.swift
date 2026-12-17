@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 
 // These choices belong to the Mac. Editing them leaves the server's shared records alone.
@@ -18,6 +19,49 @@ struct HostPreferences {
   func rememberWindow(_ target: WindowTarget) {
     guard let session = target.session else { return }
     defaults.set([target.host, session, target.tab], forKey: "lastWorkspace." + workspaceProfile)
+  }
+
+  // Supply only attachment hints at bootstrap. The server returns the
+  // authoritative directory, layouts, focus and labels on every launch.
+  private struct Directory: Codable {
+    let host, endpoint: Data
+    let sessions: [String]
+  }
+  private var directories: [Directory] {
+    get {
+      guard let data = defaults.data(forKey: "recentSessionIDs") else { return [] }
+      return (try? JSONDecoder().decode([Directory].self, from: data)) ?? []
+    }
+    nonmutating set {
+      defaults.set(try? JSONEncoder().encode(newValue), forKey: "recentSessionIDs")
+    }
+  }
+  private func fingerprint(_ components: String...) -> Data {
+    Data(SHA256.hash(data: Data(components.joined(separator: "\u{0}").utf8)))
+  }
+  @MainActor func sessionHints(for host: Host) -> [String] {
+    let id = fingerprint(workspaceProfile, host.id, host.homeToken)
+    guard let entry = directories.first(where: { $0.host == id }),
+      entry.endpoint == fingerprint(host.activeAddress) else { return [] }
+    return entry.sessions
+  }
+  @MainActor func rememberSessions(_ sessions: [String], for host: Host) {
+    let id = fingerprint(workspaceProfile, host.id, host.homeToken)
+    var entries = directories
+    let index = entries.firstIndex { $0.host == id }
+    let ids = sessions.prefix(128).filter {
+      $0.hasPrefix("session:") && UUID(uuidString: String($0.dropFirst(8))) != nil
+    }
+    if ids.count > 1 {
+      let endpoint = fingerprint(host.activeAddress)
+      if let index, entries[index].endpoint == endpoint, entries[index].sessions == ids { return }
+      if let index { entries.remove(at: index) }
+      entries.insert(Directory(host: id, endpoint: endpoint, sessions: Array(ids)), at: 0)
+      directories = Array(entries.prefix(16))
+    } else if let index {
+      entries.remove(at: index)
+      directories = entries
+    }
   }
   // This belongs to the Mac app, not a particular server. Two windows can
   // connect together, and a server can already have another client's guide.
@@ -188,6 +232,7 @@ extension Workspace {
         local.call("hosts.remove", ["id": h.id])
       }
       hostPreferences.setPorts([], for: h.record)
+      hostPreferences.rememberSessions([], for: h)
       return true
     }
     return false

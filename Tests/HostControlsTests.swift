@@ -3,6 +3,86 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func remoteSubscriptionUsesResolvedServerHints() async throws {
+  let name = "saurus.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+  defer {
+    defaults.removePersistentDomain(forName: name)
+    try? FileManager.default.removeItem(at: directory)
+  }
+  let prefs = HostPreferences(defaults)
+  let address = "https://studio.example.com"
+  let sessions = (0..<3).map { _ in "session:" + UUID().uuidString }
+  let saved = Host("studio", "Studio", address)
+  saved.rememberConnection(["endpoint_port": "7297"])
+  prefs.rememberSessions(sessions, for: saved)
+  for port in ["443", "7297"] {
+    let helper = directory.appendingPathComponent("helper-" + port)
+    let script = """
+      #!/bin/sh
+      IFS= read -r token
+      echo '{"type":"saurus.recovery","endpoint_port":"\(port)"}'
+      IFS= read -r request
+      printf '%s' "$request" > "$0.subscription"
+      IFS= read -r disconnect
+      """
+    try script.write(to: helper, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+    let ws = Workspace(hostPreferences: prefs, helperURL: helper)
+    let host = Host("studio", "Studio", address)
+    ws.hosts.append(host)
+    ws.host = host
+    ws.connect(host)
+    defer { ws.stop() }
+    let file = helper.appendingPathExtension("subscription")
+    for _ in 0..<150 {
+      if (try? Data(contentsOf: file).isEmpty) == false { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let msg = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Object)
+    #expect(msg.text("method") == "saurus.subscribe")
+    let payload = msg.object("payload")
+    #expect(payload["prepare_selected"] as? Bool == true)
+    #expect(payload["attach_session_ids"] as? [String] == (port == "7297" ? sessions : nil))
+  }
+}
+
+@Test @MainActor func sessionHintsStayOnTheirHostAndResolvedPort() throws {
+  let name = "saurus.tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let prefs = HostPreferences(defaults)
+  let sessions = (0..<150).map { _ in "session:" + UUID().uuidString }
+  let url = "https://studio.example.com"
+  let host = Host("studio", "Office", url)
+  host.rememberConnection(["endpoint_port": "7297"])
+  prefs.rememberSessions(sessions, for: host)
+  let next = Host("studio", "Office renamed", url)
+  #expect(prefs.sessionHints(for: next).isEmpty)
+  next.rememberConnection(["endpoint_port": "443"])
+  #expect(prefs.sessionHints(for: next).isEmpty)
+  next.rememberConnection(["endpoint_port": "7297"])
+  #expect(HostPreferences(defaults).sessionHints(for: next) == Array(sessions.prefix(128)))
+  #expect(HostPreferences(defaults, localServer: .rex).sessionHints(for: next).isEmpty)
+  #expect(prefs.sessionHints(for: Host("different", "Office", host.activeAddress)).isEmpty)
+  next.address = "https://other.example.com:7297"
+  #expect(prefs.sessionHints(for: next).isEmpty)
+  next.address = url
+  next.homeToken = "another directory"
+  #expect(prefs.sessionHints(for: next).isEmpty)
+  prefs.rememberSessions(["session:invalid", "malformed", sessions[1], sessions[0]], for: host)
+  #expect(prefs.sessionHints(for: host) == [sessions[1], sessions[0]])
+  prefs.rememberSessions([], for: host)
+  #expect(prefs.sessionHints(for: host).isEmpty)
+  for i in 0...16 {
+    prefs.rememberSessions(Array(sessions.prefix(2)), for: Host("host-\(i)", "Lab", url))
+  }
+  #expect(prefs.sessionHints(for: Host("host-0", "Lab", url)).isEmpty)
+  #expect(prefs.sessionHints(for: Host("host-1", "Lab", url)).count == 2)
+}
+
 @Test @MainActor func hostWaitsForTransportBeforeWatchingPanes() {
   let ws = Workspace()
   ws.local.watch(["pending"], controller: ws.controller, workspace: ws)
