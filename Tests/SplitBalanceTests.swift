@@ -109,6 +109,25 @@ private func joint(
   #expect(centered.update(ratio: 0.5, translation: 10, extent: 1000)?.alignment == false)
 }
 
+@Test @MainActor func compactPanesShareTheDividerWithoutLosingColumns() throws {
+  let ws = Workspace()
+  ws.prefs = ["interface.panes.density": "compact"]
+  // A 1103 pt window has an extra point under the outer stroke on each side.
+  let size = CGSize(width: 1105, height: 672)
+  let layout = joint("divider", leaf("a"), leaf("b"))
+  let parts = LayoutPart.collect(layout, size: size, gap: ws.paneGap)
+  let left = try #require(parts.first { $0.id == "a" })
+  let right = try #require(parts.first { $0.id == "b" })
+  #expect(left.rect.maxX == right.rect.minX)
+  #expect(left.rect.width == 552.5 && right.rect.width == 552.5)
+  let inset = CGFloat(ws.panePadding.horizontal)
+  #expect(Int((left.rect.width - 2 * inset) / 7) == 76)
+  let divider = try #require(LayoutPart.divider(in: parts, block: "a", toward: "right", fallback: false))
+  #expect(divider.center == left.rect.maxX)
+  ws.prefs["interface.panes.density"] = "comfortable"
+  #expect(ws.paneGap == 8)
+}
+
 @Test func splitResizePicksTheRequestedEdgeAndProtectsNestedPanes() throws {
   let layout = joint("outer", leaf("a"), joint("inner", leaf("b"), leaf("c")))
   let parts = LayoutPart.collect(layout, size: CGSize(width: 1312, height: 866), gap: 8)

@@ -138,7 +138,8 @@ extension Tab {
 }
 
 extension Workspace {
-  var paneGap: CGFloat { compactPanes ? 2 : 8 }
+  // Compact panes meet at the divider. Its drag target overlays both panes.
+  var paneGap: CGFloat { compactPanes ? 0 : 8 }
 
   func resizePane(_ args: Object) -> Bool {
     let h = host

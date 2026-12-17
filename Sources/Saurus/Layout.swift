@@ -305,7 +305,7 @@ struct Pane: View {
       RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(
         focused && ws.enabled("interface.active_panes.active_border")
           ? ws.borderColor.opacity(ws.metric("interface.active_panes.active_border_opacity") / 100)
-          : ws.ink.opacity(focused ? 0.19 : 0.075), lineWidth: 0.85
+          : ws.ink.opacity(focused ? 0.19 : 0.075), lineWidth: cornerRadius == 0 ? 0.5 : 0.85
       ).allowsHitTesting(false)
     )
     .animation(
