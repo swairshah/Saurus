@@ -173,6 +173,22 @@ The helper now sends the new terminal sizes and ownership requests before the ke
 
 In a separate packaged Saurus run, the test selected each of four previously unopened sessions on a saved host and sent a scripted key 70 ms after selection returned. The time from the key command to the remote read was 192, 173, 177 and 168 ms before the change and 63, 62, 64 and 63 ms after it. This excludes physical keyboard and display latency. An isolated Rex Mac client also delivered each key once to the intended terminal. Its automation commands went through the delayed primary connection, so the timings are not directly comparable.
 
+### Selecting a session while it redraws
+
+The [redraw test](../scripts/check_cold_input.py) runs five full-screen programs on a private Rex Server. Each updates a frame counter every 40 ms while waiting for input. Starting in one session, a separate client selects each of the other four sessions, sends a key 20 ms later, then repeats the sequence. Both the app’s control connection and its terminal streams use the same delay.
+
+These are median milliseconds from issuing `session.select` to the process reading its key, over four selections per column. The measurements include the 20 ms pause and the server’s automation queue. They exclude physical keyboard and screen latency.
+
+| Mac app | First visit, local | Return, local | First visit, 120 ms RTT | Return, 120 ms RTT |
+| --- | ---: | ---: | ---: | ---: |
+| Saurus `1a67a9a` | 53 | 36 | 310 | 255 |
+| Saurus `338e181` | 46 | 35 | 290 | 261 |
+| Rex build 2443 | 32 | 32 | 263 | 262 |
+
+On first visits Rex delivered each key on the provisional 80×24 grid. Saurus delivered every key on the measured grid. Both apps sent the expected text exactly once to each process and left the starting terminal untouched. The test also checked the server’s captured prompt and frame counter.
+
+Saurus can now send the measured size to Rex while Ghostty finishes resizing a newly selected terminal. It holds the initial screen and live output in order until the parser matches the view. A [regression test](../Tests/SurfaceTests.swift) checks a second resize during that interval and verifies that a replacement pane never receives the old screen. Split panes continue to mount together.
+
 ## Switching tabs while another client controls the shell
 
 The [tab comparison](../scripts/check_tab_handoff.py) ran Rex build 2441 and Saurus against private copies of both servers on one Mac. A second viewer took control at 141×43 before each selection. In the original Saurus build, the shell still saw 141×43 when it read the next key. After the fix, both apps used 167×48 for the single pane and 81×48 for each pane of a two-way split in the test window. The dimensions depend on the window and font.
@@ -320,6 +336,7 @@ python3 scripts/check_remote_history.py --local-view --repeat 3
 python3 scripts/check_remote_history.py --desktop
 python3 scripts/check_remote_history.py --desktop --rtt-ms 120
 python3 scripts/check_cold_input.py --packaged --reference --native
+python3 scripts/check_cold_input.py --redraw --reference
 python3 scripts/check_tab_handoff.py
 python3 scripts/check_shared_handoff.py --desktop
 python3 scripts/check_pane_navigation.py --mac
