@@ -904,6 +904,48 @@ func (s terminalSizeRequest) measured() bool {
 	return s.cols >= 2 && s.cols <= 1024 && s.rows >= 2 && s.rows <= 512 && s.width > 0 && s.height > 0
 }
 
+// A measured terminal in the attached view can receive an addressed key
+// while we wait for its display. Never speculate about a plugin, an old
+// viewport or a pane which may have moved since the selection.
+func (d *publicDesktop) canTypeDuringOpen(opens []*terminalOpen, selected string, queued int) bool {
+	if !d.orderedWrites || !d.orderedResizes || len(opens) == 0 || len(opens) > maxTerminalOpens {
+		return false
+	}
+	for _, o := range opens {
+		if o.bid == "" || !d.attached[o.sid] || selected != "" && selected != o.sid ||
+			(o.mode != "request" && o.mode != "interactive") || o.resize == nil ||
+			!d.sizes[o.bid].measured() || d.restored[o.bid] != "" || flag(d.details[o.bid], "exited", false) {
+			return false
+		}
+		var block M
+		for _, layer := range asMaps(windowFor(d.views[o.sid], o.bid), "layers") {
+			if block = findRow(layer, "blocks", "block_id", o.bid); block != nil {
+				break
+			}
+		}
+		if str(block, "creator_name") != terminal {
+			return false
+		}
+		queued += 3 // ticket, resize and ownership
+		if o.mode == "interactive" {
+			queued++ // screen mode
+		}
+	}
+	return queued <= maxControlBatch
+}
+
+func (d *publicDesktop) takeUpgrade(o *terminalOpen) *controlQuery {
+	if d.prepared != o.bid {
+		return nil
+	}
+	defer d.cancelUpgrade()
+	if !d.preparing(o.bid) || o.dial != nil {
+		return nil
+	}
+	o.dial, d.upgrade = d.upgrade, nil
+	return d.launchTicket
+}
+
 func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	var handoff *gridHandoff
 	desired := map[string]bool{}
@@ -1065,22 +1107,32 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 		}
 		return nil, &mountBatch{pending: pending, panes: promoted}, nil
 	}
+	// Switching sessions can retire an old display at the same time as
+	// opening a split. All releases address different panes from the opens.
+	// Send them together before accepting the first keystroke. A new shell
+	// with an existing ticket uses the overlapping launch greeting below.
+	if handoff == nil && d.launchTicket == nil && d.canTypeDuringOpen(opens, selected, len(changes)) {
+		for _, o := range opens {
+			d.takeUpgrade(o)
+		}
+		d.queueGroup(&changes, opens)
+		pending, err := d.sendBatch(changes)
+		if err != nil {
+			cancelGroup(opens)
+			return nil, nil, err
+		}
+		return nil, &mountBatch{pending: pending, greeting: true, panes: promoted, restoring: opens, session: selected}, nil
+	}
 	if err := d.exchange(changes, 12*time.Second); err != nil {
 		return nil, nil, err
 	}
 	firstErr := d.finishMounts(promoted)
 	for group := range slices.Chunk(opens, maxTerminalOpens) {
 		for _, o := range group {
-			if d.prepared == o.bid {
-				if d.preparing(o.bid) {
-					o.dial, d.upgrade = d.upgrade, nil
-					if q := d.launchTicket; q != nil && len(opens) == 1 && firstErr == nil && handoff == nil &&
-						str(q.params, "session_id") == o.sid && str(q.params, "block_id") == o.bid &&
-						(o.mode == "interactive" || o.mode == "request") && o.resize != nil && d.sizes[o.bid].measured() {
-						o.ticket = q
-					}
-				}
-				d.cancelUpgrade()
+			if q := d.takeUpgrade(o); q != nil && len(opens) == 1 && firstErr == nil && handoff == nil &&
+				str(q.params, "session_id") == o.sid && str(q.params, "block_id") == o.bid &&
+				(o.mode == "interactive" || o.mode == "request") && o.resize != nil && d.sizes[o.bid].measured() {
+				o.ticket = q
 			}
 		}
 		if o := group[0]; o.ticket != nil {
@@ -1140,6 +1192,15 @@ type mountBatch struct {
 
 func (m *mountBatch) run(r *publicClient) error {
 	if m.greeting {
+		if m.pending != nil {
+			if err := r.receiveBatch(m.pending, 12*time.Second); err != nil {
+				cancelGroup(m.restoring)
+				return err
+			}
+			if err := r.finishGrid(m.restoring); err != nil {
+				return err
+			}
+		}
 		r.greetGroup(m.restoring)
 		return nil
 	}
@@ -1341,7 +1402,10 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return refreshErr
 			}
 			if len(m.restoring) > 0 {
-				err := d.finishOpens(m.restoring)
+				err := d.finishMounts(m.panes)
+				if openErr := d.finishOpens(m.restoring); err == nil {
+					err = openErr
+				}
 				if err == nil {
 					if e := d.prefetch(m.session); e != nil {
 						return e

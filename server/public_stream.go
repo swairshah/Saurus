@@ -193,17 +193,21 @@ func (o *terminalOpen) queueGrid(batch *controlBatch) {
 	}
 }
 
-// Once the control replies are in, the addressed panes can accept input.
-// Completing the data upgrade and greeting needs no further control reads.
-func (r *publicClient) prepareGroup(group []*terminalOpen) error {
-	var batch controlBatch
+// Queue each ticket, measurement and claim in order. Only the display
+// connection needs the ticket. The control stream can already carry keys.
+func (r *publicClient) queueGroup(batch *controlBatch, group []*terminalOpen) {
 	for _, o := range group {
 		if o.dial == nil {
 			o.dial = r.startTerminalDial()
 		}
 		o.ticket = batch.terminalTicket(o.sid, o.bid)
-		o.queueGrid(&batch)
+		o.queueGrid(batch)
 	}
+}
+
+func (r *publicClient) prepareGroup(group []*terminalOpen) error {
+	var batch controlBatch
+	r.queueGroup(&batch, group)
 	if err := r.exchange(batch, 12*time.Second); err != nil {
 		cancelGroup(group)
 		return err

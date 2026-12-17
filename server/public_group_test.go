@@ -184,6 +184,95 @@ func TestFirstInteractiveMount(t *testing.T) {
 	}
 }
 
+func TestMeasuredMountBeforeReplies(t *testing.T) {
+	const sid, bid = "session:test", "block:test"
+	for _, failure := range []string{"data.connect", "resize", "session.own_block"} {
+		t.Run(failure, func(t *testing.T) {
+			control, peer := testSocketPair(t, controlProtocol)
+			d := &publicDesktop{publicClient: publicConnection(control, ""), clientID: "me",
+				orderedWrites: true, orderedResizes: true, sizes: map[string]terminalSizeRequest{}}
+			d.attached[sid] = true
+			block := M{"block_id": bid, "creator_name": terminal}
+			d.views[sid] = M{"windows": []any{M{"layers": []any{M{"blocks": []any{block}}}}}}
+			cancelled := false
+			dial := &terminalDial{cancel: func() { cancelled = true }}
+			d.upgrade, d.prepared, d.preparedAt = dial, bid, time.Now()
+			d.background = backgroundPanes{"old": {session: "session:old", paused: true}}
+			_, m, err := d.watch(M{"blocks": []any{bid}, "interactive": bid, "prefetch_session_id": sid,
+				"sizes": M{bid: M{"cols": 87.0, "rows": 31.0, "cell_width_px": 9.0, "cell_height_px": 18.0}}})
+			if err != nil || m.restoringSession(bid) != sid || m.restoringSession("old") != "" ||
+				m.restoring[0].dial != dial || cancelled || d.upgrade != nil || d.streams[bid] != nil {
+				t.Fatalf("expected an unpublished mount with a prepared connection, got %v, %v", m, err)
+			}
+			var replies []M
+			for _, method := range []string{"session.disown_block", "data.connect", "resize", "modes", "session.own_block"} {
+				var req M
+				if err := peer.ReadJSON(&req); err != nil {
+					t.Fatal(err)
+				}
+				if first(str(obj(req, "payload"), "method"), str(req, "method")) != method {
+					t.Fatalf("expected %s, got %v", method, req)
+				}
+				reply := M{"type": "response", "id": req["id"], "payload": M{"screen": "alternate"}}
+				if method == failure {
+					reply["error"] = M{"code": "not_found", "message": "pane closed"}
+				}
+				replies = append(replies, reply)
+			}
+			slices.Reverse(replies)
+			for _, reply := range replies {
+				if err := peer.WriteJSON(reply); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.run(d.publicClient); err != nil {
+				t.Fatal(err)
+			}
+			o := m.restoring[0]
+			failed := map[string]*controlQuery{"data.connect": o.ticket, "resize": o.grid, "session.own_block": o.claim}[failure]
+			if !cancelled || o.stream != nil || o.err == nil || o.err != failed.err {
+				t.Fatalf("did not abandon rejected mount: %+v", o)
+			}
+		})
+	}
+}
+
+func TestMeasuredMountEligibility(t *testing.T) {
+	const sid, bid = "session:test", "block:test"
+	block := M{"block_id": bid, "creator_name": terminal}
+	view := M{"windows": []any{M{"layers": []any{M{"blocks": []any{block}}}}}}
+	size := terminalSizeRequest{cols: 87, rows: 31, width: 9, height: 18}
+	d := &publicDesktop{publicClient: &publicClient{attached: map[string]bool{sid: true}, views: map[string]M{sid: view}},
+		orderedWrites: true, orderedResizes: true, sizes: map[string]terminalSizeRequest{bid: size}}
+	group := []*terminalOpen{{sid: sid, bid: bid, mode: "interactive", resize: M{}}}
+	if !d.canTypeDuringOpen(group, sid, maxControlBatch-4) ||
+		d.canTypeDuringOpen(group, sid, maxControlBatch-3) || d.canTypeDuringOpen(group, "other", 0) {
+		t.Fatal("wrong batch limit or session")
+	}
+	for name, change := range map[string]func(*publicDesktop){
+		"legacy writes":  func(d *publicDesktop) { d.orderedWrites = false },
+		"legacy resizes": func(d *publicDesktop) { d.orderedResizes = false },
+		"detached":       func(d *publicDesktop) { d.attached = nil },
+		"pane moved":     func(d *publicDesktop) { d.views = nil },
+		"restored":       func(d *publicDesktop) { d.restored = map[string]string{bid: sid} },
+		"exited":         func(d *publicDesktop) { d.details = map[string]M{bid: {"exited": true}} },
+		"no pixels": func(d *publicDesktop) {
+			d.sizes = map[string]terminalSizeRequest{bid: {cols: 87, rows: 31}}
+		},
+	} {
+		c := publicClient{attached: d.attached, views: d.views}
+		test := &publicDesktop{publicClient: &c, orderedWrites: true, orderedResizes: true, sizes: d.sizes}
+		change(test)
+		if test.canTypeDuringOpen(group, sid, 0) {
+			t.Errorf("unexpected early input for %s", name)
+		}
+	}
+	block["creator_name"] = "plugin"
+	if d.canTypeDuringOpen(group, sid, 0) {
+		t.Fatal("plugin cannot use terminal input")
+	}
+}
+
 func TestDesktopStartupRoundTrips(t *testing.T) {
 	for _, flavor := range []string{"current", "legacy"} {
 		t.Run(flavor, func(t *testing.T) {
