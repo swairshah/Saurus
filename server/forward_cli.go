@@ -122,8 +122,11 @@ func (r forwardRequest) connect(ctx context.Context, host, ticket string) error 
 	if e != nil {
 		return e
 	}
-	defer s.conn.Close()
+	defer s.close()
 	defer context.AfterFunc(ctx, func() { s.conn.Close(); c.Close() })()
+	if s.receiver != nil {
+		s.receiver.ctx = ctx
+	}
 	s.duplex = true
 	relay(c, s)
 	return nil

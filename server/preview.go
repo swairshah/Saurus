@@ -32,7 +32,7 @@ func previewStream(c *websocket.Conn, host, sid, bid string, args []string, out 
 	if err != nil {
 		return err
 	}
-	defer stream.conn.Close()
+	defer stream.close()
 	if err := binary.Write(out, binary.BigEndian, uint64(size)); err != nil {
 		return err
 	}

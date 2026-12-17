@@ -1,16 +1,21 @@
 """Exercise live tunnel replacement and recovery on disposable local servers."""
 from base64 import urlsafe_b64decode
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from pathlib import Path
 import socket
+import threading
 import time
 import uuid
 
 import websocket
 
 from check_events import Trace
+from check_forward_recovery import disconnected, pair, process, wait_for
+from check_remote_latency import delayed
+from check_rex_desktop import wait_for as wait_until
 from check_service_blocks import spec
 from check_service_data import PROTOCOL, interrupt
+from check_session_traffic import Meter
 from check_terminal_stream import expect_close, greeting
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
@@ -20,9 +25,14 @@ def resume(welcome, position):
     return b"\x02" + welcome[1:17] + position.to_bytes(8, "little")
 
 
-def replace(lab, previous, position, backlog=b"", *, canceled=False):
+def reopen(lab, previous, position):
     ws, welcome = greeting(lab, PROTOCOL, resume(previous, position))
     assert welcome[1:17] != previous[1:17] and welcome[24:] == previous[24:]
+    return ws, welcome
+
+
+def replace(lab, previous, position, backlog=b"", *, canceled=False):
+    ws, welcome = reopen(lab, previous, position)
     if canceled:
         # A canceled provider can close before the ping is scheduled.
         expect_close(ws, 1001, b"data provider canceled")
@@ -123,7 +133,9 @@ def files(lab, trace):
         assert drain(ws, received) == offset
     ws, hello, received = blocked()
     with closing(ws):
-        response, key = replace(lab, hello, offset)
+        # A file producer can send the first part of the resumed download
+        # before the ping. Check every byte regardless of ping ordering.
+        response, key = reopen(lab, hello, offset)
         with closing(response):
             assert drain(ws, received) == offset
             while (chunk := response.recv()) != b"":
@@ -205,6 +217,50 @@ def check(server):
         print(f"{Path(server).name} kept the half-closed tunnel, replayed missed bytes and rejected unsafe retries.")
 
 
+def client(server):
+    meter, stranded, opened = Meter(), {}, []
+    with endpoint(server) as lab, socket.socket(socket.AF_UNIX) as dest, ExitStack() as active:
+        lab("new", "links", "--shell=none", "--", "/bin/cat")
+        source, target = str(lab.home / "source.sock"), str(lab.home / "target.sock")
+        dest.bind(target)
+        dest.listen()
+        dest.settimeout(4)
+        address = active.enter_context(delayed(lab, .04, connections=opened, meter=meter, stranded=stranded))
+        proc = active.enter_context(process(SAURUS, lab, address, "-L", f"{source}:{target}"))
+        wait_for(lab, proc, lambda r: len(r) == 1 and r[0]["state"] == "active")
+        src, dst = pair(dest, source, active)
+        original = wait_for(lab, proc, lambda r: len(r) == 1 and r[0]["connections"] == 1)
+        src.shutdown(socket.SHUT_WR)
+        assert dst.recv(1) == b""
+        for cut, reply in [(socket.SHUT_WR, b"second"), (socket.SHUT_RDWR, b"third")]:
+            old, = meter.data()[0]
+            before = len(opened)
+            if cut == socket.SHUT_WR:
+                # The server does not see a disconnect until takeover.
+                stranded[old] = threading.Event()
+            old.shutdown(cut)
+            wait_until("new data connection", lambda: meter.data()[0] - {old}, seconds=4)
+            if old in stranded:
+                assert stranded[old].wait(3), "server kept the original data connection"
+            dst.sendall(reply)
+            assert src.recv(len(reply), socket.MSG_WAITALL) == reply
+            assert len(opened) == before + 1 and original == wait_for(lab, proc, bool)
+        dst.shutdown(socket.SHUT_WR)
+        assert src.recv(1) == b""
+        wait_until("completed response", lambda: not meter.data()[0])
+
+        # Without a half-close there is no safe request offset to resume.
+        src, dst = pair(dest, source, active)
+        before = len(opened)
+        old, = meter.data()[0]
+        old.shutdown(socket.SHUT_RDWR)
+        disconnected(src)
+        disconnected(dst)
+        assert len(opened) == before
+    print(f"Saurus on {Path(server).name} continued one response through two cuts and refused to retry open input.")
+
+
 if __name__ == "__main__":
     for binary in (REX, SAURUS):
         check(binary)
+        client(binary)

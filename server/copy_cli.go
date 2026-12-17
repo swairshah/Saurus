@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
@@ -14,11 +15,16 @@ import (
 )
 
 func openStream(host, ticket string) (*byteSocket, error) {
-	c, _, e := openDataStream(host, ticket, byteProtocol)
+	c, welcome, e := openDataStream(host, ticket, byteProtocol)
 	if e != nil {
 		return nil, e
 	}
-	return &byteSocket{conn: c}, nil
+	s := &byteSocket{conn: c}
+	if len(welcome) == 32 {
+		s.receiver = &byteReceiver{ctx: context.Background(), endpoint: host, current: c, nonce: binary.LittleEndian.Uint64(welcome[24:])}
+		copy(s.receiver.key[:], welcome[1:17])
+	}
+	return s, nil
 }
 func openDataStream(host, ticket, protocol string) (*websocket.Conn, []byte, error) {
 	c, e := dialDataStream(context.Background(), host, protocol)
@@ -70,9 +76,10 @@ func dialDataStream(ctx context.Context, host, protocol string) (*websocket.Conn
 	return upgradeSocket(ctx, address, dialer)
 }
 func (s *byteSocket) ack() error {
-	s.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	c := s.inputConn()
+	c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	for {
-		_, p, e := s.conn.ReadMessage()
+		_, p, e := c.ReadMessage()
 		if websocket.IsCloseError(e, websocket.CloseNormalClosure) {
 			return nil
 		}
@@ -149,7 +156,7 @@ func copyFiles(c *websocket.Conn, host, sid string, paths []string, upload, recu
 	if e != nil {
 		return e
 	}
-	defer socket.conn.Close()
+	defer socket.close()
 	if upload {
 		if e := tr.send(socket); e != nil {
 			return e

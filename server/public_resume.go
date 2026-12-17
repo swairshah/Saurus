@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -56,27 +57,78 @@ func (s *terminalStream) resume(offset uint64) bool {
 	s.c = c
 	s.cancelDial = nil
 	s.mu.Unlock()
-	if c.Subprotocol() != dataProtocol {
+	deadline, _ := ctx.Deadline()
+	return resumeDataStream(c, dataProtocol, &s.resumeKey, s.nonce, offset, deadline)
+}
+
+// Both public data protocols count complete binary payloads, excluding
+// greetings and WebSocket framing. Never splice in a different stream.
+func resumeDataStream(c *websocket.Conn, protocol string, key *[16]byte, nonce, offset uint64, deadline time.Time) bool {
+	if c.Subprotocol() != protocol {
 		return false
 	}
 	c.SetReadLimit(4 << 20)
-	deadline, _ := ctx.Deadline()
 	c.SetReadDeadline(deadline)
 	c.SetWriteDeadline(deadline)
 	var hello [25]byte
 	hello[0] = 2
-	copy(hello[1:17], s.resumeKey[:])
+	copy(hello[1:17], key[:])
 	binary.LittleEndian.PutUint64(hello[17:], offset)
 	if c.WriteMessage(websocket.BinaryMessage, hello[:]) != nil {
 		return false
 	}
 	kind, welcome, err := c.ReadMessage()
 	if err != nil || kind != websocket.BinaryMessage || len(welcome) != 32 ||
-		welcome[0] != 0x81 || binary.LittleEndian.Uint64(welcome[24:]) != s.nonce {
+		welcome[0] != 0x81 || binary.LittleEndian.Uint64(welcome[24:]) != nonce {
 		return false
 	}
-	copy(s.resumeKey[:], welcome[1:17])
+	copy(key[:], welcome[1:17])
 	c.SetWriteDeadline(time.Time{})
 	c.SetReadDeadline(time.Time{})
 	return true
+}
+
+// Only the reader changes transports. Forwarding may have a concurrent
+// writer on the original socket until it sends the empty end-of-input frame.
+type byteReceiver struct {
+	ctx      context.Context
+	endpoint string
+	key      [16]byte
+	nonce    uint64
+	offset   uint64
+	sentEOF  atomic.Bool
+	current  *websocket.Conn
+	stop     func() bool
+}
+
+func (s *byteSocket) inputConn() *websocket.Conn {
+	if s.receiver != nil {
+		return s.receiver.current
+	}
+	return s.conn
+}
+
+func (s *byteSocket) close() {
+	if r := s.receiver; r != nil && r.stop != nil {
+		r.stop()
+	}
+	s.inputConn().Close()
+}
+
+func (s *byteSocket) resumeInput() bool {
+	r := s.receiver
+	if r == nil || r.key == [16]byte{} || (s.duplex && !r.sentEOF.Load()) || r.ctx.Err() != nil {
+		return false
+	}
+	s.close()
+	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+	defer cancel()
+	c, err := dialDataStream(ctx, r.endpoint, byteProtocol)
+	if err != nil {
+		return false
+	}
+	r.current = c
+	r.stop = context.AfterFunc(r.ctx, func() { c.Close() })
+	deadline, _ := ctx.Deadline()
+	return resumeDataStream(c, byteProtocol, &r.key, r.nonce, r.offset, deadline)
 }

@@ -120,6 +120,7 @@ func (d *Server) prepare(peer *Peer, b *Block, method string, a M) (M, error) {
 type byteSocket struct {
 	duplex    bool
 	conn      *websocket.Conn
+	receiver  *byteReceiver
 	remaining []byte
 	eof       bool
 }
@@ -130,15 +131,25 @@ func (s *byteSocket) Write(data []byte) (int, error) {
 		return s.conn.WriteMessage(websocket.BinaryMessage, chunk)
 	})
 }
+func (s *byteSocket) readFrame() (int, []byte, error) {
+	c := s.inputConn()
+	if !s.duplex {
+		c.SetReadDeadline(time.Now().Add(30 * time.Second))
+	}
+	return c.ReadMessage()
+}
+
 func (s *byteSocket) Read(p []byte) (int, error) {
 	if s.eof {
 		return 0, io.EOF
 	}
 	if len(s.remaining) == 0 {
-		if !s.duplex {
-			s.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		typ, data, e := s.readFrame()
+		// Try once per gap. A rejected position or another loss before
+		// the next complete frame must fail the copy, never skip bytes.
+		if e != nil && displayInterrupted(e) && s.resumeInput() {
+			typ, data, e = s.readFrame()
 		}
-		typ, data, e := s.conn.ReadMessage()
 		if e != nil {
 			return 0, e
 		}
@@ -153,9 +164,18 @@ func (s *byteSocket) Read(p []byte) (int, error) {
 	}
 	n := copy(p, s.remaining)
 	s.remaining = s.remaining[n:]
+	if s.receiver != nil {
+		s.receiver.offset += uint64(n)
+	}
 	return n, nil
 }
-func (s *byteSocket) finish() error { return s.conn.WriteMessage(websocket.BinaryMessage, nil) }
+func (s *byteSocket) finish() error {
+	err := s.conn.WriteMessage(websocket.BinaryMessage, nil)
+	if err == nil && s.receiver != nil {
+		s.receiver.sentEOF.Store(true)
+	}
+	return err
+}
 func (tr *transfer) send(w io.Writer) error {
 	if tr.archive {
 		return tr.plan.send(w)
