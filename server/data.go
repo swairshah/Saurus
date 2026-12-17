@@ -148,6 +148,10 @@ func (ch *dataChannel) metadata(payload []byte) []byte {
 	return []byte(fmt.Sprintf("\x1b_rex1;%d;%s\x1b\\", ch.nonce, payload))
 }
 
+func (b *Block) exitMetadata() []byte {
+	return []byte(fmt.Sprintf(`{"type":"child_exited","exit_code":%d}`, b.ExitCode))
+}
+
 func (b *Block) resizeMetadata() []byte {
 	var owner any
 	if b.Owner != "" {
@@ -305,6 +309,9 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	snapshot = append(snapshot, ch.metadata(b.resizeMetadata())...)
 	if b.theme != nil {
 		snapshot = append(snapshot, ch.metadata(b.theme.metadata)...)
+	}
+	if b.Exited {
+		snapshot = append(snapshot, ch.metadata(b.exitMetadata())...)
 	}
 	if b.channels == nil {
 		b.channels = make(map[*dataChannel]bool)

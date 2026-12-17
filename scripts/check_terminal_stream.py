@@ -241,8 +241,51 @@ def transfer(server):
     print(f"{Path(server).name} retired the original streams and accepted input on the moved tab.")
 
 
+def child_exit(server):
+    # A marker is scoped to one connection. It must follow the final PTY
+    # bytes, even when a child leaves the parser inside an escape sequence.
+    for text, expected in (("plain", b"plain"), (r"\033[38;5;", b"\x1b[38;5;\x18"),
+                           (r"\033]2;unfinished", b"\x1b]2;unfinished\x18"),
+                           (r"\347\225", b"\xe7\x95\x18")):
+        with watched(server, "read key; printf '" + text + "'; exit 0") as (_, pane, _, viewers):
+            viewers[0][0]("block.method", **pane, method="write", args={"data": "exit\n"})
+            for _, ws, prefix in viewers:
+                chunks = bytearray()
+                while True:
+                    opcode, frame = ws.recv_data_frame()
+                    if opcode == websocket.ABNF.OPCODE_CLOSE:
+                        assert frame.data == b"\x0f\xa0block closed"
+                        break
+                    assert opcode == websocket.ABNF.OPCODE_BINARY
+                    chunks.extend(frame.data)
+                assert chunks.startswith(expected + prefix), chunks
+                assert messages(chunks[len(expected):], prefix) == [{"type": "child_exited", "exit_code": 0}]
+
+    with watched(server, "read key; exit 7", ["--keep-open"]) as (lab, pane, _, viewers):
+        a, _, _ = viewers[0]
+        a("block.method", **pane, method="write", args={"data": "exit\n"})
+        status = dict(type="child_exited", exit_code=7)
+        for _, ws, prefix in viewers:
+            assert messages(ws.recv(), prefix) == [status]
+        # A completely new viewer must receive the status too. Don't rely
+        # on seeing a new event on the control socket after joining.
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (c, _):
+            c("session.attach", session_id=pane["session_id"])
+            stream, prefix, data = attach(lab, c, pane)
+            with closing(stream):
+                while data.count(prefix) < 2:
+                    data += stream.recv()
+                resize, exited = messages(data, prefix)
+                assert resize["type"] == "resize" and exited == status
+        a("block.close", **pane)
+        for _, ws, _ in viewers:
+            expect_close(ws, 4000, b"block closed")
+    print(f"{Path(server).name} delivered final output, canceled partial sequences and replayed a retained exit.")
+
+
 if __name__ == "__main__":
     for exe in REX, SAURUS:
         check(exe)
         closures(exe)
         transfer(exe)
+        child_exit(exe)

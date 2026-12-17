@@ -702,6 +702,15 @@ func (d *Server) spawn(b *Block, o M) error {
 		b.removeAgentLink()
 		b.ExitCode = command.ProcessState.ExitCode()
 		f.Close()
+		if !b.closed && !d.stopping && !b.ghost.atGround() {
+			// No more bytes will arrive to complete the sequence. CAN
+			// returns the local screen and viewers to ground and flushes
+			// any deferred resize/theme before the final status marker.
+			cancel := []byte{0x18}
+			b.writeVT(cancel)
+			b.writeEmulator(cancel)
+			d.output(b, cancel)
+		}
 		b.vt.Close()
 		if b.closed || d.stopping {
 			return
@@ -712,6 +721,9 @@ func (d *Server) spawn(b *Block, o M) error {
 		exit := M{"exit_code": b.ExitCode}
 		if b.ExitCode != 0 {
 			exit["error"] = command.ProcessState.String()
+		}
+		if len(b.channels) > 0 {
+			b.publishMetadata(b.exitMetadata(), false)
 		}
 		event("child_exited", exit)
 		if b.autoClose && (b.ExitCode == 0 || elapsed >= quick) {
