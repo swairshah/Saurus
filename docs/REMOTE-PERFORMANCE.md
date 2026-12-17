@@ -2,6 +2,31 @@
 
 We ran Saurus on a Mac against Rex Server from Rex build 2435. Unless noted otherwise, a local relay added 60 ms of delay in each direction. The comparison measures changes in Saurus. Actual display time, bandwidth limits, loss, tailnet routing and the Rex Mac app are outside these measurements.
 
+## Reopening a saved remote host
+
+The [packaged app test](../scripts/check_remote_startup.py) launched each build six times with its own Mac profile and 24 sessions on Rex Server build 2440. Each launch restored a different saved tab. The timer started when the relay accepted the remote control connection and stopped when an independent client observed an owner and nonzero cell dimensions on that tab. The test then sent one key, checked the shell's output, compared the attached session IDs with the server's list and counted one control connection and one display connection.
+
+| Time to the measured terminal grid in ms | Earlier `bf7358d` | Updated `2e51ac3` |
+| --- | ---: | ---: |
+| First launch with a fresh profile | 823 | 828 |
+| Three relaunches | 806, 805, 803 | 688, 690, 684 |
+| After removing, renaming and creating sessions while offline | 800, 805 | 687, 692 |
+| Median of all five relaunches | 805 | 688 |
+
+The Mac saves up to 128 session IDs for each of 16 recent hosts in its preferences. The lookup includes the local profile, host, directory source and resolved endpoint. No transcript, session label, working directory or recovery token is stored with these IDs. At the next launch the helper can request those layouts alongside the selected terminal. Rex's live reply determines which sessions still exist, their order and the contents of each layout.
+
+## First connection to a large host
+
+Without saved IDs, the first reply supplies the directory and selected session. When more than 32 layouts are missing, the helper now requests groups of up to 32 in parallel. Only the selected session requests display tickets. Missing or inconsistent entries fall back to individual attachments.
+
+On one private Rex Server build 2440 with 48 sessions, we alternated the helpers three times per build. Elapsed times start with subscription and include the control handshake. The first echo is measured at the helper, before Ghostty displays the character.
+
+| Elapsed time in ms | Earlier `bf7358d` | Updated `2e51ac3` |
+| --- | ---: | ---: |
+| Session list ready | 919, 920, 919 | 782, 782, 786 |
+| First frame delivered | 924, 921, 920 | 784, 782, 787 |
+| First character echoed | 1052, 1048, 1049 | 913, 909, 917 |
+
 ## Restoring a saved tab
 
 [The startup benchmark](../scripts/check_remote_startup.py) opens 24 sessions. Another viewer opens a new tab in the last session and owns its 137-column grid. Saurus has saved the original tab in that session. The timer starts when the Mac helper subscribes and includes the connection handshake. We check every session's order, title, program and working directory, restore the saved display and type into it. The other viewer must retain its grid.
@@ -111,7 +136,7 @@ With the fix, each frame stayed in place at release on both Rex Server and Sauru
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.
 
 ```sh
-python3 scripts/check_remote_startup.py
+python3 scripts/check_remote_startup.py --large --packaged
 python3 scripts/check_remote_latency.py
 python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac

@@ -589,6 +589,10 @@ Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `-
 - Device pairing uses a Saurus-specific expiring link. On the other device use `saurus pair -`, paste the link and finish stdin. Compare the displayed codes before approving. Remove a pairing in Server settings. Revoking a pairing does not remove access independently granted to a same-account device. The pairing flow has been tested with simulated identities only.
 - The two Linux releases statically link libghostty-vt 1.1.0, including terminal snapshots and key encoding. The optional pure Go build has reduced snapshot support. The desktop app requires macOS.
 
+### Reopening a remote workspace
+
+When you relaunch Saurus, it requests the saved tab and the other known session layouts together. To do this, the Mac keeps up to 128 session IDs per Rex host for 16 recent hosts. Each list belongs to the profile, host and endpoint that supplied it. The server provides the current labels, tabs and terminal contents. See the [startup measurements](docs/REMOTE-PERFORMANCE.md#reopening-a-saved-remote-host).
+
 ### Reconnecting after a drop
 
 If a connection drops, Saurus retries the saved host. When it reaches the same endpoint in time, the window can resume its client on Saurus Server or Rex Server. A tab closed just before the drop can still be reopened with **⇧⌘T** while its undo timer is running. If another viewer deliberately took control of a terminal, that viewer keeps control.
