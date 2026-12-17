@@ -176,6 +176,8 @@ At the top of the sidebar, click the eye for **Activity**, ⌘ for the **Command
 
 Press **⇧⌘P** and type a session name, tab title, program or path to jump to a terminal. Results include connected machines shown by your host filter. Try `ntb` for **New Tab** or `zpb` for a session named `zephyr-build` and its tabs. Type `tab` to choose a toolbar position. Use the arrow keys and Return to open a result. For commands with editable bindings, ⌘Return opens the shortcut recorder.
 
+Choose **Switch Host** to jump to a connected machine, including one hidden by the sidebar filter. Type part of a name to narrow the list. Escape clears your search, then returns to the command palette. **Connect Host** lists offline machines and **Disconnect Host** lists connected remotes. Scripts can pass a saved host ID or a unique label to `client.host.connect` and `client.host.disconnect`. An unknown or unavailable target returns `not_supported`.
+
 The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
 
 Click the filter button at the foot of the sidebar. Choose **Online Hosts** to follow connection changes, click a host name to show just that host, or tick several checkboxes. New windows inherit your last choice. **All Hosts** restores the full list. Open **Disconnected** at the bottom to connect a paused host. A failed connection stays under its host with a **Retry** button. Press ⌥⌘F to filter by session, title or path and Escape to return to the terminal.
@@ -840,6 +842,8 @@ python3 scripts/reverse.py
 ```
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
+
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_sidebar_header.py` to test the sidebar buttons with a live terminal on each server. Run `python3 scripts/check_action_context.py` to compare the two Mac clients’ command responses in isolated profiles.
 
 The local build produces `dist/Saurus.app` and `dist/SaurusServer.app`. Both use the ten Mac icon sizes in [AppIcon.appiconset](Resources/AppIcon/AppIcon.appiconset). The [editable SVG and layers](Resources/AppIcon/svg) are included in the source archive. To change the artwork, replace the PNGs in the icon set and rebuild.
 
