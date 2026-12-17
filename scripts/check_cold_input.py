@@ -212,7 +212,12 @@ def rapid(helper, *, hold, interval=.060):
                     requests.append(send.start("saurus.watch", **watch))
                     requests.append(send.start("saurus.watch", **watch, interactive=bid))
                     typed.append(time.monotonic())
-                    requests.append(send.start("block.method", method="write", block_id=bid, args={"data": str(i)}))
+                    if hold and i == 1:
+                        requests.append(send.start("block.method", method="input", block_id=bid,
+                                                   args={"parts": [{"key": str(i)}]}))
+                    else:
+                        requests.append(send.start("block.method", method="write", block_id=bid,
+                                                   args={"data": str(i)}))
                     if i < 2:
                         time.sleep(interval)
                 if hold:
@@ -261,6 +266,52 @@ def native(helper):
         for line in proc.stdout.splitlines():
             if line.startswith("Resumed terminal "):
                 print(Path(helper).name, line, flush=True)
+
+
+def packaged_rapid(reference):
+    """Route both apps' automation and terminal traffic through the same delayed primary."""
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(REX))
+        meter = Meter()
+        address = stack.enter_context(delayed(lab, .120, meter=meter))
+        local = metered_profile(stack, lab, primary=True, address=address)
+        tabs = [job(lab, f"Tab{i}", screen="alternate") for i in range(4)]
+        client = stack.enter_context(desktop(local, reference, relay_pids=meter,
+                                             fresh=reference, test_actions=reference))
+        send, _ = stack.enter_context(bridge([SAURUS, "-S", lab.address, "--autostart=false"],
+                                             local.env, raw=True))
+
+        def action(name, **args):
+            return send.start("client.perform", client_id=client, action=name, args=args)
+
+        def measured(bid):
+            size = json.loads(lab("block", "call", "size", "-b", bid))
+            if size.get("owner"):
+                return size["columns"], size["rows"]
+
+        grids = []
+        for sid, bid, _ in tabs:
+            send.finish(action("session.select", session_id=sid))
+            grids.append(wait_for("measured grid", lambda: measured(bid)))
+            time.sleep(.5)
+
+        requests, typed = [], []
+        for key, (sid, _, _) in zip("abc", tabs[:-1]):
+            requests.append(action("session.select", session_id=sid))
+            time.sleep(.020)
+            typed.append(time.monotonic())
+            requests.append(action("pane.send_key", key=key))
+            if key != "c":
+                time.sleep(.040)
+        for request in requests:
+            send.finish(request)
+        wait_for("missing scripted key", lambda: all(path.read_bytes() for _, _, path in tabs[:-1]))
+        times = []
+        for key, start, grid, (_, _, path) in zip("abc", typed, grids, tabs):
+            received, = check_log(path, key, grid)
+            times.append(round(1000 * (received - start)))
+        assert not tabs[-1][-1].read_bytes()
+        print("Rex" if reference else "Saurus", "rapid scripted keys at PTYs", times, "ms", flush=True)
 
 
 def packaged(reference):
@@ -347,8 +398,10 @@ if __name__ == "__main__":
             rapid(helper, hold=False)
     if args.packaged:
         packaged(False)
+        packaged_rapid(False)
     if args.reference:
         packaged(True)
+        packaged_rapid(True)
     if args.native:
         if args.baseline:
             native(args.baseline)

@@ -31,6 +31,11 @@ func (d *publicDesktop) orderedInput(p M, watchedSID string) bool {
 	switch str(p, "method") {
 	case "write":
 		return watchedSID != "" || d.background[bid].paused || str(p, "creator_name") == terminal
+	case "input":
+		// Keep a scripted key or paste as one atomic action in the
+		// same queue as typed bytes. Only target a watched terminal.
+		return d.orderedParts && bid != "" && watchedSID != "" &&
+			first(str(p, "session_id"), watchedSID) == watchedSID
 	case "resize":
 		return d.orderedResizes && d.streams[bid] != nil &&
 			first(str(p, "session_id"), watchedSID) == watchedSID

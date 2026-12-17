@@ -22,6 +22,7 @@ type publicDesktop struct {
 	*publicClient
 	config         M
 	orderedWrites  bool
+	orderedParts   bool
 	orderedResizes bool
 	clientID       string
 	prepared       string
@@ -844,13 +845,15 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 
 func (d *publicDesktop) readActions(v M) {
 	actions := M{}
-	d.orderedWrites, d.orderedResizes = false, false
+	d.orderedWrites, d.orderedParts, d.orderedResizes = false, false, false
 	rows := asMaps(v, "actions")
 	for _, a := range rows {
 		if str(a, "kind") == "block" {
 			switch str(a, "name") {
 			case terminal + ".write":
 				d.orderedWrites = true
+			case terminal + ".input":
+				d.orderedParts = true
 			case terminal + ".resize":
 				d.orderedResizes = true
 			}

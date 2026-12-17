@@ -123,6 +123,28 @@ func TestOrderedTerminalResizes(t *testing.T) {
 	}
 }
 
+func TestOrderedTerminalInputParts(t *testing.T) {
+	d := &publicDesktop{}
+	input := M{"method": "input", "block_id": "b", "session_id": "s"}
+	write := M{"kind": "block", "name": terminal + ".write"}
+	parts := M{"kind": "block", "name": terminal + ".input"}
+	for _, tc := range []struct {
+		catalog []any
+		ordered bool
+	}{
+		{[]any{parts}, false},
+		{[]any{write, parts}, true},
+		{[]any{write}, false},
+		{[]any{write, M{"kind": "lua", "name": terminal + ".input"}}, false},
+	} {
+		d.readActions(M{"actions": tc.catalog})
+		if d.orderedInput(input, "s") != tc.ordered || d.orderedInput(input, "other") ||
+			d.orderedInput(input, "") || d.orderedInput(M{"method": "input"}, "s") {
+			t.Fatalf("incorrect input queue after catalog update: %v", tc.catalog)
+		}
+	}
+}
+
 func TestIndependentDividerWrites(t *testing.T) {
 	views := map[string]M{"work": {"windows": []any{M{"layers": []any{M{
 		"blocks": []any{M{"block_id": "a"}, M{"block_id": "b"}, M{"block_id": "c"}},

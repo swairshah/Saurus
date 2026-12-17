@@ -55,9 +55,9 @@ class Meter:
                 self.data_bytes += size
 
 
-def metered_profile(stack, lab, reference, address):
-    if reference:
-        # Isolate Rex discovery from the test's own unmetered CLI calls.
+def metered_profile(stack, lab, primary, address):
+    if primary:
+        # Isolate desktop discovery from the test's own unmetered CLI calls.
         def local(*args):
             return lab(*args)
         root = lab.home / "client"

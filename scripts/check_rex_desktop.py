@@ -109,9 +109,16 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
             if (row.get("info") or {}).get("kind") != "app" or row.get("connection_state") != "connected":
                 continue
             pid = row["principal"]["pid"]
-            if reference and relay_pids is not None and pid == os.getpid():
-                # The private metering relay sees the actual desktop PID.
-                if any(app in relay_pids for app in ours()):
+            if relay_pids is not None and pid == os.getpid():
+                # On a metered primary socket only the relay can identify
+                # the caller. Saurus uses its copy of the CLI as a child.
+                callers = set(ours())
+                if not reference:
+                    helper = app / "Contents/Helpers/saurus"
+                    listing = output("ps", "-axo", "pid=,ppid=,comm=").splitlines()
+                    children = (line.split(None, 2) for line in listing if line.strip().endswith(str(helper)))
+                    callers = {int(child) for child, parent, _ in children if int(parent) in callers}
+                if any(caller in relay_pids for caller in callers):
                     return row["client_id"]
                 continue
             # Saurus connects via its bundled CLI child. Rex connects directly.
