@@ -213,12 +213,14 @@ import Testing
   #expect(host.routes.count == 2)
   let content = "\u{1b}[34m" + sample.lines.joined(separator: "\r\n")
   host.routes.removeValue(forKey: latest.key)?(["payload": ["content": content]])
+  // Hold the other reply before yielding. Under load the main actor may
+  // resume after the transport has expired this route's six-second timer.
+  let stale = try #require(host.routes.values.first)
   for _ in 0..<100 where ws.copyBuffer?.styledPages.isEmpty == true {
     try await Task.sleep(for: .milliseconds(10))
   }
   #expect(ws.copyBuffer?.spans(75).first?.style.ink == .index(4))
   #expect(ws.copyBuffer?.top == 75)
-  let stale = try #require(host.routes.values.first)
   ws.copyBuffer = CopyBuffer(text, columns: 80)
   stale(["payload": ["content": content]])
   #expect(ws.copyBuffer?.pendingStyles.isEmpty == true && ws.copyBuffer?.styledPages.isEmpty == true)
