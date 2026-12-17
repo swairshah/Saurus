@@ -247,7 +247,8 @@ final class Workspace: ObservableObject {
     // just that background without fading ANSI colors or reloading Ghostty.
     config = config.backgroundOpacity(0)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    config = config.minimumContrast(textContrast)
+    config = config.minimumContrast(
+      ThemeContrast.rendererMinimum(textContrast, background: current.background))
       // Ask even for Allow so the app can reject reads from background panes.
       .custom("clipboard-read", clipboardAccess == .deny ? "deny" : "ask")
       // Ghostty takes an integer offset in device pixels. Keep its normal
