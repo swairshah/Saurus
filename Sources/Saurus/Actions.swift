@@ -516,10 +516,6 @@ extension Workspace {
     guard Self.offeredNames.contains(action) else {
       return decline("not_supported", "This version of Saurus does not offer that action.")
     }
-    guard action != "client.key.forward" else {
-      return decline(
-        "bad_request", "Send Key to Server requires a key press. Use pane.send_key to send a specific key.")
-    }
     var args = payload.object("args")
     for field in ["block_id", "session_id"] {
       if let value = payload.text(field).nonempty { args[field] = value }
@@ -798,8 +794,10 @@ extension Workspace {
         title: "Paths",
         pathPicker: PathPicker(self, inserting: name == "pane.insert_path", block: key))
     case "client.mode.enter":
+      let mode = a.text("name")
+      guard shortcuts.containsMode(mode), modes.last?.0 != mode else { return }
       endSequence()
-      modes.append((a.text("name"), a["once"] as? Bool ?? false))
+      modes.append((mode, a["once"] as? Bool ?? false))
     case "client.mode.exit":
       endSequence()
       if !modes.isEmpty { modes.removeLast() }

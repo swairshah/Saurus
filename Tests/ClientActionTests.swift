@@ -300,3 +300,25 @@ import Testing
   ws.perform("session.previous")
   #expect(local.session?.id == "work")
 }
+
+@Test @MainActor func contextualKeyboardActionsRequireTheirOriginalContext() {
+  let ws = activityFixture()
+  ws.local.config = [
+    "modes": ["empty": ["exclusive": true]],
+    "key_steps": [["op": "bind", "mode": "tools", "keys": ["j"], "action": "client.sidebar.toggle"]],
+  ]
+  #expect(!ws.commandAvailable("client.key.forward"))
+  #expect(!ws.commandAvailable("client.key_hints.show"))
+  ws.perform("client.key_hints.show")
+  #expect(ws.palette == nil)
+  for mode in ["", "missing", "Empty", "tools", "tools", "empty", "tools"] {
+    ws.perform("client.mode.enter", ["name": mode])
+  }
+  #expect(ws.modes.map(\.0) == ["tools", "empty", "tools"])
+  #expect(ws.commandAvailable("client.mode.exit_all"))
+  ws.perform("client.mode.exit_all")
+  #expect(!ws.commandAvailable("client.mode.exit_all"))
+  ws.perform("client.mode.enter", ["name": "copy"])
+  #expect(ws.commandAvailable("client.mode.exit"))
+  #expect(ws.copyBuffer == nil)
+}

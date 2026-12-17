@@ -111,9 +111,11 @@ def exercise(server, reference):
                 try:
                     lab("api", "call", "client.perform", json.dumps(payload))
                 except ValueError as exc:
-                    assert ("requires a key press" if name == "client.key.forward"
-                            else f'arguments for "{name}":') in str(exc), (name, exc)
-                    assert "code=bad_request" in str(exc), (name, exc)
+                    if name == "client.key.forward":
+                        assert "code=not_supported" in str(exc) and "Send Key to Server" in str(exc), exc
+                    else:
+                        assert f'arguments for "{name}":' in str(exc), (name, exc)
+                        assert "code=bad_request" in str(exc), (name, exc)
                 else:
                     raise AssertionError(f"accepted invalid action {name}")
             assert output.read_bytes() == expected

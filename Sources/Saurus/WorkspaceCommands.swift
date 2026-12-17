@@ -162,8 +162,7 @@ extension Workspace {
         if lines != 0 { _ = surface?.performBindingAction("scroll_page_lines:\(lines)") }
       }
     case "client.key_hints.show":
-      palette = Palette(
-        title: "Keyboard Shortcuts", choices: choices().filter { !$0.shortcut.isEmpty })
+      if !sequence.isEmpty { performSequence(sequence, hints: true) }
     case "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
       showActivity(priority: name.hasSuffix("priority"))
     case "client.toolbar.reveal", "client.pane_header.reveal":

@@ -47,7 +47,11 @@ struct ShortcutBindings {
     let match: Match
   }
   private var graph = [ShortcutSequence: [String: Edge]]()
+  private var declaredModes: Set<String> = ["copy"]
   private var exclusive = Set<String>()
+  func containsMode(_ name: String) -> Bool {
+    !name.isEmpty && (declaredModes.contains(name) || graph[ShortcutSequence(mode: name)] != nil)
+  }
   private(set) var shortcuts = [String: String]()
   private var alternatives = [String: [String]]()
   private var paths = [String: ShortcutSequence]()
@@ -99,6 +103,7 @@ struct ShortcutBindings {
       ]
     }
     for (mode, value) in config.object("modes") {
+      declaredModes.insert(mode)
       if (value as? Object)?["exclusive"] as? Bool == true { exclusive.insert(mode) }
     }
     var steps = config.rows("key_steps")

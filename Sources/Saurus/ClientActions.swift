@@ -75,7 +75,6 @@ enum ClientActions {
       guard let i = integer(a, "index") else { return false }
       return i == -1 || i > 0
     case "pane.copy_mode.count": return (0...9).contains(integer(a, "digit") ?? -1)
-    case "client.mode.enter": return !a.text("name").isEmpty
     case "client.theme.import": return !a.text("path").isEmpty
     case "client.setting.terminal.advanced_fonts.character_spacing":
       return spacing(a.text("value")) != nil
@@ -144,7 +143,9 @@ extension Workspace {
         || palette?.choices.isEmpty == false
     case "client.notice.dismiss": return !notice.isEmpty
     case "client.find.next", "client.find.previous": return findPanel != nil
-    case "client.mode.exit": return !modes.isEmpty
+    case "client.key.forward": return false // Only the key handler has the original event.
+    case "client.key_hints.show": return !sequence.isEmpty
+    case "client.mode.exit", "client.mode.exit_all": return !modes.isEmpty
     case "client.host.forward_port": return host !== local && host.connected
     case "client.host.close_port_forward": return !PortForwards.shared.items.isEmpty
     default: return true

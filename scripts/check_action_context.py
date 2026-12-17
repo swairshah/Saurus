@@ -19,7 +19,7 @@ def actions(lab, reference):
         # The app registers its catalog before it has mounted the selected tab.
         time.sleep(.5)
 
-        def perform(name, available=True, **args):
+        def perform(name, /, available=True, **args):
             request = send.start("client.perform", client_id=client, action=name, args=args, timeout_ms=3000)
             if available:
                 reply = send.finish(request)
@@ -42,7 +42,7 @@ def check(reference):
 
         with actions(lab, reference) as perform:
             for name in [
-                "client.host.connect", "client.host.disconnect", "client.host.switch",
+                "client.notice.dismiss", "client.host.connect", "client.host.disconnect", "client.host.switch",
                 "client.host.remove", "session.new.on_host", "client.host.forward_port",
                 "client.host.close_port_forward", "client.navigate.back", "client.navigate.forward",
                 "session.next", "session.previous", "session.collapse_others",
@@ -50,7 +50,8 @@ def check(reference):
                 "client.tab.move.forward", "client.tab.move_to_next_session",
                 "client.tab.move_to_previous_session", "client.tab.close_others",
                 "client.list.next", "client.list.previous", "client.mode.exit",
-                "client.find.next", "client.find.previous", "client.notice.dismiss",
+                "client.mode.exit_all", "client.key.forward", "client.key_hints.show",
+                "client.find.next", "client.find.previous",
             ]:
                 perform(name, False)
             # The comparison apps launch hidden, so an open list must not
@@ -84,6 +85,30 @@ def check(reference):
         print(("Rex" if reference else "Saurus") + ": contextual replies, four-tab order and wraparound passed.")
 
 
+def check_modes(reference, server):
+    with endpoint(server) as lab:
+        (lab.home / "init.lua").write_text(
+            'rex.mode("explicit", {exclusive = true})\n'
+            'rex.bind("tools/j", "client.sidebar.toggle")\n'
+        )
+        lab("config", "reload")
+        lab("new", "modes", "--shell=none", "--", "/bin/cat")
+        with actions(lab, reference) as perform:
+            for mode in ["", "unknown", "Explicit", "tools", "tools"]:
+                perform("client.mode.enter", name=mode)
+            perform("client.mode.exit")
+            perform("client.mode.exit_all", False)
+            for mode in ["explicit", "copy", "explicit"]:
+                perform("client.mode.enter", name=mode)
+            for _ in range(3):
+                perform("client.mode.exit")
+            perform("client.mode.exit", False)
+            perform("client.mode.enter", name="explicit")
+            perform("client.mode.exit_all")
+            perform("client.mode.exit_all", False)
+        print(("Rex" if reference else "Saurus") + ": nested, duplicate and missing modes passed.")
+
+
 def check_saved_host():
     with endpoint(SAURUS) as lab, endpoint(REX) as peer:
         lab("new", "desk", "--shell=none", "--", "/bin/cat")
@@ -113,4 +138,7 @@ def check_saved_host():
 if __name__ == "__main__":
     check(True)
     check(False)
+    check_modes(True, REX)
+    check_modes(False, SAURUS)
+    check_modes(False, REX)
     check_saved_host()
