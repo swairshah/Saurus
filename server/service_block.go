@@ -63,7 +63,7 @@ func (d *Server) checkServiceOptions(creator string, spec M) error {
 
 func (d *Server) newServiceBlock(peer *Peer, sid, creator string, spec M) (*Node, error) {
 	flavor := str(spec, "flavor")
-	b := &Block{ID: id("block"), Session: sid, Host: d.HostID, Creator: creator, Flavor: flavor, servicePrincipal: peer.principal()}
+	b := &Block{ID: newBlockID(), Session: sid, Host: d.HostID, Creator: creator, Flavor: flavor, servicePrincipal: peer.principal()}
 	options := obj(spec, "options")
 	switch creator {
 	case tunnel:

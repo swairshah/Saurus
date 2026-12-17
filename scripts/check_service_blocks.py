@@ -77,6 +77,29 @@ def exercise(server):
         print(f"{Path(server).name} passed placement, ownership events, detach, move and undo for five services.")
 
 
+def block_order(server):
+    with endpoint(server) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+    ) as (send, wait):
+        t = Trace(lab, send, wait, ("/bin/cat",))
+        t.events()
+        t.connect()
+        spare = t.call("new_block", **spec(lab.home, "fs.fs"))["block_id"]
+        left, = t.call("new_split", anchor_id=t.bid, direction="horizontal",
+                       side="before", layout=LEAF)["block_ids"]
+        last, = t.call("new_window", layout=LEAF)["block_ids"]
+
+        def verify():
+            assert [r["block_id"] for r in t.call("list_blocks")["blocks"]] == [t.bid, spare, left, last]
+
+        verify()
+        t.call("detach_block", block_id=left)
+        verify()
+        t.call("move_block", block_id=spare, direction="vertical", side="after", anchor_block_id=t.bid)
+        verify()
+        print(f"{Path(server).name} kept creation order across placement changes.")
+
+
 def restart(server):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="saurus-services.") as tmp:
         root = Path(tmp)
@@ -119,4 +142,5 @@ def restart(server):
 if __name__ == "__main__":
     for binary in (REX, SAURUS):
         exercise(binary)
+        block_order(binary)
         restart(binary)

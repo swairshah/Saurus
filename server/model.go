@@ -17,6 +17,10 @@ import (
 
 type M = map[string]any
 
+// The public block list follows creation order across placement changes.
+// Sortable IDs also retain that order after a server restart.
+func newBlockID() string { return "block:" + uuid.Must(uuid.NewV7()).String() }
+
 func id(kind string) string    { return kind + ":" + uuid.NewString() }
 func str(m M, k string) string { v, _ := m[k].(string); return v }
 func obj(m M, k string) M {
@@ -572,7 +576,7 @@ func (d *Server) layout(layout M, cwd string, depth int, sid string, peer *Peer)
 		if !ok && obj(spec, "options")["step"] != nil {
 			return nil, badRequest("step must be a string")
 		}
-		b := &Block{ID: id("block"), Host: d.HostID, Creator: onboarding, Flavor: onboarding + ".onboarding", Program: "Welcome", Label: first(str(spec, "label"), "onboarding"), Step: step}
+		b := &Block{ID: newBlockID(), Host: d.HostID, Creator: onboarding, Flavor: onboarding + ".onboarding", Program: "Welcome", Label: first(str(spec, "label"), "onboarding"), Step: step}
 		d.blocks[b.ID] = b
 		return &Node{Block: b.ID}, nil
 	}
@@ -587,7 +591,7 @@ func (d *Server) layout(layout M, cwd string, depth int, sid string, peer *Peer)
 	if err != nil {
 		return nil, err
 	}
-	b := &Block{ID: id("block"), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: cols, Rows: rows}
+	b := &Block{ID: newBlockID(), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: cols, Rows: rows}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
 	}

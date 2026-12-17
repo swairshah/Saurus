@@ -632,12 +632,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "session.own_block", "session.disown_block":
 		return d.claim(peer, s, p, method == "session.own_block")
 	case "session.list_blocks":
-		blocks := append([]*Block{}, s.Detached...)
-		for _, win := range s.Windows {
-			for _, k := range win.keys() {
-				blocks = append(blocks, d.blocks[k])
-			}
-		}
+		blocks := s.allBlocks()
+		slices.SortFunc(blocks, func(a, b *Block) int { return strings.Compare(a.ID, b.ID) })
 		return M{"blocks": publicBlocks(blocks, true)}, nil
 	case "session.new_window":
 		win, e := d.newWindow(s, p, cwd, peer)
