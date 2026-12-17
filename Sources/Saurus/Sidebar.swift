@@ -496,7 +496,7 @@ struct SidebarUnreadIndicator: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     if ws.attentionCount() > 0 {
-      Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+      Circle().fill(Color(terminalHex: ws.dark ? "91a7bd" : "669ad1")).frame(width: 7, height: 7)
         .overlay(Circle().stroke(ws.chrome, lineWidth: 1))
         .offset(x: -1, y: 1).allowsHitTesting(false)
     }
@@ -516,7 +516,9 @@ struct Sidebar: View {
   func toggle(_ id: String) { if !ws.collapsed.insert(id).inserted { ws.collapsed.remove(id) } }
   var body: some View {
     VStack(spacing: 0) {
-      SidebarHeader(ws: ws)
+      // In a full-size title bar the scroll view extends its native hit area
+      // to the top of the window, even above the first visible row.
+      SidebarHeader(ws: ws).zIndex(1)
       if ws.filtering {
         HStack(spacing: 5) {
           Image(systemName: "magnifyingglass")

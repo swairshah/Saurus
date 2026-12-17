@@ -91,6 +91,19 @@ extension WorkspaceInteractionTests {
   #expect(SidebarHeaderLayout(width: 480) == .full)
 }
 
+@MainActor private final class SidebarMenuProbe: NSObject {
+  var menu: NSMenu?
+
+  @objc func opened(_ note: Notification) {
+    guard let menu = note.object as? NSMenu,
+      menu.items.first?.target is SidebarMoreButton else { return }
+    self.menu = menu
+    // AppKit posts the notification just before it enters its tracking loop.
+    menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil,
+                 afterDelay: 0, inModes: [.eventTracking, .default])
+  }
+}
+
 extension WorkspaceInteractionTests {
   @Test @MainActor func sidebarHeaderRespondsToResize() async throws {
     let ws = activityFixture()
@@ -127,6 +140,42 @@ extension WorkspaceInteractionTests {
       ws.width = width
       try await Task.sleep(for: .milliseconds(125))
       view.layoutSubtreeIfNeeded()
+      if width < 228 {
+        let center = NSPoint(x: width - (width == 167 ? 24 : 54),
+                             y: 492 - WorkspaceChrome.centerY)
+        let button = try #require(view.hitTest(center) as? SidebarMoreButton)
+        #expect(!button.mouseDownCanMoveWindow && button.acceptsFirstMouse(for: nil))
+        #expect(button.action == #selector(SidebarMoreButton.showMenu))
+        // Native menu tracking runs a nested event loop. Exercise it alone
+        // so concurrent window tests can't redirect the mouse or dismiss it.
+        let menu: NSMenu
+        if ProcessInfo.processInfo.environment["SAURUS_TRACK_MENUS"] == "1" {
+          let probe = SidebarMenuProbe()
+          NotificationCenter.default.addObserver(
+            probe, selector: #selector(SidebarMenuProbe.opened(_:)),
+            name: NSMenu.didBeginTrackingNotification, object: nil)
+          defer { NotificationCenter.default.removeObserver(probe) }
+          try await click(center.x)
+          menu = try #require(probe.menu)
+        } else {
+          menu = button.overflowMenu()
+        }
+        let titles = ["Activity", "Command Palette"] + (width == 167 ? ["New Tab"] : [])
+        #expect(menu.items.map(\.title) == titles)
+        #expect(menu.items.allSatisfy { $0.image != nil && $0.keyEquivalent.isEmpty })
+        menu.performActionForItem(at: 0)
+        #expect(ws.showsActivity)
+        menu.performActionForItem(at: 0)
+        #expect(!ws.showsActivity)
+        menu.performActionForItem(at: 1)
+        #expect(ws.palette != nil)
+        ws.dismiss()
+        if width == 167 {
+          ws.collapsed.insert("work")
+          menu.performActionForItem(at: 2)
+          #expect(!ws.collapsed.contains("work"))
+        }
+      }
       if let dir = ProcessInfo.processInfo.environment["SAURUS_HEADER_RENDER"] {
         let area = NSRect(x: 0, y: view.isFlipped ? 0 : 492 - 86, width: width, height: 86)
         let pixels = try #require(view.bitmapImageRepForCachingDisplay(in: area))
@@ -145,5 +194,22 @@ extension WorkspaceInteractionTests {
     ws.prefs["interface.window.window_width"] = "true"
     try await click(107)
     #expect(!ws.sidebar)
+
+    // The right side has room for all three controls even at minimum width.
+    ws.prefs["interface.toolbar.layout"] = "right"
+    ws.width = 167
+    ws.sidebar = true
+    try await Task.sleep(for: .milliseconds(125))
+    view.layoutSubtreeIfNeeded()
+    try await click(816)
+    #expect(ws.showsActivity)
+    try await click(816)
+    #expect(!ws.showsActivity)
+    try await click(786)
+    #expect(ws.palette != nil)
+    ws.dismiss()
+    ws.collapsed.insert("work")
+    try await click(756)
+    #expect(!ws.collapsed.contains("work"))
   }
 }

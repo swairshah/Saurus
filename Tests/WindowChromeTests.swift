@@ -76,6 +76,8 @@ import Testing
     let hit = try #require(root.hitTest(toggle))
     #expect(hit === host || hit.isDescendant(of: host))
     if stage == "open" {
+      let more = NSPoint(x: ws.width - 24, y: center)
+      #expect(root.hitTest(more) is SidebarMoreButton)
       func click(_ x: CGFloat, _ y: CGFloat) throws -> Bool {
         let mouse = try #require(
           NSEvent.mouseEvent(

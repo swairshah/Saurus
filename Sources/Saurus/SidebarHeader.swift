@@ -11,15 +11,80 @@ enum SidebarHeaderLayout {
 
   var trailingWidth: CGFloat {
     switch self {
-    case .compact: 34
-    case .medium: 66
+    case .compact: 38
+    case .medium: 68
     case .full: 95
     }
   }
 }
 
+// Give AppKit a real button and anchor in the draggable title bar. The
+// overflow only lists controls that didn't fit at the current sidebar width.
+private struct SidebarMore: NSViewRepresentable {
+  let ws: Workspace
+  let layout: SidebarHeaderLayout
+  let hovered: Bool
+
+  func makeNSView(context: Context) -> SidebarMoreButton {
+    let button = SidebarMoreButton()
+    button.bezelStyle = .regularSquare
+    button.isBordered = false
+    button.imagePosition = .imageOnly
+    button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "More")?
+      .withSymbolConfiguration(.init(pointSize: 13, weight: .bold))
+    button.toolTip = "More"
+    button.setAccessibilityLabel("More")
+    button.target = button
+    button.action = #selector(SidebarMoreButton.showMenu)
+    return button
+  }
+
+  func updateNSView(_ button: SidebarMoreButton, context: Context) {
+    button.workspace = ws
+    button.layoutMode = layout
+    button.contentTintColor = NSColor(ws.ink.opacity(hovered ? 0.98 : 0.67))
+  }
+}
+
+final class SidebarMoreButton: NSButton {
+  weak var workspace: Workspace?
+  var layoutMode = SidebarHeaderLayout.compact
+
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  func overflowMenu() -> NSMenu {
+    let menu = NSMenu()
+    func add(_ title: String, _ symbol: String, _ command: String) {
+      let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.representedObject = command
+      item.target = self
+    }
+    add("Activity", "eye", "client.sidebar.activity.toggle")
+    add("Command Palette", "command", "client.palette.toggle")
+    if layoutMode == .compact { add("New Tab", "plus", "client.tab.new") }
+    return menu
+  }
+
+  @objc private func choose(_ item: NSMenuItem) {
+    guard let action = item.representedObject as? String else { return }
+    workspace?.perform(action)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if isEnabled { showMenu() }
+  }
+
+  @objc func showMenu() {
+    let anchor = NSPoint(x: bounds.minX, y: isFlipped ? bounds.maxY : bounds.minY)
+    overflowMenu().popUp(positioning: nil, at: anchor, in: self)
+  }
+}
+
 struct SidebarHeader: View {
   @ObservedObject var ws: Workspace
+  @State private var hoveringMore = false
 
   @ViewBuilder private var commands: some View {
     Button("Command Palette…") { ws.perform("client.palette.toggle") }
@@ -80,18 +145,16 @@ struct SidebarHeader: View {
         } else {
           toggle.padding(.leading, WorkspaceChrome.toggleX - 12)
           Spacer(minLength: 0)
-          HStack(spacing: 5) {
+          HStack(spacing: layout == .medium ? 4 : 5) {
             if layout == .full {
               activity
               palette
             } else {
-              Menu { commands } label: {
-                Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold))
-                  .frame(width: 24, height: 24)
-              }
-              .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-              .frame(width: 24, height: 24).help("More").accessibilityLabel("More")
-              .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+              SidebarMore(ws: ws, layout: layout, hovered: hoveringMore)
+                .frame(width: 28, height: 28)
+                .background(ws.ink.opacity(hoveringMore ? 0.10 : 0), in: Circle())
+                .onHover { hoveringMore = $0 }
+                .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
             }
             if layout != .compact { add }
           }.frame(width: layout.trailingWidth, alignment: .leading)
