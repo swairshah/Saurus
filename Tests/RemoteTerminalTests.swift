@@ -547,6 +547,34 @@ private struct RemoteTabsView: View {
     #expect(ws.notice.isEmpty)
     try await Task.sleep(for: .milliseconds(300))
   }
+
+  // Change sessions faster than the display can reconnect. An old frame
+  // must neither intercept the next key nor replace the final viewport.
+  for (turn, key) in ["a", "b", "c", "d"].enumerated() {
+    let i = turn % 2
+    let start = ContinuousClock.now
+    ws.perform("session.select", ["session_id": sessions[i].id], fromAPI: true)
+    try #require(ws.surface === views[i].state)
+    try #require(views[i].state.paste(text: key))
+    expected[i] += key
+    if turn < 3 {
+      try await Task.sleep(for: .milliseconds(60))
+    } else {
+      try await waitFor("last key after rapid selections") {
+        views[i].session.readViewportText()?.contains(expected[i]) == true
+          && views[i].state.attachedPlatformView?.window === window
+      }
+      print("Resumed terminal after rapid switches to viewport echo \(start.duration(to: .now))")
+    }
+  }
+  for i in [1, 0] {
+    if i == 0 { ws.perform("session.select", ["session_id": sessions[i].id], fromAPI: true) }
+    try await waitFor("ordered input after rapid switches") {
+      views[i].session.readViewportText()?.trimmingCharacters(in: .whitespacesAndNewlines) == expected[i]
+    }
+    #expect(views[i].display.alternateScreen)
+    #expect(ws.notice.isEmpty)
+  }
 }
 
 // Send physical press, repeat and release before a round trip to the

@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func TestReplaceOnlyParkedDisplays(t *testing.T) {
+	const sid, bid = "session:second", "block:second"
+	block := M{"block_id": bid, "creator_name": terminal}
+	view := M{"windows": []any{M{"layers": []any{M{"blocks": []any{block}}}}}}
+	grid := terminalSizeRequest{cols: 90, rows: 30, width: 8, height: 18}
+	d := &publicDesktop{
+		publicClient:  &publicClient{attached: map[string]bool{sid: true}, views: map[string]M{sid: view}},
+		orderedWrites: true, sizes: map[string]terminalSizeRequest{bid: grid},
+		watched:    map[string]bool{"old": true, bid: true},
+		background: backgroundPanes{bid: {session: sid, paused: true}},
+	}
+	m := &mountBatch{session: "session:first"}
+	watch := M{"blocks": []any{bid, "old"}, "visible_blocks": []any{bid}, "prefetch_session_id": sid}
+	prepare := M{"block_id": bid}
+	if !d.canPrepareParked(prepare) || !d.replacesDisplay(watch, m) {
+		t.Fatal("retained session should be able to replace an unfinished display")
+	}
+	if d.canPrepareParked(M{"block_id": bid, "session_id": m.session}) {
+		t.Fatal("prepared the wrong session")
+	}
+	for _, change := range []M{
+		{"interactive": "old"}, {"blocks": []any{bid}}, {"blocks": []any{bid, bid}},
+		{"sizes": M{bid: M{"rows": 31}}}, {"prefetch_session_id": m.session},
+		{"visible_blocks": []any{"other", bid}}, {"visible_blocks": []any{}},
+	} {
+		p := fields(watch, "blocks visible_blocks prefetch_session_id")
+		for k, v := range change {
+			p[k] = v
+		}
+		if d.replacesDisplay(p, m) {
+			t.Errorf("skipped a barrier for %v", change)
+		}
+	}
+	opens := []*terminalOpen{{sid: sid, bid: bid}}
+	display := d.displayRestore(sid, opens)
+	if display == nil {
+		t.Fatal("missing display restore")
+	}
+	display.cancel()
+	for _, o := range []*terminalOpen{{sid: sid, bid: bid, mode: "take"}, {sid: sid, bid: bid, resize: M{}}, {sid: sid, bid: bid, dial: &terminalDial{}}} {
+		if d.displayRestore(sid, []*terminalOpen{o}) != nil {
+			t.Fatal("queued a state change as display-only")
+		}
+	}
+	for _, change := range []func(){
+		func() { block["creator_name"] = "plugin" },
+		func() { block["creator_name"] = terminal; d.views[sid] = nil },
+		func() { d.views[sid] = view; d.sizes[bid] = terminalSizeRequest{cols: 90, rows: 30} },
+		func() { d.sizes[bid] = grid; d.attached[sid] = false },
+	} {
+		change()
+		if d.canPrepareParked(prepare) || d.replacesDisplay(watch, m) || d.displayRestore(sid, opens) != nil {
+			t.Fatal("accepted a moved, detached, unmeasured or non-terminal pane")
+		}
+	}
+}
+
+func TestAbandonedDisplayTicket(t *testing.T) {
+	t.Setenv("SAURUS_SOCKET", filepath.Join(t.TempDir(), "unused.sock"))
+	control, peer := testSocketPair(t, "rex.control.v1")
+	r := publicConnection(control, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := &mountBatch{display: &displayRestore{ctx: ctx, cancel: cancel},
+		restoring: []*terminalOpen{{sid: "s", bid: "left"}, {sid: "s", bid: "right"}}}
+	done := make(chan error, 1)
+	go func() { done <- m.run(r) }()
+	var stale []any
+	for range m.restoring {
+		var req M
+		if err := peer.ReadJSON(&req); err != nil || str(req, "method") != "data.connect" {
+			t.Fatalf("ticket: %v %v", req, err)
+		}
+		stale = append(stale, req["id"])
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("display waited for an abandoned ticket")
+	}
+	for _, id := range stale {
+		if _, held := r.restoreReplies.Load(id); held {
+			t.Fatal("abandoned reply is still registered")
+		}
+		if err := peer.WriteJSON(M{"type": "response", "id": id, "payload": M{"ticket": "late"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A normal batch arriving after both stale replies must still match.
+	id, err := r.sendControl("", "server.version", M{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = peer.WriteJSON(M{"type": "response", "id": id, "payload": M{}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case reply := <-r.responses:
+		if reply["id"] != id {
+			t.Fatal("stale ticket entered control queue", reply)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing control reply")
+	}
+}
+
+func TestCancelDisplayGreeting(t *testing.T) {
+	c, peer := testSocketPair(t, dataProtocol)
+	dial := &terminalDial{ready: make(chan *websocket.Conn, 1)}
+	dial.ready <- c
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := new(publicClient).greetDisplay(ctx, "s", dial, base64.RawURLEncoding.EncodeToString(make([]byte, 16)))
+		done <- err
+	}()
+	if _, _, err := peer.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("accepted an unfinished greeting")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel blocked on server greeting")
+	}
+}

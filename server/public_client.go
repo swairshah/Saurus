@@ -21,11 +21,14 @@ type publicClient struct {
 	closed    chan struct{}
 	changed   chan struct{}
 	writeMu   sync.Mutex
-	seq       int
-	readError error
-	active    string
-	attached  map[string]bool
-	views     map[string]M
+	// Display-only restores can be superseded while data.connect is
+	// outstanding. A late ticket must never enter the next control batch.
+	restoreReplies sync.Map // request ID -> chan M
+	seq            int
+	readError      error
+	active         string
+	attached       map[string]bool
+	views          map[string]M
 	// Events are coalesced by session, not discarded during reconciliation.
 	mu          sync.Mutex
 	revisions   map[string]bool
@@ -57,6 +60,12 @@ func (r *publicClient) read() {
 		// Calls which can suspend for user input must not block delivery of
 		// the prompt itself, or of replies sent from the same connection.
 		kind := str(msg, "type")
+		if kind == "response" && strings.HasPrefix(str(msg, "id"), restorePrefix) {
+			if reply, ok := r.restoreReplies.LoadAndDelete(str(msg, "id")); ok {
+				reply.(chan M) <- msg
+			}
+			continue
+		}
 		event := str(obj(msg, "payload"), "type")
 		if kind == "response" && strings.HasPrefix(str(msg, "id"), "desktop:") || kind == "event" && (event == "client_prompt_requested" || event == "client_prompt_ended" || event == "client_perform_requested" || event == "client_call_requested") {
 			select {

@@ -306,17 +306,30 @@ func (o *terminalOpen) own(batch *controlBatch, mode string) *controlQuery {
 }
 
 func (r *publicClient) greetTerminal(sid string, dial *terminalDial, ticket string) (*terminalStream, error) {
-	c := <-dial.ready
+	return r.greetDisplay(context.Background(), sid, dial, ticket)
+}
+
+func (r *publicClient) greetDisplay(ctx context.Context, sid string, dial *terminalDial, ticket string) (*terminalStream, error) {
+	var c *websocket.Conn
+	select {
+	case c = <-dial.ready:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if c == nil {
 		if dial.err != context.DeadlineExceeded {
 			return nil, dial.err
 		}
 		// A long control request can outlive the upgrade's idle window.
 		var err error
-		c, err = dialDataStream(context.Background(), r.endpoint, dataProtocol)
+		c, err = dialDataStream(ctx, r.endpoint, dataProtocol)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if ctx.Done() != nil {
+		stop := context.AfterFunc(ctx, func() { c.Close() })
+		defer stop()
 	}
 	welcome, err := greetDataStream(c, ticket, dataProtocol)
 	if err != nil {

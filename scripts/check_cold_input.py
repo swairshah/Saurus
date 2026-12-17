@@ -176,6 +176,62 @@ def resume(helper, *, hold):
                   f"(key at PTY, echo at helper) ms {times}", flush=True)
 
 
+def rapid(helper, *, hold, interval=.060):
+    """Switch before each prior display opens, typing once in each measured pane."""
+    gate = threading.Event()
+    gate.set()
+    meter = Meter()
+    with endpoint(REX) as lab, delayed(lab, .120, reply_gate=gate, meter=meter) as address:
+        tabs = [job(lab, f"Tab{i}", screen="alternate") for i in range(4)]
+        ids = [bid for _, bid, _ in tabs]
+        with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for i, (sid, bid, _) in enumerate(tabs):
+                grid = dict(cols=84+i, rows=30+i, cell_width_px=9, cell_height_px=18)
+                send("saurus.watch", blocks=ids[:i+1], visible_blocks=[bid],
+                     prefetch_session_id=sid, interactive=bid, sizes={bid: grid})
+                until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            send("saurus.state")
+            requests, typed = [], []
+            if hold:
+                gate.clear()
+            try:
+                for i, (sid, bid, _) in enumerate(tabs[:-1]):
+                    watch = dict(blocks=ids, visible_blocks=[bid], prefetch_session_id=sid, notify_paused=True)
+                    requests.append(send.start("saurus.prepare_tab", block_id=bid))
+                    requests.append(send.start("saurus.watch", **watch))
+                    requests.append(send.start("saurus.watch", **watch, interactive=bid))
+                    typed.append(time.monotonic())
+                    requests.append(send.start("block.method", method="write", block_id=bid, args={"data": str(i)}))
+                    if i < 2:
+                        time.sleep(interval)
+                if hold:
+                    wait_for("typing waited for a previous display",
+                             lambda: all(path.read_bytes() for _, _, path in tabs[:-1]), seconds=2)
+            finally:
+                gate.set()
+            last = tabs[-2][1]
+            frame = b""
+            while b"ready>2" not in frame:
+                msg = until(lambda m: m["type"] in ("replay", "output") and m["block_id"] == last)
+                frame += b64decode(msg["data"])
+            echo = round(1000 * (time.monotonic() - typed[-1]))
+            for index, request in enumerate(requests):
+                reply = send.finish(request)
+                if index % 4 == 3:
+                    assert reply["bytes_written"] == 1, reply
+            wait_for("superseded display remained connected", lambda: len(meter.data()[0]) == 1)
+            # The next control reply must not be confused with an abandoned ticket.
+            send("saurus.state")
+            times = []
+            for i, (_, _, path) in enumerate(tabs[:-1]):
+                received = check_log(path, str(i), (84+i, 30+i))[0]
+                times.append(round(1000 * (received - typed[i])))
+            assert not tabs[-1][-1].read_bytes()
+            print(f"{Path(helper).name} rapid returns, held replies={hold}, "
+                  f"keys at PTYs {times} ms, final echo at helper {echo} ms", flush=True)
+
+
 def native(helper):
     with endpoint(REX) as lab, delayed(lab, .120) as address:
         tabs = [job(lab, name, screen="alternate") for name in ("First", "Second")]
@@ -184,7 +240,7 @@ def native(helper):
                               cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=45)
         assert proc.returncode == 0 and "remoteResumeTyping() passed" in proc.stdout, proc.stdout[-1800:]
-        for (_, _, path), expected in zip(tabs, ("24", "35")):
+        for (_, _, path), expected in zip(tabs, ("24ac", "35bd")):
             check_log(path, expected)
         for line in proc.stdout.splitlines():
             if line.startswith("Resumed terminal "):
@@ -267,9 +323,12 @@ if __name__ == "__main__":
                 for helper in (args.baseline, SAURUS):
                     trial(helper, split=split, hold=False)
     resume(SAURUS, hold=True)
+    rapid(SAURUS, hold=True)
+    rapid(SAURUS, hold=False, interval=.170)
     if args.baseline:
         for helper in (args.baseline, SAURUS):
             resume(helper, hold=False)
+            rapid(helper, hold=False)
     if args.packaged:
         packaged(False)
     if args.reference:

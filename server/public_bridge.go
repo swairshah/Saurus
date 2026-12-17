@@ -958,23 +958,26 @@ func (s terminalSizeRequest) measured() bool {
 // A measured terminal in the attached view can receive an addressed key
 // while we wait for its display. Never speculate about a plugin, an old
 // viewport or a pane which may have moved since the selection.
+func (d *publicDesktop) measuredTerminal(sid, bid string) bool {
+	if bid == "" || !d.attached[sid] || !d.sizes[bid].measured() ||
+		d.restored[bid] != "" || flag(d.details[bid], "exited", false) {
+		return false
+	}
+	for _, layer := range asMaps(windowFor(d.views[sid], bid), "layers") {
+		if block := findRow(layer, "blocks", "block_id", bid); block != nil {
+			return str(block, "creator_name") == terminal
+		}
+	}
+	return false
+}
+
 func (d *publicDesktop) canTypeDuringOpen(opens []*terminalOpen, selected string, queued int) bool {
 	if !d.orderedWrites || !d.orderedResizes || len(opens) == 0 || len(opens) > maxTerminalOpens {
 		return false
 	}
 	for _, o := range opens {
-		if o.bid == "" || !d.attached[o.sid] || selected != "" && selected != o.sid ||
-			(o.mode != "request" && o.mode != "interactive") || o.resize == nil ||
-			!d.sizes[o.bid].measured() || d.restored[o.bid] != "" || flag(d.details[o.bid], "exited", false) {
-			return false
-		}
-		var block M
-		for _, layer := range asMaps(windowFor(d.views[o.sid], o.bid), "layers") {
-			if block = findRow(layer, "blocks", "block_id", o.bid); block != nil {
-				break
-			}
-		}
-		if str(block, "creator_name") != terminal {
+		if selected != "" && selected != o.sid || (o.mode != "request" && o.mode != "interactive") ||
+			o.resize == nil || !d.measuredTerminal(o.sid, o.bid) {
 			return false
 		}
 		queued += 3 // ticket, resize and ownership
@@ -1149,7 +1152,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	// socket off the desktop loop so typing doesn't wait for the snapshot.
 	if len(opens) > 0 && len(changes) == 0 && handoff == nil &&
 		!slices.ContainsFunc(opens, func(o *terminalOpen) bool { return o.mode != "" || o.resize != nil }) {
-		return nil, &mountBatch{restoring: opens, session: selected}, nil
+		return nil, &mountBatch{restoring: opens, session: selected, display: d.displayRestore(selected, opens)}, nil
 	}
 	if len(promoted) > 0 && len(opens) == 0 && handoff == nil && len(changes) <= maxControlBatch {
 		pending, err := d.sendBatch(changes)
@@ -1232,6 +1235,7 @@ func (d *publicDesktop) finishOpens(group []*terminalOpen) error {
 }
 
 type mountBatch struct {
+	display   *displayRestore
 	pending   *pendingBatch
 	opening   <-chan *terminalStream
 	greeting  bool
@@ -1242,6 +1246,9 @@ type mountBatch struct {
 }
 
 func (m *mountBatch) run(r *publicClient) error {
+	if m.display != nil {
+		return m.restoreDisplays(r)
+	}
 	if m.greeting {
 		if m.pending != nil {
 			if err := r.receiveBatch(m.pending, 12*time.Second); err != nil {
@@ -1506,6 +1513,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	}
 	defer func() {
 		if refreshed != nil {
+			if mounting != nil && mounting.display != nil {
+				mounting.display.cancel()
+			}
 			c.Close()
 			<-refreshed
 			if mounting != nil {
@@ -1700,7 +1710,37 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				watchedSID = s.sid
 			}
 			ordered := method == "block.method" && d.orderedInput(p, watchedSID)
+			// AppKit sends preparation, visibility and activation separately.
+			// A newer visibility change supersedes only an unfinished display
+			// and its activations. Never skip a focus edit or a measurement.
+			replacing := false
+			if mounting != nil && mounting.display != nil && requests != selections &&
+				len(selections) == mounting.display.activations && canDispatchSelection(writes) {
+				if method == "saurus.prepare_tab" && d.canPrepareParked(p) {
+					_, err := d.prepareTab(p, false)
+					if e := replyDesktop(enc, msg["id"], M{}, err); e != nil {
+						return e
+					}
+					continue
+				}
+				if method == "saurus.watch" && d.replacesDisplay(p, mounting) {
+					mounting.display.cancel()
+					<-refreshed
+					if refreshErr != nil {
+						return refreshErr
+					}
+					if err := d.parkDisplay(mounting, selections); err != nil {
+						return err
+					}
+					mounting, refreshed = nil, nil
+					replacing = true
+				}
+			}
 			if requests != selections && (refreshed != nil || len(writes) > 0) && d.liveSelection(method, p, mounting) {
+				if method == "saurus.watch" && mounting != nil && mounting.display != nil &&
+					mounting.restoringSession(str(p, "interactive")) == mounting.session {
+					mounting.display.activations++
+				}
 				selections <- msg
 				continue
 			}
@@ -1730,7 +1770,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 					continue
 				}
 			}
-			if requests != selections && len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
+			if requests != selections && !replacing && len(writes) > 0 && !canPassWrites(method, p, ordered || orderedEvent, writes) {
 				deferred <- msg
 				barrier = true
 				continue

@@ -161,21 +161,25 @@ func (d *publicDesktop) liveSelection(method string, p M, mounting *mountBatch) 
 		} else if sid != d.previewSession {
 			return false
 		}
-		blocks := list(p, "blocks")
-		if d.background[bid].session != "" || len(obj(p, "sizes")) != 0 || len(blocks) != len(d.watched) {
-			return false
-		}
-		seen := make(map[string]bool, len(blocks))
-		for _, v := range blocks {
-			b, _ := v.(string)
-			if !d.watched[b] || seen[b] {
-				return false
-			}
-			seen[b] = true
-		}
-		return seen[bid]
+		return d.background[bid].session == "" && d.watched[bid] && d.sameWatch(p)
 	}
 	return false
+}
+
+func (d *publicDesktop) sameWatch(p M) bool {
+	blocks := list(p, "blocks")
+	if len(obj(p, "sizes")) != 0 || len(blocks) != len(d.watched) {
+		return false
+	}
+	seen := make(map[string]bool, len(blocks))
+	for _, v := range blocks {
+		b, _ := v.(string)
+		if !d.watched[b] || seen[b] {
+			return false
+		}
+		seen[b] = true
+	}
+	return true
 }
 
 // A continuous stream of addressed keys must not starve focus or a
