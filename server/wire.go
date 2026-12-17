@@ -59,6 +59,7 @@ type Peer struct {
 	responders     map[string]*Block
 	gui            bool
 	notices        bool
+	selectExpiry   bool
 	restoreSession string
 	restoreFrom    string
 	disableControl bool

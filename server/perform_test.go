@@ -191,3 +191,47 @@ func TestMixedKeyAndTerminalWrites(t *testing.T) {
 	}
 	f.waitFor(bid, line.String())
 }
+
+func TestDesktopSelectionExpiry(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		f := setup(t)
+		f.p.revision = 41
+		f.call("saurus.subscribe", M{"remote_control": true, "selection_expiry": enabled})
+		<-f.p.out // initial state
+		caller := &Peer{ID: "client:source", Info: M{"kind": "app"}}
+		one := f.d.beginPerform(caller, M{"client_id": f.p.ID, "action": "session.select", "args": M{"session_id": "session:late"}, "timeout_ms": float64(50)})
+		two := f.d.beginPerform(caller, M{"client_id": f.p.ID, "action": "pane.send_key", "args": M{"key": "a"}})
+		<-f.p.out // first client_perform_requested
+		if _, err := one.wait(); err == nil || err.(*requestError).code != "timeout" {
+			t.Fatal(err)
+		}
+		read := func() M {
+			t.Helper()
+			select {
+			case raw := <-f.p.out:
+				var packet M
+				if err := json.Unmarshal(raw, &packet); err != nil {
+					t.Fatal(err)
+				}
+				return packet
+			case <-time.After(time.Second):
+				t.Fatal("missing desktop packet")
+				return nil
+			}
+		}
+		if enabled {
+			if packet := read(); str(packet, "type") != "saurus.perform_expired" || str(packet, "call_id") != one.id {
+				t.Fatal(packet)
+			}
+		}
+		packet := read()
+		call := obj(obj(packet, "payload"), "payload")
+		if str(call, "action") != "pane.send_key" || str(call, "call_id") == one.id {
+			t.Fatal(packet)
+		}
+		f.call("client.reply", M{"call_id": str(call, "call_id"), "result": nil})
+		if _, err := two.wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -124,6 +124,12 @@ func (d *Server) startNext(p *Peer) {
 		d.Lock()
 		defer d.Unlock()
 		if len(p.performing) > 0 && p.performing[0] == q {
+			// A remote session may still be loading when a short caller
+			// timeout elapses. Retire its pending selection before the next
+			// action or state update can reach this desktop.
+			if p.selectExpiry && str(q.payload, "action") == "session.select" {
+				p.send(encoded(M{"type": "saurus.perform_expired", "call_id": q.id}))
+			}
 			d.completePerform(p, nil, &requestError{"timeout", fmt.Sprintf("%s did not answer within %v", first(p.Label, str(p.Info, "name"), p.ID), q.timeout), 504})
 		}
 	})

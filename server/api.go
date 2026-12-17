@@ -228,6 +228,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.disableControl = !flag(p, "remote_control", true)
 		peer.gui = true
 		peer.notices = flag(p, "terminal_notifications", false)
+		peer.selectExpiry = flag(p, "selection_expiry", false)
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)
 		}
