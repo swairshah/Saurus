@@ -47,6 +47,9 @@ import Testing
   }
   let studio = workspace.hosts[1]
   #expect(studio.label == "Studio")
+  let connections = workspace.hosts.map(\.connectionGeneration)
+  workspace.perform("session.refresh")
+  try await wait("Manual refresh") { workspace.hosts.allSatisfy { $0.replies.isEmpty } }
   let valid = """
     rex.set("resume.trust.files",{command={"viewer",rex.match.name},detect=true})
     rex.action{name="reload_lab",title="Reloaded",run=function()return 42 end}
@@ -73,6 +76,7 @@ import Testing
   }
   #expect(workspace.configurationIssues.isEmpty)
   #expect(studio.config.object("actions")["reload_lab"] != nil)
+  #expect(workspace.hosts.map(\.connectionGeneration) == connections)
   #expect(workspace.notice == "Configuration reloaded on 2 servers")
   try "rex.set(\"resume.trust.bad\",{command={\"editor\",rex.match.any}})".write(
     to: local, atomically: true, encoding: .utf8)

@@ -459,7 +459,7 @@ final class Workspace: ObservableObject {
     var subscription: Object = [
       "label": clientLabel,
       "remote_control": enabled("general.client.remote_control"),
-      "terminal_notifications": true, "selection_expiry": true,
+      "terminal_notifications": true, "selection_expiry": true, "state_deltas": true,
       "actions": h === local
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
@@ -571,6 +571,12 @@ final class Workspace: ObservableObject {
       default: break
       }
     case "state":
+      guard let snapshot = h.desktopSnapshots.read(msg) else {
+        // Never substitute an empty directory for a missed update. A new
+        // subscription always begins with a complete snapshot.
+        disconnected(h, "Session updates arrived out of order. Reconnecting…")
+        return
+      }
       h.usesPublicBridge = msg["public_bridge"] as? Bool == true
       h.serverReplies = h.usesPublicBridge || msg["terminal_replies"] as? Bool == true
       h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
@@ -581,8 +587,8 @@ final class Workspace: ObservableObject {
       let previous = h.sessions
       let priorTabs = Dictionary(previous.flatMap(\.tabs).map { ($0.id, $0) },
                                   uniquingKeysWith: { first, _ in first })
-      h.sessions = s.rows("sessions").map { row in
-        var session = Session(row)
+      h.sessions = snapshot.sessions.map { row in
+        var session = row
         for i in session.tabs.indices {
           let prior = priorTabs[session.tabs[i].id]
           if let prior, h.pendingTabFocus?.tab == prior.id,
@@ -631,11 +637,11 @@ final class Workspace: ObservableObject {
       activityChanges(previous, h, successfulExits: Set(msg["successful_exits"] as? [String] ?? []))
       h.statusMethod = msg["extended_status"] as? Bool == true ? "saurus.status" : "server.status"
       if h === local && !sequence.isEmpty
-        && h.config.text("key_revision") != msg.object("config").text("key_revision")
+        && h.config.text("key_revision") != snapshot.config.text("key_revision")
       {
         endSequence()
       }
-      h.config = msg.object("config")
+      h.config = snapshot.config
       h.configError = msg.text("config_error")
       let justConnected = !h.connected
       h.connected = true

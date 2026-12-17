@@ -55,6 +55,7 @@ type Peer struct {
 	done           chan struct{}
 	watch          map[string]*Block
 	background     backgroundPanes
+	subscription   *desktopSubscription
 	notifyPaused   bool
 	responders     map[string]*Block
 	gui            bool
@@ -135,12 +136,20 @@ func (d *Server) batchDesktopChanges() func() {
 }
 
 func (d *Server) sendDesktopStates() {
+	var frame *desktopFrame
 	snapshots := map[string][]byte{}
 	for _, p := range d.peers {
 		if !p.gui {
 			continue
 		}
 		active := d.desktopSession(p)
+		if p.subscription != nil {
+			if frame == nil {
+				frame = newDesktopFrame(d.desktopState(active))
+			}
+			p.send(encoded(p.subscription.next(frame, active)))
+			continue
+		}
 		if snapshots[active] == nil {
 			snapshots[active] = encoded(d.desktopState(active))
 		}

@@ -128,6 +128,7 @@ extension Host {
     endConnection(unexpected: unexpected)
     connectionGeneration &+= 1
     (workspace?.openForwards ?? PortForwards.shared).stopSignIns(for: self)
+    desktopSnapshots = DesktopSnapshots()
     let activeBridge = bridge
     bridge = nil
     connected = false

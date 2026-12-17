@@ -1455,6 +1455,13 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 	}()
 	enc := json.NewEncoder(output)
 	d.encoder = enc
+	var subscription *desktopSubscription
+	sendState := func(msg M) error {
+		if subscription != nil {
+			msg = subscription.next(newDesktopFrame(msg), "")
+		}
+		return enc.Encode(msg)
+	}
 	incoming := make(chan M, 256)
 	deferred := make(chan M, 1)
 	go func() {
@@ -1558,7 +1565,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		if err := d.restoreStreams(); err != nil {
 			return err
 		}
-		err := enc.Encode(state)
+		err := sendState(state)
 		state = nil
 		if err == nil && d.launchTicket != nil {
 			// Give AppKit one layout pass to deliver the measured watch.
@@ -1948,7 +1955,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				if e != nil {
 					return e
 				}
-				if e = enc.Encode(state); e != nil {
+				subscription = nil
+				if flag(p, "state_deltas", false) {
+					subscription = &desktopSubscription{}
+				}
+				if e = sendState(state); e != nil {
 					return e
 				}
 			case "server.config_reload":

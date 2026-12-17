@@ -234,7 +234,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		peer.Label = initialClientLabel(str(p, "label"))
 		peer.restoreSession, peer.restoreFrom = str(p, "preferred_session_id"), d.Active
-		peer.send(encoded(d.desktopState(d.desktopSession(peer))))
+		peer.subscribeDesktop(d, flag(p, "state_deltas", false))
 		return M{"client_id": peer.ID}, nil
 	case "saurus.watch":
 		// Apply AppKit's first real measurements under the same lock as
