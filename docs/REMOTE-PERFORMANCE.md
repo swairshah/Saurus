@@ -229,6 +229,18 @@ The [floating pane test](../scripts/check_floating.py) adds 180 ms of round-trip
 
 With the fix, each frame stayed in place at release on both Rex Server and Saurus Server. The test then moved the same terminal left and up using keyboard commands. An independent client checked the final position, size and pane ID.
 
+## Closing sibling tabs
+
+[Close Other Tabs](../scripts/check_remote_tab_close.py) kept the second of eight terminals open in a hidden Mac window. Both packaged clients used Rex Server build 2441 through a relay with 120 ms of round-trip delay. Each trial started when an independent client sent the action and ended when an observer saw only the selected tab on the server. The observer polled at roughly 8 ms intervals. The measurements exclude the final macOS redraw.
+
+| Mac client | Three trials in ms | Median in ms |
+| --- | --- | --- |
+| Saurus before pipelining | 907, 1465, 1558 | 1465 |
+| Saurus with helper `0dec755` | 131, 127, 133 | 131 |
+| Rex build 2441 | 133, 136, 129 | 133 |
+
+Previously, every tab waited for the preceding server reply. Saurus now sends adjacent closes in order on one connection. An undo or a final close that might remove the session waits for the preceding replies. After each trial, seven separate undo actions restored the tabs in reverse close order with their original process IDs. The small difference between the updated Saurus and Rex medians is below the polling interval.
+
 ## Reproduce on macOS
 
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.
@@ -243,6 +255,7 @@ python3 scripts/check_remote_history.py --desktop --rtt-ms 120
 python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
+python3 scripts/check_remote_tab_close.py --reference
 python3 scripts/check_floating.py
 ```
 

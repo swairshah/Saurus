@@ -1,5 +1,6 @@
 """Measure only bytes sent over disposable lab sockets. No terminal contents are logged."""
 import argparse
+import errno
 from base64 import b64decode
 from contextlib import ExitStack
 import json
@@ -24,8 +25,16 @@ class Meter:
 
     def accept(self, client):
         # macOS LOCAL_PEERPID on the fixture's own Unix socket.
+        try:
+            peer = client.getsockopt(0, 2)
+        except OSError as error:
+            # A speculative display can be cancelled before accept().
+            # Keep accepting the next control and terminal connections.
+            if error.errno == errno.ENOTCONN:
+                return
+            raise
         with self.lock:
-            self.peers.add(client.getsockopt(0, 2))
+            self.peers.add(peer)
 
     def __contains__(self, pid):
         with self.lock:
