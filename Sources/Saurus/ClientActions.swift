@@ -74,7 +74,6 @@ enum ClientActions {
     case "client.tab.goto":
       guard let i = integer(a, "index") else { return false }
       return i == -1 || i > 0
-    case "pane.send_key": return !a.text("key").isEmpty
     case "pane.copy_mode.count": return (0...9).contains(integer(a, "digit") ?? -1)
     case "client.mode.enter": return !a.text("name").isEmpty
     case "client.theme.import": return !a.text("path").isEmpty

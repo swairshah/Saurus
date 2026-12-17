@@ -568,7 +568,9 @@ extension Workspace {
       }
       return
     }
-    if let applied = performThemeAction(action, args) {
+    if action == "pane.send_key" {
+      guard sendPaneKey(args) else { return unavailable() }
+    } else if let applied = performThemeAction(action, args) {
       if !applied {
         if action == "client.theme.change" {
           return decline("not_supported", "\"Change Theme…\" isn't available here right now.")

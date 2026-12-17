@@ -111,11 +111,12 @@ import Testing
   #expect(h.terminalLaunch == nil)
 }
 
-@Test @MainActor func terminalLaunchDiscardsOverflow() {
+@Test @MainActor func terminalLaunchDiscardsOverflow() throws {
   let launch = TerminalLaunchInput()
   launch.confirm(["block_ids": ["split"]])
   #expect(launch.pane == "split")
-  for _ in 0..<600 { launch.send("x") }
-  launch.send("enter")
+  let key = try #require(ScriptedKey("x"))
+  for _ in 0..<600 { launch.send(key) }
+  launch.send(try #require(ScriptedKey("enter")))
   #expect(launch.overflow && launch.events.isEmpty)
 }

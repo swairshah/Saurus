@@ -19,17 +19,20 @@ struct ShortcutStroke {
   let base: String
   var name: String { (modifiers + [base]).joined(separator: "+") }
 
-  init?(_ raw: String) {
-    let text = raw.trimmingCharacters(in: .whitespaces)
-    var parts = text.components(separatedBy: "+")
-    if text == "+" || text.hasSuffix("++") {
+  init?(_ raw: String, forSendKey: Bool = false) {
+    var parts = raw.components(separatedBy: "+").map {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if parts.count >= 2 && parts.suffix(2).allSatisfy(\.isEmpty) {
       parts.replaceSubrange((parts.count - 2)..., with: ["+"])
     }
     var flags = Set<String>()
     var key: String?
-    for token in parts {
-      let part = token.trimmingCharacters(in: .whitespaces)
+    for part in parts {
       let lower = part.lowercased()
+      // The Mac Send Key action takes "left" or "[ArrowLeft]". The
+      // shortcut editor also understands the server alias "arrow_left".
+      if forSendKey && lower.hasPrefix("arrow_") { return nil }
       let normalized = Self.aliases[lower] ?? lower
       if Self.order.contains(normalized) {
         flags.insert(normalized)

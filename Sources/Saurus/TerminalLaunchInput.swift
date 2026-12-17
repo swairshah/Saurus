@@ -5,7 +5,7 @@ import AppKit
 @MainActor final class TerminalLaunchInput {
   enum Input {
     case native(NSEvent)
-    case named(String)
+    case named(ScriptedKey)
     case paste(change: Int, plain: Bool)
   }
 
@@ -25,7 +25,7 @@ import AppKit
     events.append(event)
   }
 
-  func send(_ key: String) { append(.named(key)) }
+  func send(_ key: ScriptedKey) { append(.named(key)) }
 
   func paste(plain: Bool = false) {
     append(.paste(change: NSPasteboard.general.changeCount, plain: plain))
@@ -120,7 +120,7 @@ extension Host {
       case .native(let key):
         if key.type == .keyUp { view.keyUp(with: key) } else { view.keyDown(with: key) }
       case .named(let key):
-        terminal("input", ["parts": [["key": key]]], block: id)
+        sendScriptedKey(key, to: id)
       case .paste(let change, let plain):
         guard NSPasteboard.general.changeCount == change else {
           workspace.show("The clipboard changed while opening the terminal. Paste cancelled.")
