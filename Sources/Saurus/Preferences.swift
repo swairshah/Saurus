@@ -201,7 +201,7 @@ let preferences = [
     ["always_show", "on_hover", "hidden"]),
   Preference(SidebarGrid.key, "Sidebar text size", "13", [], SidebarGrid.limits),
   Preference("interface.pane_padding.horizontal", "Horizontal padding", "10", [], PanePadding.range),
-  Preference("interface.pane_padding.vertical", "Vertical padding", "9", [], PanePadding.range),
+  Preference("interface.pane_padding.vertical", "Vertical padding", "6", [], PanePadding.range),
   Preference("interface.active_panes.active_border", "Highlight active border", "false"),
   Preference(
     "interface.active_panes.active_border_color", "Highlight color", "accent",

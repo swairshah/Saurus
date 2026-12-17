@@ -30,22 +30,32 @@ def capture(home, name):
     if not instance.isHidden() or Path(instance.bundleURL().path()).resolve() != app.resolve():
         raise RuntimeError("Expected a hidden copy in the lab profile")
     pid = instance.processIdentifier()
-    windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0)
-    window, = (w for w in windows if w["kCGWindowOwnerPID"] == pid and
-               w["kCGWindowBounds"]["Width"] == 1098 and w["kCGWindowBounds"]["Height"] == 707)
+
+    def ready_window():
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0)
+        # The initial screen fraction can round up by one point in AppKit.
+        matches = [w for w in windows if w["kCGWindowOwnerPID"] == pid and
+                   w["kCGWindowBounds"]["Width"] in (1098, 1099) and
+                   w["kCGWindowBounds"]["Height"] in (707, 708)]
+        if len(matches) == 1:
+            return matches[0]
+
+    window = wait_for(f"{name} lab window at 1098 × 707 pt", ready_window)
+    if instance.isTerminated() or not instance.isHidden():
+        raise RuntimeError("Lab app changed while waiting for the window")
     number = int(window["kCGWindowNumber"])
     if number <= 0:
         raise RuntimeError("Missing lab window")
     path = home / "workspace.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(number), str(path)],
-                   check=True, timeout=5)
+                   check=True, timeout=15)
     with Image.open(path) as image:
         return image.convert("RGB")
 
 
 def span(image, *, x=None, y=None, start, end):
     """Find the first continuous foreground run on the default dark strip."""
-    scale = image.width / 1098
+    scale = round(image.width / 1098)
     pixels = image.load()
     threshold = pixels[round(110 * scale), round(6 * scale)][0] + 4
     start_pixel = None

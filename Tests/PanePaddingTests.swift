@@ -11,11 +11,11 @@ import Testing
   ws.headers = true
   ws.size = 12
   let padding = ws.panePadding
-  #expect(padding.horizontal == 10 && padding.top == 2 && padding.bottom == 9)
+  #expect(padding.horizontal == 10 && padding.top == 2 && padding.bottom == 6)
   #expect(padding.color == "extend")
   #expect(ws.enabled("interface.pane_padding.program_background"))
 
-  // A 1082 x 617 pt pane has 5 spare points horizontally and 4 vertically.
+  // A 1082 x 617 pt pane has 5 spare points horizontally and 7 vertically.
   for scale: CGFloat in [1, 2] {
     let grid = TerminalGridMetrics(
       columns: 151, rows: 43,
@@ -26,9 +26,9 @@ import Testing
     for bottom in [false, true] {
       let layout = padding.layout(grid, scale: scale, bottomAnchor: bottom)
       let edge = layout.insets
-      #expect(layout.slack == 4)
+      #expect(layout.slack == 7)
       #expect(frame.minX + edge.leading == 10)
-      #expect(frame.minY + edge.top == (bottom ? 6 : 2))
+      #expect(frame.minY + edge.top == (bottom ? 9 : 2))
       #expect(edge.leading + edge.trailing == -padding.overhang.width)
       #expect(edge.top + edge.bottom == -padding.overhang.height)
       #expect(layout.clip == nil)

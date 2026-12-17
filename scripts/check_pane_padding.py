@@ -39,8 +39,8 @@ while mode := os.read(0, 1):
 """
 
 
-def signature(image):
-    scale = image.width / 1098
+def signature(image, row):
+    scale = round(image.width / 1098)
     pixels = image.load()
 
     def pixel(x, y):
@@ -65,10 +65,16 @@ def signature(image):
             lo -= 1
         while hi < (image.width if horizontal else image.height) and same(hi):
             hi += 1
+        # The right and bottom borders follow the window's one-point rounding.
+        base, end = (1098, image.width) if horizontal else (707, image.height)
+        if end - hi <= 9 * scale:
+            hi -= end - base * scale
         return lo / scale, hi / scale
 
-    return (extent(54, 90, True), extent(1030, 90, True), extent(54, 90, False),
-            extent(54, 665 if not near(pixel(54, 665), pixel(520, 175)) else 678, False),
+    last = next((y for y in range(654, 695) if not near(pixel(54, y), pixel(520, 175))), None)
+    assert last, "Missing last row"
+    return (extent(54, row, True), extent(1030, row, True), extent(54, row, False),
+            extent(54, last, False),
             near(pixel(520, 60), pixel(520, 175)), near(pixel(13, 155), pixel(520, 175)))
 
 
@@ -96,7 +102,7 @@ def measure(reference):
             def setting(key, value):
                 lab("-C", client, "do", "client.setting.interface." + key, "value=" + value)
 
-            def sample(label, mode="n"):
+            def sample(label, mode="n", row=90):
                 time.sleep(.3)
                 # Check the live terminal before remounting the view. A
                 # hidden Metal layer can retain its last frame until remount.
@@ -110,7 +116,7 @@ def measure(reference):
 
                 def read():
                     try:
-                        return signature(capture(lab.home, name))
+                        return signature(capture(lab.home, name), row)
                     except (AssertionError, ValueError):
                         return None
 
@@ -122,6 +128,9 @@ def measure(reference):
             select(0)
             wait_for("initial grid", size)
             sample("default")
+            setting("panes.headers", "hidden")
+            sample("default without header", row=60)
+            setting("panes.headers", "always_show")
             sample("full row", "f")
             for mode in ("off", "always", "automatic"):
                 setting("pane_padding.color", mode)
