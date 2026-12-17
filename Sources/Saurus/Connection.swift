@@ -40,15 +40,19 @@ struct Block: Identifiable {
     default: "puzzlepiece.extension"
     }
   }
-  var name: String {
-    if let label = label.nonempty { return label }
+  var name: String { label.nonempty ?? automaticName }
+  var automaticName: String {
     if programTitle { return title }
     if !title.isEmpty && !title.hasPrefix("~") && !title.hasPrefix("/") && !title.contains("@") {
       return title
     }
     return program
   }
-  var path: String { name.contains(cwd.shortPath) || !label.isEmpty ? "" : cwd.shortPath }
+  // A terminal's pane label is independent of the tab. Built-in and
+  // plugin panes may only have a label to identify them.
+  var tabLabel: String? {
+    (plugin || onboarding || automaticName.isEmpty) ? label.nonempty : nil
+  }
   init(_ o: Object) {
     id = o.text("block_id")
     creator = o.text("creator_name")
@@ -143,8 +147,12 @@ struct Tab: Identifiable {
     return ordered + all.filter { byID[$0.id] != nil }
   }
   var focused: Block? { blocks.first { $0.id == focus } ?? blocks.first }
-  var name: String { label.nonempty ?? focused?.name ?? "Terminal" }
-  var path: String { label.isEmpty ? focused?.path ?? "" : "" }
+  var name: String { label.nonempty ?? focused?.tabLabel ?? focused?.automaticName ?? "Terminal" }
+  var path: String {
+    guard label.isEmpty, let block = focused, block.tabLabel == nil else { return "" }
+    let path = block.cwd.shortPath
+    return block.automaticName.contains(path) ? "" : path
+  }
   var alert: Block? {
     blocks.first { ["blocked", "error"].contains($0.state) } ?? blocks.first { !$0.state.isEmpty }
   }

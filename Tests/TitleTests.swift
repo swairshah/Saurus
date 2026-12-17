@@ -23,6 +23,37 @@ import Testing
   #expect(Palette(title: "Other", confirm: "Use").submitLabel("") == "Use")
 }
 
+@Test @MainActor func independentPaneAndTabTitles() throws {
+  let ws = activityFixture()
+  ws.activity = false
+  let panes: [Object] = [
+    ["block_id": "one", "label": "Tasks", "program": "zsh", "cwd": "/tmp/work"],
+    ["block_id": "two", "label": "Editor", "program": "nvim", "title": "main.swift",
+     "foreground": ["name": "nvim", "pid": 20]],
+  ]
+  var data: Object = [
+    "window_id": "main", "focused_block_id": "one", "layers": [["blocks": panes]],
+  ]
+  var tab = Tab(data)
+  #expect(tab.name == "zsh" && tab.path == "/tmp/work")
+  #expect(ws.displayTitle(tab).text == "zsh /tmp/work")
+  let tip = TabTooltip(ws, host: ws.local, tab: tab)
+  #expect(tip.title == ws.displayTitle(tab))
+  #expect(tip.rows.map(\.name) == ["Tasks", "Editor"])
+  tab.focus = "two"
+  #expect(ws.displayTitle(tab).text == "main.swift")
+  let editor = try #require(tab.focused)
+  #expect(ws.displayTitle(editor).text == "Editor")
+  data["label"] = "Project"
+  ws.local.sessions = [Session(["session_id": "work", "windows": [data]])]
+  #expect(ws.displayTitle(Tab(data)).text == "Project")
+  ws.filter = "editor"
+  #expect(SidebarHosts(ws).sections.first?.sessions.first?.tabs.first?.id == "main")
+  let plugin: Object = ["block_id": "file", "label": "Files", "creator_name": "custom"]
+  let files = Tab(["layers": [["blocks": [plugin]]]])
+  #expect(files.name == "Files" && ws.displayTitle(files).text == "Files")
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_TITLE_LAB"] == "1"))
 @MainActor func desktopTabTitles() async throws {
   let env = ProcessInfo.processInfo.environment
@@ -69,7 +100,12 @@ import Testing
   ws.rename(.tab(first.id), on: h)
   #expect(ws.palette?.text == "Testing")
   try submit(" ")
-  try await waitFor("restored tab") { original()?.name == "Tasks" }
+  try await waitFor("restored tab") { original()?.label == "" }
+  let restored = try #require(original())
+  #expect(restored.name == first.name && restored.path == first.path)
+  #expect(ws.displayTitle(restored) == ws.displayTitle(first))
+  let renamed = try #require(restored.focused)
+  #expect(ws.displayTitle(renamed).text == "Tasks")
   ws.perform("pane.rename", ["block_id": pane.id, "label": ""])
   try await waitFor("restored pane") { original()?.focused?.label == "" }
   #expect(ws.palette == nil)

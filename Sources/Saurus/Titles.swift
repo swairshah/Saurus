@@ -140,11 +140,15 @@ struct TerminalTitle: Equatable {
 extension Workspace {
   func displayTitle(_ block: Block) -> TerminalTitle {
     if let label = block.label.nonempty { return TerminalTitle(name: label) }
+    return automaticTitle(block)
+  }
+
+  private func automaticTitle(_ block: Block) -> TerminalTitle {
     if block.programTitle { return TerminalTitle(name: block.title) }
-    if !enabled("terminal.titles.prefer_generated") && block.name != block.program {
-      return TerminalTitle(name: block.name)
+    if !enabled("terminal.titles.prefer_generated") && block.automaticName != block.program {
+      return TerminalTitle(name: block.automaticName)
     }
-    let name = TerminalTitle.generatedName(block.program.nonempty ?? block.name)
+    let name = TerminalTitle.generatedName(block.program.nonempty ?? block.automaticName)
     let path = block.cwd.shortPath
     return TerminalTitle(name: name, path: name.contains(path) ? "" : path)
   }
@@ -152,6 +156,7 @@ extension Workspace {
   func displayTitle(_ tab: Tab) -> TerminalTitle {
     if let label = tab.label.nonempty { return TerminalTitle(name: label) }
     guard let block = tab.focused else { return TerminalTitle(name: "Terminal") }
-    return displayTitle(block)
+    if let label = block.tabLabel { return TerminalTitle(name: label) }
+    return automaticTitle(block)
   }
 }

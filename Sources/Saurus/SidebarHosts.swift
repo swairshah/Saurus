@@ -36,6 +36,9 @@ struct SidebarHosts {
             if (session.label + " " + title.text).localizedCaseInsensitiveContains(ws.filter) {
               return true
             }
+            if tab.blocks.contains(where: { $0.label.localizedCaseInsensitiveContains(ws.filter) }) {
+              return true
+            }
             guard let block = tab.focused else { return false }
             return TerminalTitle(name: block.program, path: block.cwd.shortPath).text
               .localizedCaseInsensitiveContains(ws.filter)
