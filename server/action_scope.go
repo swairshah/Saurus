@@ -23,14 +23,19 @@ func blockOperation(method string) bool {
 	return strings.Count(method, ".") >= 2 && !strings.HasPrefix(method, "server.") && !strings.HasPrefix(method, "saurus.")
 }
 
-// Derive the set of scoped methods from the public catalog once. A block_id
-// in a nested argument (such as a layout) never targets the outer call.
-var sessionTargets = func() map[string]bool {
-	methods := make(map[string]bool)
-	for line := range strings.Lines(interfaceSpec) {
-		if strings.HasPrefix(line, "session.") && strings.Contains(line, " +session_id") {
+// A block_id in a nested argument (such as a layout) never targets the
+// outer call. Only look at the arguments declared on the method itself.
+type controlTarget struct{ session, block bool }
+
+var controlMethods = func() map[string]controlTarget {
+	methods := make(map[string]controlTarget)
+	for line := range strings.SplitSeq(interfaceSpec, "\n") {
+		if strings.HasPrefix(line, "session.") || strings.HasPrefix(line, "client.") {
 			name, _, _ := strings.Cut(line, " ")
-			methods[name] = strings.Contains(line, " +block_id:")
+			methods[name] = controlTarget{
+				session: strings.HasPrefix(name, "session.") && strings.Contains(line, " +session_id"),
+				block:   strings.Contains(line, " +block_id:"),
+			}
 		}
 	}
 	return methods
@@ -39,7 +44,8 @@ var sessionTargets = func() map[string]bool {
 // Lua calls and attached control streams take canonical IDs. Missing targets
 // must never select the server's active session or its focused terminal.
 func validateControlTarget(method string, p M) error {
-	blockRequired, session := sessionTargets[method]
+	target := controlMethods[method]
+	session := target.session
 	if !session && !blockOperation(method) {
 		return nil
 	}
@@ -53,7 +59,7 @@ func validateControlTarget(method string, p M) error {
 	p["session_id"] = sid
 	if p["block_id"] == nil {
 		switch {
-		case blockRequired:
+		case target.block:
 			return badRequest(`validating input: validating root: required: missing properties: ["block_id"]`)
 		case method == "session.set_block_label":
 			return badRequest("input: validating: block_id is required")

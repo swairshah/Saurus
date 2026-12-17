@@ -472,7 +472,7 @@ local function methods(prefix,server)
         local sid=targetSession(a,server,prefix=="session")
         if sid then rawset(a,"session_id",sid) end
       end
-      return _rpc(prefix.."."..key,a,server or (prefix=="session" and ctx.server or nil))
+      return _rpc(prefix.."."..key,a,server or (prefix=="session" and ctx.server or nil),true)
     end
   end})
 end

@@ -23,6 +23,10 @@ rex.action{name="failed",title="Failed",run=function()
  local v,e=rex.server("Lab").session.list{}
  return {problem=e}
 end}
+rex.action{name="unknown",title="Unknown",run=function()
+ local v,e=rex.server("Lab").session.new_spilt{}
+ return {problem=e}
+end}
 rex.action{name="inspect",title="Inspect",run=function(ctx,args)
  local block=args.explicit and rex.server("Lab").block or rex.block
  local pane=assert(block(args.id,args.creator))
@@ -82,7 +86,7 @@ def verify(left, right):
             remote("saurus.subscribe", label="Destination")
             routes = [dict(name="Lab", id="target"), dict(name="Second", id="s2")]
 
-            def route(method, expected, error=False, response=None):
+            def route(method, expected, error=None, response=None):
                 msg = wait(
                     lambda m: m["type"] == "event"
                     and m["payload"]["type"] == "client_call_requested"
@@ -94,7 +98,7 @@ def verify(left, right):
                     send(
                         "client.reply",
                         call_id=req["call_id"],
-                        error={"code": "not_found", "message": "host went away"},
+                        error=error,
                     )
                 else:
                     result = remote(method, **req["args"]) if response is None else response
@@ -127,8 +131,13 @@ def verify(left, right):
             else:
                 raise AssertionError("routed bytes did not reach the destination")
             key = send.start("client.action", action="failed", servers=routes)
-            route("session.list", {}, error=True)
+            route("session.list", {}, error={"code": "not_found", "message": "host went away"})
             assert send.finish(key)["result"]["problem"] == "host went away"
+            # A failure relayed by another client is an ordinary return
+            # value, even if the destination doesn't implement this method.
+            key = send.start("client.action", action="unknown", servers=routes)
+            route("session.new_spilt", {}, error={"code": "method_not_found", "message": "no handler"})
+            assert send.finish(key)["result"]["problem"] == "no handler"
 
             # The current pane already has a canonical session and block ID.
             # Only label lookups should require another trip to the remote.

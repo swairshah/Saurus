@@ -295,6 +295,13 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 			return push(L, nil, err)
 		}
 		v, err := r.luaRPC(L, L.OptString(3, ""), method, params)
+		// Only the session/client helpers diagnose typos. Raw rex.call
+		// and errors forwarded through another client are ordinary failures.
+		if failure, ok := err.(*requestError); ok && failure.code == "method_not_found" && L.OptBool(4, false) {
+			if message := luaMethodError(method, r.scriptMode); message != "" {
+				L.Error(lua.LString(message), 2)
+			}
+		}
 		return push(L, v, err)
 	})
 	if kind == fileRuntime {

@@ -88,6 +88,10 @@ func (d *Server) resolve(q, scope string, kinds ...any) (target, error) {
 	}
 	return hits[0], nil
 }
+func missingMethod(method string) error {
+	return &requestError{"method_not_found", fmt.Sprintf("netapi: no handler for method %q", method), 404}
+}
+
 func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	if peer != nil && peer.remote != nil && localMethod(method) {
 		return nil, &requestError{"forbidden", method + " requires the local server socket", 403}
@@ -133,6 +137,12 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 		return result, nil
 	case "client.action", "lua.run":
 		return d.action(peer, method, p)
+	}
+	// Identify an unknown method even when there is no active session.
+	// Creator-qualified block methods have their own dispatch below.
+	if _, known := controlMethods[method]; !known && method != "client.actions" &&
+		(strings.HasPrefix(method, "session.") || strings.HasPrefix(method, "client.")) && !blockOperation(method) {
+		return nil, missingMethod(method)
 	}
 	d.Lock()
 	defer d.Unlock()
@@ -1241,7 +1251,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		return done("session_view_changed")
 	default:
-		return nil, fmt.Errorf("unknown method %q", method)
+		return nil, missingMethod(method)
 	}
 }
 func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, error) {

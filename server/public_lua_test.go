@@ -42,6 +42,9 @@ func TestLuaSubscribesOnlyWhenListening(t *testing.T) {
 		want         []string
 	}{
 		{"list", "assert(rex.session.list{})", false, []string{"session.list"}},
+		{"newer server", "assert(rex.session.future_operation{})", false, []string{"session.future_operation"}},
+		{"older server", `local ok,v,e=pcall(rex.session.view,{session_id="session:ba5dcb60-ab8e-4ab7-8189-8d472bb7ea12"})
+			assert(ok and v==nil and e:find("unavailable"), tostring(v or e))`, false, []string{"session.view"}},
 		{"timer", "rex.after(.001, function() rex.stop() end)", true, []string{"session.attach"}},
 		{"sleep", "rex.sleep(.001)", false, nil},
 		{"wait", "rex.wait('session_created',.001); rex.wait('session_created',.001)", true,
@@ -76,6 +79,12 @@ func TestLuaSubscribesOnlyWhenListening(t *testing.T) {
 				got = append(got, method)
 				reply := M{}
 				switch method {
+				case "session.view":
+					failure := M{"code": "method_not_found", "status": 404, "message": "unavailable"}
+					if err := server.WriteJSON(M{"type": "response", "id": request["id"], "error": failure}); err != nil {
+						t.Fatal(err)
+					}
+					continue
 				case "session.attach":
 					if str(p, "session_id") != sid {
 						t.Error(p)
