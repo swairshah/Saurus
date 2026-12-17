@@ -43,6 +43,22 @@ struct PaneScrollbar: NSViewRepresentable {
   }
 }
 
+// Preserve AppKit's deltas, pointer location and momentum phases. A long
+// outage must not accumulate stale input or an unbounded event history.
+struct InitialScroll {
+  private var pending: [(ContinuousClock.Instant, NSEvent)] = []
+
+  mutating func append(_ event: NSEvent, now: ContinuousClock.Instant = .now) {
+    if pending.count == 128 { pending.removeFirst() }
+    pending.append((now, event))
+  }
+
+  mutating func take(now: ContinuousClock.Instant = .now) -> [NSEvent] {
+    defer { pending = [] }
+    return pending.compactMap { time, event in now - time < .seconds(1) ? event : nil }
+  }
+}
+
 @MainActor
 final class TerminalScroller: NSScroller {
   static var width: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }

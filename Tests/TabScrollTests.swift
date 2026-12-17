@@ -24,6 +24,20 @@ private final class PaneWheel: NSEvent {
   override var scrollingDeltaY: CGFloat { precise ? 52 : 1 }
 }
 
+@Test @MainActor func initialScrollLifetime() {
+  let start = ContinuousClock.now
+  let old = PaneWheel(), first = PaneWheel(), second = PaneWheel()
+  var events = InitialScroll()
+  events.append(old, now: start)
+  events.append(first, now: start + .milliseconds(500))
+  events.append(second, now: start + .milliseconds(900))
+  let fresh = events.take(now: start + .seconds(1))
+  #expect(fresh.map(ObjectIdentifier.init) == [ObjectIdentifier(first), ObjectIdentifier(second)])
+  #expect(events.take(now: start + .seconds(1)).isEmpty)
+  for _ in 0..<200 { events.append(first, now: start) }
+  #expect(events.take(now: start).count == 128)
+}
+
 private struct ScrollTestTabs: View {
   @ObservedObject var ws: Workspace
   var body: some View {
@@ -64,10 +78,13 @@ private struct ScrollTestTabs: View {
     }
     throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
-  try await wait("tabs") { h.connected && ws.tabOrder.count == 2 }
-  let tabs = ws.tabOrder.map(\.1)
+  try await wait("tabs") { h.connected && ws.tabOrder.count == 4 }
+  let ordered = ws.tabOrder.map(\.1)
+  let tabs = [ordered[0], ordered[3]]
   ws.select(h, tabs[0])
-  try await wait("first tab") { h.surfaces[ws.block?.id ?? ""]?.ready == true }
+  try await wait("first tab") {
+    h.surfaces[ws.block?.id ?? ""]?.session.readViewportText()?.contains("READY") == true
+  }
   for index in [1, 0] {
     if index == 1 {
       ws.select(h, tabs[index])
@@ -83,11 +100,14 @@ private struct ScrollTestTabs: View {
     #expect(ws.tab?.id == tabs[index].id)
     let id = try #require(ws.block?.id)
     let surface = try #require(h.surfaces[id])
-    // A retained terminal already has READY in memory before SwiftUI has
-    // switched the window's content. Check focus at the first mounted frame.
-    try await wait("mounted mouse mode") {
-      surface.state.attachedPlatformView?.window === window
-        && surface.session.readViewportText()?.contains("READY") == true
+    // Scroll in the first mounted frame, before the remote application
+    // has restored mouse reporting. The return visit reuses a live pane.
+    try await wait("mounted pane") {
+      surface.state.attachedPlatformView?.window === window && surface.state.surfaceSize != nil
+    }
+    if index == 1 {
+      #expect(!surface.state.isMouseCaptured)
+      #expect(surface.session.readViewportText()?.contains("READY") != true)
     }
     let view = try #require(surface.state.attachedPlatformView as? AccessibleTerminal)
     let grid = try #require(surface.state.surfaceSize)
@@ -110,6 +130,38 @@ private struct ScrollTestTabs: View {
     try await wait("clear mouse-mode selection") { surface.state.selectionRegion == nil }
     #expect(surface.scroller?.isEnabled == false)
   }
+
+  // Park a still-connecting pane, then return to it while the queued
+  // event would still be fresh. It must not reach either program.
+  func earlyWheel(_ tab: Saurus.Tab) async throws -> Surface {
+    ws.select(h, tab)
+    let id = try #require(ws.block?.id)
+    let pane = try #require(h.surfaces[id])
+    try await wait("initial grid") {
+      pane.ready && pane.state.attachedPlatformView?.window === window
+    }
+    try #require(!pane.screenReady)
+    let view = try #require(pane.state.attachedPlatformView as? AccessibleTerminal)
+    let wheel = PaneWheel()
+    wheel.precise = false
+    wheel.point = view.convert(CGPoint(x: 60, y: 150), to: nil)
+    view.scrollWheel(with: wheel)
+    return pane
+  }
+
+  let parked = try await earlyWheel(ordered[1])
+  let history = try await earlyWheel(ordered[2])
+  try await wait("history scrolled from first wheel") {
+    guard let rows = history.scroller?.rows else { return false }
+    return rows.count > 150 && rows.top < rows.last
+  }
+  ws.select(h, ordered[1])
+  #expect(h.surfaces[ws.block?.id ?? ""] === parked)
+  try await wait("restored app") {
+    parked.screenReady && parked.session.readViewportText()?.contains("READY") == true
+  }
+  try await Task.sleep(for: .milliseconds(350))
+  #expect(parked.session.readViewportText()?.contains("WHEEL") == false)
 }
 
 @Test func terminalScrollRange() {

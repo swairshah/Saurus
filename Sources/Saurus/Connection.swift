@@ -583,7 +583,7 @@ final class Host: Identifiable {
     let id = preview.block
     guard watching.contains(id), !closingBlocks.contains(id), placement[id]?.tab.session == sid,
       let surface = surfaces[id], surface.ready else { return nil }
-    surface.display.receive(preview.data, replay: true, serverReplies: true)
+    surface.receive(preview.data, replay: true, serverReplies: true)
     return preview.token
   }
   func hasPane(_ id: String) -> Bool {
@@ -898,8 +898,24 @@ final class AccessibleTerminal: AppTerminalView {
     super.mouseUp(with: event)
     selectionCorners.update(self)
   }
+  private var earlyScroll = InitialScroll()
+  func discardEarlyScroll() { earlyScroll = InitialScroll() }
+  func deliverEarlyScroll() {
+    let events = earlyScroll.take()
+    guard window != nil, !isHiddenOrHasHiddenAncestor, let pane = linkSurface,
+      pane.output.enabled, pane.state.attachedPlatformView === self, !pane.display.exited
+    else { return }
+    for event in events { applyScroll(event) }
+  }
   override func scrollWheel(with event: NSEvent) {
     if linkSurface?.scroller?.scrollCopy(event) == true { return }
+    if let pane = linkSurface, !pane.screenReady {
+      if pane.output.enabled { earlyScroll.append(event) }
+      return
+    }
+    applyScroll(event)
+  }
+  private func applyScroll(_ event: NSEvent) {
     if event.scrollingDeltaY != 0 || event.scrollingDeltaX != 0 {
       if terminalState?.isMouseCaptured == true || linkSurface?.display.alternateScreen == true {
         if terminalState?.surface?.hasSelection() == true {
@@ -956,6 +972,7 @@ final class AccessibleTerminal: AppTerminalView {
     return accepted
   }
   override func viewDidHide() {
+    discardEarlyScroll()
     super.viewDidHide()
     if window?.firstResponder === self { _ = super.resignFirstResponder() }
     focusSurface = nil
@@ -968,6 +985,7 @@ final class AccessibleTerminal: AppTerminalView {
     linkSurface?.display.focusChanged()
   }
   override func viewDidMoveToWindow() {
+    if window == nil { discardEarlyScroll() }
     super.viewDidMoveToWindow()
     focusSurface = nil
     syncInitialFocus()
@@ -1141,6 +1159,25 @@ final class Surface {
   var hoveredLink: String?
   var ready = false
   var awaiting: DispatchWorkItem?
+  // A measured grid can accept keystrokes while the display is connecting.
+  // Wheel input first needs Ghostty to know whether to scroll history, emit
+  // arrow keys or send mouse reports. The parser runs on a separate queue.
+  private(set) var screenReady = false
+  private var parsingFirstScreen = false
+  func receive(_ bytes: Data, replay: Bool, serverReplies: Bool) {
+    display.receive(bytes, replay: replay, serverReplies: serverReplies)
+    guard !screenReady, !parsingFirstScreen, replay || !bytes.isEmpty else { return }
+    parsingFirstScreen = true
+    Task { [weak self, session] in
+      let parsed = await Task.detached(priority: .userInitiated) {
+        session.waitForPendingOutput()
+      }.value
+      guard let self else { return }
+      self.parsingFirstScreen = false
+      self.screenReady = parsed
+      if parsed { (self.state.attachedPlatformView as? AccessibleTerminal)?.deliverEarlyScroll() }
+    }
+  }
   // Ghostty keeps parsing on a detached view and stops its display link.
   // TerminalViewState holds this view weakly, so retain it until SwiftUI
   // asks to display it again. Its delegate and link back to us are weak.
@@ -1149,6 +1186,7 @@ final class Surface {
     if state.isFocused && output.enabled && display.reportsFocus { reportFocus?(false) }
     parkedView = state.attachedPlatformView
     (parkedView as? AccessibleTerminal)?.pointerGesture = nil
+    (parkedView as? AccessibleTerminal)?.discardEarlyScroll()
     hoveredLink = nil
   }
   init(_ id: String, bridge: Bridge, controller: TerminalController, fontSize: Double? = nil) {
