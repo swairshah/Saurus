@@ -24,6 +24,7 @@ struct Block: Identifiable {
   let statusUpdatedAt: Date?
   let workStarted: String
   let statusRows: [Object]
+  let metadataPending: Bool
   let onboarding, plugin: Bool
   let creator, flavor: String
   let methods: [String]
@@ -66,6 +67,7 @@ struct Block: Identifiable {
     statusUpdatedAt = o.text("status_updated_at").nonempty.flatMap(serverDate)
     workStarted = o.text("work_started")
     statusRows = o.rows("status_rows")
+    metadataPending = o["metadata_pending"] as? Bool == true
     app = o.text("app")
     let identity = ProgramArtwork.identity(o)
     program = identity.program

@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-// A retained terminal still owns or requests its grid on the control
-// connection. Its data ticket and greeting can be abandoned independently
-// of that grid. A measured mount, by contrast, must finish in wire order.
-const restorePrefix = "restore:"
-
 // Ownership changes trigger session.view requests. Keep the last measured
 // destinations separate from the maps being rebuilt by snapshot so a
 // concurrent return can send its grid claim and keys in control order.
@@ -151,21 +146,22 @@ func (m *mountBatch) restoreDisplays(r *publicClient) error {
 	return nil
 }
 
-// Send in control order and let the caller finish each greeting independently.
+// A retained terminal can abandon its display without losing the control
+// connection's grid. A measured mount must finish in wire order.
 // Late tickets go only to this request, never to the following grid batch.
 func (r *publicClient) requestDisplay(sid, bid string, selection *selectedDisplay) (func(context.Context) (*terminalStream, error), error) {
 	var batch controlBatch
 	q := batch.terminalTicket(sid, bid)
 	reply := make(chan M, 1)
-	id, err := r.sendRequest(restorePrefix, q.method, q.params, reply)
+	id, err := r.sendRequest(asyncPrefix, q.method, q.params, reply)
 	if err != nil {
-		r.restoreReplies.Delete(id)
+		r.asyncReplies.Delete(id)
 		return nil, err
 	}
 	dial := r.startTerminalDial()
 	return func(ctx context.Context) (*terminalStream, error) {
 		defer dial.cancel()
-		defer r.restoreReplies.Delete(id)
+		defer r.asyncReplies.Delete(id)
 		select {
 		case <-ctx.Done():
 			return nil, nil

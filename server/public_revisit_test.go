@@ -258,7 +258,7 @@ func TestAbandonedDisplayTicket(t *testing.T) {
 		t.Fatal("display waited for an abandoned ticket")
 	}
 	for _, id := range stale {
-		if _, held := r.restoreReplies.Load(id); held {
+		if _, held := r.asyncReplies.Load(id); held {
 			t.Fatal("abandoned reply is still registered")
 		}
 		if err := peer.WriteJSON(M{"type": "response", "id": id, "payload": M{"ticket": "late"}}); err != nil {

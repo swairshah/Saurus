@@ -46,7 +46,7 @@ func (r *publicClient) sendRequest(prefix, method string, params M, reply chan M
 	r.seq++
 	id := prefix + strconv.Itoa(r.seq)
 	if reply != nil {
-		r.restoreReplies.Store(id, reply)
+		r.asyncReplies.Store(id, reply)
 	}
 	r.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return id, r.conn.WriteJSON(M{"type": "request", "id": id, "method": method, "payload": params})
@@ -91,10 +91,14 @@ func (r *publicClient) sendBatch(batch controlBatch) (*pendingBatch, error) {
 }
 
 func (r *publicClient) receiveBatch(pending *pendingBatch, timeout time.Duration) error {
+	return r.receiveFrom(r.responses, pending, timeout)
+}
+
+func (r *publicClient) receiveFrom(replies <-chan M, pending *pendingBatch, timeout time.Duration) error {
 	deadline := time.After(timeout)
 	for len(pending.replies) > 0 {
 		select {
-		case reply := <-r.responses:
+		case reply := <-replies:
 			id := str(reply, "id")
 			q := pending.replies[id]
 			if q == nil {

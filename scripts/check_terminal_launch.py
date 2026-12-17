@@ -1,10 +1,12 @@
 """Check real pane directories and local-only startup commands in the Mac client."""
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import subprocess
 import time
 
+from check_remote_latency import delayed
 from compare import ROOT, SAURUS, REX, endpoint
 
 
@@ -24,10 +26,16 @@ def check(server, local):
         mode = "local" if local else "remote"
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_LAUNCH_TEST=mode, SAURUS_TEST_COMMAND=command,
-                   SAURUS_TEST_ADDRESS=lab.address, SAURUS_TEST_FOLDER=str(initial))
-        run = subprocess.run(
-            ["swift", "test", "--skip-build", "--filter", "desktopTerminalLaunch"], cwd=ROOT,
-            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
+                   SAURUS_TEST_FOLDER=str(initial))
+        # On Rex, issue New Tab while the first process query is in flight.
+        link = delayed(lab, .120) if server == REX else nullcontext(lab.address)
+        with link as address:
+            env["SAURUS_TEST_ADDRESS"] = address
+            if server == REX:
+                env["SAURUS_PENDING_DIRECTORY"] = "1"
+            run = subprocess.run(
+                ["swift", "test", "--skip-build", "--filter", "desktopTerminalLaunch"], cwd=ROOT,
+                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
         assert run.returncode == 0 and "desktopTerminalLaunch() passed" in run.stdout, run.stdout[-1300:]
         for session, folder, count in [("source", source, 4), ("new", initial, 1), ("fallback", home, 1)]:
             panes = json.loads(lab("block", "ls", "--json", "-s", session))["blocks"]

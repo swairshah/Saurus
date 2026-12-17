@@ -84,7 +84,7 @@ def quick_switch(helpers):
         for n, helper in enumerate(helpers):
             connections.clear()
             with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
-                send("saurus.subscribe", label="Mac", prepare_selected=True, preferred_session_id=sid,
+                send("saurus.subscribe", label="Mac", prepare_selected=True, layout_first=True, preferred_session_id=sid,
                      startup_window_id=windows[-1]["window_id"])
                 until(lambda m: m["type"] == "state")
                 assert len(connections) == 2, "opened unselected panes before layout"

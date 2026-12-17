@@ -239,15 +239,14 @@ def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
             connections.clear()
             with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
                 start = time.monotonic()
-                send("saurus.subscribe", label="Desktop", prepare_selected=True, **startup)
+                send("saurus.subscribe", label="Desktop", prepare_selected=True, layout_first=True, **startup)
                 state = until(lambda m: m["type"] == "state")["state"]
                 sessions = state["sessions"]
                 connected = time.monotonic() - start
                 assert [s["session_id"] for s in sessions] == ids
-                for s in sessions:
-                    pane = s["windows"][0]["layers"][0]["blocks"][0]
-                    assert pane["title"] == s["label"] == Path(pane["cwd"]).name, pane
-                    assert pane["program"] == "cat", pane
+                early = sessions[0]["windows"][0]["layers"][0]["blocks"][0].get("metadata_pending")
+                if helper == SAURUS:
+                    assert early, "selected terminal waited for sidebar metadata"
                 if restore:
                     assert state["active_session_id"] == sid
                     bid, = saved["block_ids"]
@@ -274,6 +273,14 @@ def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
                     current = observer("block.method", session_id=sid, block_id=other, method="size", args={})
                     assert current["owner"] == owner and current["columns"] == 137, current
                     assert len(connections) == 2, "unexpected display opened on reconnect"
+                if early:
+                    sessions = until(lambda m: m["type"] == "state")["state"]["sessions"]
+                    assert [s["session_id"] for s in sessions] == ids
+                for s in sessions:
+                    pane = s["windows"][0]["layers"][0]["blocks"][0]
+                    assert pane["title"] == s["label"] == Path(pane["cwd"]).name, pane
+                    assert pane["program"] == "cat", pane
+                    assert "metadata_pending" not in pane
                 label = "session" if count == 1 else "sessions"
                 if restore:
                     label += " restoring inactive tab"
@@ -281,12 +288,13 @@ def many_sessions(helpers=(SAURUS,), *, count=24, restore=False):
                       f" | replay {screen:.3f}s | echo {echo:.3f}s", flush=True)
 
 
-def startup_split(server):
+def startup_split(server, *, early=False):
     """Only the selected window may read ahead. Layout must precede output."""
     gate = threading.Event()
     gate.set()
     connections = []
-    with endpoint(server) as lab, delayed(lab, .04, reply_gate=gate, connections=connections) as address:
+    with endpoint(server) as lab, delayed(lab, .120 if early else .04, reply_gate=gate,
+                                          connections=connections) as address:
         def session(name):
             row = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
                                  f"stty raw -echo; printf '{name}>'; exec /bin/cat"))
@@ -311,19 +319,22 @@ def startup_split(server):
             assert len(connections) == 1, "inactive host opened display connections"
         connections.clear()
         with bridge(command, lab.env) as (send, until):
-            send("saurus.subscribe", prepare_selected=True, preferred_session_id=sid, attach_session_ids=ids)
+            send("saurus.subscribe", prepare_selected=True, preferred_session_id=sid, attach_session_ids=ids,
+                 layout_first=early)
             state = until(lambda m: m["type"] == "state")
             public = bool(state.get("public_bridge"))
             assert public == (server == REX)
-            time.sleep(.16)
+            if not early:
+                time.sleep(.16)
             # Saurus Server multiplexes display and control on one socket.
             expected = 3 if public else 1
-            assert len(connections) == expected, (connections, expected)
+            if not early:
+                assert len(connections) == expected, (connections, expected)
             for bid in [left, right, hidden]:
                 assert not size(bid).get("owner"), "claimed a pane before layout"
             sizes = {b: dict(cols=65+i, rows=27, cell_width_px=9, cell_height_px=18)
                      for i, b in enumerate([left, right])}
-            if public:
+            if public and not early:
                 gate.clear()
             try:
                 watch = send.start("saurus.watch", blocks=[left, right], visible_blocks=[left, right],
@@ -348,7 +359,7 @@ def startup_split(server):
                     echo += b64decode(msg["data"])
                 assert echo == b"ok"
             assert len(connections) == expected, "opened duplicate terminal streams"
-            mode = "before resize replies" if public else "on the control connection"
+            mode = "during startup" if early else "before resize replies" if public else "on the control connection"
             print(f"{Path(server).name} restored the selected split {mode} and left the other session idle.")
 
 
@@ -1366,6 +1377,8 @@ if __name__ == "__main__":
     first_visit()
     for server in (REX, SAURUS):
         startup_split(server)
+        if server == REX:
+            startup_split(server, early=True)
         forwarded_input(server)
         replay_boundaries(server)
         desktop(server)

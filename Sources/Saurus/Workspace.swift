@@ -469,6 +469,9 @@ final class Workspace: ObservableObject {
     if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {
       let target = pendingTarget?.host == h.id ? pendingTarget : nil
       subscription["prepare_selected"] = true
+      // Start a fresh terminal as soon as its real layout arrives. Keep
+      // existing titles and agent state intact across a live reconnect.
+      subscription["layout_first"] = h.sessions.isEmpty
       subscription["startup_window_id"] = target?.tab ?? h.tab?.id
       subscription["preferred_session_id"] = target?.session ?? h.active.nonempty
     }

@@ -123,7 +123,7 @@ func TestSelectedDisplaySuperseded(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("old display waited for its ticket")
 	}
-	if _, held := d.restoreReplies.Load(req["id"]); held {
+	if _, held := d.asyncReplies.Load(req["id"]); held {
 		t.Fatal("abandoned ticket still registered")
 	}
 }

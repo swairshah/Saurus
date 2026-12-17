@@ -5,6 +5,22 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func launchBeforeSidebarDetailsKeepsTheSourcePane() {
+  let h = activityFixture().local
+  h.sessions = [activitySession(["", "", "", ""], pending: true)]
+  let tab: Object = ["session_id": "work"]
+  #expect(h.inheritingPendingDirectory("session.new_window", tab).text("inherit_cwd_from") == "shell")
+  let split: Object = ["anchor_id": "quiet"]
+  #expect(h.inheritingPendingDirectory("session.new_split", split).text("inherit_cwd_from") == "quiet")
+  let floating: Object = ["block_id": "review"]
+  #expect(h.inheritingPendingDirectory("session.new_layer", floating).text("inherit_cwd_from") == "review")
+  let explicit: Object = ["session_id": "work", "layout": ["block": ["options": ["cwd": "/tmp"]]]]
+  #expect(h.inheritingPendingDirectory("session.new_window", explicit)["inherit_cwd_from"] == nil)
+  #expect(h.inheritingPendingDirectory("session.create", tab)["inherit_cwd_from"] == nil)
+  h.sessions = [activitySession()]
+  #expect(h.inheritingPendingDirectory("session.new_window", tab)["inherit_cwd_from"] == nil)
+}
+
 @Test func startupArgumentGrouping() throws {
   let command = #"/bin/tool simple "two words" x''y 'a\b' test\ x "" "$HOME" '*.txt' '\$(echo x)' '"'"#
   #expect(try TerminalLaunch.arguments(command) == [
@@ -49,6 +65,9 @@ import Testing
   }
   try await wait("connection") { h.connected && h.session != nil }
   let source = try #require(h.session)
+  if env["SAURUS_PENDING_DIRECTORY"] == "1" {
+    #expect(source.tab?.focused?.metadataPending == true)
+  }
   ws.newTab(h, source)
   try await wait("new tab") { h.session?.tabs.count == 2 && h.tab?.id != source.tab?.id }
   ws.perform("pane.split.right")

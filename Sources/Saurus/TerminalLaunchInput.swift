@@ -58,8 +58,28 @@ import AppKit
 }
 
 extension Host {
+  // A shortcut can arrive after the first layout but before the foreground
+  // process reports its working directory. Resolve the same source in the
+  // helper without delaying input to the existing pane.
+  func inheritingPendingDirectory(_ method: String, _ args: Object) -> Object {
+    guard ["session.new_window", "session.new_split", "session.new_layer"].contains(method),
+      args.object("layout").object("block").object("options").text("cwd").isEmpty
+    else { return args }
+    let source: Block?
+    if let id = args.text("anchor_id").nonempty ?? args.text("block_id").nonempty {
+      source = tabContaining(id)?.blocks.first { $0.id == id }
+    } else {
+      source = sessions.first { $0.id == args.text("session_id") }?.tab?.focused
+    }
+    guard let source, source.metadataPending else { return args }
+    var request = args
+    request["inherit_cwd_from"] = source.id
+    return request
+  }
+
   func openTerminal(_ method: String, _ args: Object, completion: (() -> Void)? = nil) {
     guard let bridge else { return }
+    let args = inheritingPendingDirectory(method, args)
     // A control request can split a background tab without moving this
     // window. Its new pane must never receive foreground keystrokes.
     if let anchor = args.text("anchor_id").nonempty ?? args.text("block_id").nonempty,

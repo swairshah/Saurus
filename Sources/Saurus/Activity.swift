@@ -175,7 +175,9 @@ extension Workspace {
     for tab in current {
       for pane in tab.blocks {
         let address = PaneAddress(host: host.id, block: pane.id)
-        guard !baseline, let prior = previous[pane.id] else {
+        // The first agent report after a layout-only frame is still the
+        // initial state. An already finished job must not ring on launch.
+        guard !baseline, let prior = previous[pane.id], !prior.metadataPending else {
           if pane.state == "done" || pane.exited {
             completedPanes.insert(address)
           } else {

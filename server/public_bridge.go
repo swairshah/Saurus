@@ -50,6 +50,7 @@ type publicDesktop struct {
 	previewBytes   atomic.Int64
 	previewSession string
 	startupTabs    startupTickets
+	startup        *startupMetadata
 	completedPane  string
 	completedAt    time.Time
 	openSlots      chan struct{}
@@ -342,6 +343,10 @@ func (d *publicDesktop) readHosts(q *controlQuery) {
 }
 
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
+	return d.readSnapshot(force, initial, false)
+}
+
+func (d *publicDesktop) readSnapshot(force bool, initial M, layoutFirst bool) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
 	refreshKeys := d.refreshKeys
@@ -616,21 +621,11 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 		}
 		sessions = append(sessions, v)
 	}
-	if err := d.exchangeBounded(metadata, 12*time.Second, maxInspectionBatch); err != nil {
-		return nil, err
-	}
-	for bid, info := range inspections {
-		d.mu.Lock()
-		info.work = d.work[bid]
-		d.mu.Unlock()
-		details := info.details()
-		d.noteCompletion(bid, details)
-		// macOS login can be the foreground process before the user's
-		// shell appears. Its process report has no working directory.
-		if info.process != nil && str(details, "cwd") == "" {
-			details["cwd"] = first(d.launches[bid].cwd, str(d.details[bid], "cwd"))
+	if !layoutFirst || !d.startMetadata(metadata, inspections) {
+		if err := d.exchangeBounded(metadata, 12*time.Second, maxInspectionBatch); err != nil {
+			return nil, err
 		}
-		d.details[bid] = details
+		d.applyInspections(inspections)
 	}
 	launch, created := d.launches[d.prepared]
 	clear(d.launches)
@@ -710,6 +705,11 @@ func (d *publicDesktop) layoutRequest(method string, params M) (M, error) {
 		return d.closeLastTab(method, params)
 	}
 	options := launchOptions(method, params)
+	if source := str(params, "inherit_cwd_from"); source != "" && options != nil && str(options, "cwd") == "" {
+		if cwd := str(d.details[source], "cwd"); cwd != "" {
+			options["cwd"] = cwd
+		}
+	}
 	if options == nil {
 		return d.request(method, params)
 	}
@@ -923,7 +923,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 			return nil, err
 		}
 	}
-	return d.snapshot(true, initial)
+	return d.readSnapshot(true, initial, flag(p, "layout_first", false))
 }
 
 func (d *publicDesktop) readActions(v M) {
@@ -1730,12 +1730,21 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			requests = nil
 		}
 		changes, schedule := d.changed, due
+		var inspected <-chan error
+		if d.startup != nil {
+			inspected = d.startup.ready
+			changes, schedule = nil, nil
+		}
 		// Publishing a partially moved range would clear the selection.
 		// The control reader still records all invalidations during the edit.
 		if refreshed != nil || awaitingMount != nil || len(selections) != 0 || editingTabs {
 			changes, schedule = nil, nil
 		}
 		select {
+		case err := <-inspected:
+			if err := d.finishMetadata(err); err != nil {
+				return err
+			}
 		case <-awaitingMount:
 			awaitingMount = nil
 		case <-stalled:
@@ -1903,6 +1912,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")
+			if d.startup != nil && (method == "saurus.subscribe" || method == "saurus.state" || str(p, "inherit_cwd_from") != "") {
+				if err := d.finishMetadata(<-d.startup.ready); err != nil {
+					return err
+				}
+			}
 			// An addressed reply completes a server-initiated call. Rex
 			// queues the next action behind it, so do not wait for a
 			// display snapshot or a pane activation to finish first.

@@ -20,12 +20,15 @@ import Testing
   return ws
 }
 
-func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) -> Session {
+func activitySession(
+  _ states: [String] = ["", "working", "blocked", "idle"], pending: Bool = false
+) -> Session {
   let ids = ["shell", "build", "review", "quiet"]
   let apps = ["zsh", "Codex", "Claude", "Pi"]
   let blocks: [Object] = states.enumerated().map { i, state in
     [
       "block_id": ids[i], "session_id": "work", "window_id": i < 3 ? "main" : "tools",
+      "metadata_pending": pending,
       "program": apps[i], "state": state, "message": i == 2 ? "Approve a change" : "",
       "cwd": i == 1 ? "/tmp/Saurus" : "/tmp",
     ]
@@ -41,6 +44,25 @@ func activitySession(_ states: [String] = ["", "working", "blocked", "idle"]) ->
     ],
   ]
   return Session(["session_id": "work", "label": "Work", "windows": windows])
+}
+
+@Test @MainActor func initialSidebarReportsStayQuiet() {
+  let ws = activityFixture()
+  let h = ws.local
+  let layout = activitySession(["", "", "", ""], pending: true)
+  var sounds = 0
+  ws.playActivitySound = { _, _ in sounds += 1 }
+  h.sessions = [activitySession(["", "done", "error", "blocked"])]
+  ws.activityChanges([layout], h)
+  #expect(ws.unreadPanes.isEmpty)
+  #expect(sounds == 0)
+  let before = h.sessions
+  h.sessions = [activitySession(["", "working", "error", "blocked"])]
+  ws.activityChanges(before, h)
+  let running = h.sessions
+  h.sessions = before
+  ws.activityChanges(running, h)
+  #expect(ws.unreadPanes[PaneAddress(host: h.id, block: "build")] == .program("done"))
 }
 
 @Test @MainActor func activityUnreadBelongsToTheReportingPane() throws {

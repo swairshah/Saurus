@@ -271,7 +271,7 @@ func (d *publicDesktop) noteCompletion(bid string, details M) {
 	prior := d.details[bid]
 	before, after := str(prior, "state"), str(details, "state")
 	started := str(details, "work_started")
-	if prior == nil {
+	if prior == nil || flag(prior, "metadata_pending", false) {
 		return
 	}
 	// With a work marker the same turn can go from done to cleared.

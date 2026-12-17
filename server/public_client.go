@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+const asyncPrefix = "async:"
+
 type publicClient struct {
 	conn      *websocket.Conn
 	endpoint  string
@@ -21,14 +23,14 @@ type publicClient struct {
 	closed    chan struct{}
 	changed   chan struct{}
 	writeMu   sync.Mutex
-	// Display-only restores can be superseded while data.connect is
-	// outstanding. A late ticket must never enter the next control batch.
-	restoreReplies sync.Map // request ID -> chan M
-	seq            int
-	readError      error
-	active         string
-	attached       map[string]bool
-	views          map[string]M
+	// A pending display ticket or startup inspection must never enter
+	// the next foreground control batch. Each destination is buffered.
+	asyncReplies sync.Map // request ID -> chan M
+	seq          int
+	readError    error
+	active       string
+	attached     map[string]bool
+	views        map[string]M
 	// Events are coalesced by session, not discarded during reconciliation.
 	mu           sync.Mutex
 	revisions    map[string]bool
@@ -66,8 +68,8 @@ func (r *publicClient) read() {
 		// Calls which can suspend for user input must not block delivery of
 		// the prompt itself, or of replies sent from the same connection.
 		kind := str(msg, "type")
-		if kind == "response" && strings.HasPrefix(str(msg, "id"), restorePrefix) {
-			if reply, ok := r.restoreReplies.LoadAndDelete(str(msg, "id")); ok {
+		if kind == "response" && strings.HasPrefix(str(msg, "id"), asyncPrefix) {
+			if reply, ok := r.asyncReplies.LoadAndDelete(str(msg, "id")); ok {
 				reply.(chan M) <- msg
 			}
 			continue
