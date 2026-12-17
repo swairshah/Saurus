@@ -127,7 +127,7 @@ extension Workspace {
 
   func updateBadge() {
     let count = enabled("notifications.activity.dock_badge") ? attentionCount(forDock: true) : 0
-    NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+    NSApp?.dockTile.badgeLabel = count > 0 ? String(count) : nil
   }
   func requestNotifications() {
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
