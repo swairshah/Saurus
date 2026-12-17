@@ -135,7 +135,7 @@ Right-click a tab to rename it, move it one position or send it to another sessi
 
 macOS opens `saurus://` links in Saurus. Saurus leaves the system handler for `rex://` alone. Inside a Saurus terminal, ⌘-click either kind of session link or right-click to open or copy it. **Settings → Terminal → Links that open apps** controls whether opening it requires confirmation.
 
-To open the active tab in another Mac window, choose **Move Tab to New Window** from the command palette. **Move Pane to Tab…** and **Move Pane to New Tab** preserve a floating pane’s size, position and running process.
+Press **⇧⌘P** and choose **Move Tab to Session…** to send the active tab or selected tabs to another session on the same host. The shells keep running. Choose **Move Tab to New Window** to open the active tab in another Mac window. **Move Pane to Tab…** and **Move Pane to New Tab** preserve a floating pane’s size, position and running process.
 
 **Floating panes in the development build**
 
@@ -157,7 +157,9 @@ Saurus uses the original vector glyphs and silhouette layers from Rex.app when i
 
 Without Rex, you can install the [156 tiles and glyphs shared by Rex Rune](https://github.com/shuv1337/rex-rune/tree/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons). Install Git and librsvg, run `scripts/install-program-icons.sh` and reopen Saurus. Superlogical owns the artwork. See the [upstream notice](https://github.com/shuv1337/rex-rune/blob/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons/NOTICE.md). Saurus ships its own fallback icons. Its packages omit both collections and the app never downloads icons on launch.
 
-New profiles start with tabs above the terminal. Click the stack beside the window buttons or press **⌘K** to switch sessions. **⇧⌘S** switches between the top tab bar and the last sidebar you used. Press **⌘/** in either side layout to hide or show the sidebar.
+New profiles start with tabs above the terminal. **⇧⌘S** switches between the top tab bar and the last sidebar you used. Press **⌘/** in either side layout to hide or show the sidebar.
+
+Click the stack beside the window buttons or press **⌘K** to switch sessions. Type part of a name and press Return to open the highlighted session. When nothing matches, Return creates a session with the name you typed. **New Session** stays at the bottom of the list and uses the current host.
 
 Use **Settings → Interface** to place the toolbar above, below, left or right. **Customize tabs** previews the icon stack and **Customize panes** changes padding, focus and borders. **Settings → Shortcuts** records application shortcuts. Recorded shortcuts override normal Lua bindings. Use the configuration menu in the Shortcuts toolbar to export them as Lua or reset them. Toggle Visibility and Toggle Quick Terminal support global shortcuts while Saurus is running. The Mac app stores these changes separately from `init.lua`. **Settings → General** controls startup, the Dock and menu bar icons, the client label and whether other clients can send actions.
 
@@ -171,7 +173,7 @@ Choose **System Settings → Appearance → Show scroll bars → Always** to kee
 
 At the top of the sidebar, click the eye for **Activity**, ⌘ for the **Command Palette** or + for a new tab. As the sidebar narrows, the controls move into the **…** menu. The plus stays visible until the narrowest layout.
 
-Press ⇧⌘P and type a session name, tab title, program or path to jump to a terminal. Results include connected machines shown by your host filter. Use the arrow keys and Return to open a result. For commands, ⌘Return opens the shortcut recorder.
+Press **⇧⌘P** and type a session name, tab title, program or path to jump to a terminal. Results include connected machines shown by your host filter. Try `ntb` for **New Tab** or `zpb` for a session named `zephyr-build` and its tabs. Type `tab` to choose a toolbar position. Use the arrow keys and Return to open a result. For commands with editable bindings, ⌘Return opens the shortcut recorder.
 
 The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
 
@@ -394,7 +396,7 @@ for _, mode in ipairs({"switcher", "palette", "activity"}) do
 end
 ```
 
-Open the session switcher with ⌘K, the command palette with ⇧⌘P, or Activity with ⌘. when using horizontal tabs. Return opens the highlighted row. Escape cancels a pending sequence or closes the list. To keep J and K available for filtering, use `/ctrl+j` and `/ctrl+k` in the bindings. Clicking outside these lists or Insert Path dismisses the list and sends the click to the item underneath.
+Open the session switcher with ⌘K, the command palette with ⇧⌘P, or Activity with ⌘. when using horizontal tabs. Return opens the highlighted row. In the command palette and session switcher, Escape clears a search first, then returns to the previous list or closes the picker. Escape also cancels a pending key sequence. To keep J and K available for filtering, use `/ctrl+j` and `/ctrl+k` in the bindings. Clicking outside these lists or Insert Path dismisses the list and sends the click to the item underneath.
 
 A function binding receives `ctx, ev`. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
 
