@@ -528,13 +528,52 @@ final class Host: Identifiable {
   var fontOverrides = [String: Double]()
   var closingBlocks = Set<String>()
   var uploads = [String: PaneUploads]()
+  // Keep one completed screen per host as bytes. Rendering a hidden pane
+  // would wake its terminal parser even if the user never returns to it.
+  struct CompletionPreview {
+    static let limit = 256 * 1024
+    let session, block, token: String
+    let data: Data
+  }
+  private(set) var completionPreview: CompletionPreview?
   var surfaces = [String: Surface]() {
     didSet {
       for (id, prior) in oldValue where surfaces[id] !== prior {
+        discardPreview(block: id)
         prior.awaiting?.cancel()
         prior.output.enabled = false
       }
     }
+  }
+  func rememberPreview(_ message: Object) {
+    let id = message.text("block_id"), sid = message.text("session_id")
+    let encoded = message.text("data")
+    let limit = CompletionPreview.limit
+    guard connected, !usesPublicBridge, !watching.contains(id), session?.id != sid,
+      surfaces[id]?.ready == true, placement[id]?.tab.session == sid,
+      !closingBlocks.contains(id), let token = message.text("token").nonempty,
+      encoded.utf8.count <= ((limit + 2) / 3) * 4, let bytes = Data(base64Encoded: encoded),
+      !bytes.isEmpty, bytes.count <= limit
+    else { return }
+    completionPreview = CompletionPreview(session: sid, block: id, token: token, data: bytes)
+  }
+  func discardPreview(block: String) {
+    if completionPreview?.block == block { completionPreview = nil }
+  }
+  func expirePreview(token: String) {
+    if completionPreview?.token == token { completionPreview = nil }
+  }
+
+  // A watch reactivates the entire selected session. Only acknowledge a
+  // screen we actually applied. The server replays the others as usual.
+  private func applyPreview(for sid: String) -> String? {
+    guard let preview = completionPreview, preview.session == sid else { return nil }
+    completionPreview = nil
+    let id = preview.block
+    guard watching.contains(id), !closingBlocks.contains(id), placement[id]?.tab.session == sid,
+      let surface = surfaces[id], surface.ready else { return nil }
+    surface.display.receive(preview.data, replay: true, serverReplies: true)
+    return preview.token
   }
   func hasPane(_ id: String) -> Bool {
     !id.isEmpty && !closingBlocks.contains(id)
@@ -734,6 +773,7 @@ final class Host: Identifiable {
     if !usesPublicBridge { request["defer_background"] = true }
     if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
+      if let token = applyPreview(for: session.id) { request["completion_preview"] = token }
     }
     if !sizes.isEmpty {
       if sizesOnWatch {

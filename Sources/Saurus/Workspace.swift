@@ -460,6 +460,7 @@ final class Workspace: ObservableObject {
       "label": clientLabel,
       "remote_control": enabled("general.client.remote_control"),
       "terminal_notifications": true, "selection_expiry": true, "state_deltas": true,
+      "completion_previews": true,
       "actions": h === local
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
@@ -520,8 +521,13 @@ final class Workspace: ObservableObject {
     case "saurus.background_output":
       let id = msg.text("block_id")
       if !h.watching.contains(id) && h.hasPane(id) { h.unseenOutput.insert(id) }
+    case "saurus.completion_preview":
+      h.rememberPreview(msg)
+    case "saurus.preview_expired":
+      h.expirePreview(token: msg.text("token"))
     case "output", "replay":
       let id = msg.text("block_id")
+      h.discardPreview(block: id)
       guard let surface = h.surfaces[id],
         let bytes = Data(base64Encoded: msg.text("data"))
       else { return }

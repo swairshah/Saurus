@@ -471,9 +471,13 @@ private struct RemoteTabsView: View {
   h.subscribeReadyPanes()
   try await Task.sleep(for: .milliseconds(300))
   #expect(!log().contains("LOG-END"))
+  if !h.usesPublicBridge {
+    #expect(h.completionPreview?.block == cold)
+  }
   let resumed = ContinuousClock.now
   ws.select(h, done)
   #expect(h.surfaces[cold] === agent)
+  #expect(h.completionPreview == nil)
   #expect(!ws.tabUnread(h, done))
   try #require(agent.state.paste(text: "-NEXT"))
   try await waitFor("last line of completed job") { log().contains("LOG-END") }

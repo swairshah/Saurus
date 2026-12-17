@@ -304,10 +304,10 @@ def parked_input():
             print("A hidden paste refreshed only its target, preserved foreground input and cancelled on eviction.")
 
 
-def completed_history():
+def completed_history(server):
     """A long finished log must stay on the server until its tab is selected."""
     meter = Meter()
-    with endpoint(REX) as lab, delayed(lab, 0, meter=meter) as address:
+    with endpoint(server) as lab, delayed(lab, 0, meter=meter) as address:
         def create(name, command):
             info = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
                                   "stty raw -echo; printf ready; " + command + "exec /bin/cat"))
@@ -319,23 +319,28 @@ def completed_history():
         other, visible = create("Current", "")
         grid = {"cols": 86, "rows": 25, "cell_width_px": 9, "cell_height_px": 18}
         with bridge([SAURUS, "-S", address], lab.env) as (send, until):
-            send("saurus.subscribe")
+            send("saurus.subscribe", completion_previews=True)
             for session, blocks in [(sid, [job]), (other, [job, visible])]:
-                send("saurus.watch", blocks=blocks, sizes={blocks[-1]: grid}, prefetch_session_id=session)
+                send("saurus.watch", blocks=blocks, sizes={blocks[-1]: grid}, prefetch_session_id=session,
+                     defer_background=server == SAURUS, notify_paused=True)
                 until(lambda m: m["type"] == "replay" and m["block_id"] == blocks[-1])
-            send("block.method", block_id=job, method="write", args={"data": "x\n"})
+            # Start the job independently. A paste from the desktop would
+            # cause its own immediate echo before the job reports completion.
+            lab("send", "-b", job, "x\n")
             until(lambda m: m["type"] == "state" and any(
                 b["block_id"] == job and b.get("state") == "done" for s in m["state"]["sessions"]
                 for w in s["windows"] for layer in w["layers"] for b in layer["blocks"]))
             reported = meter.bytes
             time.sleep(.4)
             finished = meter.bytes
-            send("saurus.prepare_tab", block_id=job)
+            if server == REX:
+                send("saurus.prepare_tab", block_id=job)
             send("saurus.watch", blocks=[job, visible], prefetch_session_id=sid)
-            replay = until(lambda m: m["type"] == "replay" and m["block_id"] == job)
+            replay = until(lambda m: m["type"] in ("replay", "saurus.completion_preview") and m["block_id"] == job)
+            assert replay["type"] == "replay"
             assert b64decode(replay["data"]).count(b"DONE>") == 1
             assert finished - reported < 64 * 1024 and meter.bytes - finished > 512 * 1024
-            print(f"20,000-line Rex job, {finished - reported} bytes after completion and "
+            print(f"20,000-line {Path(server).name} job, {finished - reported} bytes after completion and "
                   f"{meter.bytes - finished} bytes on selection.")
 
 
@@ -350,4 +355,5 @@ if __name__ == "__main__":
     dropped_display(lose_frame=True)
     dropped_display(retire=True)
     parked_input()
-    completed_history()
+    for executable in (REX, SAURUS):
+        completed_history(executable)
