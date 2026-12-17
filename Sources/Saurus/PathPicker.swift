@@ -1,5 +1,28 @@
 import SwiftUI
 
+extension Host {
+  // Route errors to the picker or preview that requested the listing.
+  // A timeout or disconnect must also complete a pending lookup.
+  func listDirectory(
+    session: String, block: String, path: String, prefix: String, files: Bool,
+    deadline: DispatchTime, completion: @escaping (Object) -> Void
+  ) {
+    guard connected, hasPane(block), let bridge, deadline > .now() else {
+      completion([:])
+      return
+    }
+    let token = UUID().uuidString
+    routes[token] = { completion($0.object("payload")) }
+    let args: Object = ["path": path, "prefix": prefix, "files": files, "limit": 2000]
+    bridge.send(
+      "block.method",
+      ["session_id": session, "block_id": block, "method": "list_dir", "args": args], id: token)
+    DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+      self?.routes.removeValue(forKey: token)?([:])
+    }
+  }
+}
+
 struct BrowserPath: Identifiable, Hashable, Codable {
   var id: String { path }
   var path: String

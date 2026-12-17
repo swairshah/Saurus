@@ -126,6 +126,29 @@ import Testing
   let tab = try #require(h.sessions.first(where: { $0.label == "preview-lab" })?.tab)
   ws.select(h, tab)
   let source = PreviewSource(ws, h, try #require(ws.block))
+  if let files = env["SAURUS_PREVIEW_FILES"] {
+    let names = try JSONDecoder().decode([String].self, from: Data(files.utf8))
+    try #require(names.count == 3)
+    let web = "https://example.org/notes"
+    let screen = """
+      Many/\(names[0])
+      Many/Alias.md
+      \(web)
+      Many/\(names[1]):19:1
+      Many/Directory.md
+      Many/\(names[2])
+      Many/\(names[0])
+      Many/missing.md
+      """
+    var result: LinkSelection?
+    let pointer = (screen as NSString).range(of: names[1]).location
+    source.resolve(VisibleLinks.scan(screen), pointer: pointer, hovered: nil) { result = $0 }
+    try await waitFor("truncated directory lookup") { result != nil }
+    let links = try #require(result)
+    #expect(links.links.map(\.title) == [names[0], web, names[1], names[2]])
+    #expect(links.underPointer?.title == names[1])
+    #expect(links.start == 2)
+  }
   let surface = try #require(h.surfaces[source.block])
   let window = NSWindow(
     contentRect: CGRect(x: 0, y: 0, width: 680, height: 280),

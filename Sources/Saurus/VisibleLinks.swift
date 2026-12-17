@@ -262,7 +262,7 @@ extension PreviewSource {
     _ candidates: [VisibleLinks.Candidate], pointer: Int?, hovered: String?,
     completion: @escaping (LinkSelection) -> Void
   ) {
-    guard connected, let h = host, let bridge = h.bridge else { return }
+    guard connected, let h = host, h.bridge != nil else { return }
     if local {
       let dir = directory
       DispatchQueue.global(qos: .userInitiated).async {
@@ -273,18 +273,21 @@ extension PreviewSource {
       return
     }
 
-    // Ask the original pane about each directory once. Do not try the Mac
-    // when the server cannot find a path, even for a file:// hyperlink.
-    var directories = [String: Set<String>]()
+    // Batch by directory. Keep the hovered link and pointer candidates
+    // first in both passes, regardless of the order replies arrive in.
+    let budget = 24
+    let deadline = DispatchTime.now() + 5
+    var missing = [String: Set<String>]()
     var ordered = [String]()
+    var names: [(parent: String, name: String)] = []
     func consider(_ link: PreviewLink) {
       guard case .file(let raw) = link, VisibleLinks.safeFile(raw) else { return }
       let (parent, name) = BrowserPath.query(raw)
-      if directories[parent] == nil {
-        guard ordered.count < 24 else { return }
+      if missing[parent] == nil {
+        guard ordered.count < budget else { return }
         ordered.append(parent)
       }
-      directories[parent, default: []].insert(name)
+      if missing[parent, default: []].insert(name).inserted { names.append((parent, name)) }
     }
     if let hovered, let link = PreviewLink.explicit(hovered) { consider(link) }
     if let pointer {
@@ -295,47 +298,60 @@ extension PreviewSource {
     for candidate in candidates { consider(candidate.link) }
 
     var paths = [String: [String: String]]()
-    var pending = ordered.count
+    var truncated = [String: String]()
+    typealias Query = (parent: String, path: String, prefix: String)
+    func load(_ queries: [Query], then done: @escaping () -> Void) {
+      var pending = queries.count
+      if pending == 0 { done() }
+      for (parent, path, prefix) in queries {
+        h.listDirectory(
+          session: session, block: block, path: path, prefix: prefix, files: true,
+          deadline: deadline
+        ) { data in
+          guard self.connected else { return }
+          let base = data.text("path")
+          if data.text("status") == "ok", base.hasPrefix("/"),
+            truncated[parent] == nil || truncated[parent] == base
+          {
+            for entry in data.rows("entries") {
+              let name = entry.text("name")
+              guard missing[parent]?.remove(name) != nil,
+                entry["file"] as? Bool == true, entry["symlink"] as? Bool != true
+              else { continue }
+              let file = base + (base.hasSuffix("/") ? "" : "/") + name
+              if VisibleLinks.safeFile(file) { paths[parent, default: [:]][name] = file }
+            }
+            if prefix.isEmpty && data["truncated"] as? Bool == true { truncated[parent] = base }
+          }
+          pending -= 1
+          if pending == 0 { done() }
+        }
+      }
+    }
     func finish() {
-      guard pending == 0, self.connected else { return }
+      guard self.connected else { return }
       completion(
         VisibleLinks.select(candidates, pointer: pointer, hovered: hovered) { raw in
           let (dir, name) = BrowserPath.query(raw)
           return paths[dir]?[name]
         })
     }
-    if ordered.isEmpty {
-      finish()
-      return
+    let first: [Query] = ordered.map { parent in
+      let group = missing[parent]!
+      return (parent, parent, group.count == 1 ? group.first! : "")
     }
-    for parent in ordered {
-      let names = directories[parent]!
-      let token = UUID().uuidString
-      h.routes[token] = { response in
-        let data = response.object("payload")
-        let base = data.text("path")
-        if data.text("status") == "ok", base.hasPrefix("/") {
-          for entry in data.rows("entries") {
-            let name = entry.text("name")
-            guard names.contains(name), entry["file"] as? Bool == true,
-              entry["symlink"] as? Bool != true
-            else { continue }
-            let path = base + (base.hasSuffix("/") ? "" : "/") + name
-            if VisibleLinks.safeFile(path) { paths[parent, default: [:]][name] = path }
-          }
-        }
-        pending -= 1
-        finish()
+    load(first) {
+      // A listing can hit the wire byte limit long before 2,000 entries.
+      // Narrow only unresolved names and pin them to the first absolute
+      // directory in case the process has since changed its working directory.
+      var retry: [Query] = []
+      for (parent, name) in names {
+        guard let base = truncated[parent], missing[parent]?.contains(name) == true,
+          !name.isEmpty else { continue }
+        retry.append((parent, base, name))
+        if retry.count == budget { break }
       }
-      let args: Object = [
-        "path": parent, "prefix": names.count == 1 ? names.first! : "", "files": true,
-        "limit": 2000,
-      ]
-      bridge.send(
-        "block.method", ["block_id": block, "method": "list_dir", "args": args], id: token)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak h] in
-        h?.routes.removeValue(forKey: token)?([:])
-      }
+      load(retry, then: finish)
     }
   }
 }
