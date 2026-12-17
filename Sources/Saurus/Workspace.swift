@@ -792,7 +792,16 @@ final class Workspace: ObservableObject {
       guard let self, self.pendingClose == nil, self.palette == nil, self.activityPopup == nil, !self.search, !self.filtering, !self.canvas else {
         return
       }
-      self.surface?.requestFocus()
+      // A parked tab can already have its grid and will not get another
+      // initial resize callback. Flush early input once its view is back.
+      if let pane = self.host.terminalLaunch?.pane, pane == self.block?.id,
+        let view = self.surface?.attachedPlatformView, view.window === self.window,
+        view.acquireProgrammaticFocus()
+      {
+        self.host.deliverLaunchInput()
+      } else {
+        self.surface?.requestFocus()
+      }
     }
   }
   func moveToNewWindow(_ h: Host, _ id: String) {
@@ -866,6 +875,14 @@ final class Workspace: ObservableObject {
       bridge.send("saurus.prepare_tab", ["block_id": target], id: token)
     }
     refresh()
+    // SwiftUI replaces the tab's native view on the next turn. Until then
+    // the responder still belongs to the previous tab, even when reusing a view.
+    if changedTab, let window, h.watching.contains(target), let pane = h.surfaces[target],
+      !pane.ready || pane.state.attachedPlatformView?.window !== window
+        || window.firstResponder !== pane.state.attachedPlatformView
+    {
+      h.holdTerminalInput(for: target)
+    }
     focus()
   }
   func show(_ text: String, copyLink: URL? = nil) {

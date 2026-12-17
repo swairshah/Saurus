@@ -92,6 +92,8 @@ extension Host {
 
   @discardableResult
   func holdTerminalInput(for pane: String? = nil) -> TerminalLaunchInput {
+    // A scripted selection can also request the same hold for its resize.
+    if let pane, let pending = terminalLaunch, pending.pane == pane { return pending }
     let launch = TerminalLaunchInput()
     launch.pane = pane
     terminalLaunch = launch
@@ -109,7 +111,8 @@ extension Host {
     guard let launch = terminalLaunch, let id = launch.pane, let workspace,
       workspace.host === self, workspace.block?.id == id, !closingBlocks.contains(id),
       watching.contains(id), let surface = surfaces[id], surface.ready,
-      let view = surface.state.attachedPlatformView as? AccessibleTerminal else { return }
+      let view = surface.state.attachedPlatformView as? AccessibleTerminal,
+      view.window === workspace.window else { return }
     terminalLaunch = nil
     if launch.overflow {
       workspace.show("Too much input while opening the terminal. Pending input was discarded.")

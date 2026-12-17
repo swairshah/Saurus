@@ -109,8 +109,8 @@ def native(server):
                   for block in json.loads(lab("block", "ls", "-s", s["session_id"], "--json"))["blocks"]]
         screens = [lab("capture", "-b", b["block_id"], "--trim").strip() for b in blocks]
         assert all("lab>" in s for s in screens), screens
-        assert sorted(s.split("lab>")[-1] for s in screens) == ["", "aaệ", "aaệ", "aaệ"], screens
-        print(f"{Path(server).name} received the press, repeat and replacement character only in the new terminals.")
+        assert sorted(s.split("lab>")[-1] for s in screens) == ["aaệ", "aaệaệ", "aaệaệ", "aệ"], screens
+        print(f"{Path(server).name} delivered the first keys to the intended panes across launches and tab switches.")
 
 
 def fullscreen(server):

@@ -623,6 +623,7 @@ private struct RemoteTabsView: View {
   ws.connect(h)
   try await waitFor("initial prompt") { screen().contains("lab>") }
   print("Connecting to initial prompt \(connection.duration(to: .now))")
+  let original = try #require(ws.block?.id)
   for action in ["client.tab.new", "pane.split.right", "session.new"] {
     let old = try #require(ws.block?.id)
     let previous = try #require(h.surfaces[old]?.state.attachedPlatformView)
@@ -644,6 +645,29 @@ private struct RemoteTabsView: View {
     try await waitFor(action) { h.terminalLaunch == nil && screen().contains("lab>aaệ") }
     print("New terminal \(action) to viewport \(prompt), to echo \(start.duration(to: .now))")
     #expect(launch.pane == ws.block?.id)
+  }
+  // A shortcut and a burst of text can arrive in a single AppKit turn.
+  // Cover both a previously mounted tab and a cross-session switch.
+  let tabs = ws.tabOrder
+  try #require(tabs.count == 3)
+  var revisited = Set<String>()
+  for _ in tabs {
+    let previous = try #require(ws.block?.id)
+    try #require(window.makeFirstResponder(h.surfaces[previous]?.state.attachedPlatformView))
+    try #require(ws.handle(try activityKey("\t", 48, .control)))
+    let target = try #require(ws.block?.id)
+    try #require(target != previous)
+    try #require(revisited.insert(target).inserted)
+    let expected = target == original ? "lab>aệ" : "lab>aaệaệ"
+    for letter in ["a", "ệ"] {
+      let down = try key(.keyDown, text: letter)
+      if !ws.handle(down) { window.sendEvent(down) }
+      let up = try key(.keyUp, text: letter)
+      if h.terminalLaunch?.release(up) != true { window.sendEvent(up) }
+    }
+    try await waitFor("switched tab " + expected) {
+      h.terminalLaunch == nil && screen().contains(expected)
+    }
   }
 }
 
