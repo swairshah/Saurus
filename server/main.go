@@ -96,6 +96,100 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// commandLine is argv split into positional words, flags and the command
+// after "--", before any verb is looked at.
+type commandLine struct {
+	args    []string
+	cmd     []string
+	options map[string]string
+	// forwards, agents, hostEndpoints and env collect flags that repeat.
+	forwards                          []forwardSpec
+	remoteArgs, agents, hostEndpoints []string
+	env                               M
+	// start is the index after the last -S/--server value: the words a
+	// remote invocation passes on begin there.
+	start int
+}
+
+// valueFlags are the flags that take a value, as --flag=value or as the
+// next word. Any other flag is a switch and reads as "true". A flag missing
+// from this set silently swallows nothing and leaves its value as a
+// positional word, so add new value flags here.
+var valueFlags = func() map[string]bool {
+	set := map[string]bool{}
+	for _, k := range []string{
+		"--request", "-p", "--port", "--bind", "--color", originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from",
+		"--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session",
+		"-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server",
+		"-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to",
+	} {
+		set[k] = true
+	}
+	return set
+}()
+
+func parseCommandLine(argv []string) (*commandLine, error) {
+	c := &commandLine{args: []string{}, cmd: []string{}, options: map[string]string{}, env: M{}}
+	for i := 0; i < len(argv); i++ {
+		v := argv[i]
+		if v == "--" {
+			c.cmd = argv[i+1:]
+			break
+		}
+		if !strings.HasPrefix(v, "-") || v == "-" {
+			c.args = append(c.args, v)
+			continue
+		}
+		pos := i
+		k, val, has := strings.Cut(v, "=")
+		if valueFlags[k] {
+			if !has {
+				i++
+				if i == len(argv) {
+					return nil, fmt.Errorf("missing value for %s", k)
+				}
+				val = argv[i]
+			}
+			if k == "-L" || k == "-R" || k == "--local" || k == "--remote" {
+				c.forwards = append(c.forwards, forwardSpec{k == "-R" || k == "--remote", val})
+			}
+			if k == "--endpoint" {
+				c.hostEndpoints = append(c.hostEndpoints, val)
+			}
+			if k == "--agent" && !slices.Contains(c.agents, val) {
+				c.agents = append(c.agents, val)
+			}
+			if k == "--env" {
+				key, value, set := strings.Cut(val, "=")
+				if !set {
+					value = os.Getenv(key)
+				}
+				c.env[key] = value
+			}
+		} else if !has {
+			val = "true"
+		}
+		if k == "-S" || k == "--server" {
+			c.remoteArgs = append(c.remoteArgs, argv[c.start:pos]...)
+			c.start = i + 1
+		}
+		if k == "--block-dir" && c.options[k] != "" {
+			val = c.options[k] + "\x00" + val
+		}
+		if k == originFlag {
+			if _, e := normalizeOrigin(val, true); e != nil {
+				return nil, e
+			}
+		}
+		if (k == originFlag || k == "--advertise-tag" || k == "--tailscale-advertise-tag") && c.options[k] != "" {
+			val = c.options[k] + "," + val
+		}
+		c.options[k] = val
+	}
+	return c, nil
+}
+
 func run(argv []string) error {
 	if len(argv) > 0 && argv[0] == "rexd" {
 		return rexdCLI(argv[1:])
@@ -115,72 +209,12 @@ func run(argv []string) error {
 	if len(argv) == 2 && argv[0] == "update-source" {
 		return updateSource(argv[1], os.Stdin, os.Stdout)
 	}
-	args := []string{}
-	cmd := []string{}
-	options := map[string]string{}
-	var forwards []forwardSpec
-	var remoteArgs, agents, hostEndpoints []string
-	start := 0
-	env := M{}
-	for i := 0; i < len(argv); i++ {
-		v := argv[i]
-		if v == "--" {
-			cmd = argv[i+1:]
-			break
-		}
-		if !strings.HasPrefix(v, "-") || v == "-" {
-			args = append(args, v)
-			continue
-		}
-		pos := i
-		k, val, has := strings.Cut(v, "=")
-		switch k {
-		case "--request", "-p", "--port", "--bind", "--color", originFlag, "--block-dir", "--timeout", "--endpoint", "--icon", "--auth-key-file", "--advertise-tag", "--tailscale-hostname", "--tailscale-control-url", "--tailscale-auth-key-file", "--tailscale-advertise-tag", "--duration", "--from", "--agent", "--log-format", "--log-level", "--log-max-size", "--lines", "-n", "--before", "--after", "--index", "--listen", "--state-dir", "--config", "--max-sessions", "--max-blocks", "--max-windows", "--max-panes", "--for", "--delta", "-L", "--local", "-R", "--remote", "--hostname", "--control-url", "--advertise-tags", "--format", "-c", "--cwd", "-s", "--session", "-w", "--window", "-b", "--block", "--ratio", "--split", "-C", "--client", "-S", "--server", "-e", "--eval", "--args", "--action", "-a", "--origin", "--env", "--shell", "--label", "--direction", "--to":
-			if !has {
-				i++
-				if i == len(argv) {
-					return fmt.Errorf("missing value for %s", k)
-				}
-				val = argv[i]
-			}
-			if k == "-L" || k == "-R" || k == "--local" || k == "--remote" {
-				forwards = append(forwards, forwardSpec{k == "-R" || k == "--remote", val})
-			}
-			if k == "--endpoint" {
-				hostEndpoints = append(hostEndpoints, val)
-			}
-			if k == "--agent" && !slices.Contains(agents, val) {
-				agents = append(agents, val)
-			}
-			if k == "--env" {
-				key, value, set := strings.Cut(val, "=")
-				if !set {
-					value = os.Getenv(key)
-				}
-				env[key] = value
-			}
-		default:
-			if !has {
-				val = "true"
-			}
-		}
-		if k == "-S" || k == "--server" {
-			remoteArgs = append(remoteArgs, argv[start:pos]...)
-			start = i + 1
-		}
-		if k == "--block-dir" && options[k] != "" {
-			val = options[k] + "\x00" + val
-		}
-		if k == originFlag {
-			if _, e := normalizeOrigin(val, true); e != nil {
-				return e
-			}
-		}
-		if (k == originFlag || k == "--advertise-tag" || k == "--tailscale-advertise-tag") && options[k] != "" {
-			val = options[k] + "," + val
-		}
-		options[k] = val
+	parsed, err := parseCommandLine(argv)
+	if err != nil {
+		return err
 	}
+	args, cmd, options, forwards := parsed.args, parsed.cmd, parsed.options, parsed.forwards
+	remoteArgs, agents, hostEndpoints, start, env := parsed.remoteArgs, parsed.agents, parsed.hostEndpoints, parsed.start, parsed.env
 	arg := func(i int) string {
 		if i < 0 || i >= len(args) {
 			return ""
