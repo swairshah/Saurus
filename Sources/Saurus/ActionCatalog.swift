@@ -73,6 +73,7 @@ extension ClientActions {
 
     static func setting(_ item: Preference) -> Self {
       switch item.id {
+      case CursorStroke.key: return .numeric
       case "terminal.colors.contrast": return .toggle
       case "terminal.advanced_fonts.character_spacing": return .string
       case "interface.toolbar.layout": return Self(["value": .choice(["above", "left", "right"])])

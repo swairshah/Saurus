@@ -15,7 +15,6 @@ extension Workspace {
     guard let bounds = face.range else { return }
     setPreference(face.weightPreference, String(max(bounds.lowerBound, min(bounds.upperBound, value))))
   }
-  var customCursor: Bool { enabled("terminal.cursor.smooth") || enabled("terminal.cursor.corners") }
   var textContrast: Double {
     max(enabled("terminal.colors.palette") ? 3 : 1, metric("terminal.colors.contrast"))
   }

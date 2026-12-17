@@ -76,7 +76,10 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
   _ = fragments(esc + "c", into: &stream)
   #expect(stream.visible)
   #expect(CursorTiming.delay("custom", 150) == 0.15)
-  #expect(CursorTiming.delay("custom", 0) == 0.1)
+  #expect(CursorTiming.delay("custom", 0) == 0)
+  #expect(CursorTiming.delay("custom", 537) == 0.537)
+  #expect(CursorTiming.delay("custom", 9999) == 2)
+  #expect(CursorTiming.delay("fast", 0) == 0.25)
   #expect(CursorTiming.delay("off", 500) == 0)
   #expect(CursorTiming.delay("fast", 500) < CursorTiming.delay("slow", 500))
 }

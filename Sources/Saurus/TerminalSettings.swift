@@ -175,7 +175,7 @@ extension Preferences {
       HStack {
         Text("Cursor style")
         Spacer()
-        CursorStyles(selection: $ws.style)
+        CursorStyles(selection: $ws.style, thickness: ws.cursorThickness)
       }.frame(height: 40)
       Divider()
       row("terminal.cursor.blink")
@@ -192,14 +192,50 @@ extension Preferences {
       Divider()
       row(
         "terminal.cursor.force",
-        detail: "Keep this cursor style even when a program requests a different shape.")
+        detail: "Ignore program requests to change cursor shape.")
       Divider()
-      row("terminal.cursor.shaders")
-      if ws.enabled("terminal.cursor.shaders") {
-        Divider()
-        row("terminal.cursor.shader")
+      row(CursorShader.effect.id)
+      if ws.enabled(CursorShader.enabled.id) {
         CursorSample(ws: ws, showTrail: true).padding(.bottom, 6)
       }
+    }
+  }
+}
+
+struct CursorControl: View {
+  @ObservedObject var ws: Workspace
+  let item: Preference
+
+  static func supports(_ key: String) -> Bool {
+    key == CursorStroke.key || key == CursorTiming.key || key == CursorShader.effect.id
+  }
+
+  var body: some View {
+    switch item.id {
+    case CursorStroke.key:
+      let width = Binding<Double>(
+        get: { ws.cursorThickness }, set: { ws.setPreference(item, String($0)) })
+      let label = CursorStroke.text(ws.cursorThickness)
+      HStack(spacing: 8) {
+        Slider(value: width, in: CursorStroke.limits, step: CursorStroke.step)
+          .frame(width: 160).accessibilityLabel(item.title)
+          .accessibilityValue(label + (ws.cursorThickness == 1 ? " pixel" : " pixels"))
+        Text(label + "px").monospacedDigit().foregroundStyle(.secondary)
+          .frame(width: 46, alignment: .trailing)
+      }
+    case CursorTiming.key:
+      let ms = Binding<Int>(
+        get: { Int(ws.option(item.id)) ?? 500 },
+        set: { ws.setPreference(item, String($0)) })
+      HStack(spacing: 4) {
+        TextField(item.title, value: ms, format: .number.grouping(.never))
+          .textFieldStyle(.roundedBorder).frame(width: 54).multilineTextAlignment(.trailing)
+        Stepper(item.title, value: ms, in: CursorTiming.limits, step: CursorTiming.step)
+          .labelsHidden().accessibilityValue("\(ms.wrappedValue) milliseconds")
+        Text("ms").foregroundStyle(.secondary)
+      }
+    default:
+      SettingsMenu(item: item, value: $ws.cursorShaderSelection)
     }
   }
 }

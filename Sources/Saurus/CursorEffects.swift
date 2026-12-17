@@ -2,15 +2,46 @@ import AppKit
 import GhosttyTerminal
 import SwiftUI
 
+// A logical width shared by the preview, the display layer and scripted adjustments.
+// Older builds stored a 0...8 integer offset in this preference.
+enum CursorStroke {
+  static let key = "terminal.cursor.thickness"
+  static let limits = 0.5...3.0
+  static let step = 0.25
+  static let standard = 1.0
+
+  static func width(_ raw: String?) -> Double {
+    guard let raw, let value = Double(raw), value.isFinite else { return standard }
+    return (max(limits.lowerBound, min(limits.upperBound, value)) / step).rounded() * step
+  }
+
+  static func text(_ value: Double) -> String {
+    value.rounded() == value ? String(Int(value)) : String(value)
+  }
+}
+
+extension Workspace {
+  var cursorThickness: Double { CursorStroke.width(prefs[CursorStroke.key]) }
+  var customCursor: Bool {
+    cursorThickness != CursorStroke.standard || enabled("terminal.cursor.smooth")
+      || enabled("terminal.cursor.corners")
+  }
+}
+
 enum CursorTiming {
+  static let key = "terminal.cursor.interval"
+  static let limits = 0...2000
+  static let step = 50
+  static let presets = ["off": 0, "slow": 750, "normal": 500, "fast": 250]
+
+  static func milliseconds(_ value: Double) -> Int {
+    guard value.isFinite else { return 500 }
+    return Int(max(Double(limits.lowerBound), min(Double(limits.upperBound), value)).rounded())
+  }
+
   static func delay(_ speed: String, _ interval: Double) -> Double {
-    switch speed {
-    case "slow": return 0.75
-    case "normal": return 0.5
-    case "fast": return 0.28
-    case "custom": return min(2, max(0.1, interval / 1000))
-    default: return 0
-    }
+    let ms = speed == "custom" ? milliseconds(interval) : presets[speed] ?? 0
+    return Double(ms) / 1000
   }
 }
 
@@ -36,7 +67,7 @@ final class TerminalDisplay {
   private var themeColor = NSColor.textColor.cgColor
   private var color = NSColor.textColor.cgColor
   var blinking: Bool { tick != nil }
-  private var custom: Bool { rounded || smooth }
+  private var custom = false
   private var active: AppTerminalView? {
     guard let view = surface?.state.attachedPlatformView,
       let window = view.window, window.isKeyWindow, window.firstResponder === view,
@@ -73,7 +104,8 @@ final class TerminalDisplay {
     surface = target
     rounded = ws.enabled("terminal.cursor.corners")
     smooth = ws.enabled("terminal.cursor.smooth")
-    thickness = 1 + ws.metric("terminal.cursor.thickness")
+    thickness = ws.cursorThickness
+    custom = ws.customCursor
     let shape = DisplayStream.shape(ws.style)
     if defaultShape != shape {
       defaultShape = shape
@@ -235,15 +267,14 @@ final class TerminalDisplay {
       let focused = self.active != nil
       if self.custom {
         let shape = self.stream.effectiveStyle == 0 ? self.defaultShape : self.stream.effectiveStyle
-        let width = self.thickness / window.backingScaleFactor
         let frame = focused ? Self.cursorFrame(
-          cell, shape: shape, width: width, flipped: layer.isGeometryFlipped) : cell
+          cell, shape: shape, width: self.thickness, flipped: layer.isGeometryFlipped) : cell
         let glide = focused && motion && self.smooth && self.previous != nil && !self.cursor.isHidden
         Self.place(
           self.cursor, on: layer, frame: frame, rounded: self.rounded,
           glide: glide && self.previous?.origin != cell.origin,
           opacity: focused && shape <= 2 ? 0.65 : 1, visible: true,
-          color: self.color, outline: !focused)
+          color: self.color, outlineWidth: focused ? 0 : self.thickness)
       }
       defer { self.previous = focused ? cell : nil }
       guard motion, focused, !self.style.isEmpty else { return }
@@ -253,7 +284,7 @@ final class TerminalDisplay {
   }
   static func place(
     _ cursor: CALayer, on layer: CALayer, frame: CGRect, rounded: Bool, glide: Bool,
-    opacity: Float, visible: Bool, color: CGColor? = nil, outline: Bool = false
+    opacity: Float, visible: Bool, color: CGColor? = nil, outlineWidth: CGFloat = 0
   ) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -262,9 +293,9 @@ final class TerminalDisplay {
       layer.addSublayer(cursor)
     }
     cursor.isHidden = !visible
-    cursor.borderWidth = outline ? 1 : 0
-    cursor.borderColor = outline ? color : nil
-    cursor.backgroundColor = outline ? nil : color
+    cursor.borderWidth = outlineWidth
+    cursor.borderColor = outlineWidth > 0 ? color : nil
+    cursor.backgroundColor = outlineWidth > 0 ? nil : color
     cursor.zPosition = 5
     cursor.opacity = opacity
     cursor.cornerRadius = rounded ? min(frame.width / 2, frame.height / 2, 3) : 0

@@ -108,8 +108,85 @@ private final class CursorTestWindow: NSWindow {
   #expect(surface.session.readViewportText()?.contains("final output") == true)
   display.setExited(false)
   try await wait("restarted pane") { filled() }
+  ws.local.surfaces["focus"] = surface
+  ws.local.connected = true
+  ws.prefs["terminal.cursor.smooth"] = "false"
+  ws.prefs["terminal.cursor.corners"] = "false"
+  ws.prefs[CursorStroke.key] = "2.25"
+  ws.updateAppearance()
+  #expect(ws.controller.lastConfigurationIssue == nil)
+  #expect(!ws.controller.renderedConfig.contains("adjust-cursor-thickness = 2.25"))
+  try await wait("fractional bar on live pane") { filled() && cursor.frame.width == 2.25 }
+  ws.style = "underline"
+  ws.updateAppearance()
+  try await wait("fractional underline") { filled() && cursor.frame.height == 2.25 }
+  try #require(window.makeFirstResponder(nil))
+  try await wait("fractional outline") { outline() && cursor.borderWidth == 2.25 }
+  try #require(window.makeFirstResponder(view))
+  ws.prefs[CursorStroke.key] = "1"
+  ws.updateAppearance()
+  #expect(!ws.customCursor && cursor.superlayer == nil)
+  ws.prefs[CursorStroke.key] = "0.5"
+  ws.updateAppearance()
+  try await wait("thin underline") { filled() && cursor.frame.height == 0.5 }
   window.contentView = nil
   try await wait("detach") { !display.blinking && cursor.isHidden }
+}
+
+@Test @MainActor func cursorActionsAndSettings() throws {
+  _ = NSApplication.shared
+  let saved = UserDefaults.standard.object(forKey: "preferences")
+  defer { UserDefaults.standard.set(saved, forKey: "preferences") }
+  let ws = Workspace()
+  ws.prefs = [:]
+  func set(_ name: String, _ args: Object) throws {
+    let item = try #require(preferences.first { $0.id == "terminal.cursor." + name })
+    try #require(ClientActions.accepts(item.action, args))
+    ws.change(item, args)
+  }
+
+  #expect(ws.cursorThickness == 1 && !ws.customCursor)
+  ws.prefs[CursorStroke.key] = "8"
+  #expect(ws.cursorThickness == 3)
+  ws.prefs[CursorStroke.key] = "nan"
+  #expect(ws.cursorThickness == 1)
+  try set("thickness", ["value": 1.3])
+  #expect(ws.option(CursorStroke.key) == "1.25")
+  try set("thickness", ["increase": 2])
+  #expect(ws.cursorThickness == 1.75)
+  try set("thickness", ["decrease": 12])
+  #expect(ws.cursorThickness == 0.5)
+  try set("thickness", ["reset": true])
+  #expect(ws.option(CursorStroke.key) == "1" && !ws.customCursor)
+
+  try set("blink", ["value": "fast"])
+  try set("interval", ["increase": 1])
+  #expect(ws.option("terminal.cursor.blink") == "custom" && ws.metric(CursorTiming.key) == 300)
+  try set("interval", ["value": 537.3])
+  try set("interval", ["decrease": 2])
+  #expect(ws.metric(CursorTiming.key) == 437)
+  try set("interval", ["increase": -1])
+  #expect(ws.metric(CursorTiming.key) == 387)
+  try set("interval", ["value": 9999])
+  #expect(ws.metric(CursorTiming.key) == 2000)
+  try set("blink", ["value": "off"])
+  try set("blink", ["value": "custom"])
+  #expect(!ws.blinking && ws.metric(CursorTiming.key) == 0)
+  try set("interval", ["reset": true])
+  #expect(ws.metric(CursorTiming.key) == 500 && ws.option("terminal.cursor.blink") == "custom")
+
+  try set("shader", ["value": "rainbow"])
+  #expect(ws.cursorShaderSelection == "off")
+  try set("shaders", [:])
+  #expect(ws.cursorShaderSelection == "rainbow")
+  ws.cursorShaderSelection = "off"
+  #expect(ws.option(CursorShader.effect.id) == "rainbow")
+  for effect in CursorShader.effect.options {
+    ws.cursorShaderSelection = effect
+    #expect(ws.cursorShaderSelection == effect)
+  }
+  try set("shader", [:])
+  #expect(ws.cursorShaderSelection == "warp")
 }
 
 @Test @MainActor func cometGlowsAroundShortMovesAndCleansUp() async throws {

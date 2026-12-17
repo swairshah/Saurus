@@ -72,7 +72,7 @@ import Testing
   let config = ws.controller.renderedConfig
   #expect(ws.controller.lastConfigurationIssue == nil)
   for line in [
-    "bold-color = bright", "cursor-style = underline", "adjust-cursor-thickness = 3",
+    "bold-color = bright", "cursor-style = underline", "cursor-opacity = 0",
     "minimum-contrast = 3", "font-size = 18", "adjust-cell-height = 10%", "adjust-cell-width = 2%",
     "font-feature = -liga", "font-style-bold = Bold", "selection-background = cell-foreground",
     "selection-foreground = cell-background",
@@ -111,7 +111,15 @@ import Testing
         ws.setFontWeight((range.lowerBound + range.upperBound) / 2)
       }
       let full = page == "Terminal-full"
+      if full {
+        ws.font = "Menlo"
+        ws.size = 12
+        ws.style = "bar"
+      } else {
+        ws.size = 22
+      }
       ws.prefs = full ? [
+        "terminal.cursor.thickness": "1.25",
         "terminal.cursor.shaders": "true", "terminal.cursor.shader": "comet",
         "terminal.cursor.corners": "true", "terminal.cursor.smooth": "true",
         "terminal.cursor.blink": "custom", "terminal.cursor.interval": "700",
@@ -220,6 +228,9 @@ import Testing
   #expect(CursorSample.column(at: 110, width: 154, cell: 10) == 11)
   #expect(CursorSample.column(at: 154, width: 154, cell: 10) == 14)
   #expect(CursorSample.column(at: 33, width: 0, cell: 10) == 0)
+  #expect(CursorSample.row(at: 13.99, height: 14) == 0)
+  #expect(CursorSample.row(at: 14, height: 14) == 1)
+  #expect(CursorSample.row(at: 50, height: 14) == 1)
   _ = NSApplication.shared
   let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 180, height: 42),
                         styleMask: .borderless, backing: .buffered, defer: false)

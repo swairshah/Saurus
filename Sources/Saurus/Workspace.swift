@@ -190,8 +190,8 @@ final class Workspace: ObservableObject {
       forKey: "theme") ?? TerminalSchemes.defaultDark
   @Published var dayTheme = UserDefaults.standard.string(forKey: "dayTheme") ?? TerminalSchemes.defaultLight
   @Published var headers = !UserDefaults.standard.bool(forKey: "hideHeaders")
-  var blinking: Bool { option("terminal.cursor.blink") != "off" }
-  @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "bar"
+  var blinking: Bool { metric(CursorTiming.key) > 0 }
+  @Published var style = UserDefaults.standard.string(forKey: "cursor") ?? "block"
   @Published var width = SidebarWidth.clamp(UserDefaults.standard.double(forKey: "sidebarWidth"))
   @Published var dark = true
   private var initial = true
@@ -258,10 +258,13 @@ final class Workspace: ObservableObject {
     } else if isQuick {
       config = config.backgroundOpacity(quickOpacity)
     }
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     config = config.minimumContrast(textContrast)
       // Ask even for Allow so the app can reject reads from background panes.
       .custom("clipboard-read", clipboardAccess == .deny ? "deny" : "ask")
-      .custom("adjust-cursor-thickness", option("terminal.cursor.thickness"))
+      // Ghostty takes an integer offset in device pixels. Keep its normal
+      // cursor at the default width and let TerminalDisplay draw custom strokes.
+      .custom("adjust-cursor-thickness", scale > 1 ? "1" : "0")
       .cursorOpacity(customCursor ? 0 : 1)
       .custom("adjust-cell-height", option("terminal.typography.line_height") + "%")
       .custom("adjust-cell-width", characterSpacing)

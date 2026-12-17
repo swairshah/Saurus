@@ -9,11 +9,21 @@ struct SettingsMenu: View {
 
   var body: some View {
     Menu {
-      Picker(item.title, selection: $value) {
-        ForEach(options ?? item.options, id: \.self) { key in
-          Text(item.choiceTitle(key)).tag(key)
+      if item.id == CursorShader.effect.id {
+        shaderChoice("off")
+        ForEach(CursorShader.groups, id: \.title) { group in
+          Section(group.title) {
+            ForEach(group.effects, id: \.self) { shaderChoice($0) }
+          }
         }
-      }.labelsHidden().pickerStyle(.inline)
+      } else {
+        Picker(item.title, selection: $value) {
+          ForEach(options ?? item.options, id: \.self) { key in
+            Text(item.choiceTitle(key)).tag(key)
+          }
+        }
+        .labelsHidden().pickerStyle(.inline)
+      }
     } label: {
       HStack(spacing: 6) {
         Text(item.choiceTitle(value)).lineLimit(1)
@@ -22,6 +32,16 @@ struct SettingsMenu: View {
       }.contentShape(Rectangle())
     }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
       .accessibilityLabel(item.title).accessibilityValue(item.choiceTitle(value))
+  }
+
+  private func shaderChoice(_ key: String) -> some View {
+    Button { value = key } label: {
+      if key == value {
+        Label(item.choiceTitle(key), systemImage: "checkmark")
+      } else {
+        Text(item.choiceTitle(key))
+      }
+    }
   }
 }
 
@@ -75,7 +95,9 @@ extension Preferences {
           }
         }.padding(.vertical, detail == nil ? 0 : 9)
         Spacer(minLength: 4)
-        if item.toggle {
+        if CursorControl.supports(id) {
+          CursorControl(ws: ws, item: item)
+        } else if item.toggle {
           Toggle(
             item.title,
             isOn: Binding(
@@ -88,15 +110,14 @@ extension Preferences {
             set: { value.wrappedValue = String(Int($0.rounded())) })
           let bounds = Double(range.lowerBound)...Double(range.upperBound)
           Group {
-            // AppKit draws one tick per step. The 1,901 cursor intervals
-            // would blend into a solid second track at this width.
+            // AppKit draws a tick per step, which overlaps on large ranges.
             if range.count > 32 {
               Slider(value: number, in: bounds)
             } else {
               Slider(value: number, in: bounds, step: 1)
             }
           }.frame(width: 155).accessibilityLabel(item.title)
-          Text(value.wrappedValue + (id == "terminal.cursor.thickness" ? " px" : ""))
+          Text(value.wrappedValue)
             .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 20)
           if id == SidebarGrid.key {
             Button("Use System Size", systemImage: "arrow.counterclockwise") {

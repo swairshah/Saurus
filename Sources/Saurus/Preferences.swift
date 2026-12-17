@@ -1,6 +1,16 @@
 import GhosttyTheme
 import SwiftUI
 
+enum CursorShader {
+  static let groups = [
+    (title: "Trails", effects: ["warp", "sweep", "comet"]),
+    (title: "Blaze", effects: ["blaze", "blaze_tapered", "blaze_no_trail"]),
+    (title: "Colors", effects: ["rainbow", "gradient", "frozen"]),
+  ]
+  static let enabled = Preference("terminal.cursor.shaders", "Cursor shaders", "false")
+  static let effect = Preference("terminal.cursor.shader", "Cursor shader", "warp", groups.flatMap(\.effects))
+}
+
 struct Preference: Identifiable {
   let id, title, initial: String
   var options: [String] = []
@@ -27,6 +37,7 @@ struct Preference: Identifiable {
   func choiceTitle(_ value: String) -> String {
     if id == AppearanceMode.key, let mode = AppearanceMode(rawValue: value) { return mode.title }
     switch (id, value) {
+    case ("terminal.cursor.shader", _): return settingTitle(value).capitalized
     case ("terminal.links.custom_schemes", "always"): return "Always Open"
     case ("terminal.links.custom_schemes", "never"): return "Never Open"
     case ("terminal.keyboard.option", "automatic"): return "Automatic (by keyboard layout)"
@@ -45,18 +56,12 @@ let preferences = [
   Preference("terminal.colors.palette", "Force theme palette for text", "false"),
   Preference(
     "terminal.cursor.blink", "Blink speed", "normal", ["off", "slow", "normal", "fast", "custom"]),
-  Preference("terminal.cursor.interval", "Blink interval (ms)", "500", [], 100...2000),
-  Preference("terminal.cursor.thickness", "Adjust thickness", "1", [], 0...8),
+  Preference(CursorTiming.key, "Blink interval", "500", [], CursorTiming.limits),
+  Preference(CursorStroke.key, "Adjust thickness", CursorStroke.text(CursorStroke.standard)),
   Preference("terminal.cursor.corners", "Rounded corners", "false"),
   Preference("terminal.cursor.smooth", "Smooth movement", "false"),
   Preference("terminal.cursor.force", "Force style", "false"),
-  Preference("terminal.cursor.shaders", "Cursor shaders", "false"),
-  Preference(
-    "terminal.cursor.shader", "Cursor shader", "warp",
-    [
-      "warp", "sweep", "comet", "blaze", "blaze_tapered", "blaze_no_trail", "rainbow", "gradient",
-      "frozen",
-    ]),
+  CursorShader.enabled, CursorShader.effect,
   Preference(
     "terminal.links.custom_schemes", "Links that open apps", "ask", ["ask", "always", "never"]),
   Preference("terminal.scrolling.smooth", "Smooth scrolling", "false"),
@@ -216,6 +221,20 @@ let preferences = [
 let settingsPreferences = preferences + [ClipboardReadAccess.preference, Preference.animateBlocked]
 
 extension Workspace {
+  // The menu combines two independent client actions. Off retains the effect
+  // so a later toggle from a shortcut or Lua can restore it.
+  var cursorShaderSelection: String {
+    get { enabled(CursorShader.enabled.id) ? option(CursorShader.effect.id) : "off" }
+    set {
+      if newValue == "off" {
+        setPreference(CursorShader.enabled, "false")
+      } else if CursorShader.effect.options.contains(newValue) {
+        prefs[CursorShader.enabled.id] = "true"
+        setPreference(CursorShader.effect, newValue)
+      }
+    }
+  }
+
   // Client labels have a 64-byte wire limit, unlike session and tab titles.
   // Keep spaces while editing and never split a composed character.
   static func clientLabelText(_ value: String) -> String {
@@ -248,6 +267,11 @@ extension Workspace {
     // A saved value from an older build can otherwise abort Rex's initial subscription.
     if key == "general.client.label" { return Self.clientLabelText(prefs[key] ?? "") }
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
+    if key == CursorStroke.key { return CursorStroke.text(cursorThickness) }
+    if key == CursorTiming.key {
+      let preset = CursorTiming.presets[option("terminal.cursor.blink")]
+      return String(preset ?? CursorTiming.milliseconds(Double(prefs[key] ?? "") ?? 500))
+    }
     if isQuick {
       if key == "interface.panes.headers" { return quick("toolbar") }
       if key == "interface.panes.density" && quick("style") == "custom" { return quick("density") }
@@ -318,9 +342,19 @@ extension Workspace {
 
   func setPreference(_ item: Preference, _ input: String) {
     let key = item.id
-    let value = key == "general.client.label" ? Self.clientLabelText(input) : input
+    var value = key == "general.client.label" ? Self.clientLabelText(input) : input
+    switch key {
+    case CursorStroke.key:
+      value = CursorStroke.text(CursorStroke.width(input))
+    case CursorTiming.key:
+      value = String(CursorTiming.milliseconds(Double(input) ?? 500))
+      prefs["terminal.cursor.blink"] = "custom"
+    case "terminal.cursor.blink":
+      // Custom starts at the current preset, including zero when blinking is off.
+      prefs[CursorTiming.key] = CursorTiming.presets[input].map(String.init) ?? option(CursorTiming.key)
+    default: break
+    }
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
-    if key == "terminal.cursor.shader" { prefs["terminal.cursor.shaders"] = "true" }
     UserDefaults.standard.set(prefs, forKey: "preferences")
     if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
       AppPresence.shared.apply()
@@ -368,20 +402,28 @@ extension Workspace {
       setPreference(item, ["true", "false"].contains(value) ? value : String(current != "true"))
       return
     }
-    if let range = item.limits {
+    if item.limits != nil || item.id == CursorStroke.key {
       if item.id == SidebarGrid.key && args["reset"] as? Bool == true {
         setPreference(item, "")
         return
       }
       if args["reset"] as? Bool == true { value = item.initial }
-      var n = max(-1_000_000, min(1_000_000, Int(value) ?? Int(current) ?? 0))
-      if let amount = args["increase"] as? NSNumber { n += min(1000, max(0, amount.intValue)) }
-      if let amount = args["decrease"] as? NSNumber { n -= min(1000, max(0, amount.intValue)) }
       if args.isEmpty {
         input(item.title, value: current) { self.change(item, ["value": $0]) }
         return
       }
-      setPreference(item, String(min(range.upperBound, max(range.lowerBound, n))))
+      if item.id == CursorStroke.key || item.id == CursorTiming.key {
+        let step = item.id == CursorStroke.key ? CursorStroke.step : Double(CursorTiming.step)
+        let start = Double(value) ?? Double(current) ?? 0
+        let delta = (ClientActions.number(args, "increase") ?? 0)
+          - (ClientActions.number(args, "decrease") ?? 0)
+        setPreference(item, String(start + delta * step))
+      } else if let range = item.limits {
+        var n = max(-1_000_000, min(1_000_000, Int(value) ?? Int(current) ?? 0))
+        if let amount = args["increase"] as? NSNumber { n += min(1000, max(0, amount.intValue)) }
+        if let amount = args["decrease"] as? NSNumber { n -= min(1000, max(0, amount.intValue)) }
+        setPreference(item, String(min(range.upperBound, max(range.lowerBound, n))))
+      }
       return
     }
     if !item.options.isEmpty {
@@ -413,7 +455,9 @@ struct PreferenceRow: View {
   let item: Preference
   var body: some View {
     let value = Binding<String>(get: { ws.option(item.id) }, set: { ws.setPreference(item, $0) })
-    if item.toggle {
+    if CursorControl.supports(item.id) {
+      LabeledContent(item.title) { CursorControl(ws: ws, item: item) }
+    } else if item.toggle {
       Toggle(
         item.title,
         isOn: Binding(get: { ws.enabled(item.id) }, set: { ws.setPreference(item, String($0)) }))
