@@ -263,6 +263,35 @@ import Testing
   #expect(b.selected == "界a界")
 }
 
+@Test func copyUnicodeGridMatchesTerminalWidths() {
+  // Cursor positions measured with Ghostty, including sequences whose base
+  // width changes when a presentation selector or a vowel sign follows it.
+  let samples: [(String, Int)] = [
+    ("⏰\u{fe0e}", 1), ("⏰", 2), ("☕\u{fe0e}", 1), ("☕️", 2),
+    ("क्‍ष", 2), ("कि", 2), ("स्त्री", 2), ("நி", 2), ("กิ", 1),
+    ("1\u{20e3}", 1), ("1️⃣", 2), ("e\u{301}", 1), ("🇯🇵", 2),
+    ("👩🏽‍💻", 2), ("☝🏽", 2), ("日\u{fe0e}", 2), ("a\u{fe0f}", 1),
+  ]
+  for (text, cells) in samples {
+    let line = ">" + text + "$"
+    var b = CopyBuffer(line, columns: cells + 1)
+    #expect(b.lines == [">" + text, "$"])
+    b.move("history_top")
+    b.move("right")
+    b.toggle("block")
+    #expect(b.selectedCells(0) == 1..<(1 + cells), "\(text)")
+    #expect(b.selected == text)
+    b.resize(columns: 20, rows: 10)
+    b.move("right")
+    #expect(b.column(b.cursor) == cells + 1, "\(text)")
+    #expect(VisibleLinks.location(in: line, row: 0, column: cells + 1, columns: 20)
+      == text.utf16.count + 1, "\(text)")
+    var screen = CanvasScreen()
+    screen.read(">" + text + "\u{1b}[32m$")
+    #expect(screen.runs.last?.x == cells + 1, "\(text)")
+  }
+}
+
 @Test func copyResizePreservesReversedSelectionAndHardBreaks() {
   var b = CopyBuffer("head\r\n012界👩‍💻e\u{301}z\n\nabcdef\n", columns: 20)
   b.move("history_top")

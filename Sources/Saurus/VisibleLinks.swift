@@ -41,28 +41,6 @@ struct LinkSelection: Equatable {
   var underPointer: PreviewLink?
 }
 
-// Pointer hit testing, copy-mode wrapping and rectangular selection all
-// measure columns in terminal cells, independent of the Swift string index.
-enum TerminalCells {
-  private static let wide = try! NSRegularExpression(
-    pattern: #"[\p{ea=W}\p{ea=F}\p{Emoji_Presentation}\uFE0F]"#)
-
-  static func width(_ character: Character) -> Int {
-    guard !character.isASCII else { return 1 }
-    let range = NSRange(location: 0, length: character.utf16.count)
-    return wide.firstMatch(in: String(character), range: range) == nil ? 1 : 2
-  }
-
-  static func index(_ line: String, at cell: Int) -> Int {
-    var x = 0
-    for (i, character) in line.enumerated() {
-      x += width(character)
-      if x > cell { return i }
-    }
-    return line.count
-  }
-}
-
 enum VisibleLinks {
   struct Candidate: Equatable {
     let link: PreviewLink
