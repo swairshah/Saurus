@@ -193,6 +193,11 @@ import Testing
   }
   let grid = try #require(surface.state.surfaceSize)
   let view = try #require(surface.state.attachedPlatformView)
+  #expect(surface.state.configuration.resizeThrottleMilliseconds == 0)
+  ws.prefs["terminal.resizing.smooth"] = "false"
+  ws.updateAppearance()
+  #expect(surface.state.configuration.resizeThrottleMilliseconds == 32)
+  ws.prefs["terminal.resizing.smooth"] = nil
   ws.size = 24
   ws.dark = true
   ws.nightTheme = "Abyssal Trench"
@@ -203,6 +208,7 @@ import Testing
   try await wait("larger glyphs") {
     (surface.state.surfaceSize?.cellHeightPixels ?? 0) > grid.cellHeightPixels
   }
+  #expect(surface.state.configuration.resizeThrottleMilliseconds == 0)
   try await wait("dark background") {
     surface.state.backgroundColor == TerminalColor(red: 6, green: 16, blue: 26)
   }

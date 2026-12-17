@@ -74,7 +74,7 @@ let preferences = [
   Preference(
     "terminal.links.custom_schemes", "Links that open apps", "ask", ["ask", "always", "never"]),
   Preference("terminal.scrolling.smooth", "Smooth scrolling", "false"),
-  Preference("terminal.resizing.smooth", "Smooth terminal resizing", "false"),
+  Preference("terminal.resizing.smooth", "Smooth terminal resizing", "true"),
   Preference("terminal.selection.play_animation_on_copy", "Play animation on copy", "true"),
   Preference(
     "interface.pane_padding.color", "Fill with program colors", "automatic",
