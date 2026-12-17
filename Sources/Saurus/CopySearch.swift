@@ -35,9 +35,11 @@ struct CopyMatches: Sendable {
         guard !found.isEmpty else { break }
         // Case folding can change the character count (e.g. ß and ss).
         let column = offset + line.distance(from: start, to: found.lowerBound)
-        offset = column + line.distance(from: found.lowerBound, to: found.upperBound)
-        hits.append(Hit(start: Point(row: row, col: column), end: offset))
-        start = found.upperBound
+        let end = column + line.distance(from: found.lowerBound, to: found.upperBound)
+        hits.append(Hit(start: Point(row: row, col: column), end: end))
+        // The next occurrence may begin inside this one ("ana" in "banana").
+        start = line.index(after: found.lowerBound)
+        offset = column + 1
       }
     }
   }

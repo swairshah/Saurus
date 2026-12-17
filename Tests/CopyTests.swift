@@ -390,3 +390,24 @@ import Testing
   #expect(folded.ranges(from: .init(row: 3, col: 0), length: 20) == [0..<6])
   #expect(folded.ranges(from: .init(row: 4, col: 0), length: 20) == [0..<7])
 }
+
+@Test func copyFindOverlappingBlockSelection() {
+  var b = CopyBuffer("Releases\nAlpha\nRuby before ruby, and RUBY.\nTwo types of fruit banana")
+  b.move("history_top")
+  b.toggle("block")
+  b.move("down")
+  b.move("right", 2)
+  b.beginSearch(backward: false)
+  let hits = CopyMatches("ana", in: b.source)
+  #expect(hits.count == 2)
+  b.previewSearch(hits, at: 1)
+  #expect(b.searchRanges(3) == [20..<23, 22..<25])
+  #expect(b.cursor == .init(row: 3, col: 22))
+  b.finishSearch(accept: true)
+  #expect(b.cursor == .init(row: 3, col: 20))
+  #expect(b.selected.hasSuffix("fruit ba"))
+  let next = b.search()
+  #expect(next && b.cursor == .init(row: 3, col: 22))
+  let back = b.search(opposite: true)
+  #expect(back && b.cursor == .init(row: 3, col: 20))
+}

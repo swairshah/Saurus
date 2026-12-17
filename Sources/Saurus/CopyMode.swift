@@ -354,6 +354,9 @@ struct CopyBuffer {
   mutating func finishSearch(accept: Bool) {
     guard let search = preview else { return }
     if accept, let matches = search.matches, matches.count > 0 {
+      // The field's arrows browse highlights. Return applies the copy
+      // motion from the original cursor, even after browsing other hits.
+      previewSearch(matches)
       acceptedMatches = matches
       query = matches.query
       backward = search.backward
