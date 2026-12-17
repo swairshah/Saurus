@@ -109,6 +109,34 @@ The largest improvement was in typing during a transfer. Saurus still took longe
 
 The [Ghostty viewport check](../Tests/RemoteTerminalTests.swift) uses a hidden native Mac window on a separate 120 ms relay. For 20,000 lines, the last prompt appeared in the viewport text 369 ms after selection on Rex Server and 227 ms on Saurus Server. The test then pasted `next` and saw exactly one echo at 496 ms and 368 ms from selection, respectively. These checks exclude physical keyboard, display and real network latency.
 
+### Reading history during window layout
+
+Rex started transferring history before its window finished sizing the new terminal. Saurus waited for AppKit to lay out the pane and Ghostty to confirm the grid. Opening a socket earlier still left the sender waiting for buffer space after roughly 64 KiB on this Mac.
+
+The local Rex adapter now starts reading a selected single-pane terminal while the window lays it out. It stops at the end of the snapshot or after the message that crosses 4 MiB. The normal reader continues at the same record, including any live bytes at the end of a message. Selection alone cannot resize the PTY or take it from another viewer. A different selection cancels the pending connection. Split panes, parked tabs and direct HTTP and HTTPS connections keep their existing paths.
+
+If the measurement arrives before the ticket, the adapter waits for the grid and ownership replies before requesting a snapshot. This matters on forwarded sockets. With another viewer on a 143×36 grid and a 170 ms simulated round trip, requesting the snapshot too early took 815 ms to show a 106×34 full-screen program. Waiting for the new grid took 609 and 630 ms in two runs, with the header, scrolling region and cursor intact.
+
+The updated [packaged comparison](../scripts/check_remote_history.py) timestamps both thresholds at the relay and uses the same 20,000-line job and 55 ms key delay as above. Each row reports the median of three switches in milliseconds. The earlier comparison polled for the first threshold every millisecond.
+
+| Client on Rex Server build 2440 | Added RTT | First 100 KiB | First MiB | Key to shell |
+| --- | ---: | ---: | ---: | ---: |
+| Saurus `ea123dc` | 0 | 57.4 | 61.1 | 0.8 |
+| Saurus `c6b0509` | 0 | 5.8 | 14.0 | 0.9 |
+| Rex | 0 | 8.7 | 14.0 | 1.2 |
+| Saurus `ea123dc` | 120 | 329.2 | 329.5 | 134.6 |
+| Saurus `c6b0509` | 120 | 312.5 | 312.8 | 129.4 |
+| Rex | 120 | 383.7 | 384.0 | 126.6 |
+
+Transferring history faster had a smaller effect on the time until the prompt appeared. The [native view test](../Tests/RemoteTerminalTests.swift) alternated helpers on a local Rex socket. Each case used a fresh session. The table shows median time from selection to visible text in Ghostty and to the subsequent echo, in milliseconds over three trials. The test samples the viewport every 5 ms, so the difference when switching from a running terminal is too small to establish a visible speedup. This test does not measure Rex’s renderer or physical display latency.
+
+| Saurus helper | First prompt | First echo | Prompt after switching | Echo after switching |
+| --- | ---: | ---: | ---: | ---: |
+| `ea123dc` | 115.6 | 122.3 | 69.2 | 75.8 |
+| `c6b0509` | 102.6 | 109.2 | 66.0 | 73.8 |
+
+The [switch-away check](../scripts/check_remote_history.py) reads over a MiB from each of two new terminals before submitting a size. It verifies that the first connection closes, neither PTY changes size or owner during preparation, and the second connection carries the history, a character written during layout and a later key in order without duplicates. The [Go tests](../server/public_selection_test.go) also split a record across the read-ahead limit, check byte offsets for reconnects and hold a shared full-screen claim open.
+
 ## Typing on the first visit to a session
 
 The [first input test](../scripts/check_cold_input.py) switches to an existing session whose terminals have never been displayed by this client. It sends three characters to each pane while the display connections open. Each remote process records the time and terminal dimensions as it reads each character, then echoes it. Both processes and the helper run on the same Mac, using a common clock and a relay with a 120 ms round trip to Rex Server build 2440.
@@ -209,6 +237,7 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 python3 scripts/check_remote_startup.py --large --packaged
 python3 scripts/check_remote_latency.py
 python3 scripts/check_remote_history.py
+python3 scripts/check_remote_history.py --local-view --repeat 3
 python3 scripts/check_remote_history.py --desktop
 python3 scripts/check_remote_history.py --desktop --rtt-ms 120
 python3 scripts/check_cold_input.py --packaged --reference --native
@@ -217,4 +246,4 @@ python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_floating.py
 ```
 
-To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py` or `check_cold_input.py`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
+To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py`, `check_cold_input.py` or `check_remote_history.py --local-view`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
