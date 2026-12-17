@@ -237,6 +237,32 @@ final class HelperDiagnostics {
   }
 }
 
+// A history snapshot can span hundreds of pipe reads. Search only the
+// new bytes and keep just the incomplete line between reads.
+struct BridgeLines {
+  private var partial = Data()
+
+  mutating func read(_ chunk: Data, receive: (Data) -> Void) {
+    chunk.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+      guard let base = bytes.baseAddress else { return }
+      var start = 0
+      while start < bytes.count, let newline = memchr(base + start, 10, bytes.count - start) {
+        let end = base.distance(to: newline)
+        let line = chunk[(chunk.startIndex + start)..<(chunk.startIndex + end)]
+        if partial.isEmpty {
+          receive(line)
+        } else {
+          partial.append(line)
+          receive(partial)
+          partial = Data()
+        }
+        start = end + 1
+      }
+      if start < bytes.count { partial.append(chunk.suffix(bytes.count - start)) }
+    }
+  }
+}
+
 final class Bridge: @unchecked Sendable {
   // Readers drain independently of the main queue. At quit the app can
   // wait for all helpers together, even if a window just disappeared.
@@ -305,15 +331,13 @@ final class Bridge: @unchecked Sendable {
     let diagnostics = HelperDiagnostics(errors)
     let readers = recovery ? Self.desktopReaders : nil
     DispatchQueue.global(qos: .userInitiated).async(group: readers) {
-      var buffer = Data()
+      var lines = BridgeLines()
       var first = true
       var awaitingHandshake = recovery
       while true {
         let chunk = stdout.availableData
         if chunk.isEmpty { break }
-        buffer.append(chunk)
-        while let i = buffer.firstIndex(of: 10) {
-          let line = buffer[..<i]
+        lines.read(chunk) { line in
           if let msg = try? JSONSerialization.jsonObject(with: line) as? Object {
             // Recovery belongs to this app and its helper. It is never a
             // traffic event or a server action, even when recording is on.
@@ -330,7 +354,6 @@ final class Bridge: @unchecked Sendable {
             }
             awaitingHandshake = false
           }
-          buffer.removeSubrange(...i)
         }
       }
       diagnostics.onFinish { issue in

@@ -801,3 +801,53 @@ struct TestPaneWindow: View {
   #expect(left.session.readViewportText()?.contains("echo-testacd") == false)
   #expect(ws.notice.isEmpty)
 }
+
+// check_remote_history.py uses the direct reader first, then mounts the
+// same terminal through a delayed socket to include actual Ghostty parsing.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_HISTORY_VIEW"] != nil))
+@MainActor func largeHistoryViewport() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Host("history", "Lab", try #require(env["SAURUS_HISTORY_VIEW"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func wait(_ step: String, _ check: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(15)
+    while !check() {
+      guard ContinuousClock.now < deadline else {
+        throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+      }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+  ws.connect(h)
+  try await wait("history host") { h.connected && h.session?.tab != nil }
+  let start = ContinuousClock.now
+  ws.select(h, try #require(h.session?.tab))
+  let id = try #require(ws.block?.id)
+  let pane = try #require(h.surfaces[id])
+  func screen() -> String { pane.session.readViewportText() ?? "" }
+  try await wait("history viewport") { screen().contains("LASTLOG>X") }
+  let display = start.duration(to: .now)
+  try #require(pane.state.paste(text: "next"))
+  try await wait("echo") { screen().contains("LASTLOG>Xnext") }
+  let echo = start.duration(to: .now)
+  #expect(screen().components(separatedBy: "LASTLOG>").count == 2)
+  #expect(screen().components(separatedBy: "next").count == 2)
+  #expect(ws.notice.isEmpty)
+  print("History viewport \(display), echo \(echo)")
+}
