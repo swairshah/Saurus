@@ -154,6 +154,16 @@ The helper now sends the new terminal sizes and ownership requests before the ke
 
 In a separate packaged Saurus run, the test selected each of four previously unopened sessions on a saved host and sent a scripted key 70 ms after selection returned. The time from the key command to the remote read was 192, 173, 177 and 168 ms before the change and 63, 62, 64 and 63 ms after it. This excludes physical keyboard and display latency. An isolated Rex Mac client also delivered each key once to the intended terminal. Its automation commands went through the delayed primary connection, so the timings are not directly comparable.
 
+## Switching tabs while another client controls the shell
+
+The [tab comparison](../scripts/check_tab_handoff.py) ran Rex build 2441 and Saurus against private copies of both servers on one Mac. A second viewer took control at 141×43 before each selection. In the original Saurus build, the shell still saw 141×43 when it read the next key. After the fix, both apps used 167×48 for the single pane and 81×48 for each pane of a two-way split in the test window. The dimensions depend on the window and font.
+
+Restoring a window and selecting the same shell tab again both left control with the other viewer. Switching tabs took control of the visible panes once the app had measured their size. The test checked hidden panes too. Rex received each key after the ownership check. Saurus received it immediately after the selection command, both locally and on a saved host with a simulated 120 ms round trip. The test logged all ten keys in the expected terminals in each configuration.
+
+A retained Ghostty view can already have a valid size when AppKit puts it back in the window. Saurus now delivers queued input when the view reattaches, even if there is no new resize callback. The [rapid switching test](../scripts/check_cold_input.py) also holds back replies during three successive returns to terminals that a second viewer has resized. In four runs of the packaged helper with 120 ms simulated round-trip delay, the remote processes read all 12 keys once at the correct size, 61–71 ms after dispatch. Replies were still paused when the processes read the keys. The last echo reached the helper in 322–400 ms including the wait for replies.
+
+The [full-screen comparison](../scripts/check_shared_handoff.py) also checked five returns to a running program on a private Rex Server with 60 ms simulated round-trip delay. Previously a stale ownership reply could cause Saurus to reopen a display that had already resized. One such return transferred 5,462 bytes. Across three runs after the fix, Saurus kept the original connections on all 15 returns. Unchanged dimensions required zero display bytes. In the final side-by-side run, each 11-column change transferred 165 bytes in each app. These counts cover incoming terminal data only. They exclude control traffic and do not measure the time until pixels appear on screen.
+
 ## Typing when returning to a full-screen session
 
 The [native Mac test](../Tests/RemoteTerminalTests.swift) alternates between two existing sessions running on the alternate screen, the terminal mode used by many editors and coding agents. It types a different character on each return, in the same event loop turn as the selection. The test checks the text in the original Ghostty view and the [test driver](../scripts/check_cold_input.py) verifies what each remote process read.
@@ -291,6 +301,8 @@ python3 scripts/check_remote_history.py --local-view --repeat 3
 python3 scripts/check_remote_history.py --desktop
 python3 scripts/check_remote_history.py --desktop --rtt-ms 120
 python3 scripts/check_cold_input.py --packaged --reference --native
+python3 scripts/check_tab_handoff.py
+python3 scripts/check_shared_handoff.py --desktop
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_remote_tab_close.py --reference

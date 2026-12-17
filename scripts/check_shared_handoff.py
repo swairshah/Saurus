@@ -87,7 +87,8 @@ def packaged(reference, rtt=.06):
         windows = json.loads(lab("session", "inspect", sid, "--json"))["windows"]
         first, second = windows
         bid = first["focused_block_id"]
-        client = stack.enter_context(desktop(local, reference, relay_pids=meter))
+        client = stack.enter_context(desktop(
+            local, reference, relay_pids=meter, fresh=reference, test_actions=reference))
 
         def select(window):
             local("-C", client, "do", "session.select", "session_id=" + sid,
