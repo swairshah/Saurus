@@ -41,21 +41,44 @@ func (d *publicDesktop) trackEmptySession(sid string, view M, closed map[string]
 // session after closing its window would also release its hidden PTYs.
 func (d *publicDesktop) closeLastTab(method string, p M) (M, error) {
 	sid := str(p, "session_id")
-	fallback := func() (M, error) {
-		if method == "saurus.close_empty_session" {
+	automatic := method == "saurus.close_empty_session"
+	if automatic {
+		if revision, ok := d.emptied[sid]; !ok || revision != num(p, "revision", -2) {
 			return M{}, nil
 		}
-		// Another client added a tab. Close only the original target.
-		return d.request(method, p)
 	}
-	if sid == "" || !d.attached[sid] {
-		return fallback()
-	}
-	if method == "saurus.close_empty_session" {
-		if revision, ok := d.emptied[sid]; !ok || revision != num(p, "revision", -2) {
-			return fallback()
+	if sid != "" && d.attached[sid] {
+		// A concurrent edit may add a sibling tab, or a pane inside
+		// the reviewed tab. Recheck once before deciding what to close.
+		for attempt := 0; attempt < 2; attempt++ {
+			action, changed, err := d.inspectClose(method, p)
+			if err != nil {
+				return nil, err
+			}
+			if changed && !automatic {
+				continue
+			}
+			if action == "session.destroy" {
+				return d.call(action, fields(p, "session_id undoable_for_secs"))
+			}
+			if action == method {
+				return d.request(method, p)
+			}
+			break
 		}
 	}
+	if automatic {
+		return M{}, nil
+	}
+	return nil, closeSelectionConflict()
+}
+
+func closeSelectionConflict() error {
+	return &requestError{"conflict", "The tab changed. Review it before closing it again.", 409}
+}
+
+func (d *publicDesktop) inspectClose(method string, p M) (string, bool, error) {
+	sid := str(p, "session_id")
 	// session.view omits detached blocks. Check both public views in a
 	// single round trip and reject a layout change during that inspection.
 	var batch controlBatch
@@ -76,61 +99,82 @@ func (d *publicDesktop) closeLastTab(method string, p M) (M, error) {
 		d.revisions[sid] = true
 	}
 	d.mu.Unlock()
-	if err != nil {
-		return nil, err
+	if err != nil || changed {
+		return "", changed, err
 	}
-	if changed || view.err != nil || blocks.err != nil || !coversSession(method, p, view.result, blocks.result) {
-		return fallback()
+	if view.err != nil || blocks.err != nil {
+		return "", false, nil
 	}
-	return d.call("session.destroy", fields(p, "session_id undoable_for_secs"))
+	return reviewedClose(method, p, view.result, blocks.result), false, nil
 }
 
-func coversSession(method string, p, view, inventory M) bool {
+// A new sibling narrows a close to the original target. A new split
+// inside that target invalidates a whole-tab close, since it would also
+// terminate a process the user never reviewed.
+func reviewedClose(method string, p, view, inventory M) string {
 	if sid := str(p, "session_id"); sid == "" || str(view, "session_id") != sid {
-		return false
+		return ""
 	}
 	blocks, ok := inventory["blocks"].([]any)
 	if !ok {
-		return false
+		return ""
 	}
 	windows, ok := view["windows"].([]any)
 	if !ok && view["windows"] != nil {
-		return false
+		return ""
 	}
 	if method == "saurus.close_empty_session" {
 		revision := num(p, "revision", -1)
-		return len(blocks) == 0 && len(windows) == 0 &&
-			revision >= 0 && revision == num(view, "revision", -2)
-	}
-	if method != "session.close_window" && method != "block.close" {
-		return false
+		if len(blocks) == 0 && len(windows) == 0 && revision >= 0 && revision == num(view, "revision", -2) {
+			return "session.destroy"
+		}
+		return ""
 	}
 	expected := list(p, "last_tab_blocks")
-	if len(windows) != 1 || len(expected) == 0 || len(expected) != len(blocks) {
-		return false
-	}
-	window, _ := windows[0].(M)
-	wid := str(window, "window_id")
-	if wid == "" || method == "session.close_window" && str(p, "window_id") != wid {
-		return false
+	if len(expected) == 0 || (method != "session.close_window" && method != "block.close") {
+		return ""
 	}
 	ids := make(map[string]bool, len(expected))
 	for _, id := range expected {
 		bid, ok := id.(string)
 		if !ok || bid == "" || ids[bid] {
-			return false
+			return ""
 		}
 		ids[bid] = true
 	}
-	if method == "block.close" && (len(ids) != 1 || !ids[str(p, "block_id")]) {
-		return false
+	wid := str(p, "window_id")
+	if method == "block.close" {
+		bid := str(p, "block_id")
+		if len(ids) != 1 || !ids[bid] {
+			return ""
+		}
+		wid = str(findRow(inventory, "blocks", "block_id", bid), "window_id")
+	}
+	if wid == "" || findRow(view, "windows", "window_id", wid) == nil {
+		return ""
 	}
 	for _, item := range blocks {
 		b, ok := item.(M)
-		if !ok || str(b, "placement") != "placed" || str(b, "window_id") != wid || !ids[str(b, "block_id")] {
-			return false
+		if !ok {
+			return ""
 		}
-		delete(ids, str(b, "block_id"))
+		if str(b, "window_id") != wid {
+			continue
+		}
+		bid := str(b, "block_id")
+		if method == "block.close" && bid != str(p, "block_id") {
+			continue
+		}
+		if str(b, "placement") != "placed" || !ids[bid] {
+			return ""
+		}
+		delete(ids, bid)
 	}
-	return true
+	if len(ids) != 0 {
+		return ""
+	}
+	if len(windows) == 1 && len(expected) == len(blocks) {
+		return "session.destroy"
+	}
+	return method
 }

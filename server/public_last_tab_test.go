@@ -49,6 +49,9 @@ func TestDetachedTerminalSurvivesEmptyWindowCleanup(t *testing.T) {
 
 func TestPublicCloseOnlyCoversReviewedBlocks(t *testing.T) {
 	const closeEmpty = "saurus.close_empty_session"
+	coversSession := func(method string, p, view, inventory M) bool {
+		return reviewedClose(method, p, view, inventory) == "session.destroy"
+	}
 	p := M{"session_id": "s", "revision": float64(7)}
 	view := M{"session_id": "s", "revision": float64(7)}
 	empty := M{"blocks": []any{}}
@@ -78,6 +81,12 @@ func TestPublicCloseOnlyCoversReviewedBlocks(t *testing.T) {
 	if !coversSession("session.close_window", p, view, blocks) || coversSession("block.close", p, view, blocks) {
 		t.Fatal("a pane close covered a split")
 	}
+	p["last_tab_blocks"] = []any{"a"}
+	if reviewedClose("session.close_window", p, view, blocks) != "" ||
+		reviewedClose("block.close", p, view, blocks) != "block.close" {
+		t.Fatal("a new split should prevent closing its window but allow closing just the reviewed pane")
+	}
+	p["last_tab_blocks"] = []any{"a", "b"}
 	for _, key := range []string{"placement", "window_id", "block_id"} {
 		was := b[key]
 		b[key] = "changed"
@@ -174,6 +183,16 @@ func TestPublicLastTabDuringRangeClose(t *testing.T) {
 				}}})
 			}
 			write(M{"type": "response", "id": first["id"], "payload": view})
+			if tc.edited {
+				first, second = read(), read()
+				if str(first, "method") != "session.view" || str(second, "method") != "session.list_blocks" {
+					t.Fatal("edited view was not rechecked")
+				}
+				sibling := M{"window_id": id("window"), "block_id": id("block"), "placement": "placed"}
+				view["windows"] = append(list(view, "windows"), M{"window_id": sibling["window_id"]})
+				write(M{"type": "response", "id": first["id"], "payload": view})
+				write(M{"type": "response", "id": second["id"], "payload": M{"blocks": []M{block, sibling}}})
+			}
 			req := read()
 			args := obj(req, "payload")
 			if str(args, "session_id") != sid || num(args, "undoable_for_secs", 0) != 30 || args["last_tab_blocks"] != nil {
@@ -194,5 +213,27 @@ func TestPublicLastTabDuringRangeClose(t *testing.T) {
 				t.Fatal("lost the pending desktop refresh")
 			}
 		})
+	}
+}
+
+func TestReviewedWindowRejectsUnexpectedSplit(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	f.call("saurus.subscribe", M{})
+	view := f.call("session.view", M{})
+	sid := str(view, "session_id")
+	wid := str(asMaps(view, "windows")[0], "window_id")
+	other := str(f.call("session.new_split", M{"anchor_id": bid, "layout": leaf("/bin/cat")}), "block_id")
+	params := M{"session_id": sid, "window_id": wid, "last_tab_blocks": []any{bid}}
+	if _, err := f.d.call(f.p, "session.close_window", params); err == nil {
+		t.Fatal("a reviewed close removed an unexpected split")
+	}
+	if len(asMaps(f.call("session.list_blocks", M{"session_id": sid}), "blocks")) != 2 {
+		t.Fatal("the two original processes should still be running")
+	}
+	params["last_tab_blocks"] = []any{other, bid}
+	f.call("session.close_window", params)
+	if len(list(f.call("session.list", M{}), "sessions")) != 0 {
+		t.Fatal("reviewing the new split did not allow the close")
 	}
 }

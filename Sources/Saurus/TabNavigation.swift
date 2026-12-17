@@ -91,7 +91,7 @@ extension Workspace {
       allowShell = true
     }
     let affected = Set(scope.blocks.map(\.id))
-    if h.usesPublicBridge, !keepsEmptySession, allowShell, !affected.isEmpty,
+    if !keepsEmptySession, allowShell, !affected.isEmpty,
       scope.session.tabs.allSatisfy({ tab in
         !tab.blocks.isEmpty && tab.blocks.allSatisfy {
           affected.contains($0.id) || h.closingBlocks.contains($0.id)
@@ -100,7 +100,7 @@ extension Workspace {
     {
       // Earlier closes in a range are queued before this one, even when
       // the session snapshot still contains those tabs. Only the final
-      // request may close the parent, and only after checking it on Rex.
+      // request may close the parent, after rechecking the live panes.
       args["session_id"] = scope.session.id
       args["last_tab_blocks"] = Array(affected)
     }

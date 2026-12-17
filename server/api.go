@@ -897,7 +897,17 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return done("window_label_changed")
 
 	case "session.close_window":
-		closed := d.closingBlocks(s, w.keys(), undo)
+		keys := w.keys()
+		if expected := list(p, "last_tab_blocks"); peer.gui && expected != nil {
+			// A new split may have arrived while the close was queued.
+			// Check the reviewed set under the same lock as the close.
+			if len(expected) != len(keys) || slices.ContainsFunc(keys, func(id string) bool {
+				return !slices.Contains(expected, any(id))
+			}) {
+				return nil, closeSelectionConflict()
+			}
+		}
+		closed := d.closingBlocks(s, keys, undo)
 		d.closeWindow(s, w, undo, keep)
 		d.afterClose(s, w, previousActive, closed)
 		ok["revision"] = s.Revision
