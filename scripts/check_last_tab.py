@@ -13,8 +13,10 @@ from reverse import bridge
 
 def check(server, reference):
     name = "Rex" if reference else "Saurus"
-    print(f"{name} on {'Rex' if server == REX else 'Saurus'} Server", flush=True)
     with endpoint(server) as lab:
+        revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
+        print(f"{name} on {'Saurus' if server == SAURUS else 'Rex'} Server API {revision}", flush=True)
+
         def new(label):
             row = json.loads(lab("new", label, "--json", "--shell=none", "--", "/bin/sh", "-i"))
             window = row["initial_windows"][0]
@@ -93,7 +95,9 @@ def check(server, reference):
                 before = pid(bid)
                 with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (peer, _):
                     peer("session.attach", session_id=sid)
-                    peer("session.close_window", session_id=sid, window_id=wid, undoable_for_secs=30)
+                    # This second client speaks the server's raw protocol.
+                    hold = dict(undoable=True) if revision < 33 else dict(undoable_for_secs=30)
+                    peer("session.close_window", session_id=sid, window_id=wid, **hold)
                     assert not windows(sid)
                     # Selecting a later creation ensures the observer has
                     # processed a snapshot containing the empty session.
@@ -218,8 +222,9 @@ def check_concurrent_split(server):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="also compare isolated Rex clients")
+    parser.add_argument("--rex-server", default=REX, help="launch this Rex server binary while keeping the current CLI")
     args = parser.parse_args()
-    for executable in (SAURUS, REX):
+    for executable in (SAURUS, args.rex_server):
         if args.reference:
             check(executable, True)
             check_others(executable, True)

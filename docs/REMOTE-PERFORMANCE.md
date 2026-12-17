@@ -354,6 +354,19 @@ The [reopen test](../scripts/check_reopen_input.py) used two tabs on Rex Server 
 
 The earlier Saurus build accepted `b` while the first tab still had focus. Saurus now waits for the server to identify the restored pane and for Ghostty to attach its view. A later manual selection cancels the pending input. The test checks where the bytes arrived and whether the original process survived. It does not measure when the display showed the echo.
 
+### Undo on two Rex Server versions
+
+Before the fix, the same test against API 31 timed out waiting for the original process. API 31 accepts a request containing `undoable_for_secs` but ignores the timer. Saurus now sends `undoable` through API 32 and uses seconds from API 33 onward. Rex for Mac build 2446 made this switch when an isolated test server advertised revision 33.
+
+The table shows one run per combination with a 120 ms simulated round trip, measured from requesting Undo Close to the first byte received by the restored process. The neighboring tab received only `a` and the original process received `sbc` in every run.
+
+| Rex Server API | Rex 2446, primary | Saurus, primary | Saurus, saved host |
+| --- | ---: | ---: | ---: |
+| 31 | 533 ms | 592 ms | 515 ms |
+| 41 | 533 ms | 599 ms | 525 ms |
+
+Saurus took 59–66 ms longer on the primary connection in these two samples. The saved host uses a local server for action dispatch. That changes how much of the simulated delay the test driver encounters. More runs are needed to estimate typical latency.
+
 ## Moving a selected group of tabs
 
 [The Mac workspace test](../scripts/check_remote_tab_moves.py) selected seven adjacent tabs out of nine, moved them in both directions, transferred them into a second session between two live terminals and moved them back. It then issued two opposite shortcuts without waiting for the first reply. The Mac immediately showed each new order. The measurements below include the wait for the server to confirm the layout, with 120 ms of simulated round-trip delay.
