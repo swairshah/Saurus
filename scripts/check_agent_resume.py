@@ -30,6 +30,11 @@ class Model(BaseHTTPRequestHandler):
         body = json.dumps(dict(type=name, **payload))
         self.wfile.write(f"event: {name}\ndata: {body}\n\n".encode())
 
+    def claude_content(self, data):
+        self.event("content_block_start", index=0, content_block=dict(type="text", text=""))
+        self.event("content_block_delta", index=0, delta=dict(type="text_delta", text=ANSWER))
+        return "end_turn"
+
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = data.get("messages", data.get("input", []))
@@ -50,10 +55,9 @@ class Model(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(message).encode())
                 return
             self.event("message_start", message=message)
-            self.event("content_block_start", index=0, content_block=dict(type="text", text=""))
-            self.event("content_block_delta", index=0, delta=dict(type="text_delta", text=ANSWER))
+            reason = self.claude_content(data)
             self.event("content_block_stop", index=0)
-            self.event("message_delta", delta=dict(stop_reason="end_turn", stop_sequence=None), usage=dict(output_tokens=5))
+            self.event("message_delta", delta=dict(stop_reason=reason, stop_sequence=None), usage=dict(output_tokens=5))
             self.event("message_stop")
         elif self.path == "/v1/chat/completions":
             for delta, reason in [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]:

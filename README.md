@@ -636,6 +636,8 @@ To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-
 
 With Pi 1.9.1 and Node available, run `python3 scripts/check_live_pi.py` to exercise the interactive agent against both servers using an isolated profile and a loopback model. Add `--live-pi` to the rex-stack integration test to check background recovery and a real Lua checkpoint. With Claude Code installed, add `--claude-mcp` to register rex-tui in a temporary home, read its pane over MCP and activate its button. This runs the local Claude CLI without a model request. Run `python3 scripts/check_rexd_background.py --desktop` after `swift test` to verify server restart, manual daemon ownership and the Mac settings controller.
 
+To test Claude Review, run `python3 scripts/check_claude_review.py /path/to/rex-stack` with a trusted checkout and Claude Code installed. A loopback model proposes two files in a temporary project. The test accepts the first edit, restarts the server and rejects the second. Add `--legacy` to exercise the older launcher.
+
 To check how rexd itself handles Saurus, run `python3 scripts/check_rexd_upstream.py /path/to/rexd` with a trusted checkout of [rexd 0.4.0](https://github.com/swairshah/rexd/tree/f5a20cd1f5d13d2f58f9948008e8f300c73ce5ad). This runs 19 of its integration tests against `dist/saurus` in temporary profiles. It skips tests that manage macOS login services.
 
 ### Built-in service panes
@@ -961,6 +963,8 @@ In source builds after 0.4.0, **Settings → Server → Session Restore** lists 
 - **Claude Code** — Open **Settings → Integrations** and install the Claude Code skill and hooks. In a new terminal, start Claude and send a message. The SessionStart hook tracks the active conversation, including changes after `/clear` or `/resume`. If Claude runs on another Saurus server, run `saurus skill setup --agent claude --dry-run` on that host to review the files, then omit `--dry-run` to install.
 - **Codex** — Recent builds can report a saved conversation directly. The Saurus SessionStart hook also supports agents that need it. Review any pending hooks in Codex with `/hooks`.
 - **Pi** — Start `pi` in a project directory and complete a turn. Saurus recognizes the managed Node launcher outside the project and its standard `pi --session UUID` report. Ephemeral sessions and custom launch options that change the report may leave you at a shell after restart.
+
+**Claude Review after a server restart.** If you start Claude with **⌘P then A** from Saurus’s rexd installation, the Claude Code SessionStart hook can restore the conversation and reconnect the floating review window. Install the hook on the machine running Claude. Keep rex-stack’s default `--review-all` setting and check **Settings → Server → Session Restore** before restarting. Recovery needs the installed launcher, the native Claude executable and a Lua rule that allows the review settings. It does not replay an unanswered permission prompt.
 
 The native agent path works without rexd. Keep the agent running if you want it to return. A deliberate exit clears its resume record. A resumed conversation uses the agent’s own saved history. Unsaved input and in-flight operations can be lost. The server checks the local hook’s process ancestry and the pane’s foreground program before accepting an ID. Native reports take precedence.
 
