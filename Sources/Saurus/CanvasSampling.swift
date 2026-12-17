@@ -7,7 +7,6 @@ final class CanvasSampler: ObservableObject {
   private var active = 0
   private var generation = 0
   private weak var server: Host?
-  private static let limit = 512 * 1024
 
   func stop() {
     generation += 1
@@ -58,109 +57,27 @@ final class CanvasSampler: ObservableObject {
     while active < 4, let id = queue.popLast() {
       active += 1
       request(id, "size", [:]) { sampler, size in
-        guard let size else {
+        guard let size, let host = sampler.server else {
           sampler.done()
           return
         }
-        let screen = CanvasScreen(size: size)
-        // Legacy servers include history in this reply, even with an area.
-        let budget = min(Self.limit, max(16 * 1024, screen.columns * screen.rows * 4))
-        sampler.request(
-          id, "format",
-          [
-            "area": screen.area, "format": "vt", "trim": false, "max_bytes": budget,
-          ]
-        ) { sampler, value in
-          guard let content = value?["content"] as? String else {
-            sampler.done()
-            return
+        var screen = CanvasScreen(size: size)
+        let budget = min(VTRead.limit, max(16 * 1024, screen.columns * screen.rows * 4))
+        let generation = sampler.generation
+        let read = VTRead(
+          host: host, block: id, region: VTRegion(rows: screen.rows),
+          current: { [weak sampler] in sampler?.generation == generation }
+        ) { [weak sampler] content in
+          guard let sampler else { return }
+          if let content {
+            screen.read(content)
+            if sampler.screens[id] != screen { sampler.screens[id] = screen }
           }
-          let count = content.utf8.count
-          if let total = value?["total"] as? Int, total > count {
-            guard let blob = value?["id"] as? Int else {
-              sampler.done()
-              return
-            }
-            sampler.readTail(id, screen, blob: blob, total: total, first: content)
-          } else {
-            sampler.publish(id, screen, content, partial: false)
-          }
+          sampler.done()
         }
+        read.start(["area": screen.area, "format": "vt", "trim": false, "max_bytes": budget])
       }
     }
-  }
-
-  private func readTail(
-    _ id: String, _ screen: CanvasScreen, blob: Int, total: Int, first: String
-  ) {
-    // A 64 KiB suffix fits in one 512 KiB reply even after JSON escaping.
-    // Keep the original first page for smaller captures. For a dense VT
-    // screen, expand the suffix once up to the renderer's byte limit.
-    let suffix = 64 * 1024
-    if total <= suffix {
-      page(id, screen, blob: blob, total: total, offset: first.utf8.count, prefix: first)
-      return
-    }
-    let args: Object = ["id": blob, "offset": total - suffix, "max_bytes": Self.limit]
-    request(id, "blob_read", args) { sampler, result in
-      var candidate = screen
-      if result?["id"] as? Int == blob, result?["total"] as? Int == total,
-        result?["eof"] as? Bool == true, let data = result?["data"] as? String,
-        candidate.readViewport(data, partial: true)
-      {
-        if sampler.screens[id] != candidate { sampler.screens[id] = candidate }
-        sampler.done()
-        return
-      }
-      let skip = max(0, total - Self.limit)
-      sampler.page(
-        id, screen, blob: blob, total: total, offset: skip == 0 ? first.utf8.count : skip,
-        prefix: skip == 0 ? first : "")
-    }
-  }
-
-  private func page(
-    _ id: String, _ screen: CanvasScreen, blob: Int, total: Int, offset: Int,
-    prefix: String, attempts: Int = 10
-  ) {
-    let args: Object = ["id": blob, "offset": offset, "max_bytes": Self.limit]
-    request(id, "blob_read", args) { sampler, page in
-      // Seek past a partial UTF-8 scalar before using byte offsets. Rex
-      // replaces invalid bytes, while Saurus rejects an unaligned offset.
-      let data = page?["data"] as? String
-      if prefix.isEmpty, offset < total - Self.limit + 3, attempts > 1,
-        data == nil || data?.hasPrefix("\u{FFFD}") == true
-      {
-        sampler.page(
-          id, screen, blob: blob, total: total, offset: offset + 1,
-          prefix: "", attempts: attempts - 1)
-        return
-      }
-      guard page?["id"] as? Int == blob, page?["total"] as? Int == total,
-        let data, !data.isEmpty, data.utf8.count <= total - offset
-      else {
-        sampler.done()
-        return
-      }
-      let next = offset + data.utf8.count
-      if next == total {
-        sampler.publish(id, screen, prefix + data, partial: total > Self.limit)
-      } else if attempts > 1 {
-        sampler.page(
-          id, screen, blob: blob, total: total, offset: next,
-          prefix: prefix + data, attempts: attempts - 1)
-      } else {
-        sampler.done()
-      }
-    }
-  }
-
-  private func publish(_ id: String, _ size: CanvasScreen, _ content: String, partial: Bool) {
-    var screen = size
-    if screen.readViewport(content, partial: partial), screens[id] != screen {
-      screens[id] = screen
-    }
-    done()
   }
 
   private func done() {

@@ -115,25 +115,6 @@ struct CanvasScreen: Equatable {
       cellRatio = min(1, max(0.25, CGFloat(w) / CGFloat(h)))
     }
   }
-  // Older Rex servers ignore the area argument and return the entire
-  // scrollback. VT format resets styles at row boundaries. Count from the
-  // bottom with blank lines intact so the card matches the terminal grid.
-  mutating func readViewport(_ content: String, partial: Bool = false) -> Bool {
-    let bytes = content.utf8
-    var remaining = rows
-    for i in bytes.indices.reversed() where bytes[i] == 10 {
-      remaining -= 1
-      if remaining == 0 {
-        read(String(decoding: bytes[bytes.index(after: i)...], as: UTF8.self))
-        return true
-      }
-    }
-    // A seek can land in a character or escape sequence on the first row.
-    guard !partial else { return false }
-    read(content)
-    return true
-  }
-
   mutating func read(_ content: String) {
     let bytes = Array(content.utf8.prefix(512 * 1024))
     var i = 0

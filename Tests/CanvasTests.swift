@@ -3,17 +3,16 @@ import Testing
 
 @testable import Saurus
 
-@Test func canvasViewportRetainsBlankRowsAndDropsHistory() {
+@Test func canvasViewportRetainsBlankRowsAndDropsHistory() throws {
   var screen = CanvasScreen(size: ["columns": 80, "rows": 4])
-  var complete = screen.readViewport("old\r\n\u{1b}[31mred\u{1b}[0m\r\n界\r\n\r\n")
-  #expect(complete)
+  let region = VTRegion(rows: screen.rows)
+  let full = "old\r\n\u{1b}[31mred\u{1b}[0m\r\n界\r\n\r\n"
+  screen.read(try #require(region.extract(full)))
   #expect(screen.runs.map(\.text) == ["red", "界"])
   #expect(screen.runs.map(\.y) == [0, 1])
   #expect(screen.runs.first?.style.ink == .index(1))
-  complete = screen.readViewport("cut\r\nshort", partial: true)
-  #expect(!complete)
-  complete = screen.readViewport("partial\n\n\n\nlast", partial: true)
-  #expect(complete)
+  #expect(region.extract("cut\r\nshort", part: .suffix) == nil)
+  screen.read(try #require(region.extract("partial\n\n\n\nlast", part: .suffix)))
   #expect(screen.runs.map(\.text) == ["last"])
   #expect(screen.runs.first?.y == 3)
 }
