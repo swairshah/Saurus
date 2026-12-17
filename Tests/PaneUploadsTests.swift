@@ -79,7 +79,10 @@ import Testing
     try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
   }
   queue.cancel(queue.items[0].id)
+  // A partial batch must not run a command intended for all four items.
+  try #require(ws.sendPaneKey(["key": "enter"]))
   ws.select(host, try #require(group("other")?.tab))
+  try #require(ws.sendPaneKey(["key": "g"]))
   try await wait("completion") { !queue.busy }
   #expect(queue.items.map(\.state) == [
     .canceled, .canceled, .saved(cwd + "/report [2]' 2.pdf"), .saved(cwd + "/Project 2"),
@@ -89,9 +92,22 @@ import Testing
   queue.dismiss()
   #expect(host.uploads.isEmpty)
   ws.select(host, tab)
+  // Two distinct drops into the same pane share the progress display,
+  // but each paste has its own position relative to typed input.
+  insertion.submit([source.appendingPathComponent("one")], toShell: true)
+  let ordered = try #require(host.uploads[pane.id])
+  let output = try #require(host.surfaces[pane.id]?.output)
+  output.send(host.bridge, pane.id, Data("a".utf8))
+  insertion.submit([source.appendingPathComponent("two")], toShell: true)
+  try #require(ws.sendPaneKey(["key": "b"]))
+  try #require(ws.sendPaneKey(["key": "enter"]))
+  try await wait("separate drops") { !ordered.busy }
+  #expect(ordered.items.map(\.state) == [.saved(cwd + "/one"), .saved(cwd + "/two")])
+  ordered.dismiss()
   insertion.submit([source.appendingPathComponent("Big file")], toShell: true)
   let moved = try #require(host.uploads[pane.id])
   try await wait("second transfer") { moved.items.first?.sent ?? 0 > 0 }
+  try #require(ws.sendPaneKey(["key": "enter"]))
   // The shell fixture handles this byte with a builtin cd during the stream.
   host.terminal("write", ["data": "!"], block: pane.id)
   try await wait("changed directory") { !moved.busy }

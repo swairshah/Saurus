@@ -8,6 +8,25 @@ extension Host {
     else { return nil }
     return group.tabs.lazy.flatMap(\.blocks).first { $0.id == block && !$0.exited }
   }
+
+  // Use the terminal's own paste mode. Acknowledgment gates subsequent
+  // typing, including Return, on the server accepting the entire paste.
+  func pasteQuotedPaths(
+    _ paths: [String], session: String, block: String, completion: @escaping (String?) -> Void
+  ) {
+    guard !paths.isEmpty, let bridge, dropPane(session: session, block: block) != nil else {
+      completion("The original pane is no longer connected.")
+      return
+    }
+    let token = UUID().uuidString
+    routes[token] = { response in
+      completion(response.object("error").text("message").nonempty)
+    }
+    let event: Object = ["type": "paste", "payload": ["text": paths.joined(separator: " ") + " "]]
+    bridge.send("block.event", [
+      "session_id": session, "block_id": block, "event": event,
+    ], id: token)
+  }
 }
 
 extension Block {
@@ -61,6 +80,7 @@ final class PaneUploads: ObservableObject {
   private let generation: UInt64
   let session, block, directory, address: String
   private var process: Process?
+  private var batch: (range: Range<Int>, input: PendingPaneInput)?
   @Published private var finished = false
   var busy: Bool { !finished }
   var failed: Bool { items.contains { if case .failed = $0.state { return true }; return false } }
@@ -82,13 +102,23 @@ final class PaneUploads: ObservableObject {
   var attached: Bool { pane != nil }
 
   func enqueue(_ urls: [URL]) {
-    guard attached, !finished else { return }
+    guard !urls.isEmpty, attached, !finished, let bridge = host?.bridge else { return }
     guard items.count + urls.count <= 128 else {
       ws?.show("Wait for uploads to finish before adding more files.")
       return
     }
+    // Share progress across drops without merging their pastes. Text typed
+    // between two drops must land between the two sets of paths.
+    let start = items.count
     items.append(contentsOf: urls.map { Item(url: $0) })
-    if process == nil { startNext() }
+    let range = start..<items.count
+    let input = bridge.holdInput(block)
+    input.onCancel = { [weak self] in self?.stop() }
+    input.runInOrder { [weak self] step in
+      guard let self, !self.finished else { step.finish(deliver: false); return }
+      self.batch = (range, step)
+      self.startNext()
+    }
   }
 
   func cancel(_ id: UUID) {
@@ -99,8 +129,11 @@ final class PaneUploads: ObservableObject {
   }
 
   func stop() {
+    guard !finished else { return }
     finished = true
     for item in items where item.pending { cancel(item.id) }
+    batch?.input.finish(deliver: false)
+    batch = nil
   }
 
   func dismiss() {
@@ -110,24 +143,23 @@ final class PaneUploads: ObservableObject {
   }
 
   private func startNext() {
-    guard !finished, let pane, let ws, let host else { stop(); return }
+    guard !finished, let batch, let pane, let ws, let host else { stop(); return }
     guard pane.acceptsShellDrop, pane.cwd == directory else {
       stop()
       ws.show("The shell or folder changed. No paths were inserted.")
       return
     }
-    guard let i = items.firstIndex(where: { $0.state == .waiting }) else {
-      finished = true
-      let paths = items.compactMap { item -> String? in
+    guard let i = batch.range.first(where: { items[$0].state == .waiting }) else {
+      let paths = items[batch.range].compactMap { item -> String? in
         if case .saved(let path) = item.state { return BrowserPath.quoted(path) }
         return nil
       }
-      if !paths.isEmpty {
-        host.terminal("write", ["data": paths.joined(separator: " ")], block: block)
-      }
-      if failed { ws.show("Some files couldn’t be uploaded. Check Uploads in the pane header.") }
-      if !failed {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.dismiss() }
+      if paths.isEmpty {
+        finishBatch(complete: false)
+      } else {
+        host.pasteQuotedPaths(paths, session: session, block: block) { [weak self] error in
+          self?.finishBatch(complete: paths.count == batch.range.count, error: error)
+        }
       }
       return
     }
@@ -169,6 +201,21 @@ final class PaneUploads: ObservableObject {
       let message = await diagnostic.value
       await self?.complete(i, path: job.terminationStatus == 0 ? path : nil, error: message)
     }
+  }
+
+  private func finishBatch(complete: Bool, error: String? = nil) {
+    guard let batch, !finished else { return }
+    self.batch = nil
+    if let error { ws?.show(error) }
+    else if failed { ws?.show("Some files couldn’t be uploaded. Check Uploads in the pane header.") }
+    let deliver = complete && error == nil && pane?.cwd == directory
+    if batch.range.upperBound == items.count || !deliver {
+      stop()
+      if !failed {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.dismiss() }
+      }
+    }
+    batch.input.finish(deliver: deliver)
   }
 
   private func update(_ i: Int, _ progress: Progress) {

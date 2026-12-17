@@ -178,7 +178,7 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       }
       return
     }
-    guard let ws = workspace, let (h, pane) = destination, let bridge = h.bridge,
+    guard let ws = workspace, let (h, pane) = destination, h.bridge != nil,
       input?.active != false
     else {
       removeExports()
@@ -200,10 +200,9 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
       // The local shell may see the path before its acknowledgment arrives.
       // Keep the file if the connection disappears in between.
       input?.onCancel = nil
-      let id = UUID().uuidString
-      h.routes[id] = { [self] response in
+      h.pasteQuotedPaths(quoted, session: session, block: block) { [self] error in
         guard input?.active == true else { return }
-        if let error = response.object("error").text("message").nonempty {
+        if let error {
           removeExports()
           workspace?.show(error)
           input?.finish(deliver: false)
@@ -211,10 +210,6 @@ final class Insertion: NSObject, PHPickerViewControllerDelegate {
           input?.finish(deliver: destination != nil)
         }
       }
-      bridge.send("block.event", [
-        "session_id": session, "block_id": block,
-        "event": ["type": "paste", "payload": ["text": quoted.joined(separator: " ") + " "]] as Object,
-      ], id: id)
       return
     }
     guard HostEndpoint.valid(address) else {

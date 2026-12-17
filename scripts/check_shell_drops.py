@@ -3,7 +3,6 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import shlex
 import socket
 import socketserver
 import subprocess
@@ -70,6 +69,8 @@ def check(server):
             (dest / item).touch()
         (source / name).write_bytes(b"new")
         (source / "Skip").touch()
+        (source / "one").write_bytes(b"1")
+        (source / "two").write_bytes(b"2")
         with (source / "Big file").open("wb") as f:
             f.truncate(8 * 1024 * 1024)
         (source / "Project" / "empty").mkdir(parents=True)
@@ -79,6 +80,7 @@ def check(server):
         # with shell builtins, without running anything from the paste.
         record = """
             stty raw -echo
+            printf '\\033[?2004h'
             exec 3>"$1"
             while read -rk 1 ch; do
                 if [[ "$ch" = '!' ]]; then
@@ -99,21 +101,25 @@ def check(server):
                                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=65)
         assert result.returncode == 0 and "desktopShellDrops() passed" in result.stdout + result.stderr, (
             result.stdout + result.stderr)[-2500:]
-        data = (lab.home / "drop.raw").read_text()
-        assert not (lab.home / "other.raw").read_bytes()
+        data = (lab.home / "drop.raw").read_bytes().decode()
+        assert (lab.home / "other.raw").read_bytes() == b"g"
         assert Path((lab.home / "drop.raw.changed").read_text()).resolve() == lab.home.resolve()
         assert not (lab.home / "Big file").exists()
-        assert "\n" not in data and "\r" not in data and shlex.split(data) == [
-            str(dest / "report [2]' 2.pdf"), str(dest / "Project 2")], data
+        def pasted(*names):
+            quoted = " ".join("'" + str(dest / n).replace("'", "'\\''") + "'" for n in names)
+            return "\x1b[200~" + quoted + " \x1b[201~"
+
+        first = pasted("report [2]' 2.pdf", "Project 2")
+        assert data == first + pasted("one") + "a" + pasted("two") + "b\r", repr(data)
         assert (dest / name).read_bytes() == b"old" and (dest / "Project" / "keep").is_file()
         assert (dest / "report [2]' 2.pdf").read_bytes() == b"new"
         assert (dest / "Project 2" / "empty").is_dir()
         assert (dest / "Project 2" / "link").is_symlink()
         assert (dest / "Project 2" / "link").read_bytes() == b"hello"
         assert {p.name for p in dest.iterdir()} == unrelated | {
-            name, "Project", "report [2]' 2.pdf", "Project 2"}
+            name, "Project", "report [2]' 2.pdf", "Project 2", "one", "two"}
         print(f"{Path(server).name} preserved both names, canceled active and queued items, "
-              "pasted two paths without Return and stopped on a directory change.", flush=True)
+              "ordered bracketed pastes and typing, and discarded Return after a partial or failed drop.", flush=True)
 
 
 if __name__ == "__main__":
