@@ -8,8 +8,59 @@ import subprocess
 import time
 
 from check_remote_latency import delayed, many_sessions
+from check_rex_desktop import desktop, wait_for
 from compare import REX, SAURUS, endpoint
 from reverse import bridge
+
+
+def relaunch():
+    """Measure the packaged app's first measured grid, including the remote handshake."""
+    connections = []
+    with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120, connections=connections) as address:
+        local("new", "Local", "--shell=none", "--", "/bin/cat")
+        spec = json.dumps({"host": {"label": "Delayed", "endpoints": [address]}})
+        host = json.loads(local("api", "call", "hosts.put", spec))["host"]["id"]
+
+        def create(name):
+            row = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/sh", "-c",
+                                 "stty raw -echo; printf 'ready>'; exec /bin/cat"))
+            win = row["initial_windows"][0]
+            return row["session_id"], win["window_id"], win["block_ids"][0]
+
+        sessions = [create(f"project-{i:02}") for i in range(24)]
+        with bridge([SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True) as (probe, _):
+            for sid, _, _ in sessions:
+                probe("session.attach", session_id=sid)
+
+            def measure(i, target):
+                sid, wid, bid = target
+                connections.clear()
+                with desktop(local, False, last_window=(host, sid, wid), reuse=i > 0) as client:
+                    deadline = time.monotonic() + 8
+                    while time.monotonic() < deadline:
+                        grid = probe("block.method", session_id=sid, block_id=bid, method="size", args={})
+                        if grid.get("owner") and grid.get("cell_width_px") and grid.get("cell_height_px"):
+                            break
+                        time.sleep(.005)
+                    else:
+                        raise TimeoutError("missing grid on saved tab")
+                    elapsed = round((time.monotonic() - connections[0]) * 1000)
+                    key = str(i)
+                    local("-C", client, "do", "pane.send_key", "key=" + key)
+                    wait_for("input in saved tab",
+                             lambda: lab("capture", "-b", bid, "--trim").strip() == "ready>" + key)
+                    assert len(connections) == 2, "expected one control and one selected display"
+                    print(f"Saved tab, launch {i+1}: {elapsed} ms to measured PTY, correct key {key}", flush=True)
+
+            # Each launch uses the same Mac profile but an untouched terminal.
+            for i in range(4):
+                measure(i, sessions[-i-1])
+            lab("kill", sessions[0][0])
+            lab("session", "rename", sessions[1][0], "renamed")
+            added = create("new-while-offline")
+            probe("session.attach", session_id=added[0])
+            measure(4, added)
+            measure(5, sessions[1])
 
 
 def quick_switch(helpers):
@@ -65,7 +116,10 @@ def quick_switch(helpers):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", help="Path to a previous Saurus helper")
+    parser.add_argument("--packaged", action="store_true", help="Relaunch the Mac app with a saved remote tab")
     args = parser.parse_args()
     pair = (args.baseline, SAURUS) if args.baseline else (SAURUS,)
     many_sessions(pair * 3, restore=True)
     quick_switch(pair * 3)
+    if args.packaged:
+        relaunch()
