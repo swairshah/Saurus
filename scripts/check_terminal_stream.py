@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["websocket-client==1.8.0"]
+# ///
 """Check terminal stream metadata against private Rex and Saurus servers.
 
 Requires websocket-client. No personal server or interactive shell is used.

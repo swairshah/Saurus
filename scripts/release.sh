@@ -35,6 +35,11 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_tabs.py
   python3 scripts/check_reconnect.py
   python3 scripts/check_terminal_launch.py
+  if python3 -c 'import websocket' 2>/dev/null; then
+    python3 scripts/check_terminal_stream.py
+  elif command -v uv >/dev/null 2>&1; then
+    uv run --script scripts/check_terminal_stream.py
+  fi
   python3 scripts/check_activity.py
   python3 scripts/check_titles.py
   python3 scripts/check_floating.py
