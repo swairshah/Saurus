@@ -105,6 +105,24 @@ The same benchmark opens four tabs, then switches to the first tab 300–310 ms 
 
 These times end at the helper. The sub-millisecond result measures delivery of a buffered frame. The key still travels to the server and back. Once the Mac requests read-ahead, the helper can use the startup tickets even if the first display is still connecting. These measurements used the earlier 16-pane limit. The [current limit](#new-output-in-unopened-tabs) is 64 panes with eight concurrent opens. A different session, expired ticket or a pane that needs a fresh screen can require a new request.
 
+## Starting a new shell
+
+The [launch test](../scripts/check_remote_launch.py) reads `stty size` from the first line of a disposable `.zshenv`. With a 120 ms simulated round trip to Rex Server build 2449, the previous Mac client started all seven shells at 80 columns by 24 rows, then resized them. A program that draws during startup could wrap text at the wrong width.
+
+The client now sends the measured cell pixels, proposed pane geometry and current colors with the launch request. With the same window and font, Rex and Saurus both started a full tab at 152 columns by 43 rows, a right split at 74 by 43 and a floating pane at 82 by 24. Each of the seven startup grids matched that pane's first owned grid. This also passed with Saurus Server. When there is no matching renderer measurement, the client omits the initial size and sends the actual dimensions when the surface mounts.
+
+The [server check](../scripts/check_terminal_stream.py) starts a program before attaching a viewer. At 109 columns and 31 rows with 14 by 28 pixel cells, both servers reported 1,526 by 868 pixels through the terminal driver. Both returned identical foreground, background, cursor, palette, scheme, cell and grid replies. Changing only the font metrics also updates [the kernel dimensions](../server/layout_input_test.go).
+
+For a newly focused shell, the helper can request the layout and terminal ticket as soon as the server supplies the pane ID. Other status updates still use the 16 ms batching window. The table shows median milliseconds from requesting the shell to receiving the echo of the first input, with three runs per action on the same private Rex server and 120 ms relay.
+
+| Action | With batching | Immediate refresh |
+| --- | ---: | ---: |
+| New tab | 424 | 401 |
+| Split | 422 | 404 |
+| New session | 423 | 406 |
+
+These measurements end at the helper. The native test below checks text in a Ghostty viewport separately. Neither test measures a physical network or display scanout.
+
 ## Native Mac checks
 
 [RemoteTerminalTests.swift](../Tests/RemoteTerminalTests.swift) reads text from Ghostty viewports mounted in a hidden AppKit window. These are single runs with the `5d768dc` helper and 120 ms simulated round-trip delay. The first-visit test waits 750 ms after the initial echo before selecting the other tabs in sequence.
