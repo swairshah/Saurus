@@ -220,15 +220,15 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 	}
 }
 func (d *Server) output(b *Block, data []byte) {
+	if len(data) == 0 {
+		return
+	}
 	var packet []byte
 	for _, p := range d.peers {
 		if p.watch[b.ID] == nil {
 			continue
 		}
-		if paused, first := p.background.pause(b.ID, len(data)); paused {
-			if first && p.notifyPaused {
-				p.send(encoded(M{"type": "saurus.background_output", "block_id": b.ID}))
-			}
+		if p.deferOutput(b.ID, data) {
 			continue
 		}
 		if packet == nil {

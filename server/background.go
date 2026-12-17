@@ -1,14 +1,22 @@
 package main
 
-// Limit updates for native subscriptions and explicit input to a hidden
-// pane. The public desktop pauses other sessions as soon as it leaves them.
-// In both cases the grid stays claimed and the next visit gets a snapshot.
+// Cap deferred changes and explicit background echoes per pane. Larger
+// bursts fall back to a snapshot when the user returns.
 const backgroundOutputLimit = 8 << 10
 
 type backgroundPane struct {
-	session string
-	bytes   int
-	paused  bool
+	session  string
+	bytes    int
+	paused   bool
+	deferred *deferredOutput
+}
+
+// Only native subscriptions have direct access to the terminal on return.
+// Sending small changes intact preserves scrollback and a partially parsed
+// escape sequence. A resize, even one later reversed, invalidates the delta.
+type deferredOutput struct {
+	grid uint64
+	data []byte
 }
 
 type backgroundPanes map[string]backgroundPane
@@ -40,6 +48,68 @@ func (panes backgroundPanes) pause(bid string, n int) (paused, firstWrite bool) 
 		panes[bid] = p
 	}
 	return p.paused, firstWrite
+}
+
+func (p *Peer) deferOutput(bid string, data []byte) bool {
+	paused, first := p.background.pause(bid, len(data))
+	pending := p.background[bid].deferred
+	if !paused && pending == nil {
+		return false
+	}
+	if pending != nil {
+		if paused {
+			pending.data = nil
+		} else {
+			// The PTY reader reuses its read buffer.
+			pending.data = append(pending.data, data...)
+		}
+	}
+	if first && p.notifyPaused {
+		p.send(encoded(M{"type": "saurus.background_output", "block_id": bid}))
+	}
+	return true
+}
+
+func (next backgroundPanes) watch(p *Peer, b *Block, selected string, reset, deferBackground bool) {
+	hidden := selected != "" && selected != b.Session
+	prior := p.background[b.ID]
+	if hidden && !reset && prior.session == b.Session && (deferBackground || prior.deferred == nil) {
+		// Keep the budget and any explicit echo across unrelated layout updates.
+		next[b.ID] = prior
+		return
+	}
+	p.catchUp(b, prior, reset)
+	if hidden {
+		pane := backgroundPane{session: b.Session}
+		if deferBackground {
+			pane.deferred = &deferredOutput{grid: b.gridVersion}
+		}
+		next[b.ID] = pane
+	}
+}
+
+func (p *Peer) catchUp(b *Block, prior backgroundPane, reset bool) {
+	if reset || prior.paused || prior.deferred != nil && prior.deferred.grid != b.gridVersion {
+		p.send(encoded(M{"type": "replay", "block_id": b.ID, "data": b.snapshot(b.desired[p.ID])}))
+	} else if prior.deferred != nil && len(prior.deferred.data) > 0 {
+		// Queries in this batch have already been answered while hidden.
+		p.send(encoded(M{"type": "output", "block_id": b.ID, "data": prior.deferred.data, "deferred": true}))
+	}
+}
+
+// A paste or scripted write aimed at a hidden pane needs its echo in the
+// retained view. Resume only the writer's subscription, in output order.
+func (p *Peer) followInput(b *Block, size int, err error) error {
+	if err != nil || size == 0 || p == nil {
+		return err
+	}
+	prior := p.background[b.ID]
+	if prior.deferred != nil && !prior.paused && p.watch[b.ID] == b {
+		p.catchUp(b, prior, false)
+		prior.deferred = nil
+		p.background[b.ID] = prior
+	}
+	return nil
 }
 
 // A watched pane can keep its grid and receive output without being

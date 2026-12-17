@@ -57,6 +57,7 @@ type Block struct {
 	waiters                         []string
 	takers                          []string
 	claimEpoch                      uint64
+	gridVersion                     uint64
 	desired                         map[string]terminalSizeRequest
 	ID                              string              `json:"block_id"`
 	Session                         string              `json:"session_id"`
@@ -140,6 +141,7 @@ func (b *Block) resize(cols, rows, width, height int) error {
 		}
 		b.Cols = cols
 		b.Rows = rows
+		b.gridVersion++
 		b.vt.Resize(cols, rows)
 	}
 	b.cellWidth, b.cellHeight = width, height

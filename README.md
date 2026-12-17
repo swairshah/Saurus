@@ -690,7 +690,7 @@ You can start typing as soon as you open a tab, split or session. Saurus holds t
 
 When you leave a session on Rex Server, Saurus closes its terminal streams and keeps listening for status changes. Programs keep running and completion alerts still arrive. When you return, Saurus refreshes the visible panes first. You can type while the screen refreshes. The server’s snapshot determines how much history is available.
 
-If an image upload finishes after you switch sessions, Saurus sends the path to the original pane. It can refresh that pane without waiting for you to switch back. On Saurus Server, hidden sessions continue to receive short updates until a pane produces 8 KiB of output. Older servers may continue streaming all output.
+If an image upload finishes after you switch sessions, Saurus sends the path to the original pane. It can refresh that pane without waiting for you to switch back. Saurus Server sends a single notice when a hidden session produces new output. On return, Saurus applies short updates in order or requests a fresh screen for larger updates and changed terminal sizes. Sending input directly to a hidden pane lets its view receive short echoes immediately. Older servers may continue streaming output.
 
 On Rex Server, Saurus prepares one paused pane per host when a job reports completion. This lets you see the last line as soon as you switch back if the snapshot is ready. Saurus waits for selection to download histories longer than 4,096 screen rows or of unknown length. If the job starts streaming again, Saurus buffers up to 8 KiB of additional output before discarding the preview. A later visit then gets a fresh screen.
 

@@ -245,24 +245,22 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		changes := ownershipChanges{}
 		desired := map[string]*Block{}
 		selected := str(p, "prefetch_session_id")
+		deferBackground := flag(p, "defer_background", false)
 		background := backgroundPanes{}
 		for _, v := range list(p, "blocks") {
 			k, _ := v.(string)
-			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal {
+			if b := d.blocks[k]; b != nil && !b.held && b.Creator == terminal && desired[k] == nil {
 				desired[k] = b
-				background.retain(peer.background, selected, b.Session, k)
-				resuming := peer.background[k].paused && !background[k].paused
 				// A full-screen app patches absolute cells on the owner's grid.
 				// Only the foreground viewer may change that grid on handoff.
 				size := b.desired[peer.ID]
 				take := k == str(p, "interactive") && size.cols > 0 && size.rows > 0 &&
 					b.Owner != peer.ID && b.alternateScreen()
-				if peer.watch[k] == nil || take {
+				reset := peer.watch[k] != b || take
+				if reset {
 					d.setOwnership(peer, b, true, !take, changes)
 				}
-				if peer.watch[k] == nil || take || resuming {
-					peer.send(encoded(M{"type": "replay", "block_id": k, "data": b.snapshot(b.desired[peer.ID])}))
-				}
+				background.watch(peer, b, selected, reset, deferBackground)
 			}
 		}
 		for k, b := range peer.watch {
@@ -820,7 +818,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if len(data) == 0 {
 			return M{"handled": false}, nil
 		}
-		return M{"handled": false}, b.writeKey(data)
+		return M{"handled": false}, peer.followInput(b, len(data), b.writeKey(data))
 	}
 	if strings.HasPrefix(method, terminal+".") || method == "block.method" || method == "block.event" {
 		name := strings.TrimPrefix(method, terminal+".")
@@ -1360,7 +1358,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 		if err != nil {
 			return nil, badRequest("invalid input: " + err.Error())
 		}
-		return M{"bytes_written": len(data)}, b.write(data)
+		return M{"bytes_written": len(data)}, peer.followInput(b, len(data), b.write(data))
 	case "block.event":
 		return M{}, d.terminalEvent(peer, b, a)
 	case "write":
@@ -1372,7 +1370,7 @@ func (d *Server) terminalMethod(peer *Peer, b *Block, name string, a M) (any, er
 			}
 			text = string(v)
 		}
-		return M{"bytes_written": len(text)}, b.write([]byte(text))
+		return M{"bytes_written": len(text)}, peer.followInput(b, len(text), b.write([]byte(text)))
 	}
 	return nil, fmt.Errorf("unknown terminal method %q", name)
 }

@@ -528,7 +528,10 @@ final class Workspace: ObservableObject {
       let replay = msg.text("type") == "replay"
       if !replay && !bytes.isEmpty && !h.watching.contains(id) { h.unseenOutput.insert(id) }
       let wasAlternate = surface.display.alternateScreen
-      surface.display.receive(bytes, replay: replay, serverReplies: h.serverReplies)
+      // Hidden terminals already had a server responder. Append a deferred
+      // batch to the retained parser without answering those queries twice.
+      let answered = h.serverReplies || msg["deferred"] as? Bool == true
+      surface.display.receive(bytes, replay: replay, serverReplies: answered)
       // A shell was free to reflow on the owner's grid. A full-screen
       // program started in that same pane now needs the foreground grid.
       // The replacement replay must never cause a second handoff.

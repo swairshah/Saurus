@@ -149,9 +149,9 @@ func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 		return err
 	}
 	if str(event, "type") == "key" {
-		return b.writeKey(data)
+		return peer.followInput(b, len(data), b.writeKey(data))
 	}
-	return b.write(data)
+	return peer.followInput(b, len(data), b.write(data))
 }
 
 // Typed input returns a scrolled viewport to the prompt. Raw terminal writes

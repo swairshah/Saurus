@@ -730,6 +730,7 @@ final class Host: Identifiable {
     var request: Object = [
       "blocks": ready, "notify_paused": true, "visible_blocks": responders,
     ]
+    if !usesPublicBridge { request["defer_background"] = true }
     if workspace?.host === self, !ready.isEmpty, let session {
       request["prefetch_session_id"] = session.id
     }

@@ -19,20 +19,7 @@ func TestBackgroundWatch(t *testing.T) {
 		defer f.d.Unlock()
 		f.d.output(block, make([]byte, n))
 	}
-	expect := func(kind string) {
-		t.Helper()
-		select {
-		case raw := <-f.p.out:
-			var packet M
-			if err := json.Unmarshal(raw, &packet); err != nil || str(packet, "type") != kind || kind == "" {
-				t.Fatalf("expected %q, got %q (%v)", kind, str(packet, "type"), err)
-			}
-		default:
-			if kind != "" {
-				t.Fatalf("missing %s", kind)
-			}
-		}
-	}
+	expect := f.terminalFrame
 	watch(block.Session)
 	expect("replay")
 	write(backgroundOutputLimit)
@@ -122,4 +109,140 @@ exec /bin/cat`
 	f.call("saurus.watch", M{"blocks": []string{bid}, "prefetch_session_id": "session:other"})
 	f.call("block.method", M{"block_id": bid, "method": "write", "args": M{"data": "K"}})
 	f.waitFor(bid, "readyREPLIED")
+}
+
+// The peer's output queue contains only terminal frames for this fixture.
+// Calls finish under the same lock as delivery, so no sleeps are needed.
+func (f fixture) terminalFrame(kind string) []byte {
+	f.t.Helper()
+	select {
+	case raw := <-f.p.out:
+		var packet struct {
+			Type     string
+			Data     []byte
+			Deferred bool
+		}
+		if err := json.Unmarshal(raw, &packet); err != nil {
+			f.t.Fatal(err)
+		}
+		if kind == "deferred" {
+			if !packet.Deferred {
+				f.t.Fatal("missing deferred output flag")
+			}
+			kind = "output"
+		} else if packet.Deferred {
+			f.t.Fatal("unexpected deferred output")
+		}
+		if kind == "" || packet.Type != kind {
+			f.t.Fatalf("expected %q, got %q", kind, packet.Type)
+		}
+		return packet.Data
+	default:
+		if kind != "" {
+			f.t.Fatalf("missing %s", kind)
+		}
+		return nil
+	}
+}
+
+func TestDeferredBackground(t *testing.T) {
+	f := setup(t)
+	id := f.create()
+	f.d.Lock()
+	b := f.d.blocks[id]
+	sid := b.Session
+	f.d.Unlock()
+	watch := func(selected string) {
+		f.call("saurus.watch", M{"blocks": []string{id, id}, "notify_paused": true,
+			"defer_background": true, "prefetch_session_id": selected})
+	}
+	output := func(data []byte) {
+		f.d.Lock()
+		defer f.d.Unlock()
+		f.d.output(b, data)
+	}
+	watch(sid)
+	f.terminalFrame("replay")
+	watch("other")
+	output(nil)
+	f.terminalFrame("")
+	// Simulate a partial UTF-8 character and a reused PTY buffer.
+	data := []byte("hello \xe7")
+	output(data)
+	clear(data)
+	f.terminalFrame("saurus.background_output")
+	watch("third")
+	output([]byte("\x95\x8c"))
+	f.terminalFrame("")
+	watch(sid)
+	if data := f.terminalFrame("deferred"); string(data) != "hello 界" {
+		t.Fatalf("unexpected incremental update: %q", data)
+	}
+	watch(sid)
+	f.terminalFrame("")
+	output([]byte("now live"))
+	f.terminalFrame("output")
+
+	watch("other")
+	output(make([]byte, backgroundOutputLimit-1))
+	f.terminalFrame("saurus.background_output")
+	output([]byte("!"))
+	watch("third")
+	output([]byte("after limit"))
+	f.terminalFrame("")
+	watch(sid)
+	f.terminalFrame("replay")
+	f.terminalFrame("")
+
+	watch("other")
+	output([]byte("old grid"))
+	f.terminalFrame("saurus.background_output")
+	for _, cols := range []int{100, 80} {
+		f.call("block.method", M{"block_id": id, "method": "resize", "args": M{"cols": cols, "rows": 24}})
+	}
+	watch(sid)
+	f.terminalFrame("replay")
+	f.terminalFrame("")
+	watch("other")
+	output([]byte("discard on eviction"))
+	f.terminalFrame("saurus.background_output")
+	f.call("saurus.watch", M{})
+	watch(sid)
+	f.terminalFrame("replay")
+	f.terminalFrame("")
+}
+
+func TestDeferredBackgroundInputIsPerViewer(t *testing.T) {
+	f := setup(t)
+	id := str(f.call("session.create", M{"layout": leaf("/bin/sh", "-c", "stty raw -echo; printf READY; exec /bin/cat")}), "block_id")
+	f.waitFor(id, "READY")
+	g := fixture{t, f.d, &Peer{ID: "client:other", Info: M{}, out: make(chan []byte, 100)}}
+	f.d.Lock()
+	f.d.peers[g.p.ID] = g.p
+	b := f.d.blocks[id]
+	f.d.Unlock()
+	hidden := M{"blocks": []string{id}, "notify_paused": true, "defer_background": true, "prefetch_session_id": "other"}
+	for _, client := range []fixture{f, g} {
+		client.call("saurus.watch", hidden)
+		client.terminalFrame("replay")
+	}
+	f.d.Lock()
+	f.d.output(b, []byte("before"))
+	f.d.Unlock()
+	f.terminalFrame("saurus.background_output")
+	g.terminalFrame("saurus.background_output")
+	f.call("block.method", M{"block_id": id, "method": "write", "args": M{"data": "X"}})
+	f.waitFor(id, "READYX")
+	if string(f.terminalFrame("deferred")) != "before" || string(f.terminalFrame("output")) != "X" {
+		t.Fatal("writer did not receive deferred bytes before its echo")
+	}
+	g.terminalFrame("")
+	for _, client := range []fixture{f, g} {
+		client.call("saurus.watch", M{"blocks": []string{id}})
+	}
+	if string(g.terminalFrame("deferred")) != "beforeX" {
+		t.Fatal("second viewer did not retain both writes")
+	}
+	f.terminalFrame("")
+	g.terminalFrame("")
 }
