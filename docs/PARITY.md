@@ -1,8 +1,26 @@
 # Compatibility ledger
 
-The Mac UI comparison used Rex 1.0.1-snapshot.2417. The installed Mac bundle advanced through builds 2418, 2422, 2432 and 2435 to build 2438 during testing. All 109 shared API input schemas and 238 desktop actions were checked again on build 2438. The selector, capture, Lua job and API schema checks also passed on build 2439. On build 2440, we checked the 238 desktop actions, input and output schemas, terminal streams and recovery again. Its bundled CLI reports 1.0.2-preview.3 and Rex Server API revision 41. We repeated the API checks on builds 2443, 2446 and 2449. On build 2449, all 237 shared Mac actions matched in order, names, categories, search terms, argument schemas and repeat flags. Saurus omits the alternate app icon picker. Saurus is an independent implementation. A matching method name can still have different argument validation, events, behavior, defaults, performance and error codes.
+The Mac UI comparison used Rex 1.0.1-snapshot.2417.
+The installed Mac bundle advanced through builds 2418, 2422, 2432 and 2435 to build 2438 during testing.
+All 109 shared API input schemas and 238 desktop actions were checked again on build 2438.
+The selector, capture, Lua job and API schema checks also passed on build 2439.
+On build 2440, we checked the 238 desktop actions, input and output schemas, terminal streams and recovery again.
+Its bundled CLI reports 1.0.2-preview.3 and Rex Server API revision 41.
+We repeated the API checks on builds 2443, 2446 and 2449.
+On build 2449, all 237 shared Mac actions matched in order, names, categories, search terms, argument schemas and repeat flags.
+Saurus omits the alternate app icon picker.
+Saurus is an independent implementation.
+A matching method name can still have different argument validation, events, behavior, defaults, performance and error codes.
 
-On private sockets, **all 109 methods matched on input schema structure**. [The comparison](../scripts/check_catalog.py) checks nested fields, type alternatives, ranges, enum values, required arguments, invocation names and local-only flags. It ignores descriptive text and ordering of types, enums and required fields. [Separate tests](../scripts/check_responses.py) matched **all 106 published output schemas** and validated live replies for **96 methods on both servers**. The ten remaining published schemas cover Tailscale and device pairing. Both servers leave the output type unspecified for `block.method`, `help.all` and `session.help`. All 25 side-by-side CLI scenarios also matched, including login and interactive shells, direct commands and quoted arguments. These counts describe test coverage. They do not establish full behavioral, performance or visual parity.
+On private sockets, **all 109 methods matched on input schema structure**.
+[The comparison](../scripts/check_catalog.py) checks nested fields, type alternatives, ranges, enum values, required arguments, invocation names and local-only flags.
+It ignores descriptive text and ordering of types, enums and required fields.
+[Separate tests](../scripts/check_responses.py) matched **all 106 published output schemas** and validated live replies for **96 methods on both servers**.
+The ten remaining published schemas cover Tailscale and device pairing.
+Both servers leave the output type unspecified for `block.method`, `help.all` and `session.help`.
+All 25 side-by-side CLI scenarios also matched, including login and interactive shells, direct commands and quoted arguments.
+These counts describe test coverage.
+They do not establish full behavioral, performance or visual parity.
 
 ## What remains for full parity
 
@@ -256,15 +274,26 @@ On private sockets, **all 109 methods matched on input schema structure**. [The 
 | Web Client Origins | Tested both WebSocket routes with exact origins, one-level wildcard subdomains, wrong ports, parent domains and duplicate headers. The desktop bridge added and removed a setting across two detached server restarts. | Saurus requires HTTPS except for loopback HTTP. Changes apply on restart. No hosted browser client or live comparison against the Rex origin editor. |
 | Remote | System OpenSSH authenticated against a local SSH fixture with a disposable agent and host key. Checks covered the explicit port, quoted arguments, exit status, desktop bridge, PTY input and replay, scp via SFTP, and TCP forwarding both ways. The packaged UI displayed the System agent and a separate Check button. Both statically linked Linux servers passed the native VT server suite in an isolated ARM64 Linux VM, with AMD64 under QEMU user mode. Both CLI binaries also passed Unicode input, Enter, PTY capture, Lua and keymap tests against their corresponding server. Embedded Tailscale identity checks, HTTPS, one-use pairing and revocation tested with local fixtures. | No native AMD64 hardware test, Tailscale sign-in, separate-machine test or connection to a real third-party key manager. Device approval uses Saurus links. The address QR code contains only an HTTPS URL. The original service, iOS client, hosted services and distribution infrastructure are outside the verified implementation. |
 
-Shell drops land in the remote working directory. The active server stores terminal inserts and clipboard uploads in its state directory. The Mac keeps local photo exports in its caches directory. Opening an existing remote terminal in Saurus can take ownership of the pane, send a resize and update the theme.
+Shell drops land in the remote working directory.
+The active server stores terminal inserts and clipboard uploads in its state directory.
+The Mac keeps local photo exports in its caches directory.
+Opening an existing remote terminal in Saurus can take ownership of the pane, send a resize and update the theme.
 
-Advanced preferences still differ for cursor timing and shaders, gesture controls and selection effects. The unified quick switcher fetches individual reporting processes on demand. Tests cover record ordering, status, search and selection. Two OSC 7501 records appeared in the packaged Go to Anything picker. Typing part of the blocked record’s message and pressing Return from a different tab focused the original pane. Ranking, cross-host timing and presentation need further comparison. The app uses its own icon and onboarding copy.
+Advanced preferences still differ for cursor timing and shaders, gesture controls and selection effects.
+The unified quick switcher fetches individual reporting processes on demand.
+Tests cover record ordering, status, search and selection.
+Two OSC 7501 records appeared in the packaged Go to Anything picker.
+Typing part of the blocked record’s message and pressing Return from a different tab focused the original pane.
+Ranking, cross-host timing and presentation need further comparison.
+The app uses its own icon and onboarding copy.
 
-Additional gaps include complete CLI flags and help, system-wide deployment, program-specific activity reporting, the multi-account login server, PipeWire compatibility and long-duration stress testing. The desktop app, server and command-line client are independently named Saurus and use their own local storage.
+Additional gaps include complete CLI flags and help, system-wide deployment, program-specific activity reporting, the multi-account login server, PipeWire compatibility and long-duration stress testing.
+The desktop app, server and command-line client are independently named Saurus and use their own local storage.
 
 ## Reproduce
 
-To test an older Rex server with the current Mac clients, set `OLD_REX` to the older server executable and run the following commands after building Saurus and running `swift test`. Each check starts private servers with temporary state.
+To test an older Rex server with the current Mac clients, set `OLD_REX` to the older server executable and run the following commands after building Saurus and running `swift test`.
+Each check starts private servers with temporary state.
 
 ```sh
 python3 scripts/check_reopen_input.py --reference --rex-server "$OLD_REX"
@@ -274,56 +303,146 @@ SAURUS_LEGACY_REX="$OLD_REX" python3 scripts/check_input.py
 
 Run `python3 scripts/check_targets.py`, `python3 scripts/check_capture.py` and `python3 scripts/check_lua_events.py` to compare pane selection, terminal output and callback ordering on disposable local servers.
 
-Run `python3 scripts/check_remote_startup.py` to measure saved tab restoration and the first switch after connecting. See [the performance report](REMOTE-PERFORMANCE.md) for the conditions and individual runs.
+Run `python3 scripts/check_remote_startup.py` to measure saved tab restoration and the first switch after connecting.
+See [the performance report](REMOTE-PERFORMANCE.md) for the conditions and individual runs.
 
-Run `python3 scripts/check_remote_directory.py` for the 40-session measurements. Add `--baseline /path/to/previous/saurus` to compare helpers on the same private host. Run `python3 scripts/check_remote_undo.py` to exercise close and immediate Undo with two clients.
+Run `python3 scripts/check_remote_directory.py` for the 40-session measurements.
+Add `--baseline /path/to/previous/saurus` to compare helpers on the same private host.
+Run `python3 scripts/check_remote_undo.py` to exercise close and immediate Undo with two clients.
 
-Run `python3 scripts/check_remote_launch.py --packaged` to measure shell creation, compare the first grid in both Mac apps and check saved hosts on both private servers. After `swift test`, add `--native` to check keystrokes through Ghostty on both servers. Add `--baseline /path/to/previous/saurus` to time a second helper. Run `python3 scripts/check_host_ports.py` to test the display connection during startup over loopback TLS.
+Run `python3 scripts/check_remote_launch.py --packaged` to measure shell creation, compare the first grid in both Mac apps and check saved hosts on both private servers.
+After `swift test`, add `--native` to check keystrokes through Ghostty on both servers.
+Add `--baseline /path/to/previous/saurus` to time a second helper.
+Run `python3 scripts/check_host_ports.py` to test the display connection during startup over loopback TLS.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_pane_geometry.py --reference` and `python3 scripts/check_floating.py`. The first checks the installed Rex app and the packaged Saurus app on disposable servers. It needs client actions enabled in Rex. The second checks repeated moves and transfers between tabs with an independent observer.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_pane_geometry.py --reference` and `python3 scripts/check_floating.py`.
+The first checks the installed Rex app and the packaged Saurus app on disposable servers.
+It needs client actions enabled in Rex.
+The second checks repeated moves and transfers between tabs with an independent observer.
 
-With both Mac apps installed or built, run `python3 scripts/check_split_balance.py --reference` and `python3 scripts/check_onboarding.py --reference`. The first uses isolated copies of both apps and disposable server sockets. It selects a session after first launch so the onboarding window cannot change the target during the test. The second reuses a private bundle ID for each pair of launches and checks the guide’s label, step and owner by ID. Run `python3 scripts/check_session_links.py` to check cold launches from Finder and session links.
+With both Mac apps installed or built, run `python3 scripts/check_split_balance.py --reference` and `python3 scripts/check_onboarding.py --reference`.
+The first uses isolated copies of both apps and disposable server sockets.
+It selects a session after first launch so the onboarding window cannot change the target during the test.
+The second reuses a private bundle ID for each pair of launches and checks the guide’s label, step and owner by ID.
+Run `python3 scripts/check_session_links.py` to check cold launches from Finder and session links.
 
-With Rex installed, run `swift test` and `scripts/build.sh`, then `python3 scripts/check_new_window.py`, `python3 scripts/check_tabs.py`, `python3 scripts/check_last_tab.py --reference`, `python3 scripts/check_scrollbars.py` and `python3 scripts/check_reorder.py`. Each uses disposable servers. For terminal images, set `SAURUS_SCROLL_PROOF` to an existing output folder when running the scroll bar check.
+With Rex installed, run `swift test` and `scripts/build.sh`, then `python3 scripts/check_new_window.py`, `python3 scripts/check_tabs.py`, `python3 scripts/check_last_tab.py --reference`, `python3 scripts/check_scrollbars.py` and `python3 scripts/check_reorder.py`.
+Each uses disposable servers.
+For terminal images, set `SAURUS_SCROLL_PROOF` to an existing output folder when running the scroll bar check.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_signin.py` with Rex installed. It uses two disposable servers and a synthetic authorization URL, with no browser launch or account access.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_signin.py` with Rex installed.
+It uses two disposable servers and a synthetic authorization URL, with no browser launch or account access.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_shell_drops.py` on a Mac with Rex installed. The test runs a private server of each kind, paces the upload stream and checks the actual shell input and files. Set `SAURUS_DROP_ROOT` to a folder on a volume with at least 2 GiB free plus the test data if Rex refuses the transfer for lack of space.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_shell_drops.py` on a Mac with Rex installed.
+The test runs a private server of each kind, paces the upload stream and checks the actual shell input and files.
+Set `SAURUS_DROP_ROOT` to a folder on a volume with at least 2 GiB free plus the test data if Rex refuses the transfer for lack of space.
 
-With Rex installed and Saurus built, run `python3 scripts/check_session_links.py --reference`. The script opens private sessions in disposable Mac apps and checks that Finder still opens one tab per folder on both cold and warm launches. It leaves the default handler for Rex links in place.
+With Rex installed and Saurus built, run `python3 scripts/check_session_links.py --reference`.
+The script opens private sessions in disposable Mac apps and checks that Finder still opens one tab per folder on both cold and warm launches.
+It leaves the default handler for Rex links in place.
 
-After building the app, run `python3 scripts/check_host_ports.py` to check control and terminal data on both private servers. The test maps the candidate ports to ephemeral loopback listeners. It leaves system ports and certificate trust settings untouched.
+After building the app, run `python3 scripts/check_host_ports.py` to check control and terminal data on both private servers.
+The test maps the candidate ports to ephemeral loopback listeners.
+It leaves system ports and certificate trust settings untouched.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_shell_hooks.py` and `python3 scripts/check_prompt_navigation.py` on macOS with Rex installed. The latter opens a hidden Mac terminal on each private server and checks the first visible line after each jump.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_shell_hooks.py` and `python3 scripts/check_prompt_navigation.py` on macOS with Rex installed.
+The latter opens a hidden Mac terminal on each private server and checks the first visible line after each jump.
 
-With Rex and full Xcode installed, run `swift test`, `scripts/build.sh` and `python3 scripts/check_automation.py`. The automation check links a temporary test app, uses private profiles and checks the output in five terminals on each server pairing.
+With Rex and full Xcode installed, run `swift test`, `scripts/build.sh` and `python3 scripts/check_automation.py`.
+The automation check links a temporary test app, uses private profiles and checks the output in five terminals on each server pairing.
 
-Use `swift run` for the development app. The launcher gives the executable a bundle identity before it uses UserNotifications and supplies the same server helper and resources as the distribution build. The source-checkout smoke test is `python3 scripts/check_swift_run.py`. Both initial preparation and cached launch connected to a private server. In a packaged test app ⌘Q disconnected the client and the original server-side child process kept the same PID.
+Use `swift run` for the development app.
+The launcher gives the executable a bundle identity before it uses UserNotifications and supplies the same server helper and resources as the distribution build.
+The source-checkout smoke test is `python3 scripts/check_swift_run.py`.
+Both initial preparation and cached launch connected to a private server.
+In a packaged test app ⌘Q disconnected the client and the original server-side child process kept the same PID.
 
-With Rex installed or a local copy of its artwork, run `SAURUS_REX_ICONS=1 SAURUS_ICON_PROOF="$PWD/.build/tabs.png" swift test --filter 'installedRexGlyphs|programIconPreview'`. Inspect `tabs.png`, `tabs.dark.png` and `tabs.grid.png` in `.build`. After rebuilding the helper, run `python3 scripts/check_program_icons.py` to check live foreground changes.
+With Rex installed or a local copy of its artwork, run `SAURUS_REX_ICONS=1 SAURUS_ICON_PROOF="$PWD/.build/tabs.png" swift test --filter 'installedRexGlyphs|programIconPreview'`.
+Inspect `tabs.png`, `tabs.dark.png` and `tabs.grid.png` in `.build`.
+After rebuilding the helper, run `python3 scripts/check_program_icons.py` to check live foreground changes.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_canvas.py --native` to sample owned and unowned terminals, including scrollback longer than a capture page. Add `--rex-server /path/to/rex` for an older server. The comparison uses the current Rex CLI and private sockets.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_canvas.py --native` to sample owned and unowned terminals, including scrollback longer than a capture page.
+Add `--rex-server /path/to/rex` for an older server.
+The comparison uses the current Rex CLI and private sockets.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_copy.py` for Copy Mode over delayed connections to both servers. Add `--rex-server /path/to/rex` to check another installed server revision. For isolated buffer timings, run `swift test -c release --filter copyLargeHistorySurvivesReflow`. To refresh the terminal width tables after changing Ghostty versions, follow the commands in [the generator](../scripts/generate_terminal_widths.swift).
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_copy.py` for Copy Mode over delayed connections to both servers.
+Add `--rex-server /path/to/rex` to check another installed server revision.
+For isolated buffer timings, run `swift test -c release --filter copyLargeHistorySurvivesReflow`.
+To refresh the terminal width tables after changing Ghostty versions, follow the commands in [the generator](../scripts/generate_terminal_widths.swift).
 
-After rebuilding with `scripts/build.sh`, run `python3 scripts/check_mouse_reports.py` to test the public mouse events against private servers. Run `swift test` and then `python3 scripts/check_mouse_desktop.py` to exercise the Mac view and check the bytes received by a mouse-tracking terminal program. Set `SAURUS_PORTABLE` to the path of a portable Saurus binary to include that build in the Mac test.
+After rebuilding with `scripts/build.sh`, run `python3 scripts/check_mouse_reports.py` to test the public mouse events against private servers.
+Run `swift test` and then `python3 scripts/check_mouse_desktop.py` to exercise the Mac view and check the bytes received by a mouse-tracking terminal program.
+Set `SAURUS_PORTABLE` to the path of a portable Saurus binary to include that build in the Mac test.
 
-After `scripts/test.sh`, use `python3 scripts/check_image_paste.py` and `python3 scripts/check_reorder.py` for the Mac integration tests. Add `SAURUS_REORDER_RENDER="$PWD/.build"` to the second command to save snapshots during each drag.
+After `scripts/test.sh`, use `python3 scripts/check_image_paste.py` and `python3 scripts/check_reorder.py` for the Mac integration tests.
+Add `SAURUS_REORDER_RENDER="$PWD/.build"` to the second command to save snapshots during each drag.
 
-After building and running `swift test`, use `python3 scripts/check_agents.py` with Rex installed and `python3 scripts/check_antigravity.py --desktop` for setup checks. Run `python3 scripts/check_agent_context.py` with Claude Code and Codex installed and `python3 scripts/check_shared_skill.py` with Pi, Node and OpenCode 2.x. Both use disposable profiles, real terminals and a loopback model. The Codex check reviews the two generated commands before approving them in the temporary profile. Its socket allowlist contains only the test server.
+After building and running `swift test`, use `python3 scripts/check_agents.py` with Rex installed and `python3 scripts/check_antigravity.py --desktop` for setup checks.
+Run `python3 scripts/check_agent_context.py` with Claude Code and Codex installed and `python3 scripts/check_shared_skill.py` with Pi, Node and OpenCode 2.x.
+Both use disposable profiles, real terminals and a loopback model.
+The Codex check reviews the two generated commands before approving them in the temporary profile.
+Its socket allowlist contains only the test server.
 
-Use `python3 scripts/check_resume.py` to compare rule reports and run two restart cycles on each server. It compiles a disposable reporter from `scripts/fixtures/resume.go`. Run `python3 scripts/check_config_reload.py` after building the Swift tests to check reload, errors, cancellation, recovery and terminal lifetimes. Set `SAURUS_SETTINGS_PROOFS="$PWD/.build"` when running `swift test --filter configurationReloadLayout` to render both appearances.
+Use `python3 scripts/check_resume.py` to compare rule reports and run two restart cycles on each server.
+It compiles a disposable reporter from `scripts/fixtures/resume.go`.
+Run `python3 scripts/check_config_reload.py` after building the Swift tests to check reload, errors, cancellation, recovery and terminal lifetimes.
+Set `SAURUS_SETTINGS_PROOFS="$PWD/.build"` when running `swift test --filter configurationReloadLayout` to render both appearances.
 
-After `swift test` and `scripts/build.sh`, run `python3 scripts/check_local_server.py` with Rex installed. It uses private sockets and a hidden copy of the app. Run `SAURUS_SETTINGS_PROOFS="$PWD/.build" swift test --filter serverSettingsFollowTheWindowTheme` to render the pending and applied choices in both appearances and cancel the relaunch prompt.
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_local_server.py` with Rex installed.
+It uses private sockets and a hidden copy of the app.
+Run `SAURUS_SETTINGS_PROOFS="$PWD/.build" swift test --filter serverSettingsFollowTheWindowTheme` to render the pending and applied choices in both appearances and cancel the relaunch prompt.
 
-After `swift test`, run `python3 scripts/check_remote_stack.py /path/to/rex-stack` with a trusted, built plugin checkout. This loads Files and Monitor into disposable profiles on private Saurus and Rex servers. The separate-install cases also run Checkpoints on a temporary Git repository on the destination. Add `--host-shortcuts` to exercise per-host settings. Run `python3 scripts/check_claude_review.py /path/to/rex-stack --desktop` for a real Claude Code review and server restart using a local model fixture.
+After `swift test`, run `python3 scripts/check_remote_stack.py /path/to/rex-stack` with a trusted, built plugin checkout.
+This loads Files and Monitor into disposable profiles on private Saurus and Rex servers.
+The separate-install cases also run Checkpoints on a temporary Git repository on the destination.
+Add `--host-shortcuts` to exercise per-host settings.
+Run `python3 scripts/check_claude_review.py /path/to/rex-stack --desktop` for a real Claude Code review and server restart using a local model fixture.
 
 `python3 scripts/check_paths.py --desktop` compares directory listings and exercises the Mac path picker against both servers after `swift test`.
 
-`python3 scripts/check_previews.py` mounts a native Ghostty terminal in a private AppKit window. It checks pointer coordinates, the ⇧⌘-click handler, menu copying, multi-item and single-item previews, empty files, arrows, Escape, Space and temporary file removal against both servers. It also ⌘-clicks the second row of a wrapped pane link with custom links blocked and allowed. Set `SAURUS_TEST_DESKTOP_PASTE=1` when running `uv run --script scripts/check_ssh.py` to include image paste and previews over OpenSSH.
+`python3 scripts/check_previews.py` mounts a native Ghostty terminal in a private AppKit window.
+It checks pointer coordinates, the ⇧⌘-click handler, menu copying, multi-item and single-item previews, empty files, arrows, Escape, Space and temporary file removal against both servers.
+It also ⌘-clicks the second row of a wrapped pane link with custom links blocked and allowed.
+Set `SAURUS_TEST_DESKTOP_PASTE=1` when running `uv run --script scripts/check_ssh.py` to include image paste and previews over OpenSSH.
 
-`python3 scripts/check_desktop_keys.py` runs the Mac key binding and forwarded PTY tests. `python3 scripts/check_tabs.py` exercises shortcuts in the native workspace after `scripts/test.sh` builds it. `SAURUS_SIDEBAR_RENDER="$PWD/.build/sidebars.png" swift test --filter sidebarAppearanceAndOrder` renders the tab list. `SAURUS_ACTIONS_REPORT="$PWD/.build/desktop-catalog.json" swift test --filter contextualActionsAreDistinct` exports the desktop action names and titles. `SAURUS_CANVAS_RENDER="$PWD/.build/canvas-reference.png" swift test --filter canvasReferenceImage` renders the Mac canvas using nine synthetic panes and verifies colored output. `python3 scripts/check_jobs.py`, `python3 scripts/check_undo.py`, `python3 scripts/check_concurrent.py`, `python3 scripts/check_capture.py` and `python3 scripts/check_terminfo.py` exercise isolated accounts and connections. `SAURUS_TEST_LINUX=1 scripts/linux.sh` cross-compiles libghostty-vt and the server, then tests both architectures in an offline Alpine guest on Apple Silicon. `scripts/test.sh` runs Swift tests, native Go tests with the race detector, vet and portable Go tests. `scripts/check_cli.sh` exercises the example configuration, swap, move, resize and process exit status, server limits and ephemeral state. `scripts/interop.sh` probes real behavior with a disposable daemon. `uv run --script scripts/check_ssh.py` tests agent selection, a home server, the desktop SSH bridge, a two-file terminal upload, scp and forwarding with a temporary server and disposable key pair. `python3 scripts/check_responses.py` compares sampled public replies to the reported response schemas. `python3 scripts/check_hosts.py` checks local host management against both servers and tests fallback over private sockets. `SAURUS_HOST_RENDER="$PWD/.build/remote-hosts.png" SAURUS_SETTINGS_PROOFS="$PWD/.build" swift test --filter remoteHostsReferenceLayout` renders the host list, edit sheet and offline Developer settings with synthetic data. `python3 scripts/check_home.py` compares two CLIs and two daemons, with a disposable symlink simulating a home going away and returning. After building the app and running `swift test`, `python3 scripts/check_desktop_hosts.py` supplies temporary endpoints to the separate `desktopHostLifecycle` test. `python3 scripts/check_tailscale.py` compares offline Tailscale commands and the address QR code. The ARM64 VM also runs `TestOfflineTailnet`, which requires a guest with no active external interface. `scripts/coverage.sh` checks the HTTP guides, CLI discovery and top-level signatures against newly started daemons. `python3 scripts/check_audio.py` checks virtual audio blocks and transfers generated samples. `python3 scripts/check_history.py` compares the focus history returned on a control connection. `scripts/package-source.sh` makes a source-only archive without build caches or any local reference files. `python3 scripts/compare.py` checks session and pane state, navigation, terminal input, capture, Lua inspection and API revision against an isolated instance of each server. `python3 scripts/reverse.py` runs the Saurus CLI and the native desktop bridge against Rex. `python3 scripts/check_prompts.py`, `python3 scripts/check_keymap.py`, `python3 scripts/check_routes.py` and `python3 scripts/check_diagnostics.py` test desktop and API behavior against Saurus and, when installed, Rex. Check the command output for the current result. The test daemon has its own private directory, socket and empty config.
+`python3 scripts/check_desktop_keys.py` runs the Mac key binding and forwarded PTY tests.
+`python3 scripts/check_tabs.py` exercises shortcuts in the native workspace after `scripts/test.sh` builds it.
+`SAURUS_SIDEBAR_RENDER="$PWD/.build/sidebars.png" swift test --filter sidebarAppearanceAndOrder` renders the tab list.
+`SAURUS_ACTIONS_REPORT="$PWD/.build/desktop-catalog.json" swift test --filter contextualActionsAreDistinct` exports the desktop action names and titles.
+`SAURUS_CANVAS_RENDER="$PWD/.build/canvas-reference.png" swift test --filter canvasReferenceImage` renders the Mac canvas using nine synthetic panes and verifies colored output.
+`python3 scripts/check_jobs.py`, `python3 scripts/check_undo.py`, `python3 scripts/check_concurrent.py`, `python3 scripts/check_capture.py` and `python3 scripts/check_terminfo.py` exercise isolated accounts and connections.
+`SAURUS_TEST_LINUX=1 scripts/linux.sh` cross-compiles libghostty-vt and the server, then tests both architectures in an offline Alpine guest on Apple Silicon.
+`scripts/test.sh` runs Swift tests, native Go tests with the race detector, vet and portable Go tests.
+`scripts/check_cli.sh` exercises the example configuration, swap, move, resize and process exit status, server limits and ephemeral state.
+`scripts/interop.sh` probes real behavior with a disposable daemon.
+`uv run --script scripts/check_ssh.py` tests agent selection, a home server, the desktop SSH bridge, a two-file terminal upload, scp and forwarding with a temporary server and disposable key pair.
+`python3 scripts/check_responses.py` compares sampled public replies to the reported response schemas.
+`python3 scripts/check_hosts.py` checks local host management against both servers and tests fallback over private sockets.
+`SAURUS_HOST_RENDER="$PWD/.build/remote-hosts.png" SAURUS_SETTINGS_PROOFS="$PWD/.build" swift test --filter remoteHostsReferenceLayout` renders the host list, edit sheet and offline Developer settings with synthetic data.
+`python3 scripts/check_home.py` compares two CLIs and two daemons, with a disposable symlink simulating a home going away and returning.
+After building the app and running `swift test`, `python3 scripts/check_desktop_hosts.py` supplies temporary endpoints to the separate `desktopHostLifecycle` test.
+`python3 scripts/check_tailscale.py` compares offline Tailscale commands and the address QR code.
+The ARM64 VM also runs `TestOfflineTailnet`, which requires a guest with no active external interface.
+`scripts/coverage.sh` checks the HTTP guides, CLI discovery and top-level signatures against newly started daemons.
+`python3 scripts/check_audio.py` checks virtual audio blocks and transfers generated samples.
+`python3 scripts/check_history.py` compares the focus history returned on a control connection.
+`scripts/package-source.sh` makes a source-only archive without build caches or any local reference files.
+`python3 scripts/compare.py` checks session and pane state, navigation, terminal input, capture, Lua inspection and API revision against an isolated instance of each server.
+`python3 scripts/reverse.py` runs the Saurus CLI and the native desktop bridge against Rex.
+`python3 scripts/check_prompts.py`, `python3 scripts/check_keymap.py`, `python3 scripts/check_routes.py` and `python3 scripts/check_diagnostics.py` test desktop and API behavior against Saurus and, when installed, Rex.
+Check the command output for the current result.
+The test daemon has its own private directory, socket and empty config.
 
-Agent socket presets follow the published setup paths for [1Password](https://developer.1password.com/docs/ssh/agent/compatibility/), [Bitwarden](https://bitwarden.com/help/ssh-agent/), [Secretive](https://github.com/maxgoedjen/secretive/issues/795) and [YubiKey Agent](https://github.com/FiloSottile/yubikey-agent). For GPG, a nonstandard home or an alternate installation, use a custom socket if the preset does not match. **Check** uses `ssh-add -l` on demand. It cannot reflect every per-host override in an OpenSSH configuration.
+Agent socket presets follow the published setup paths for [1Password](https://developer.1password.com/docs/ssh/agent/compatibility/), [Bitwarden](https://bitwarden.com/help/ssh-agent/), [Secretive](https://github.com/maxgoedjen/secretive/issues/795) and [YubiKey Agent](https://github.com/FiloSottile/yubikey-agent).
+For GPG, a nonstandard home or an alternate installation, use a custom socket if the preset does not match.
+**Check** uses `ssh-add -l` on demand.
+It cannot reflect every per-host override in an OpenSSH configuration.
 
-Startup initially stalled during a synchronous Foundation hostname lookup. The client now reads the kernel hostname directly. The reference app was inspected through the Mac UI. Computer Use sometimes needed about 30 seconds to obtain the first Saurus accessibility tree after a cold launch. The GUI joined the local server within four seconds in one measured run. First-frame latency was not measured independently. Public reference material includes [Mac actions](https://www.superlogical.com/rex/docs/reference/mac-actions), [settings](https://www.superlogical.com/rex/docs/reference/mac-settings), [Lua](https://www.superlogical.com/rex/docs/reference/lua), the [server API](https://www.superlogical.com/rex/docs/automate/server-api), [program resume](https://www.superlogical.com/rex/docs/build/program-resume), [CLI](https://www.superlogical.com/rex/docs/reference/cli) and the independent [rex-attach client](https://github.com/nivox/rex-attach). The installed Rex CLI is optional and only needed for cross-implementation tests.
+Startup initially stalled during a synchronous Foundation hostname lookup.
+The client now reads the kernel hostname directly.
+The reference app was inspected through the Mac UI.
+Computer Use sometimes needed about 30 seconds to obtain the first Saurus accessibility tree after a cold launch.
+The GUI joined the local server within four seconds in one measured run.
+First-frame latency was not measured independently.
+Public reference material includes [Mac actions](https://www.superlogical.com/rex/docs/reference/mac-actions), [settings](https://www.superlogical.com/rex/docs/reference/mac-settings), [Lua](https://www.superlogical.com/rex/docs/reference/lua), the [server API](https://www.superlogical.com/rex/docs/automate/server-api), [program resume](https://www.superlogical.com/rex/docs/build/program-resume), [CLI](https://www.superlogical.com/rex/docs/reference/cli) and the independent [rex-attach client](https://github.com/nivox/rex-attach).
+The installed Rex CLI is optional and only needed for cross-implementation tests.

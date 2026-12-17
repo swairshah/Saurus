@@ -1,0 +1,78 @@
+# Third-party components
+
+This page lists the third-party code and data that Saurus bundles, links against or keeps in the repository. It records what can be checked from this repository and from the dependency checkouts that a build creates. It is not legal advice, and it does not state a licence for Saurus itself. The repository has no licence file for Saurus yet.
+
+The licence names below were read from the licence file in each dependency at the pinned version. For Swift packages that is the checkout under `.build/` after a build. For Go modules it is the module cache. If you change a pinned version, check its licence again.
+
+## Licence files kept in this repository
+
+| File | Covers | Licence |
+| --- | --- | --- |
+| [Ghostty-LICENSE](Ghostty-LICENSE) | Ghostty and libghostty-vt | MIT. Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors. |
+| [QR-LICENSE](QR-LICENSE) | `github.com/skip2/go-qrcode` | MIT. Copyright (c) 2014 Tom Harwood. The file is identical to the module's `LICENSE`. |
+
+`scripts/build.sh` copies both files into `Saurus.app/Contents/Resources`. It also copies three licence files from the dependency checkouts into the same folder: `Sparkle-LICENSE`, `GhosttyKit-LICENSE` and `Themes-LICENSE`. `scripts/server-bundle.sh` copies the Ghostty, GhosttyKit, Themes and QR files into `SaurusServer.app`.
+
+## Swift packages
+
+These are declared in `Package.swift` and pinned in `Package.resolved`.
+
+| Package | Version | Source | Licence | Used for |
+| --- | --- | --- | --- | --- |
+| Sparkle | 2.11.0 (exact) | https://github.com/sparkle-project/Sparkle | MIT, with separate notices for bundled code such as bsdiff and sais-lite in its `LICENSE` file | App updates. The framework is copied into `Saurus.app/Contents/Frameworks`. |
+| libghostty-spm | revision `b18e91f82e56824adbea4c8c924a0291fd251b29` | https://github.com/Lakr233/libghostty-spm | MIT. Copyright (c) 2026 @Lakr233. | The `GhosttyTerminal` and `GhosttyTheme` products, which render terminal panes. |
+| GhosttyTheme data (inside libghostty-spm) | same revision | `Sources/GhosttyTheme/LICENSE` in that package | MIT. The file says the color scheme data comes from iTerm2-Color-Schemes, copyright (c) 2011-present Mark Badolato. | Theme data shipped with the package. |
+| DisplayLink | 3.0.2 | https://github.com/Lakr233/DisplayLink | MIT. Copyright (c) 2024 Lakr Aream. | A dependency of libghostty-spm. Saurus does not import it directly. |
+
+## libghostty-vt
+
+The Go server links libghostty-vt when it is built with `-tags ghostty`.
+
+- `scripts/ghostty-vt.sh` downloads `ghostty-vt-1.1.0.xcframework.zip` from `release.files.ghostty.org` and checks its SHA-256 before unpacking it into `.build/`.
+- `scripts/linux.sh` downloads the libghostty-vt 1.1.0 source and dependency archives from the same host, and Zig 0.17.0 from `ziglang.org`, to build the static Linux binaries. Zig is a build tool and is not shipped.
+- The licence is [Ghostty-LICENSE](Ghostty-LICENSE). [BUILDING.md](BUILDING.md) asks you to keep `dist/Ghostty-LICENSE` beside the Linux binaries.
+
+## Go modules
+
+These are the direct requirements in `server/go.mod`. They are compiled into the `saurus` binary.
+
+| Module | Version | Licence |
+| --- | --- | --- |
+| `github.com/anmitsu/go-shlex` | v0.0.0-20200514113438-38f4b401e2be | MIT |
+| `github.com/charmbracelet/x/ansi` | v0.11.8 | MIT |
+| `github.com/charmbracelet/x/vt` | v0.1.2 | MIT |
+| `github.com/creack/pty` | v1.1.25-0.20260601142114-9246436fffe8 | MIT |
+| `github.com/google/jsonschema-go` | v0.4.4 | MIT |
+| `github.com/google/uuid` | v1.6.0 | BSD 3-Clause |
+| `github.com/gorilla/websocket` | v1.5.4-0.20250319132907-e064f32e3674 | BSD 2-Clause |
+| `github.com/skip2/go-qrcode` | v0.0.0-20200617195104-da1b6568686e | MIT |
+| `github.com/yuin/gopher-lua` | v1.1.2 | MIT |
+| `golang.org/x/net` | v0.62.0 | BSD 3-Clause |
+| `golang.org/x/sys` | v0.51.0 | BSD 3-Clause |
+| `golang.org/x/term` | v0.49.0 | BSD 3-Clause |
+| `golang.org/x/text` | v0.44.0 | BSD 3-Clause |
+| `tailscale.com` | v1.106.6 | BSD 3-Clause |
+
+`server/go.mod` also lists many indirect requirements, most of them pulled in by `tailscale.com`. They are not reviewed here. Run `go list -m all` in `server/` to see them.
+
+Only the Ghostty and QR licence texts are copied into the app bundle for the Go side. The other Go module licences are not bundled today.
+
+## Data and assets in the source tree
+
+| File | Origin | Licence |
+| --- | --- | --- |
+| `Sources/Saurus/X11Colors.txt` | The file header says it is the X.Org `rgb.txt` as shipped in libghostty-vt 1.1.0 (`src/terminal/res/rgb.txt`), from https://gitlab.freedesktop.org/xorg/app/rgb. | The notices are kept at the top of the file: The Open Group (1985, 1989, 1998) and Oracle (1994, 2008). |
+| `server/saurus.terminfo` | The file header says the capabilities are derived from GhosttyKit `xterm-ghostty`. | See [Ghostty-LICENSE](Ghostty-LICENSE). |
+| `Sources/Saurus/TerminalWidths.swift` | Generated by `scripts/generate_terminal_widths.swift`, which reads character widths from the pinned libghostty-vt library. | Provenance of the generated table is the pinned library. No separate notice is recorded. |
+| `Sources/Saurus/Success.wav` | Generated by `scripts/generate_completion_chime.py`, which uses only the Python standard library. Running the script reproduces the committed file byte for byte. | Project's own work. |
+| `Sources/Saurus/ColorSchemes.json` | The 41 built-in themes. Provenance not recorded. The commit history says some values were adjusted to match colors reported by Rex. | Not recorded. |
+| `Sources/Saurus/ActionSearch.json` | Action names and search terms used by the palette. Provenance not recorded. | Not recorded. |
+| `Resources/AppIcon` | The app icon PNGs and the editable SVG layers. Provenance not recorded. | Not recorded. |
+| `audio/` | The Core Audio plug-in source. The files carry no third-party notice. | Not recorded. |
+
+## Not bundled
+
+These are fetched or copied only when a user or a test asks for them. They are not part of the app, the server binary or the source archive.
+
+- **Program icons.** `scripts/import-rex-icons.sh` copies image resources from the user's own Rex.app into `~/Library/Application Support/Saurus/Program Icons`. `scripts/install-program-icons.sh` clones https://github.com/shuv1337/rex-rune at a pinned commit into the same folder. Neither script runs during a build.
+- **Test fixtures.** `scripts/linux.sh` with `SAURUS_TEST_LINUX=1` downloads checksum-pinned Alpine Linux packages into the build cache. `scripts/check_ssh.py` declares `asyncssh`, and `scripts/check_service_data.py` and `scripts/check_terminal_stream.py` declare `websocket-client`, as `uv` script dependencies.
