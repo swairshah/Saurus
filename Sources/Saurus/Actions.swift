@@ -167,13 +167,14 @@ extension Workspace {
     }
     if palette != nil {
       let action = shortcuts.overlayAction(key, physical: physical)
+      if let model = palette, model.isCommandList, key == "escape" {
+        if !model.text.isEmpty { palette?.text = "" }
+        else if let parent = model.sessionPicker?.parent ?? model.settingPicker?.parent {
+          openCommands(restoring: parent)
+        } else { dismiss() }
+        return true
+      }
       if let model = palette, let picker = model.sessionPicker {
-        if key == "escape" {
-          if !model.text.isEmpty { palette?.text = "" }
-          else if let parent = picker.parent { openCommands(restoring: parent) }
-          else { dismiss() }
-          return true
-        }
         if action == "session.new", picker.transfer == nil,
           !event.modifierFlags.intersection([.command, .control, .function]).isEmpty {
           if !event.isARepeat, let create = picker.rows(in: self, query: model.text).last, create.isNewSession {
@@ -182,10 +183,6 @@ extension Workspace {
           }
           return true
         }
-      }
-      if key == "escape", palette?.editsShortcuts == true, palette?.text.isEmpty == false {
-        palette?.text = ""
-        return true
       }
       if key == "escape" || action == "client.palette.toggle" {
         dismiss()

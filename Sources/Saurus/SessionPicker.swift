@@ -40,13 +40,8 @@ struct SessionPicker {
     }
   }
 
-  struct Parent {
-    let text: String
-    let selection: CommandResults.Row.ID
-  }
-
   var transfer: Transfer?
-  var parent: Parent?
+  var parent: CommandResults.Location?
   var prompt: String { transfer == nil ? "Filter or create…" : "Select Session…" }
   var prefix: String? {
     if transfer != nil { return "Move Tab to Session" }
@@ -90,7 +85,7 @@ struct SessionPicker {
 }
 
 extension Workspace {
-  func openCommands(restoring parent: SessionPicker.Parent? = nil) {
+  func openCommands(restoring parent: CommandResults.Location? = nil) {
     palette = Palette(
       title: "Search commands, sessions, and tabs…", text: parent?.text ?? "",
       choices: CommandResults.commands(choices(), in: self), editsShortcuts: true,

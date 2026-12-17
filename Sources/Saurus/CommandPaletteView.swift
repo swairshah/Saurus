@@ -23,7 +23,7 @@ struct CommandPaletteView: View {
   var body: some View {
     let results = CommandResults(ws, model: model, query: query)
     let rows = results.rows
-    let defaultID = model.sessionPicker != nil && query.isEmpty ? rows.first(where: \.current)?.id : nil
+    let defaultID = !model.editsShortcuts && query.isEmpty ? rows.first(where: \.current)?.id : nil
     let index = rows.firstIndex { $0.id == (selected ?? defaultID) } ?? 0
     let current = rows.isEmpty ? nil : rows[index]
     let keys = ws.shortcuts.shortcuts
@@ -101,9 +101,10 @@ struct CommandPaletteView: View {
 
   private func searchField(_ current: CommandResults.Row?, index: Int, rows: [CommandResults.Row]) -> some View {
     HStack(spacing: 6) {
-      if let prefix = model.sessionPicker?.prefix {
+      if let prefix = model.sessionPicker?.prefix ?? model.settingPicker?.item.title {
         Text(prefix).font(.system(size: 12, weight: .medium)).foregroundStyle(textColor)
-          .lineLimit(1).padding(.horizontal, 7).frame(height: 20)
+          .lineLimit(1).truncationMode(.tail).padding(.horizontal, 7).frame(height: 20)
+          .frame(maxWidth: 185, alignment: .leading).fixedSize(horizontal: true, vertical: false)
           .background(ws.ink.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
       } else {
         Image(systemName: "magnifyingglass").foregroundStyle(ws.ink.opacity(0.7)).padding(.leading, 5)

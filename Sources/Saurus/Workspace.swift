@@ -36,7 +36,9 @@ struct Palette: Identifiable {
   var editsShortcuts = false
   var listMode: ListShortcutMode?
   var sessionPicker: SessionPicker?
+  var settingPicker: CommandResults.SettingPicker?
   var commandSelection: CommandResults.Row.ID?
+  var isCommandList: Bool { editsShortcuts || sessionPicker != nil || settingPicker != nil }
   var passesOutsideClicks: Bool { listMode != nil || pathPicker != nil }
 }
 

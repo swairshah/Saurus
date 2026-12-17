@@ -36,7 +36,7 @@ struct PaletteView: View {
   @State var selected = 0
   @State var checked = Set<String>()
   var body: some View {
-    if model.editsShortcuts || model.sessionPicker != nil {
+    if model.isCommandList {
       CommandPaletteView(ws: ws, model: model)
     } else {
       prompt

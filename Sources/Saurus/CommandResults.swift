@@ -3,6 +3,39 @@ import Foundation
 // Keep transient navigation targets out of the action catalog, shortcut
 // editor and Lua bindings. A tab ID is only unique within its own server.
 struct CommandResults {
+  struct Location {
+    let text: String
+    let selection: Row.ID
+  }
+
+  struct SettingPicker {
+    let item: Preference
+    let parent: Location
+    let values: [String]
+
+    init?(_ item: Preference, parent: Location) {
+      self.item = item
+      self.parent = parent
+      if item.id == "interface.tabs.count", let limits = item.limits {
+        values = limits.map(String.init)
+      } else if !item.options.isEmpty {
+        values = item.options
+      } else {
+        return nil
+      }
+    }
+
+    @MainActor func rows(in ws: Workspace, query: String) -> [Row] {
+      let search = ActionSearch.Query(query)
+      let current = ws.option(item.id)
+      return values.compactMap { value -> (Row, ActionSearch.Query.Score)? in
+        let title = item.choiceTitle(value)
+        guard let score = search.score(title, context: value) else { return nil }
+        return (Row(id: .setting(item.action, value), title: title, current: value == current), score)
+      }.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+  }
+
   enum Section: String { case sessions = "Sessions", tabs = "Tabs", commands = "Commands", pane = "Pane" }
   struct Row: Identifiable {
     enum ID: Hashable {
@@ -40,12 +73,18 @@ struct CommandResults {
     }
 
     @MainActor func open(in ws: Workspace, query: String = "") {
+      let location = Location(text: query, selection: id)
       if id == .moveTab, let transfer, transfer.isCurrent(in: ws) {
-        ws.openSessions(SessionPicker(transfer: transfer, parent: .init(text: query, selection: id)))
+        ws.openSessions(SessionPicker(transfer: transfer, parent: location))
         return
       }
       if id == .command("session.switch"), !ws.enabled("developer.experimental.new_quick_switcher") {
-        ws.openSessions(SessionPicker(parent: .init(text: query, selection: id)))
+        ws.openSessions(SessionPicker(parent: location))
+        return
+      }
+      if case .command(let action) = id, let item = CommandResults.settings[action],
+        let picker = SettingPicker(item, parent: location) {
+        ws.palette = Palette(title: "Choose…", listMode: .palette, settingPicker: picker)
         return
       }
       if case .setting(let action, let value) = id {
@@ -133,6 +172,10 @@ struct CommandResults {
   }
 
   @MainActor init(_ ws: Workspace, model: Palette, query: String) {
+    if let picker = model.settingPicker {
+      rows = picker.rows(in: ws, query: query)
+      return
+    }
     if let picker = model.sessionPicker {
       rows = picker.rows(in: ws, query: query)
       return
