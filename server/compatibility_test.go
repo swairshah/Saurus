@@ -13,6 +13,51 @@ import (
 	"time"
 )
 
+func TestDesktopSessionMembership(t *testing.T) {
+	f := setup(t)
+	app := &Peer{ID: id("client"), joined: time.Now(), out: make(chan []byte, 100), done: make(chan struct{})}
+	f.d.Lock()
+	f.d.peers[app.ID] = app
+	f.d.Unlock()
+	defer close(app.done)
+	first := str(f.call("session.create", M{"label": "first"}), "session_id")
+	desktop := fixture{t, f.d, app}
+	desktop.call("saurus.subscribe", M{"label": "Mac"})
+	check := func(ids ...string) {
+		t.Helper()
+		slices.Sort(ids)
+		listed := findRow(f.call("client.list", M{}), "clients", "client_id", app.ID)
+		inspected := obj(f.call("client.inspect", M{"client_id": app.ID}), "client")
+		for _, row := range []M{listed, inspected} {
+			if row == nil || len(ids) == 0 && row["session_ids"] != nil ||
+				len(ids) > 0 && string(encoded(row["session_ids"])) != string(encoded(ids)) {
+				t.Fatalf("expected sessions %v, got %v", ids, row)
+			}
+		}
+		for _, sid := range ids {
+			scoped := findRow(f.call("session.list_clients", M{"session_id": sid}), "clients", "client_id", app.ID)
+			if scoped == nil || scoped["session_ids"] != nil {
+				t.Fatalf("unexpected session client %v", scoped)
+			}
+		}
+	}
+	check(first)
+	second := str(f.call("session.create", M{"label": "second"}), "session_id")
+	check(first, second)
+	f.d.Lock()
+	f.d.disconnect(app, true, time.Now())
+	if len(f.d.lost[app.ID].attached) != 0 {
+		t.Error("a desktop subscription granted explicit control attachments")
+	}
+	f.d.Unlock()
+	check(first, second)
+	f.call("session.destroy", M{"session_id": first})
+	f.call("session.create", M{"label": "while offline"})
+	check(second)
+	f.call("session.destroy", M{"session_id": second})
+	check()
+}
+
 func TestRetryAndBootstrap(t *testing.T) {
 	f := setup(t)
 	req := M{"idempotency_key": "local-1", "initial_windows": []M{{"layout": leaf("/bin/cat")}}}

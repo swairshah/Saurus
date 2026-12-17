@@ -108,7 +108,7 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 			}
 			d.forgetClient(first)
 		}
-		summary := p.summary()
+		summary := d.clientSummary(p)
 		// Keep a bounded description even when a client supplied large or
 		// unrecognized hello fields. Never retain its action schemas.
 		info := M{}
@@ -185,15 +185,20 @@ func (d *Server) forgetClient(id string) {
 
 func (d *Server) detachLostClients(sid string) {
 	for id, old := range d.lost {
+		// Freeze the sessions each desktop saw at disconnect. Closed
+		// sessions disappear, but new ones wait until the next subscription.
+		ids, _ := old.summary["session_ids"].([]string)
+		if i := slices.Index(ids, sid); i >= 0 {
+			if len(ids) == 1 {
+				delete(old.summary, "session_ids")
+			} else {
+				old.summary["session_ids"] = slices.Delete(slices.Clone(ids), i, i+1)
+			}
+		}
 		if !old.attached[sid] {
 			continue
 		}
 		delete(old.attached, sid)
-		if len(old.attached) == 0 {
-			delete(old.summary, "session_ids")
-		} else {
-			old.summary["session_ids"] = slices.Sorted(maps.Keys(old.attached))
-		}
 		d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": old.summary["principal"]})
 	}
 }

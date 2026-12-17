@@ -87,15 +87,37 @@ func (p *Peer) summary() M {
 	}
 	return v
 }
+
+// A native desktop receives the whole session tree through one subscription.
+// Report those sessions to observers without creating explicit attachments,
+// which would also subscribe it to duplicate events and affect data tickets.
+func (d *Server) clientSummary(p *Peer) M {
+	row := p.summary()
+	if !p.gui {
+		return row
+	}
+	delete(row, "session_ids")
+	if len(d.Sessions) != 0 {
+		ids := make([]string, len(d.Sessions))
+		for i, s := range d.Sessions {
+			ids[i] = s.ID
+		}
+		slices.Sort(ids)
+		row["session_ids"] = ids
+	}
+	return row
+}
+
 func (d *Server) clients(sid string) []M {
 	result := []M{}
 	for _, p := range d.peers {
-		if sid == "" || p.attached[sid] || p.gui {
-			result = append(result, p.summary())
+		if sid == "" || p.attached[sid] || p.gui && slices.ContainsFunc(d.Sessions, func(s *Session) bool { return s.ID == sid }) {
+			result = append(result, d.clientSummary(p))
 		}
 	}
 	for _, old := range d.lost {
-		if sid == "" || old.attached[sid] {
+		ids, _ := old.summary["session_ids"].([]string)
+		if sid == "" || old.attached[sid] || slices.Contains(ids, sid) {
 			result = append(result, maps.Clone(old.summary))
 		}
 	}

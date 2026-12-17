@@ -431,7 +431,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		if peer.Label != label {
 			peer.Label = label
-			d.event("client_changed", M{"client": peer.summary()})
+			d.event("client_changed", M{"client": d.clientSummary(peer)})
 		}
 		return M{}, nil
 	case "client.reply":

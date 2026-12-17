@@ -100,17 +100,13 @@ def measured(server, reference):
 
         other, first = create("Other")
         current, second = create("Current")
-        client = stack.enter_context(desktop(local, reference, relay_pids=meter))
+        client = stack.enter_context(desktop(
+            local, reference, relay_pids=meter, fresh=reference, test_actions=reference))
 
         def attached():
-            for row in json.loads(lab("client", "ls", "--json"))["clients"]:
-                if server == SAURUS:
-                    # A native subscription includes the entire state tree.
-                    if (row.get("info") or {}).get("kind") == "app":
-                        return True
-                elif {other, current}.issubset(row.get("session_ids") or []):
-                    return True
-            return False
+            return any((row.get("info") or {}).get("kind") == "app"
+                       and {other, current}.issubset(row.get("session_ids") or [])
+                       for row in json.loads(lab("client", "ls", "--json"))["clients"])
 
         wait_for("attached", attached)
 
