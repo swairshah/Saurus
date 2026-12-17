@@ -91,6 +91,12 @@ func (r *Runtime) publishPublic(sid, name string, raw M, sessionEvent bool) {
 
 func (r *publicClient) actionParameters(p M) (M, error) {
 	args := fields(p, "action args origin server servers")
+	// Old Saurus servers also pushed each command to an arbitrary GUI.
+	// Direct that legacy copy to the CLI itself, which ignores push frames.
+	// The reply still goes through normal target selection and client.perform.
+	if r.legacyActionCaller != "" {
+		args["client_id"] = r.legacyActionCaller
+	}
 	if str(p, "server") != "" {
 		maps.Copy(args, fields(p, "session_id block_id"))
 		return args, nil

@@ -462,8 +462,10 @@ rex.session=methods("session","session_id")
 rex.client=methods("client","client_id")
 function rex.client.queue(name,args)
   if _key_handler() then error("rex.client.queue: a key handler cannot queue client actions",2) end
+  local item,err=_queue_item(name,args)
+  if not item then error(err,2) end
   assert(ctx.client_id,"no client")
-  table.insert(queue,{action=name,args=args or {}})
+  table.insert(queue,item)
 end
 local function blocks(server)
   local block={}

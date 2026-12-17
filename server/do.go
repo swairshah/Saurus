@@ -344,7 +344,13 @@ func (cmd *doInvocation) named(r *publicClient, p M) error {
 		}
 		return err
 	}
-	return cmd.printResult(out["result"])
+	if err := cmd.printResult(out["result"]); err != nil {
+		return err
+	}
+	if method == "client.action" {
+		return r.deliverQueue(cmd.action, str(p, "client_id"), cmd.origin, out, true)
+	}
+	return nil
 }
 
 func (cmd *doInvocation) scriptAction(vm *Runtime) (any, error) {

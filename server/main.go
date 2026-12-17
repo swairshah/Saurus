@@ -950,7 +950,11 @@ func run(argv []string) error {
 		}
 		outKey = "bindings"
 	case "do":
-		return doError(invocation.run(publicConnection(c, host), p, options))
+		client := publicConnection(c, host)
+		if !public && !flag(obj(hello, "server"), "action_replies", false) {
+			client.legacyActionCaller = str(hello, "client_id")
+		}
+		return doError(invocation.run(client, p, options))
 	case "events":
 		method = "session.attach_all"
 		if options["--all"] == "true" {

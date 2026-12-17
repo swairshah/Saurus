@@ -63,6 +63,7 @@ type Peer struct {
 	gui            bool
 	notices        bool
 	selectExpiry   bool
+	actionReplies  bool
 	restoreSession string
 	restoreFrom    string
 	disableControl bool
@@ -112,7 +113,7 @@ func (d *Server) desktopState(active string) M {
 	config := M{"block_actions": localPaletteActions}
 	maps.Copy(config, d.config.meta)
 	return M{
-		"type": "state", "extended_status": true, "selection_ranges": true, "live_programs": true,
+		"type": "state", "extended_status": true, "selection_ranges": true, "live_programs": true, "action_replies": true,
 		"terminal_notifications": true, "sizes_on_watch": true, "terminal_replies": supportsTerminalReplies,
 		"state": state, "config": config, "config_error": d.configError, "seq": d.seq,
 	}
@@ -304,7 +305,7 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 		client["resumed"] = true
 	}
 	d.peers[p.ID] = p
-	p.send(encoded(M{"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true}, "seq": d.seq}))
+	p.send(encoded(M{"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true, "action_replies": true}, "seq": d.seq}))
 	if old != nil {
 		d.restorePeer(p, old)
 	} else {

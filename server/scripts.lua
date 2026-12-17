@@ -106,8 +106,15 @@ function _drain(seconds,failFast,scope)
   pump(false,nil,seconds and seconds>0 and seconds or nil,failFast)
 end
 function rex.client.queue(name,args)
+  local item,err=_queue_item(name,args)
+  if not item then error(err,2) end
+  if _deliver_action then
+    local ok,why=_deliver_action(item)
+    if not ok then error(("rex.client.queue: performing %q: %s"):format(item.action,why),2) end
+    return
+  end
   assert(rex.client_id,"no client")
-  assert(rex.client.perform{action=name,args=args or {}})
+  assert(rex.client.perform(item))
 end
 rex.log=function(...)
   local n=select("#",...)

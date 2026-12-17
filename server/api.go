@@ -249,6 +249,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.gui = true
 		peer.notices = flag(p, "terminal_notifications", false)
 		peer.selectExpiry = flag(p, "selection_expiry", false)
+		peer.actionReplies = flag(p, "action_replies", false)
 		peer.offerPreviews = flag(p, "completion_previews", false)
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)

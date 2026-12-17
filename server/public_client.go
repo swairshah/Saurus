@@ -43,6 +43,8 @@ type publicClient struct {
 	exits       map[string]M
 	exitOrder   []string
 	script      *Runtime
+
+	legacyActionCaller string
 }
 
 func publicConnection(c *websocket.Conn, host string) *publicClient {

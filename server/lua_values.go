@@ -11,6 +11,28 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// Snapshot the argument table when it is queued. Lua code can reuse or
+// mutate it before the action returns, even while a prompt is suspended.
+func luaQueueItem(L *lua.LState) int {
+	switch L.Get(1).Type() {
+	case lua.LTString, lua.LTNumber:
+	default:
+		return push(L, nil, fmt.Errorf("bad argument #1 to queue (string expected, got %s)", L.Get(1).Type()))
+	}
+	name := L.CheckString(1)
+	if strings.TrimSpace(name) == "" {
+		return push(L, nil, fmt.Errorf("rex.client.queue: action name is required"))
+	}
+	item := M{"action": name}
+	if args := L.Get(2); args != lua.LNil {
+		if args.Type() != lua.LTTable {
+			return push(L, nil, fmt.Errorf("rex.client.queue: expected a table, got %s", args.Type()))
+		}
+		item["args"] = fromLua(args, 0)
+	}
+	return push(L, item, nil)
+}
+
 // Validate the constructor arguments at the caller's Lua source line.
 // Layout nodes still refer to the original tables until the session RPC.
 func luaLayoutBlock(L *lua.LState) int {

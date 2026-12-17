@@ -264,6 +264,7 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 	register := r.register
 	register("_source", luaSource)
 	register("_encode", encodeLua)
+	register("_queue_item", luaQueueItem)
 	register("_block_handle", r.luaBlockHandle)
 	register("_setting", r.setResume)
 	register("_declare_host", r.declareHost)
@@ -475,6 +476,11 @@ func (d *Server) action(peer *Peer, method string, p M) (any, error) {
 	return d.actionWithYield(peer, method, p, nil)
 }
 func (d *Server) actionWithYield(peer *Peer, method string, p M, release func()) (any, error) {
+	// client.action always runs as the caller. A CLI targets a desktop
+	// separately with client.perform after it receives the action queue.
+	if _, specified := p["client_id"]; method == "client.action" && specified {
+		return nil, badRequest(fmt.Sprintf("client action request: decoding client.action input: \"client_id\" is not accepted: the request always acts as the calling client, %s, and cannot act as %s", peer.ID, str(p, "client_id")))
+	}
 	routes, routeError := routesFor(p)
 	if routeError != nil {
 		return nil, routeError
@@ -493,10 +499,7 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 			return v, e
 		}
 	}
-	client := d.client(peer, str(p, "client_id"))
-	if client != nil && client != peer && client.disableControl {
-		client = nil
-	}
+	legacyDesktop := peer.gui && !peer.actionReplies
 	origin := str(p, "origin")
 
 	if origin != "key" && origin != "palette" {
@@ -506,8 +509,15 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 		origin = "script"
 	}
 	ctx := M{"origin": origin, "client_id": peer.ID}
-	if client != nil && (method == "lua.run" || str(p, "client_id") != "") {
-		ctx["client_id"] = client.ID
+	var client *Peer
+	if method == "lua.run" {
+		client = d.client(peer, str(p, "client_id"))
+		if client != nil && client != peer && client.disableControl {
+			client = nil
+		}
+		if client != nil {
+			ctx["client_id"] = client.ID
+		}
 	}
 	if str(p, "server") != "" {
 		ctx["server"] = p["server"]
@@ -573,10 +583,12 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 		return nil, err
 	}
 	m, _ := result.(M)
-	if client != nil {
+	// Older native desktops expect separate perform frames. Public clients
+	// and current desktops consume client_actions from their own reply.
+	if legacyDesktop {
 		for _, v := range list(m, "queue") {
 			a, _ := v.(M)
-			client.send(encoded(M{"type": "perform", "external": client != peer, "action": a["action"], "args": a["args"]}))
+			peer.send(encoded(M{"type": "perform", "external": false, "action": a["action"], "args": a["args"]}))
 		}
 	}
 	out := M{"client_actions": list(m, "queue")}

@@ -30,6 +30,16 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	stopped := false
 	code := 0
 	set := r.register
+	origin := first(str(p, "origin"), "cli")
+	if r.public != nil {
+		set("_deliver_action", func(L *lua.LState) int {
+			target, err := r.public.queueTarget(str(ctx, "client_id"))
+			if err == nil {
+				err = r.public.performQueued(target, origin, table(L, 1))
+			}
+			return push(L, true, err)
+		})
+	}
 	if cmd != nil {
 		set("_script_notice", func(L *lua.LState) int {
 			r.scriptLog(L.CheckString(1))
@@ -94,9 +104,13 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	})
 	set("_invoke_config", func(L *lua.LState) int {
 		if r.public != nil {
-			result, e := r.public.namedAction(M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
+			name := L.CheckString(1)
+			result, e := r.public.namedAction(M{"action": name, "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
 			if failure, ok := e.(*requestError); ok {
 				e = fmt.Errorf("%s", strings.TrimPrefix(failure.message, "client.action: "))
+			}
+			if e == nil {
+				e = r.public.deliverQueue(name, str(ctx, "client_id"), origin, result, false)
 			}
 			return push(L, result, e)
 		}
@@ -107,7 +121,7 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 			}
 			d.Unlock()
 		}
-		result, e := d.action(peer, "client.action", M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"], "client_id": ctx["client_id"]})
+		result, e := d.action(peer, "client.action", M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
 		return push(L, result, e)
 	})
 	set("print", func(L *lua.LState) int {
