@@ -15,7 +15,8 @@ import (
 var agentIDs = []string{"claude", "codex", "opencode", "pi"}
 var agentEvents = []string{"SessionStart", "UserPromptSubmit"}
 
-func skillGuide(names bool) string {
+// Only an exact match to a shipped guide is eligible for updates.
+func originalSkillGuide(names bool) string {
 	directions := "Preserve the existing session name."
 	if names {
 		directions = "When a task begins in an unnamed session, give it a short descriptive label with saurus session rename NAME. Keep user-chosen names."
@@ -31,29 +32,76 @@ Read only relevant output with saurus capture -b BLOCK --trim. To create a pane 
 
 ` + directions + "\n"
 }
+func skillGuide(names bool) string {
+	return originalSkillGuide(names) + `
+## Targeting the right terminal
+
+- "Here" means the pane running this agent. Resolve it again with saurus whoami --json after a move or resume. The pane ID is block_id, its tab is window_id and its workspace is session_id.
+- If the user means the pane they are viewing, check saurus client ls --json and saurus client inspect CLIENT --json. A different tab or session can be active. Confirm ambiguous targets before sending input.
+- For a different machine, find its label with saurus hosts ls --json. Use saurus -S HOST ls --json and resolve IDs on that host.
+
+## Working with another pane
+
+- Open a worker next to this pane with saurus split -b "$SAURUS_BLOCK" --split right --label worker --json. Read block_ids from the response. For a new tab use saurus window new worker -s SESSION --json.
+- For an existing interactive program, use saurus send -b BLOCK --submit -- TEXT only when the requested action needs input. Use saurus send-key -b BLOCK escape for a key. Recheck the pane before each follow-up.
+- To use a configured Lua action, find its name with saurus actions --json and dispatch saurus do -b BLOCK ACTION. Client actions use saurus do -C CLIENT ACTION and require Remote Control on the target Mac. Respect that setting.
+- Check the resulting state with saurus block ls -s SESSION --json or a relevant capture. Leave existing sessions and panes intact unless the user requests cleanup.
+`
+}
+
+func managedNaming(data []byte) bool {
+	return string(data) == skillGuide(true) || string(data) == originalSkillGuide(true)
+}
+
 func skillHook(event string, names bool) string {
 	if event == "UserPromptSubmit" {
 		names = false
 	}
 	return fmt.Sprintf(`if [ -n "$SAURUS_BLOCK" ]; then saurus skill context %s --session-naming=%t 2>/dev/null || true; fi`, event, names)
 }
+func agentContext(block string, target M, names bool) string {
+	text := "You are running in a Saurus terminal. Your shell’s SAURUS_BLOCK identifies your pane. Never send input to your own pane."
+	if hookID("block", block) {
+		text += "\nSAURUS_BLOCK=" + block
+		if str(target, "block_id") == block {
+			for _, kind := range []string{"session", "window"} {
+				if id := str(target, kind+"_id"); hookID(kind, id) {
+					text += "\n" + kind + "_id=" + id
+				}
+			}
+		}
+	}
+	text += "\nUse saurus whoami --json to recheck your position after a move. A tab is a window and a pane is a block. Use saurus skill show for session, pane and Lua commands."
+	if names {
+		text += " Give an unnamed session a short task label with saurus session rename NAME. Preserve user-chosen labels."
+	}
+	return text
+}
+
 func skillContext(event string, names bool) error {
 	if !slices.Contains(agentEvents, event) {
 		return fmt.Errorf("unknown hook event")
 	}
-	if os.Getenv("SAURUS_BLOCK") == "" {
+	block := os.Getenv("SAURUS_BLOCK")
+	if block == "" {
 		return nil
 	}
-	// UserPromptSubmit never reads stdin. Only a session start in a
-	// restorable pane needs the agent's conversation identifier.
-	if event == "SessionStart" && os.Getenv("OSC7577_TOKEN") != "" {
-		if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
-			reportAgentSession(os.Stdin, os.Getenv("SAURUS_BLOCK"))
+	var target M
+	if event == "SessionStart" {
+		id := ""
+		if os.Getenv("OSC7577_TOKEN") != "" {
+			if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
+				id = hookConversation(os.Stdin)
+			}
 		}
+		target = hookTarget(block, id)
 	}
-	context := "This is a Saurus terminal. Use saurus whoami --json to find the current pane. Never send input into the pane running this agent."
-	if event == "SessionStart" && names {
-		context += " Name an unnamed session after the task with saurus session rename NAME. Preserve existing labels."
+	context := agentContext(block, target, event == "SessionStart" && names)
+	if event == "UserPromptSubmit" {
+		context = "Check saurus whoami --json if the current Saurus pane has changed."
+		if hookID("block", block) {
+			context += " Current SAURUS_BLOCK=" + block
+		}
 	}
 	fmt.Println(string(encoded(M{"hookSpecificOutput": M{"hookEventName": event, "additionalContext": context}})))
 	return nil
@@ -110,6 +158,9 @@ func skillState(data []byte) string {
 	}
 	if string(data) == skillGuide(true) || string(data) == skillGuide(false) {
 		return "current"
+	}
+	if string(data) == originalSkillGuide(true) || string(data) == originalSkillGuide(false) {
+		return "outdated"
 	}
 	return "foreign"
 }
@@ -255,7 +306,7 @@ func (p skillProfile) plan(verb string) (M, []settingsEdit, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		items := []M{{"kind": "skill", "path": dir, "state": skillState(skill.before), "session_naming": string(skill.before) == skillGuide(true)}}
+		items := []M{{"kind": "skill", "path": dir, "state": skillState(skill.before), "session_naming": managedNaming(skill.before)}}
 		if hook == "" {
 			for _, event := range agentEvents {
 				items = append(items, M{"kind": "hook", "event": event, "state": "unsupported", "change": "skipped", "reason": reason})
@@ -298,7 +349,7 @@ func (p skillProfile) plan(verb string) (M, []settingsEdit, error) {
 			if state == "foreign" && !p.force {
 				return nil, nil, fmt.Errorf("user-managed skill at %s", dir)
 			}
-			names := string(edit.before) == skillGuide(true)
+			names := managedNaming(edit.before)
 			if p.names != nil {
 				names = *p.names
 			}
@@ -311,7 +362,7 @@ func (p skillProfile) plan(verb string) (M, []settingsEdit, error) {
 				}
 				edits = append(edits, edit)
 			}
-		} else if state == "current" {
+		} else if state == "current" || state == "outdated" {
 			change = "removed"
 			edits = append(edits, edit)
 		} else if state == "foreign" {

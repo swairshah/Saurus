@@ -7,22 +7,39 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-// SessionStart hooks run detached from the agent's controlling terminal.
-// Send only the two IDs to this machine's server. Never follow a home server
-// setting, start a daemon, or turn an unavailable server into a hook failure.
-func reportAgentSession(input io.Reader, block string) {
+// Only SessionStart reads hook JSON. A prompt, cwd or command never
+// becomes a server request, even when the agent sends unrelated fields.
+func hookConversation(input io.Reader) string {
+	if input == nil {
+		return ""
+	}
 	var event struct {
 		Name string `json:"hook_event_name"`
 		ID   string `json:"session_id"`
 	}
 	if json.NewDecoder(io.LimitReader(input, 64<<10)).Decode(&event) != nil ||
 		event.Name != "SessionStart" || !identifiers["uuid"].MatchString(event.ID) {
-		return
+		return ""
+	}
+	return event.ID
+}
+
+func hookID(kind, value string) bool {
+	id, ok := strings.CutPrefix(value, kind+":")
+	return ok && identifiers["uuid"].MatchString(id)
+}
+
+// Resolve the caller on this machine only. Never use the home server,
+// start a daemon, or include labels or terminal contents in model context.
+func hookTarget(block, conversation string) M {
+	if !hookID("block", block) {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -31,15 +48,23 @@ func reportAgentSession(input io.Reader, block string) {
 	}}
 	conn, err := upgradeControl(ctx, "http://localhost", dialer)
 	if err != nil {
-		return
+		return nil
 	}
 	defer conn.Close()
 	if _, err = welcomeClient(ctx, conn); err != nil {
-		return
+		return nil
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	_, _ = publicConnection(conn, "").call("saurus.agent_resume", M{"block_id": block, "conversation_id": event.ID})
+	client := publicConnection(conn, "")
+	if conversation != "" {
+		_, _ = client.call("saurus.agent_resume", M{"block_id": block, "conversation_id": conversation})
+	}
+	target, err := client.target(block, "block", "", "")
+	if err != nil || str(target, "block_id") != block {
+		return nil
+	}
+	return target
 }
 
 // Follow only the hook's own shell wrappers from the kernel's socket peer.

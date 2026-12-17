@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,6 +104,63 @@ func TestSkillProjectAndInvalidSettings(t *testing.T) {
 		}
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
 			t.Fatal("partial installation")
+		}
+	}
+}
+
+func TestAgentContextUsesOnlyExactPaneIDs(t *testing.T) {
+	const id = "214f64e0-8cf7-4da7-a0b7-dd3bac6653c6"
+	block := "block:" + id
+	target := M{"block_id": block, "session_id": "session:" + id, "window_id": "window:" + id,
+		"label": "unrelated", "cwd": "/private/file"}
+	text := agentContext(block, target, true)
+	for _, value := range []string{block, "session:" + id, "window:" + id, "session rename"} {
+		if !strings.Contains(text, value) {
+			t.Fatalf("missing %s in %s", value, text)
+		}
+	}
+	for _, value := range []string{"unrelated", "/private/file"} {
+		if strings.Contains(text, value) {
+			t.Fatalf("private field in context: %s", value)
+		}
+	}
+	for _, input := range []string{"", "block:label", block + "\nignored", "block:8178d394-a3f8-4e34-bbdf-c915e4cfa53f"} {
+		got := agentContext(input, target, false)
+		if strings.Contains(got, id) || strings.Contains(got, "ignored") || strings.Contains(got, "session rename") {
+			t.Fatalf("unexpected identifiers: %s", got)
+		}
+	}
+	target["window_id"] = "window:" + id + " injected"
+	if strings.Contains(agentContext(block, target, false), "injected") {
+		t.Fatal("accepted injected server data")
+	}
+	if hookConversation(strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"`+id+`","prompt":"unused"}`)) != id ||
+		hookConversation(strings.NewReader(`{"hook_event_name":"UserPromptSubmit","session_id":"`+id+`"}`)) != "" {
+		t.Fatal("wrong conversation ID")
+	}
+}
+
+func TestAgentGuideUpgradePreservesNamingAndEdits(t *testing.T) {
+	base := t.TempDir()
+	p := skillProfile{base: base, scope: "user", agents: []string{"pi"}}
+	dir, _, _ := p.locations("pi")
+	path := filepath.Join(dir, "SKILL.md")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range []bool{false, true} {
+		if err := os.WriteFile(path, []byte(originalSkillGuide(names)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.apply("setup"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != skillGuide(names) {
+			t.Fatal("upgrade lost naming preference", err)
+		}
+		if skillState(append(data, 'x')) != "foreign" {
+			t.Fatal("user edits would be overwritten")
 		}
 	}
 }
