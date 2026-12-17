@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TerminalStream
 
 struct CursorStyles: View {
   @Binding var selection: String

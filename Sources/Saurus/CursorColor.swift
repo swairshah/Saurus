@@ -1,4 +1,9 @@
 import Foundation
+import TerminalStream
+
+extension DisplayStream {
+  init() { self.init(parseCursorColor: CursorColor.parse) }
+}
 
 // The native cursor gets OSC colors from Ghostty. Its Swift view model only
 // publishes background changes, so the rounded and moving caret need a mirror.

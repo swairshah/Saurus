@@ -206,7 +206,18 @@ With the setting on, the previous build (`a90ca48`) converted every color code i
 
 The [packaged app comparison](../scripts/check_redraw_echo.py) times scripted input separately. A controller requests a scripted key through the same delayed connection and the program records when it reads that key. Across the two apps, two servers and both color settings, the medians for 12 individual keys ranged from 130.2 to 134.2 ms. All keys arrived once and in order.
 
-The debug configuration that `swift run` uses can spend much longer processing colors. In a separate debug run the forced-color burst took 415 ms on Rex Server and 410 ms on Saurus Server. Use an optimized build for timing comparisons.
+### Saurus Dev
+
+`swift run` optimizes the [terminal byte scanner and palette mapper](../Sources/TerminalStream/DisplayStream.swift) as a small SwiftPM target. AppKit, SwiftUI, input handling and the connection code keep their debug settings. Stepping through the scanner itself can skip instructions or hide intermediate values in the debugger.
+
+With **Force Theme Palette for Text** on, the same test in the debug configuration gave the following median times. Each column uses three runs per server, with no concurrent builds.
+
+| Server | Single key before (ms) | After (ms) | 12 keys before (ms) | After (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Rex Server | 157 | 137 | 412 | 152 |
+| Saurus Server | 158 | 135 | 407 | 156 |
+
+With default colors, the median burst changed from 147 to 146 ms on Rex Server and from 145 to 151 ms on Saurus Server. Load on this Mac can affect the results. One additional forced-color burst on Saurus Server took 276 ms while compiling a separate app from the source archive.
 
 These timings exclude the physical keyboard, display refresh and real network congestion. The packaged check ends at the terminal program, so it cannot compare how quickly the two apps draw those cells on screen.
 

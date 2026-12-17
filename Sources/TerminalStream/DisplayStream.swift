@@ -2,9 +2,9 @@ import Foundation
 
 // Only transform the in-memory renderer's input. Stored scrollback, control
 // traffic and data delivered to other clients retain the original bytes.
-struct TextPalette {
+package struct TextPalette {
   private let entries: [(Int, Int, Int, Int)]
-  init(_ palette: [Int: String]) {
+  package init(_ palette: [Int: String]) {
     entries = (0..<16).compactMap { i in
       guard let raw = palette[i],
         let c = Int(raw.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16)
@@ -12,7 +12,7 @@ struct TextPalette {
       return (i, c >> 16 & 255, c >> 8 & 255, c & 255)
     }
   }
-  func closestIndex(red: Int, green: Int, blue: Int) -> Int? {
+  package func closestIndex(red: Int, green: Int, blue: Int) -> Int? {
     guard (0...255).contains(red), (0...255).contains(green), (0...255).contains(blue) else { return nil }
     var best = Int.max
     var nearest: Int?
@@ -82,7 +82,7 @@ struct TextPalette {
     return closestIndex(red: r, green: g, blue: b)
   }
 
-  func foreground(_ sequence: [UInt8]) -> Data? {
+  package func foreground(_ sequence: [UInt8]) -> Data? {
     let body = sequence.dropFirst(2).dropLast()
     guard body.count >= 6, body.contains(UInt8(ascii: "3")) else { return nil }
     var fields = Fields(body, delimiter: UInt8(ascii: ";"))
@@ -133,35 +133,42 @@ struct TextPalette {
   }
 }
 
-struct DisplayStream {
+package struct DisplayStream {
+  // The app owns the color-name resource alongside its themes.
+  private let parseCursorColor: (Substring) -> String?
+
+  package init(parseCursorColor: @escaping (Substring) -> String?) {
+    self.parseCursorColor = parseCursorColor
+  }
+
   enum Mode { case normal, escape, csi, string, stringEscape, passthrough }
   private var mode = Mode.normal
   private var osc = false
   private var oscBytes: [UInt8]?
-  private(set) var cursorColor: String?
-  private(set) var wantsBlink = true
+  package private(set) var cursorColor: String?
+  package private(set) var wantsBlink = true
   private var savedBlink = true
   private var savedVisible = true
   private var savedFocusReporting = false
-  private(set) var focusReporting = false
-  var serverFocus = false
+  package private(set) var focusReporting = false
+  package var serverFocus = false
   private var sequence = [UInt8]()
   private var partialUTF8 = 0
-  private(set) var visible = true
-  private(set) var alternateScreen = false
-  private(set) var requestedStyle = 0
-  var forcedStyle: Int?
-  var palette: TextPalette?
+  package private(set) var visible = true
+  package private(set) var alternateScreen = false
+  package private(set) var requestedStyle = 0
+  package var forcedStyle: Int?
+  package var palette: TextPalette?
   // The Mac app owns all blink timing, including the Off preference.
-  var customBlink = false
-  var atBoundary: Bool { mode == .normal && partialUTF8 == 0 }
-  var effectiveStyle: Int {
+  package var customBlink = false
+  package var atBoundary: Bool { mode == .normal && partialUTF8 == 0 }
+  package var effectiveStyle: Int {
     if let forcedStyle { return forcedStyle }
     if customBlink && requestedStyle % 2 == 1 { return requestedStyle + 1 }
     return requestedStyle
   }
-  var styleSequence: Data { Data("\u{1b}[\(effectiveStyle) q".utf8) }
-  static func shape(_ style: String) -> Int {
+  package var styleSequence: Data { Data("\u{1b}[\(effectiveStyle) q".utf8) }
+  package static func shape(_ style: String) -> Int {
     switch style {
     case "underline": return 4
     case "bar": return 6
@@ -190,7 +197,7 @@ struct DisplayStream {
     if first == "112" {
       cursorColor = nil
     } else if let code = Int(first), (10...12).contains(code),
-      fields.indices.contains(13 - code), let rgb = CursorColor.parse(fields[13 - code])
+      fields.indices.contains(13 - code), let rgb = parseCursorColor(fields[13 - code])
     {
       // OSC 10 and 11 can set the following colors in the same command.
       cursorColor = rgb
@@ -257,7 +264,7 @@ struct DisplayStream {
 
   // A replacement snapshot can arrive while the old reader has a partial
   // control string or UTF-8 scalar. Never join it to the new stream.
-  mutating func beginReplay() {
+  package mutating func beginReplay() {
     mode = .normal
     osc = false
     oscBytes = nil
@@ -268,7 +275,7 @@ struct DisplayStream {
 
   // A bounded streaming scanner. Leave OSC, DCS, APC and unknown sequences alone.
   // Delay only incomplete CSI and ESC prefixes. A packet can end inside a scalar.
-  mutating func render(_ input: Data) -> Data {
+  package mutating func render(_ input: Data) -> Data {
     guard !input.isEmpty else { return input }
     let prefix = sequence.count
     let packet = prefix == 0 ? input : Data(sequence) + input

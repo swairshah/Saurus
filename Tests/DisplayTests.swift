@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TerminalStream
 
 @testable import Saurus
 

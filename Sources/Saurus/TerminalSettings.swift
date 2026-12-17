@@ -1,5 +1,6 @@
 import GhosttyTheme
 import SwiftUI
+import TerminalStream
 
 extension Preferences {
   var terminalSettings: some View {

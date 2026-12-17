@@ -1,6 +1,7 @@
 import AppKit
 import GhosttyTerminal
 import SwiftUI
+import TerminalStream
 
 // A logical width shared by the preview, the display layer and scripted adjustments.
 // Older builds stored a 0...8 integer offset in this preference.
