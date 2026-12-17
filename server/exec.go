@@ -20,8 +20,8 @@ import (
 // A Runtime owns a Lua VM. Readers enqueue callbacks and never enter that VM
 // from subprocess goroutines. Even nested waits drain the same queue.
 type outputChunk struct {
-	fn   *lua.LFunction
-	text string
+	stream *captureStream
+	text   string
 }
 type processScope struct {
 	jobs     []*luaProcess
@@ -48,13 +48,21 @@ func (r *Runtime) finishWork() {
 	r.work = nil
 }
 func (r *Runtime) callback(out outputChunk) {
-	if err := r.L.CallByParam(lua.P{Fn: out.fn, Protect: true}, lua.LString(out.text)); err != nil {
-		r.L.RaiseError("command output: %v", err)
+	s := out.stream
+	if s.job.callbackErr != nil {
+		return
+	}
+	// Report the first callback error through this handle's wait. Keep
+	// draining both pipes so the command can exit and other jobs can run.
+	if err := r.L.CallByParam(lua.P{Fn: s.callback, Protect: true}, lua.LString(out.text)); err != nil {
+		s.job.callbackErr = fmt.Errorf("rex.exec: %s callback: %w", s.name, err)
 	}
 }
 
 type captureStream struct {
 	scope     *processScope
+	job       *luaProcess
+	name      string
 	callback  *lua.LFunction
 	buf       bytes.Buffer
 	limit     int
@@ -67,7 +75,7 @@ func (s *captureStream) Write(p []byte) (int, error) {
 		select {
 		case <-s.scope.finished:
 			return n, nil
-		case s.scope.chunks <- outputChunk{s.callback, string(p)}:
+		case s.scope.chunks <- outputChunk{s, string(p)}:
 		}
 	} else {
 		left := s.limit - s.buf.Len()
@@ -86,9 +94,10 @@ type luaProcess struct {
 	stdinClosed bool
 	done        chan struct{}
 	result      M
-	// Only the Lua thread touches completed, after done has closed.
-	completed lua.LValue
-	detach    bool
+	// Only the Lua thread dispatches callbacks and caches wait results.
+	callbackErr error
+	completed   lua.LValue
+	detach      bool
 }
 
 func (p *luaProcess) running() bool {
@@ -162,6 +171,9 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 				default:
 				}
 			}
+			if p.callbackErr != nil {
+				return push(L, nil, p.callbackErr)
+			}
 			if p.completed == nil {
 				p.completed = toLua(L, p.result)
 			}
@@ -172,7 +184,7 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 		if err != nil {
 			return push(L, nil, err)
 		}
-		if out.fn != nil {
+		if out.stream != nil {
 			r.callback(out)
 		}
 	}
@@ -255,7 +267,7 @@ func (r *Runtime) handleWrite(L *lua.LState) int {
 	go func(w io.Writer) { _, e := io.WriteString(w, data); result <- e }(p.stdin)
 	for {
 		out, e := r.processEvent(L, nil, result, nil)
-		if out.fn == nil {
+		if out.stream == nil {
 			if errors.Is(e, os.ErrClosed) {
 				e = errors.New("h:write: stdin is closed")
 			}
@@ -386,8 +398,8 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 	limit := 16 << 20
 	captureOut := flag(opts, "stdout", true) && callbacks["stdout"] == nil
 	captureErr := flag(opts, "stderr", true) && callbacks["stderr"] == nil
-	out := &captureStream{scope: scope, limit: limit, callback: callbacks["stdout"]}
-	errOut := &captureStream{scope: scope, limit: limit, callback: callbacks["stderr"]}
+	out := &captureStream{scope: scope, job: p, name: "stdout", limit: limit, callback: callbacks["stdout"]}
+	errOut := &captureStream{scope: scope, job: p, name: "stderr", limit: limit, callback: callbacks["stderr"]}
 	if flag(opts, "stdin", false) {
 		p.stdin, e = cmd.StdinPipe()
 	} else {

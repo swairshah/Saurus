@@ -87,6 +87,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_resume.py
   python3 scripts/check_config_reload.py
   python3 scripts/check_jobs.py
+  python3 scripts/check_job_callbacks.py
   python3 scripts/check_resources.py
   (cd server && CGO_ENABLED=0 go build -o ../.build/portable-cli .)
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_terminal_modes.py
