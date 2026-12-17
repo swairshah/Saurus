@@ -28,7 +28,17 @@ def catalog(rows):
     return index
 
 
+# Saurus always uses its bundled icon. Check the absence of the artwork
+# picker independently, then compare every other reference action in order.
+ICON_PICKER = "client.setting.interface.app_icon.selection"
+
+
+def shared_actions(reference):
+    return [row for row in reference if row["name"] != ICON_PICKER]
+
+
 def compare(expected, current):
+    assert ICON_PICKER not in current
     missing = sorted(expected.keys() - current.keys())
     different = sorted(k for k in expected.keys() & current.keys() if expected[k] != current[k])
     assert not missing and not different, (missing, different)
@@ -128,7 +138,7 @@ if __name__ == "__main__":
     if args.reference_client:
         raw = subprocess.check_output(
             [REX, "--autostart=false", "-C", args.reference_client, "actions", "--json"], timeout=8)
-        baseline = catalog([v for v in json.loads(raw)["actions"] if v["kind"] == "client"])
+        baseline = catalog(shared_actions(v for v in json.loads(raw)["actions"] if v["kind"] == "client"))
         assert "client.key.forward" in baseline
     local = exercise(SAURUS, baseline)
     remote = exercise(REX, baseline)

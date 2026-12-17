@@ -103,7 +103,7 @@ import Testing
     ws.dark = mode
     let variable = ProcessInfo.processInfo.environment["SAURUS_VARIABLE_FONT_PROOF"]
     let extra = variable == nil ? [] : ["Terminal-variable"]
-    for page in ["Themes", "Terminal", "Advanced Fonts", "Terminal-full", "Shortcuts"] + extra {
+    for page in ["General", "Themes", "Terminal", "Advanced Fonts", "Terminal-full", "Shortcuts"] + extra {
       ws.font = Workspace.preferredTerminalFont
       if page == "Terminal-variable", let variable {
         ws.font = variable
@@ -124,7 +124,7 @@ import Testing
         "terminal.cursor.corners": "true", "terminal.cursor.smooth": "true",
         "terminal.cursor.blink": "custom", "terminal.cursor.interval": "700",
       ] : [:]
-      let height: CGFloat = full ? 2550 : 520
+      let height: CGFloat = full ? 2550 : page == "General" ? 675 : 520
       let view = NSHostingView(
         rootView: Preferences(ws: ws, section: page.hasPrefix("Terminal-") ? "Terminal" : page)
           .frame(width: 740, height: height))

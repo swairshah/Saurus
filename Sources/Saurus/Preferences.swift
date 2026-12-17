@@ -105,9 +105,6 @@ let preferences = [
     "developer.experimental.terminal_anchor", "Terminal anchoring", "top", ["top", "bottom"]),
   Preference("interface.launch.show_window", "Show a window when Saurus opens", "true"),
   Preference(
-    "interface.app_icon.selection", "App icon", "default",
-    ["default", "bright", "twilight", "vibe", "shell", "spook"]),
-  Preference(
     "interface.app_icon.show_app_icon", "Show app icon", "dock_only",
     ["dock_and_menu_bar", "dock_only", "menu_bar_only"]),
   Preference("general.client.label", "Client label", ""),
@@ -391,7 +388,7 @@ extension Workspace {
     }
     prefs[key] = key == SidebarGrid.key ? value.nonempty : value
     UserDefaults.standard.set(prefs, forKey: "preferences")
-    if key == "interface.app_icon.selection" || key == "interface.app_icon.show_app_icon" {
+    if key == "interface.app_icon.show_app_icon" {
       AppPresence.shared.apply()
     }
     if key == "general.client.label" { updateClientLabel() }

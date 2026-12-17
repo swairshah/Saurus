@@ -18,7 +18,7 @@ import time
 import uuid
 
 from compare import endpoint, REX, ROOT, SAURUS
-from check_mac_actions import catalog, compare
+from check_mac_actions import catalog, compare, shared_actions
 
 
 def output(*args, **kwargs):
@@ -187,6 +187,7 @@ def check_default_control(server, reference):
 
 
 def check_catalog(reference, actual):
+    reference = shared_actions(reference)
     compare(catalog(reference), catalog(actual))
     # Compare the terms used for discovery. The prose explaining each action
     # and argument is written for Saurus and can differ from the reference.

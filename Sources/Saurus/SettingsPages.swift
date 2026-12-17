@@ -177,34 +177,6 @@ extension Preferences {
         row("interface.launch.show_window")
       }
       card("App Icon") {
-        HStack {
-          Text("Dynamic").frame(width: 201, alignment: .leading)
-          Text("Alternates")
-        }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 5)
-          .padding(.top, 10)
-        ScrollView(.horizontal) {
-          HStack(spacing: 10) {
-            ForEach(["default", "bright", "twilight", "vibe", "shell", "spook"], id: \.self) { v in
-              if v == "bright" { Divider().frame(height: 44).padding(.horizontal, 2) }
-              sample(
-                "interface.app_icon.selection", v, v == "default" ? "Saurus" : settingTitle(v),
-                width: v == "default" ? 184 : 88
-              ) {
-                HStack(spacing: 0) {
-                  if v == "default" {
-                    ForEach([1.0, 0.6, 0.2], id: \.self) { amount in
-                      Image(nsImage: AppPresence.icon(v)).resizable().saturation(amount).frame(
-                        width: 50, height: 50)
-                    }
-                  } else {
-                    Image(nsImage: AppPresence.icon(v)).resizable().frame(width: 50, height: 50)
-                  }
-                }
-              }
-            }
-          }.padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 10)
-        }.scrollIndicators(.hidden).padding(.top, 6)
-        Divider()
         row("interface.app_icon.show_app_icon")
       }
       card("Client Info") {

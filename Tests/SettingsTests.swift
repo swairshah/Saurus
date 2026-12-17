@@ -55,6 +55,21 @@ import Testing
   #expect(entries[1].editable && entries[1].installed && !entries[1].complete)
   #expect(entries[1].names)
 }
+@Test @MainActor func appIconKeepsVisibilityWithoutAlternateArtwork() throws {
+  let ws = Workspace()
+  // An older profile can still have an alternate saved.
+  ws.prefs = ["interface.app_icon.selection": "twilight"]
+  let prefix = "interface.app_icon."
+  let control = "interface.app_icon.show_app_icon"
+  #expect(settingsPreferences.map(\.id).filter { $0.hasPrefix(prefix) } == [control])
+  let visible = try #require(preferences.first { $0.id == control })
+  #expect(visible.options == ["dock_and_menu_bar", "dock_only", "menu_bar_only"])
+  let actions = Workspace.offeredActions.map { $0.text("name") }
+  #expect(actions.filter { $0.hasPrefix("client.setting." + prefix) } == [visible.action])
+  #expect(!ws.choices().contains { $0.id == "client.setting.interface.app_icon.selection" })
+  #expect(!ws.shortcutChoices().contains { $0.id == "client.setting.interface.app_icon.selection" })
+}
+
 @Test func uniquePreferences() {
   #expect(Set(preferences.map(\.id)).count == preferences.count)
   #expect(Set(commands.map(\.id)).count == commands.count)

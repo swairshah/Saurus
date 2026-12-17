@@ -150,6 +150,13 @@ final class AppPresence: NSObject, NSMenuDelegate {
     NotificationCenter.default.addObserver(
       self, selector: #selector(windowEvent(_:)),
       name: NSWindow.didBecomeKeyNotification, object: nil)
+    // Load the bundled artwork directly so a cached or previously selected
+    // icon cannot replace it after an upgrade.
+    if let url = Bundle.main.url(forResource: "Saurus", withExtension: "icns"),
+      let image = NSImage(contentsOf: url)
+    {
+      NSApp.applicationIconImage = image
+    }
     apply()
   }
   func register(_ ws: Workspace) {
@@ -213,8 +220,6 @@ final class AppPresence: NSObject, NSMenuDelegate {
     if NSApp.activationPolicy() != desired { NSApp.setActivationPolicy(desired) }
   }
   func apply() {
-    let choice = saved["interface.app_icon.selection"] ?? "default"
-    NSApp.applicationIconImage = Self.icon(choice)
     if (saved["interface.app_icon.show_app_icon"] ?? "dock_only") != "dock_only" {
       if item == nil {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -294,39 +299,4 @@ final class AppPresence: NSObject, NSMenuDelegate {
     if let ws = current { SettingsPanel.show(ws) }
   }
   @objc func quit() { NSApp.terminate(nil) }
-
-  static func icon(_ name: String) -> NSImage {
-    if name == "default" {
-      // Launch Services can still have the old icon cached after a rebuild.
-      if let url = Bundle.main.url(forResource: "Saurus", withExtension: "icns"),
-        let image = NSImage(contentsOf: url)
-      {
-        return image
-      }
-      return NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-    }
-    let choices: [String: ([NSColor], String)] = [
-      "bright": ([.systemPink, .systemOrange], "chevron.right"),
-      "twilight": ([.systemIndigo, .systemPurple], "moon.stars.fill"),
-      "vibe": ([.systemPink, .systemOrange, .systemTeal], "chevron.right.2"),
-      "shell": ([.systemBlue, .systemCyan], "terminal.fill"),
-      "spook": ([.systemPurple, .black], "sparkles"),
-    ]
-    let (colors, symbol) = choices[name] ?? ([.darkGray, .black], "terminal")
-    return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { rect in
-      let path = NSBezierPath(roundedRect: rect.insetBy(dx: 50, dy: 50), xRadius: 92, yRadius: 92)
-      NSGradient(colors: colors)?.draw(in: path, angle: 42)
-      let mark = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-        .withSymbolConfiguration(
-          .init(pointSize: 210, weight: .bold).applying(.init(paletteColors: [.white])))
-      if let mark {
-        let size = mark.size
-        let scale = 238 / max(size.width, size.height)
-        let w = size.width * scale
-        let h = size.height * scale
-        mark.draw(in: NSRect(x: 256 - w / 2, y: 256 - h / 2, width: w, height: h))
-      }
-      return true
-    }
-  }
 }
