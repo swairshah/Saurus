@@ -398,12 +398,27 @@ The helper sends compatible requests in order without waiting for each reply. A 
 
 On a private Rex Server with 120 ms of simulated round-trip latency, we requested 12 directory listings and immediately sent a key to a terminal running `cat`. Echo took 1.838 s when the bridge waited for each reply in turn and 0.139 s when it sent the bounded reads together. These are single runs. The [test](../scripts/check_remote_latency.py) also checks the reply for each folder, including one missing folder, and the byte count for the key.
 
+## Copy Mode on older Rex servers
+
+The [Mac test](../scripts/check_copy.py) used private servers on one Mac with 120 ms of simulated round-trip latency. Each terminal printed 16,000 numbered lines, a wrapped italic line, a blank row and a truecolor prompt. In the dense case each of five wide characters per line had a different RGB color. The test opened Copy Mode, jumped to the oldest output, verified colors at both ends and selected the line labeled `styled-08000` in the middle. The times below run from that last jump until the expected color was available in the view model. The test polled every 15 ms. Each cell is one run of `f500525` and excludes screen compositing.
+
+| Server | Normal history | Dense history |
+| --- | ---: | ---: |
+| Saurus API 41 | 151 ms | 161 ms |
+| Rex API 41 | 149 ms | 150 ms |
+| Rex API 31 | 167 ms | 672 ms |
+
+API 31 returned 121 rows for a three-row request. This previously left the live prompt unstyled. The client now counts complete rows in the saved capture, preserving blank lines. It can reuse the same capture for subsequent jumps. A read keeps a sliding window and a suffix, each capped at 512 KiB. Dense pages may require multiple round trips. An individual read stops after ten continuation requests. Changed text or a failed capture can leave the selection in plain text. Expired captures can be requested again. Closing Copy Mode releases the history and a disconnect invalidates server references.
+
+The first working implementation (`2c98a83`) needed 965 ms to reach the middle on API 31 in the normal case. Saurus now reuses a saved capture and [scans its rows](../Sources/TerminalStream/VTRegion.swift) in the optimized terminal module, including in Saurus Dev. Control traffic on API 31 fell from 2,273,415 bytes to 852,123 bytes for the full normal test, including connection setup. The later test also checked wrapping and two additional jumps. These are downstream counts from the test proxy and exclude the terminal data channel.
+
 ## Reproduce on macOS
 
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.
 
 ```sh
 python3 scripts/check_remote_startup.py --large --packaged
+python3 scripts/check_copy.py
 python3 scripts/check_remote_latency.py
 python3 scripts/check_remote_history.py
 python3 scripts/check_remote_history.py --local-view --repeat 3
