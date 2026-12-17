@@ -1642,6 +1642,18 @@ func (r *publicClient) desktopBridge(input io.Reader, output io.Writer, desktopR
 			awaitingMount = time.After(100 * time.Millisecond)
 		}
 	}
+	startRefresh := func() {
+		due = nil
+		// Snapshot replaces entries in views. The previous, immutable
+		// views still describe the dividers currently drawn by AppKit.
+		published = maps.Clone(d.views)
+		tabs = d.refreshTargets()
+		refreshed = make(chan struct{})
+		go func(done chan struct{}) {
+			state, refreshErr = d.snapshot(false, nil)
+			close(done)
+		}(refreshed)
+	}
 	finishRefresh := func() error {
 		if refreshed == nil {
 			return nil
@@ -1855,20 +1867,15 @@ func (r *publicClient) desktopBridge(input io.Reader, output io.Writer, desktopR
 		case <-d.closed:
 			return d.readError
 		case <-changes:
-			if due == nil {
+			// A focused launch already identifies the new pane. Request its
+			// view and ticket immediately. Keep batching ordinary status changes.
+			if _, created := d.launches[d.prepared]; created && d.preparing(d.prepared) {
+				startRefresh()
+			} else if due == nil {
 				due = time.After(16 * time.Millisecond)
 			}
 		case <-schedule:
-			due = nil
-			// Snapshot replaces entries in views. The previous, immutable
-			// views still describe the dividers currently drawn by AppKit.
-			published = maps.Clone(d.views)
-			tabs = d.refreshTargets()
-			refreshed = make(chan struct{})
-			go func(done chan struct{}) {
-				state, refreshErr = d.snapshot(false, nil)
-				close(done)
-			}(refreshed)
+			startRefresh()
 		case <-refreshed:
 			if err := finishRefresh(); err != nil {
 				return err
