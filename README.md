@@ -354,7 +354,9 @@ rex.bind("ctrl+cmd+1", "show_first_tab")
 
 A shortcut runs in the window that invoked it, even with **Remote Control** off. For a CLI invocation, enable **Remote Control** on the receiving desktop and use `saurus do -C Desk show_first_tab`, replacing `Desk` with its client label. If that desktop refuses a command, the CLI stops there.
 
-When a [Lua action](https://www.superlogical.com/rex/docs/reference/lua) queues a tab switch followed by `pane.send_key`, Saurus delivers the key to that tab before advancing to the next one. Manually selecting another tab while the terminal opens cancels its pending input and the rest of that queue. A Lua error discards the queue before it runs.
+When a [Lua action](https://www.superlogical.com/rex/docs/reference/lua) queues a tab switch followed by `pane.send_key`, Saurus delivers the key to that tab before advancing to the next one. A queued `pane.focus`, `pane.focus_next` or `pane.focus_previous` waits for the server's layout update before the next command runs. Manually switching tabs during either operation cancels pending input and the rest of the queue. A Lua error discards the queue before it runs.
+
+If several clients share a session, relative pane actions use the server’s active tab. Each Mac window keeps its own visible tab. To send text to a specific pane regardless of focus, use a block handle.
 
 Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane. Use `pane:process()` to inspect its program or `pane:event{type="paste", text="hello"}` to paste text. The handle stays with that pane when focus changes. If the pane closes or moves to another session, the old handle returns an error. In a CLI script, select a pane with `-b` or look one up by label within the selected session.
 
