@@ -218,16 +218,7 @@ struct RootView: View {
   var body: some View {
     let menus = MenuSnapshot(ws)
     ZStack {
-      if let style = ws.customBackdrop {
-        DesktopBackdrop(style: style, chrome: ws.chrome)
-      } else if ws.quickOpacity < 1 {
-        Rectangle().fill(.ultraThinMaterial).overlay(ws.chrome.opacity(ws.quickOpacity * 0.5))
-          .ignoresSafeArea()
-      } else if ws.option("interface.appearance.style") == "glass" {
-        Rectangle().fill(.ultraThinMaterial).overlay(ws.chrome.opacity(0.45)).ignoresSafeArea()
-      } else {
-        ws.chrome.ignoresSafeArea()
-      }
+      ws.workspaceBackdrop
       HStack(spacing: 0) {
         if !ws.isQuick && !ws.sidebarOnRight { SlidingSidebar(ws: ws) }
         VStack(spacing: 0) {

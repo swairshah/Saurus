@@ -618,15 +618,10 @@ struct Sidebar: View {
         IconButton("globe", "Add Remote Host") { ws.perform("client.host.add") }
           .overlay(alignment: .bottomLeading) {
             Image(systemName: "plus.circle.fill").font(.system(size: 8))
-              .background(ws.chrome, in: Circle()).offset(x: 4, y: -4).allowsHitTesting(false)
+              .background(ws.tabStrip, in: Circle()).offset(x: 4, y: -4).allowsHitTesting(false)
           }
       }.padding(.horizontal, history ? 10 : 13).frame(height: SidebarGrid.footer)
     }.foregroundStyle(ws.ink)
-      .background {
-        if ws.customBackdrop == nil && ws.option("interface.appearance.style") != "glass" {
-          ws.tabStrip
-        }
-      }
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
   @ViewBuilder func hostSection(_ h: Host, sessions: [Session], separated: Bool) -> some View {

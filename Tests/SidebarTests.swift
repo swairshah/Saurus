@@ -3,6 +3,48 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func sidebarBackgroundContinuesAroundPaneCorners() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.horizontal = false
+  ws.sidebar = true
+  ws.width = 167
+  ws.local.connected = true
+  for theme in TerminalSchemes.all {
+    for (right, wide) in [(false, false), (false, true), (true, false), (true, true)] {
+      ws.prefs = [
+        ToolbarLayout.key: right ? "right" : "left", "interface.appearance.style": "classic",
+        "interface.appearance.tint": "true", "terminal.colors.display_p3": String(wide),
+      ]
+      ws.dark = theme.dark
+      ws.theme = theme.name
+      let layout = HStack(spacing: 0) {
+        if !right { SlidingSidebar(ws: ws) }
+        RoundedRectangle(cornerRadius: 10).fill(ws.background).padding(.vertical, 8)
+        if right { SlidingSidebar(ws: ws) }
+      }.frame(width: 440, height: 220)
+        .background { ws.workspaceBackdrop }
+        .overlay(alignment: .topLeading) {
+          // Render the expected color through the same display profile as the workspace.
+          Color(terminalHex: theme.sidebar, wide: true).frame(width: 8, height: 8)
+        }.environment(\.colorScheme, theme.dark ? .dark : .light)
+      let view = NSHostingView(rootView: layout)
+      view.frame = CGRect(origin: .zero, size: view.fittingSize)
+      view.layoutSubtreeIfNeeded()
+      let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: image)
+      func pixel(_ x: Int) throws -> NSColor {
+        try #require(image.colorAt(x: x * image.pixelsWide / 440, y: 4 * image.pixelsHigh / 220))
+      }
+      let edge = right ? 440 - Int(ws.width) : Int(ws.width)
+      let expected = try pixel(4)
+      for x in [edge - 4, edge, edge + 4] {
+        #expect(try pixel(x) == expected, "\(theme.name) at x=\(x), edge=\(edge)")
+      }
+    }
+  }
+}
+
 @Test @MainActor func sidebarAppearanceAndOrder() throws {
   _ = NSApplication.shared
   func make(_ dark: Bool) -> Workspace {
@@ -65,9 +107,9 @@ import Testing
   #expect(MenuSnapshot(light).offersHosts)
   let layout = HStack(spacing: 0) {
     Sidebar(ws: light).frame(width: 167, height: 556)
-      .background(light.chrome).environment(\.colorScheme, .light)
+      .background { light.workspaceBackdrop }.environment(\.colorScheme, .light)
     Sidebar(ws: dark).frame(width: 167, height: 556)
-      .background(dark.chrome).environment(\.colorScheme, .dark)
+      .background { dark.workspaceBackdrop }.environment(\.colorScheme, .dark)
   }
   let view = NSHostingView(rootView: layout)
   view.frame = CGRect(x: 0, y: 0, width: 334, height: 556)
@@ -348,7 +390,7 @@ import Testing
   #expect(listing.emptyMessage.isEmpty)
   if let path = ProcessInfo.processInfo.environment["SAURUS_HOST_PROOF"] {
     let view = NSHostingView(
-      rootView: Sidebar(ws: ws).frame(width: 167, height: 472).background(ws.chrome))
+      rootView: Sidebar(ws: ws).frame(width: 167, height: 472).background { ws.workspaceBackdrop })
     view.frame = CGRect(origin: .zero, size: view.fittingSize)
     view.layoutSubtreeIfNeeded()
     let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))

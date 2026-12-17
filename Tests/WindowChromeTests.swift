@@ -141,7 +141,7 @@ private struct WindowChromeFixture: View {
           RoundedRectangle(cornerRadius: 10).strokeBorder(ws.ink.opacity(0.19), lineWidth: 0.85)
         )
         .padding(.leading, ws.sidebar ? 0 : 8).padding([.top, .bottom, .trailing], 8)
-    }.background(ws.chrome).background(WindowRef(ws: ws)).ignoresSafeArea(.container, edges: .top)
+    }.background { ws.workspaceBackdrop }.background(WindowRef(ws: ws)).ignoresSafeArea(.container, edges: .top)
   }
 }
 

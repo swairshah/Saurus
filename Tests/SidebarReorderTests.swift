@@ -82,7 +82,7 @@ import Testing
     contentRect: CGRect(x: 0, y: 0, width: 167, height: 556), styleMask: .borderless,
     backing: .buffered, defer: false)
   let view = NSHostingView(
-    rootView: Sidebar(ws: ws).frame(width: 167, height: 556).background(ws.chrome).environment(
+    rootView: Sidebar(ws: ws).frame(width: 167, height: 556).background { ws.workspaceBackdrop }.environment(
       \.colorScheme, .light))
   window.contentView = view
   window.alphaValue = 0

@@ -49,7 +49,7 @@ import Testing
   let window = NSWindow(
     contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   let view = NSHostingView(
-    rootView: Sidebar(ws: ws).frame(width: 167, height: height).background(ws.chrome))
+    rootView: Sidebar(ws: ws).frame(width: 167, height: height).background { ws.workspaceBackdrop })
   window.contentView = view
   window.alphaValue = 0
   window.isExcludedFromWindowsMenu = true

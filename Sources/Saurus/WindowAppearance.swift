@@ -69,6 +69,21 @@ extension Workspace {
       highlights: enabled("interface.appearance_effects.specular"))
   }
 
+  @ViewBuilder var workspaceBackdrop: some View {
+    if let style = customBackdrop {
+      DesktopBackdrop(style: style, chrome: chrome)
+    } else if quickOpacity < 1 {
+      Rectangle().fill(.ultraThinMaterial).overlay(chrome.opacity(quickOpacity * 0.5))
+        .ignoresSafeArea()
+    } else if option("interface.appearance.style") == "glass" {
+      Rectangle().fill(.ultraThinMaterial).overlay(chrome.opacity(0.45)).ignoresSafeArea()
+    } else {
+      // One continuous surface behind both sidebar edges, the rounded
+      // pane corners and the gaps between splits, even during a swipe.
+      (isQuick ? chrome : tabStrip).ignoresSafeArea()
+    }
+  }
+
   var surfaceOpacity: Double { customBackdrop?.opacity ?? quickOpacity }
 
   func applyWindowOpacity() {
