@@ -1,4 +1,4 @@
-"""Run the installed Files and Monitor Lua modules across two disposable servers."""
+"""Run the installed Files, Monitor and Checkpoints modules across disposable servers."""
 import argparse
 from contextlib import nullcontext
 import json
@@ -22,6 +22,28 @@ def check(plugin, source, destination, *, per_host=False):
         project = (remote.home / "Remote project's files").resolve()
         project.mkdir()
         (project / "remote-marker.md").touch()
+        if per_host:
+            # Only the remote machine has this repository and its checkpoint.
+            git_env = dict(remote.env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+            for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+                git_env.pop(key, None)
+
+            def run(*args):
+                return subprocess.check_output(args, cwd=project, env=git_env, text=True, timeout=10).strip()
+
+            run("git", "init", "-q")
+            run("git", "config", "user.name", "Stack Test")
+            run("git", "config", "user.email", "stack@example.com")
+            note = project / "remote-marker.md"
+            note.write_text("initial version\n")
+            run("git", "add", note.name)
+            run("git", "commit", "-qm", "initial")
+            head = run("git", "rev-parse", "HEAD")
+            note.write_text("saved version\n")
+            checkpoint = run(binary, "checkpoint", "save", "--dir", project, "--agent", "lab",
+                             "--note", "Remote change")
+            assert len(checkpoint) >= 7
+            note.write_text("latest version\n")
         session = json.loads(remote("new", "Project", "--json", "--cwd", str(project),
                                     "--shell=none", "--", "/bin/cat"))
         block = session["initial_windows"][0]["block_ids"][0]
@@ -46,6 +68,7 @@ def check(plugin, source, destination, *, per_host=False):
 set -eu
 case "$1" in
   pause) export REX_BIN_DIR={shlex.quote(str(target.home / 'bin'))} ;;
+  checkpoint) case "$2" in list|show) ;; *) exit 1 ;; esac ;;
   tree|monitor)
     export REX_BIN_DIR={shlex.quote(str(pane_host.home / 'bin'))}
     printf '%s\\n' "$@" >> {shlex.quote(str(pane_host.home / 'commands'))} ;;
@@ -61,6 +84,8 @@ local plugin = {{dir={json.dumps(str(target.home))},options={{leader="cmd+p"}}}}
 require("rexstack.files")(plugin)
 require("rexstack.monitor")(plugin)
 """
+            if target is remote:
+                config += 'require("rexstack.checkpoints")(plugin)\n'
             if per_host and target is local:
                 (local.home / "plugins").mkdir()
                 shutil.copy(ROOT / "examples/plugins/remote_stack.lua", local.home / "plugins")
@@ -74,6 +99,8 @@ require("rexstack.monitor")(plugin)
         env = dict(local.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_STACK_LOCAL=local.address, SAURUS_STACK_REMOTE=address,
                    SAURUS_STACK_BLOCK=block, SAURUS_STACK_HOST_ACTIONS=str(int(per_host)))
+        if per_host:
+            env["SAURUS_STACK_CHECKPOINT"] = checkpoint
         with (endpoint(destination) if per_host else nullcontext()) as empty:
             if empty:
                 empty("new", "Unconfigured", "--shell=none", "--", "/bin/cat")
@@ -88,12 +115,15 @@ require("rexstack.monitor")(plugin)
         assert (remote.home / "commands").read_text().splitlines() == [
             "tree", "--dir", str(project), "monitor", "--pane", block]
         if per_host:
+            assert note.read_text() == "latest version\n"
+            assert run("git", "rev-parse", "HEAD") == head
             assert (local.home / "commands").read_text().splitlines() == [
                 "tree", "--dir", str(local.home.resolve())]
         current = json.loads(remote("session", "inspect", "Project", "--json"))["windows"][0]["layers"][0]
         assert current["layout"] == initial
         mode = "separate installs" if per_host else "shared path"
-        print(f"{Path(source).name} → {Path(destination).name} toggled Files and Monitor at 85 ms RTT ({mode}).", flush=True)
+        actions = "Files, Monitor and Checkpoints" if per_host else "Files and Monitor"
+        print(f"{Path(source).name} → {Path(destination).name} ran {actions} at 85 ms RTT ({mode}).", flush=True)
 
 
 if __name__ == "__main__":

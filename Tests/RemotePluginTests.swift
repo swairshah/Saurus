@@ -21,7 +21,7 @@ import Testing
   }
   let ws = Workspace(hostPreferences: profile, helperURL: helper)
   ws.local.address = try #require(env["SAURUS_STACK_LOCAL"])
-  ws.prefs = [:]
+  ws.prefs = ["general.client.remote_control": "false"]
   ws.shortcutOverrides = [:]
   ws.shortcutEdits = []
   ws.start()
@@ -98,6 +98,44 @@ import Testing
     try await focusOriginal()
   }
   if perHost {
+    // A remote action invoked from this window must be able to ask its
+    // own questions without enabling requests from other clients.
+    let commit = try #require(env["SAURUS_STACK_CHECKPOINT"])
+    let action = "host:lab:rexstack_checkpoints"
+    let checkpoint = try #require(ws.choices().first { $0.id == action })
+    try #require(ws.changeShortcut(action, from: nil, to: "cmd+p>c") == nil)
+    for (choice, title) in [("show", "checkpoint"), ("now", "since")] {
+      if choice == "show" {
+        checkpoint.run()
+      } else {
+        try press("p", 35, flags: .command)
+        let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
+        #expect(ws.showsKeyHints && hints["c"] == checkpoint.title)
+        #expect(hints["e"] != nil && hints["m"] != nil)
+        try press("c", 8)
+        try #require(ws.sequence.isEmpty && !ws.showsKeyHints)
+      }
+      try await waitFor("remote checkpoints (\(choice))") { ws.palette?.title == "Project · Checkpoints" }
+      let row = try #require(ws.palette?.visibleChoices("Remote change").first)
+      #expect(row.id == commit && row.icon == "clock")
+      ws.dismiss(cancel: false)
+      row.run()
+      try await waitFor("remote checkpoint options") {
+        ws.palette?.title == "Project · Checkpoint " + commit.prefix(7)
+      }
+      let option = try #require(ws.palette?.choices.first { $0.id == choice })
+      ws.dismiss(cancel: false)
+      option.run()
+      try await waitFor("remote diff") {
+        ws.block?.label == title + " " + commit.prefix(7) && ws.tab?.layers.last?.floating == true
+      }
+      try await expectDisplay("remote-marker.md")
+      try #require(ws.sendPaneKey(["key": "q"]))
+      try await waitFor("dismiss diff") { Set(ws.tab?.blocks.map(\.id) ?? []) == initial }
+      try await focusOriginal()
+      #expect(ws.local.tab?.blocks.map(\.id) == [local])
+      #expect(!ws.enabled("general.client.remote_control"))
+    }
     ws.select(ws.local, try #require(ws.local.tab), block: local)
     try await waitFor("focus local") { ws.local.pendingTabFocus == nil && ws.block?.id == local }
     try press("p", 35, flags: .command)
