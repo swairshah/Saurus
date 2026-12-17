@@ -378,8 +378,11 @@ struct ShortcutBindings {
     return singles.merging(sequences) { single, _ in single }
   }
 
-  func paletteKey(for id: String) -> String? {
-    paletteKeys[id] ?? displayKey(for: id)
+  func paletteKey(for id: String, routes: [String: String] = [:]) -> String? {
+    if routes[id] != nil { return nil }
+    if let key = paletteKeys[id] ?? displayKey(for: id) { return key }
+    guard let original = routes.first(where: { $0.value == id })?.key else { return nil }
+    return paletteKeys[original] ?? displayKey(for: original)
   }
 
   func keys(for id: String) -> [String] {
@@ -508,6 +511,47 @@ extension Workspace {
   func shortcutHelp(_ title: String, _ action: String) -> String {
     guard let key = shortcuts.displayKey(for: action) else { return title }
     return title + " (" + pretty(key) + ")"
+  }
+
+  // Resolve the Mac's existing key graph first. A server can never supply
+  // keystrokes, override built-ins, or opt another action into this list.
+  private func localLuaShortcut(_ name: String) -> Bool {
+    !name.isEmpty && !name.hasPrefix("__") && !name.hasPrefix("host:")
+      && !name.hasPrefix("client.") && !name.hasPrefix("com.superlogical.")
+      && !Self.editableActions.contains(name) && ClientActions.contextual[name] == nil
+      && local.config.object("actions")[name] is Object
+  }
+
+  var matchingHostShortcuts: Set<String> {
+    guard host !== local, host.connected else { return [] }
+    let keys = shortcuts
+    return Set(host.config.object("actions").keys.filter {
+      localLuaShortcut($0) && !keys.keys(for: $0).isEmpty && host.config.object("actions")[$0] is Object
+    })
+  }
+
+  func updateHostShortcuts(_ names: Set<String>, on target: Host) {
+    guard target === host, target !== local else { return }
+    // Keep previously chosen names when a plugin is temporarily missing.
+    let allowed = matchingHostShortcuts.union(hostPreferences.hostShortcuts(target))
+    hostPreferences.setHostShortcuts(names.intersection(allowed), for: target)
+    for window in AppPresence.shared.relatedWindows(self) { window.objectWillChange.send() }
+  }
+
+  var shortcutDestinations: [String: String] {
+    guard host !== local else { return [:] }
+    var routes = [String: String]()
+    for name in hostPreferences.hostShortcuts(host) where localLuaShortcut(name) {
+      routes[name] = "host:\(host.id):\(name)"
+    }
+    return routes
+  }
+
+  func shortcutDestination(_ name: String) -> String {
+    guard host !== local, localLuaShortcut(name), hostPreferences.hostShortcuts(host).contains(name)
+    else { return name }
+    // Keep the target even if the plugin disappeared. Never retry locally.
+    return "host:\(host.id):\(name)"
   }
 
   func remoteAction(_ id: String) -> String? {

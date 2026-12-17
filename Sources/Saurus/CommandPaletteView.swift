@@ -28,6 +28,7 @@ struct CommandPaletteView: View {
     let index = rows.firstIndex { $0.id == (selected ?? defaultID) } ?? 0
     let current = rows.isEmpty ? nil : rows[index]
     let keys = ws.shortcuts
+    let routes = model.editsShortcuts ? [:] : ws.shortcutDestinations
     GeometryReader { geometry in
       let top = min(76, geometry.size.height * 0.13)
       let limit = min(500, geometry.size.height - top - 12)
@@ -48,7 +49,7 @@ struct CommandPaletteView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).frame(height: 28)
                         .padding(.top, 6).accessibilityAddTraits(.isHeader)
                     }
-                    let key = row.isNewSession ? keys.paletteKey(for: "session.new") : row.choice.flatMap { keys.paletteKey(for: $0.id) }
+                    let key = row.isNewSession ? keys.paletteKey(for: "session.new") : row.choice.flatMap { keys.paletteKey(for: $0.id, routes: routes) }
                     result(row, selected: current?.id == row.id, shortcut: pretty(key ?? ""))
                   }.id(row.id)
                 }

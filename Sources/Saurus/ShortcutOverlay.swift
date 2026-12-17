@@ -46,6 +46,13 @@ struct ShortcutOverlay: View {
         actions["host:\(ws.host.id):\(name)"] = metadata
       }
     }
+    if ws.sequence.mode.isEmpty {
+      for (name, route) in ws.shortcutDestinations {
+        let title = actions.object(route).text("title").nonempty ?? name
+        let suffix = ws.remoteAction(route) == nil ? "Unavailable" : ws.host.label
+        actions[name] = ["title": title + " · " + suffix]
+      }
+    }
     return ws.shortcuts.hints(in: ws.sequence, actions: actions)
   }
 

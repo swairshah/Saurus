@@ -94,6 +94,24 @@ struct HostPreferences {
       .base64EncodedString()
   }
 
+  // A shortcut can include arguments from init.lua. Scope permission to the
+  // specific host and fallback addresses the user chose, including its profile.
+  @MainActor private func shortcutKey(_ host: Host) -> String {
+    let endpoints = host.endpoints.map(HostEndpoint.normalized).joined(separator: "\n")
+    return "hostLuaKeys." + fingerprint(workspaceProfile, host.id, host.homeToken, endpoints)
+      .base64EncodedString()
+  }
+
+  @MainActor func hostShortcuts(_ host: Host) -> Set<String> {
+    Set(defaults.stringArray(forKey: shortcutKey(host)) ?? [])
+  }
+
+  @MainActor func setHostShortcuts(_ names: Set<String>, for host: Host) {
+    let key = shortcutKey(host)
+    if names.isEmpty { defaults.removeObject(forKey: key) }
+    else { defaults.set(names.sorted(), forKey: key) }
+  }
+
   func accepted(_ token: String) -> Bool {
     token.isEmpty || defaults.bool(forKey: "hostApproval." + token)
   }
@@ -250,6 +268,7 @@ extension Workspace {
       } else {
         local.call("hosts.remove", ["id": h.id])
       }
+      hostPreferences.setHostShortcuts([], for: h)
       hostPreferences.setPorts([], for: h.record)
       hostPreferences.rememberSessions([], for: h)
       return true

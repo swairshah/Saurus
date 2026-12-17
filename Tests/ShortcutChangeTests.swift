@@ -384,3 +384,57 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   #expect(search(view)?.stringValue == "Files")
   #expect(ws.shortcutEdits.isEmpty && ws.shortcutOverrides.isEmpty)
 }
+
+@Test @MainActor func hostLuaShortcutsRequireAnExplicitMatchOnThisMac() throws {
+  let suite = "local.saurus.host.shortcuts." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let profile = HostPreferences(defaults)
+  let ws = Workspace(hostPreferences: profile)
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  let files = "rexstack_files", monitor = "rexstack_monitor"
+  let host = Saurus.Host("lab", "Lab", "unix:///remote")
+  host.connected = true
+  ws.hosts.append(host)
+  ws.host = host
+  var config = actionMap(number: 7)
+  var actions = config.object("actions")
+  for id in ["client.settings", "pane.split.down", "__key_helper", "host:other:helper"] {
+    actions[id] = ["title": id]
+  }
+  config["actions"] = actions
+  ws.local.config = config
+  host.config = ["actions": actions.merging(["remote_only": ["title": "New"]]) { a, _ in a }]
+  #expect(ws.matchingHostShortcuts == [files, monitor])
+  #expect(ws.shortcutDestination(files) == files)
+  ws.updateHostShortcuts([files, "remote_only", "client.settings", "pane.split.down"], on: host)
+  let routed = "host:lab:" + files
+  #expect(HostPreferences(defaults).hostShortcuts(host) == [files])
+  #expect(ws.shortcutDestinations == [files: routed])
+  #expect(ws.shortcutDestination(monitor) == monitor)
+  #expect(ws.shortcuts.paletteKey(for: files, routes: ws.shortcutDestinations) == nil)
+  #expect(ws.shortcuts.paletteKey(for: routed, routes: ws.shortcutDestinations) != nil)
+  try #require(ws.changeShortcut(files, from: "cmd+p>e", to: "cmd+p>f") == nil)
+  ws.sequence = ShortcutSequence(keys: ["cmd+p"])
+  #expect(ShortcutOverlay(ws: ws).choices.contains { $0 == "f" && $1 == "Files · Lab" })
+  guard case .run(let bound, _) = ws.shortcuts.resolve("f", physical: "", modes: [], sequence: ws.sequence)
+  else { Issue.record("missing shortcut"); return }
+  #expect(ws.shortcutDestination(bound.action) == routed && bound.args["index"] as? Int == 7)
+  #expect(HostPreferences(defaults, localServer: .rex).hostShortcuts(host).isEmpty)
+  host.record = ["endpoints": ["unix:///different"]]
+  #expect(ws.shortcutDestination(files) == files)
+  host.record = [:]
+  host.config = [:]
+  #expect(ws.shortcutDestination(files) == routed && ws.remoteAction(routed) == nil)
+  let event = try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
+    context: nil, characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
+  #expect(ws.handle(event))
+  #expect(ws.notice.contains("unavailable on Lab"))
+  ws.host = ws.local
+  #expect(ws.shortcutDestination(files) == files)
+  ws.host = host
+  ws.updateHostShortcuts([], on: host)
+  #expect(ws.shortcutDestinations.isEmpty)
+}

@@ -337,7 +337,7 @@ extension Workspace {
       sequence = path
       return true
     case .run(let binding, let path):
-      let action = binding.action
+      let action = path.mode.isEmpty ? shortcutDestination(binding.action) : binding.action
       if action == "client.key_hints.show" {
         nonRepeatingPresses.insert(event.keyCode)
         if !sequence.isEmpty { explicitHints = true }
@@ -345,6 +345,10 @@ extension Workspace {
       }
       endSequence()
       let remoteName = action.hasPrefix("host:") ? remoteAction(action) : nil
+      if action != binding.action && (remoteName == nil || host.bridge == nil) {
+        show("\(binding.action) is unavailable on \(host.label)")
+        return true
+      }
       let metadata = (remoteName == nil ? local : host).config.object("actions")[remoteName ?? action]
         ?? host.config.object("block_actions")[action]
       let repeats = (metadata as? Object).map { $0["repeats"] as? Bool == true }
@@ -403,7 +407,13 @@ extension Workspace {
     return false
   }
   func choices(forShortcuts: Bool = false) -> [Choice] {
-    let bindings = shortcuts.preferredKeys
+    var bindings = shortcuts.preferredKeys
+    if !forShortcuts {
+      for (name, destination) in shortcutDestinations {
+        let key = bindings.removeValue(forKey: name)
+        if bindings[destination] == nil { bindings[destination] = key }
+      }
+    }
     var items = commands.map { c in
       Choice(
         id: c.id, title: ActionSearch.byName[c.id]?.title ?? c.title,

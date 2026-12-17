@@ -474,6 +474,46 @@ extension Preferences {
         < (order.firstIndex(of: $1.0.id) ?? order.count)
     }
   }
+  @ViewBuilder private var hostShortcutPicker: some View {
+    let host = ws.host
+    let matches = ws.matchingHostShortcuts
+    let selected = ws.hostPreferences.hostShortcuts(host)
+    let names = matches.union(selected).sorted()
+    if host !== ws.local && !names.isEmpty {
+      card("Lua Shortcuts") {
+        HStack {
+          Text("Run on \(host.label)").lineLimit(1).truncationMode(.middle)
+          Spacer()
+          Menu {
+            Button("Select All Matching Actions") {
+              ws.updateHostShortcuts(selected.union(matches), on: host)
+            }.disabled(matches.isSubset(of: selected))
+            Button("Clear Selection") { ws.updateHostShortcuts([], on: host) }
+              .disabled(selected.isEmpty)
+            Divider()
+            ForEach(names, id: \.self) { name in
+              let title = ws.local.config.object("actions").object(name).text("title").nonempty ?? name
+              let keys = ws.shortcuts.keys(for: name).map(pretty).joined(separator: ", ")
+              let detail = matches.contains(name) ? keys : "Unavailable"
+              Toggle(title + "  ·  " + detail, isOn: Binding(
+                get: { selected.contains(name) },
+                set: { enabled in
+                  var next = ws.hostPreferences.hostShortcuts(host)
+                  if enabled { next.insert(name) } else { next.remove(name) }
+                  ws.updateHostShortcuts(next, on: host)
+                }))
+            }
+          } label: {
+            Text(selected.isEmpty ? "Choose Actions…" : "\(selected.count) Selected")
+          }.fixedSize()
+        }.frame(minHeight: 32)
+        Text("When this host is active, send the selected shortcuts and their arguments to its matching Lua actions. Keep editing the keys on this Mac.")
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .padding(.bottom, 6)
+      }
+    }
+  }
+
   var shortcutEditor: some View {
     let bindings = ws.shortcuts
     let query = ShortcutFilter(shortcutQuery)
@@ -522,6 +562,7 @@ extension Preferences {
           )
           .font(.system(size: 11)).lineSpacing(1.5).foregroundStyle(.secondary).padding(
             .horizontal, 10)
+          if shortcutQuery.isEmpty { hostShortcutPicker }
           if !unavailable.isEmpty {
             card("Unavailable Shortcuts") {
               ForEach(unavailable, id: \.self) { id in
