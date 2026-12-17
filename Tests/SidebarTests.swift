@@ -200,6 +200,16 @@ import Testing
     #expect(abs(height(grid) - (2 * section + grid.gap + grid.hostSpacing)) <= 0.5)
     ws.hostFilter = .only(["second"])
     #expect(height(grid) == section)
+    ws.hostFilter = .only([ws.local.id])
+    #expect(height(grid) == section)
+    ws.hostFilter = .all
+    let remote = ws.hosts.removeLast()
+    #expect(height(grid) == grid.row + grid.pitch)
+    // Removing the last remote must also reveal a previously collapsed Mac.
+    ws.collapsed.insert(ws.local.id)
+    #expect(height(grid) == grid.row + grid.pitch)
+    ws.collapsed.remove(ws.local.id)
+    ws.hosts.append(remote)
     let tabToHost = grid.row / 2 + grid.gap + grid.hostSpacing + (grid.host + grid.hostLabelInset) / 2
     let hostToSession = (grid.host - grid.hostLabelInset) / 2 + grid.gap + grid.row / 2
     #expect(tabToHost > grid.pitch && hostToSession < grid.pitch)

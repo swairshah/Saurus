@@ -75,8 +75,7 @@ extension Sidebar {
       }
     }
     ForEach(list.sections) { section in
-      hostSection(
-        section.host, sessions: section.sessions, separated: section.id != list.sections.first?.id)
+      hostSection(section, separated: section.id != list.sections.first?.id)
     }
     if !list.disconnected.isEmpty {
       Button {

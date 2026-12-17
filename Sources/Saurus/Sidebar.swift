@@ -626,17 +626,25 @@ struct Sidebar: View {
     }.foregroundStyle(ws.ink)
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
-  @ViewBuilder func hostSection(_ h: Host, sessions: [Session], separated: Bool) -> some View {
-    GroupLine(
-      grid: ws.sidebarGrid, ink: ws.ink,
-      label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
-      plusTitle: "New Session", collapsed: ws.collapsed.contains(h.id) && ws.filter.isEmpty,
-      toggle: { toggle(h.id) },
-      add: h.connected ? { ws.newSession(h) } : nil, suppressHover: drag != nil || scrolling
-    )
-    .contextMenu { hostCommands(h) }
-    .padding(.top, separated ? ws.sidebarGrid.hostSpacing : 0)
-    if !ws.collapsed.contains(h.id) || !ws.filter.isEmpty {
+  @ViewBuilder func hostSection(_ section: SidebarHosts.Section, separated: Bool) -> some View {
+    let h = section.host
+    let sessions = section.sessions
+    // A filter can leave one visible machine in a multi-host workspace.
+    // Only omit the heading when This Mac really is the sole server.
+    let showHost = h !== ws.local || !h.connected || ws.hosts.count > 1
+    let collapsed = showHost && ws.collapsed.contains(h.id) && ws.filter.isEmpty
+    if showHost {
+      GroupLine(
+        grid: ws.sidebarGrid, ink: ws.ink,
+        label: h.label, icon: h === ws.local ? "laptopcomputer" : h.icon,
+        plusTitle: "New Session", collapsed: collapsed,
+        toggle: { toggle(h.id) },
+        add: h.connected ? { ws.newSession(h) } : nil, suppressHover: drag != nil || scrolling
+      )
+      .contextMenu { hostCommands(h) }
+      .padding(.top, separated ? ws.sidebarGrid.hostSpacing : 0)
+    }
+    if !collapsed {
       hostStatus(h, empty: sessions.isEmpty)
       ForEach(sessions) { s in
         VStack(alignment: .leading, spacing: ws.sidebarGrid.gap) {
