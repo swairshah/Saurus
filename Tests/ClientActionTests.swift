@@ -322,3 +322,99 @@ import Testing
   #expect(ws.commandAvailable("client.mode.exit"))
   #expect(ws.copyBuffer == nil)
 }
+
+@Test @MainActor func queuedCommandsStayOnTheirOriginatingWindow() {
+  let ws = activityFixture()
+  let local = ws.local
+  local.sessions = [pickerSession("work", count: 3)]
+  let elsewhere = Host("other", "Remote", "")
+  elsewhere.supportsActionReplies = true
+  let reply: Object = ["client_actions": [["action": "client.tab.next"]]]
+  ws.handleActionReply(reply, from: elsewhere)
+  #expect(ws.tab?.id == "work-0")
+  // A legacy subscription already sent the command as a separate message.
+  ws.handleActionReply(reply, from: local)
+  #expect(ws.tab?.id == "work-0")
+  local.supportsActionReplies = true
+  ws.handleActionReply(reply, from: local)
+  #expect(ws.tab?.id == "work-1")
+  // An unrecognized queue item must not invoke a Lua action recursively.
+  ws.handleActionReply(["client_actions": [
+    ["action": "queue_itself"], ["action": "client.tab.next"],
+  ]], from: local)
+  #expect(ws.tab?.id == "work-1" && ws.notice.contains("queue_itself"))
+  // The command has valid arguments, but this fixture has no live PTY.
+  ws.handleActionReply(["client_actions": [
+    ["action": "pane.send_key", "args": ["key": "a"]], ["action": "client.tab.next"],
+  ] as [Object]], from: local)
+  #expect(ws.tab?.id == "work-1" && ws.notice.contains("pane.send_key"))
+}
+
+@Test @MainActor func queuedCommandsWaitForSessionSelection() async {
+  let ws = activityFixture()
+  ws.local.supportsActionReplies = true
+  let commands: [Object] = [
+    ["action": "session.select", "args": ["session_id": "late"]],
+    ["action": "client.pane_header.reveal"],
+  ]
+  let reply: Object = ["client_actions": commands]
+  ws.handleActionReply(reply, from: ws.local)
+  #expect(ws.sessionAction != nil && !ws.revealHeaders)
+  ws.local.sessions.append(pickerSession("late"))
+  #expect(ws.resolveSessionAction())
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  #expect(ws.revealHeaders && ws.local.active == "late")
+
+  ws.revealHeaders = false
+  ws.handleActionReply(reply, from: ws.local)
+  ws.select(ws.local, ws.local.sessions[0].tabs[0])
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  #expect(!ws.revealHeaders && ws.local.active == "work")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_QUEUE_LAB"] != nil))
+@MainActor func desktopLuaActionQueue() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let dir = URL(fileURLWithPath: try #require(env["SAURUS_QUEUE_LAB"]))
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let suite = "saurus.queue.lab." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let ws = Workspace(hostPreferences: HostPreferences(defaults), helperURL: helper)
+  let h = ws.local
+  h.address = try #require(env["SAURUS_QUEUE_ADDRESS"])
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  ws.prefs = ["general.client.remote_control": "false"]
+  ws.start()
+  defer { ws.stop() }
+  func recorded() -> [String] {
+    ["first", "second", "third"].map {
+      (try? String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8)) ?? ""
+    }
+  }
+  func waitFor(_ ready: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(h.status) \(ws.notice) \(h.configError) \(recorded())", code: 1)
+  }
+  try await waitFor { h.connected && h.session?.tabs.count == 3 && recorded() == ["", "", ""] }
+  let tabs = try #require(h.session?.tabs)
+  ws.select(h, tabs[0])
+  try await waitFor { h.pendingTabFocus == nil }
+  try #require(ws.shortcuts.shortcuts["queue_demo"] == "cmd+p>e")
+  for (letter, code, flags) in [("p", UInt16(35), NSEvent.ModifierFlags.command), ("e", 14, [])] {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: 0, context: nil, characters: letter, charactersIgnoringModifiers: letter,
+      isARepeat: false, keyCode: code))
+    try #require(ws.handle(event))
+  }
+  try await waitFor { recorded() == ["", "b", "c"] && h.tab?.id == tabs[2].id }
+  try await MacAutomation(ws: ws).perform(MacAutomation.ID(value: "queue_demo"))
+  try await waitFor { recorded() == ["", "bb", "cc"] && h.tab?.id == tabs[2].id }
+  #expect(ws.notice.isEmpty)
+}

@@ -508,6 +508,70 @@ extension Workspace {
 
   private static let offeredNames = Set(offeredActions.map { $0.text("name") })
 
+  // Only consume a response to a Lua action we sent to This Mac. A remote
+  // host or arbitrary RPC result must never become a window command.
+  func handleActionReply(_ reply: Object, from source: Host) {
+    guard source === local, source.supportsActionReplies else { return }
+    performQueuedActions(reply.rows("client_actions")[...])
+  }
+
+  // A command can still fail after validation, e.g. the PTY just exited.
+  // In that case a later key must not go to the next available pane.
+  private func performClientCommand(_ name: String, _ args: Object, requireKeyWindow: Bool) -> Bool? {
+    if name == "pane.send_key" { return sendPaneKey(args) }
+    if name == "pane.copy_mode.enter" { return beginCopyMode() }
+    return performPaneLayout(name, args)
+      ?? performFontZoom(name, requireKeyWindow: requireKeyWindow)
+      ?? performSidebarToggle(name)
+  }
+
+  func performQueuedActions(_ items: ArraySlice<Object>) {
+    for (index, item) in items.enumerated() {
+      let action = item.text("action")
+      let args = item.object("args")
+      // Do not send unknown names back through the Lua action fallback.
+      guard Self.offeredNames.contains(action),
+        item["args"] == nil || item["args"] is Object || item["args"] is NSNull,
+        ClientActions.accepts(action, args), commandAvailable(action, args: args)
+      else {
+        show("Cannot run queued action “\(action)”.")
+        return
+      }
+      if action == "session.select" {
+        let generation = local.connectionGeneration
+        selectSession(args, activate: true) { [weak self] failure in
+          guard let self, local.connectionGeneration == generation else { return }
+          if let failure { show(failure.text("message")); return }
+          let rest = items.dropFirst(index + 1)
+          if !rest.isEmpty {
+            let destination = host
+            let connection = destination.connectionGeneration
+            let pane = block?.id
+            let session = destination.session?.id
+            DispatchQueue.main.async { [weak self] in
+              guard let self, local.connectionGeneration == generation,
+                host === destination, destination.connectionGeneration == connection,
+                destination.session?.id == session, block?.id == pane
+              else { return }
+              performQueuedActions(rest)
+            }
+          }
+        }
+        return
+      }
+      if let applied = performClientCommand(action, args, requireKeyWindow: false)
+        ?? performThemeAction(action, args)
+      {
+        guard applied else {
+          show("Cannot run queued action “\(action)”.")
+          return
+        }
+      } else {
+        perform(action, args, origin: "api", fromAPI: true)
+      }
+    }
+  }
+
   func performRequest(_ payload: Object, _ source: Host) {
     let id = payload.text("call_id")
     guard !id.isEmpty else { return }
@@ -580,10 +644,8 @@ extension Workspace {
       }
       return
     }
-    if action == "pane.send_key" {
-      guard sendPaneKey(args) else { return unavailable() }
-    } else if action == "pane.copy_mode.enter" {
-      guard beginCopyMode() else { return unavailable() }
+    if let applied = performClientCommand(action, args, requireKeyWindow: true) {
+      guard applied else { return unavailable() }
     } else if let applied = performThemeAction(action, args) {
       if !applied {
         if action == "client.theme.change" {
@@ -594,13 +656,6 @@ extension Workspace {
         return decline(
           "invalid_value",
           "\"\(value)\" isn't a value \(action) accepts. It takes the name of a \(mode) theme.")
-      }
-    } else if let performed = performPaneLayout(action, args)
-      ?? performFontZoom(action, requireKeyWindow: true)
-      ?? performSidebarToggle(action)
-    {
-      guard performed else {
-        return unavailable()
       }
     } else if let setting = preferences.first(where: { $0.action == action }) {
       change(setting, args)
@@ -868,7 +923,10 @@ extension Workspace {
     default:
       var params: Object = ["action": name, "args": a, "origin": origin]
       actionContext(&params, session: sid, block: key)
-      local.call("client.action", params)
+      local.call("client.action", params) { [weak self] reply in
+        guard let self else { return }
+        handleActionReply(reply, from: local)
+      }
     }
   }
 }

@@ -533,6 +533,7 @@ final class Host: Identifiable {
   var unseenOutput = Set<String>()
   var sizesOnWatch = false
   var supportsSelectionRanges = false
+  var supportsActionReplies = false
   var supportsTerminalNotifications = false
   weak var workspace: Workspace?
   var pendingTabFocus: (token: String, tab: String)?

@@ -128,7 +128,8 @@ struct MacAutomation {
         params["session_id"] = ws.host.session?.id
         params["block_id"] = ws.block?.id
       }
-      _ = try await source.automationRequest("client.action", params)
+      let reply = try await source.automationRequest("client.action", params)
+      if action.source == .lua { ws.handleActionReply(reply, from: source) }
     }
   }
 

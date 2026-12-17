@@ -458,7 +458,7 @@ final class Workspace: ObservableObject {
       "label": clientLabel,
       "remote_control": enabled("general.client.remote_control"),
       "terminal_notifications": true, "selection_expiry": true, "state_deltas": true,
-      "completion_previews": true,
+      "completion_previews": true, "action_replies": true,
       "actions": h === local
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
@@ -557,7 +557,7 @@ final class Workspace: ObservableObject {
       }
     case "perform":
       if h === local, msg["external"] as? Bool != true || enabled("general.client.remote_control") {
-        perform(msg.text("action"), msg.object("args"), fromAPI: true)
+        performQueuedActions([msg])
       }
     case "prompt": prompt(msg, h)
     case "event":
@@ -582,6 +582,7 @@ final class Workspace: ObservableObject {
         return
       }
       h.usesPublicBridge = msg["public_bridge"] as? Bool == true
+      h.supportsActionReplies = h.usesPublicBridge || msg["action_replies"] as? Bool == true
       h.serverReplies = h.usesPublicBridge || msg["terminal_replies"] as? Bool == true
       h.supportsTabPreparation = msg["prepare_tab"] as? Bool == true
       h.sizesOnWatch = msg["sizes_on_watch"] as? Bool == true
