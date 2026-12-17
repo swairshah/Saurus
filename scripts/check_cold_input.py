@@ -253,6 +253,47 @@ def rapid(helper, *, hold, interval=.060):
                   f"keys at PTYs {times} ms, final echo at helper {echo} ms", flush=True)
 
 
+def shared_return(helper):
+    """A peer can take the grid of a full-screen app while its data stream is parked."""
+    with endpoint(REX) as lab, delayed(lab, .12) as address, ExitStack() as stack:
+        tabs = [job(lab, name, screen="alternate") for name in ("Shared", "Other")]
+        ids = [bid for _, bid, _ in tabs]
+        send, until = stack.enter_context(bridge([helper, "-S", address, "--autostart=false"], lab.env))
+        peer, _ = stack.enter_context(bridge([helper, "-S", lab.address, "--autostart=false"], lab.env, raw=True))
+        send("saurus.subscribe")
+        grid = dict(cols=87, rows=31, cell_width_px=9, cell_height_px=18)
+        for i, (sid, bid, _) in enumerate(tabs):
+            send("saurus.watch", blocks=ids[:i+1], visible_blocks=[bid],
+                 prefetch_session_id=sid, interactive=bid, sizes={bid: grid})
+            until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+        sid, bid, path = tabs[0]
+        other = peer("session.attach", session_id=sid)["client_id"]
+
+        def size():
+            state = peer("block.method", session_id=sid, block_id=bid, method="size", args={})
+            return state["owner"], state["columns"], state["rows"]
+
+        owner, columns, rows = size()
+        assert owner and owner != other and (columns, rows) == (87, 31)
+        for key, width in zip("xy", (87, 126)):
+            peer("block.method", method="resize", block_id=bid, session_id=sid,
+                 args=dict(columns=width, rows=31, cell_width_px=9, cell_height_px=18))
+            peer("session.own_block", session_id=sid, block_ids=[bid], mode="take")
+            assert size() == (other, width, 31)
+            watch = dict(blocks=ids, visible_blocks=[bid], prefetch_session_id=sid)
+            opening = send.start("saurus.watch", **watch)
+            focus = send.start("saurus.watch", **watch, interactive=bid)
+            send.finish(opening)
+            send.finish(focus)
+            assert size() == (owner, 87, 31)
+            send("block.method", method="write", block_id=bid, args={"data": key})
+            until(lambda m: m["type"] == "output" and m["block_id"] == bid and key.encode() in b64decode(m["data"]))
+            send("saurus.watch", blocks=ids, visible_blocks=[ids[1]], prefetch_session_id=tabs[1][0])
+        check_log(path, "xy", (87, 31))
+        assert not tabs[1][-1].read_bytes()
+        print("Shared returns reclaimed unchanged and resized grids before typing.", flush=True)
+
+
 def native(helper):
     with endpoint(REX) as lab, delayed(lab, .120) as address:
         tabs = [job(lab, name, screen="alternate") for name in ("First", "Second")]
@@ -286,14 +327,17 @@ def packaged_rapid(reference):
 
         def measured(bid):
             size = json.loads(lab("block", "call", "size", "-b", bid))
-            if size.get("owner"):
+            # A client can own the provisional 80x24 grid before AppKit
+            # publishes a measurement for the window.
+            if any(row["client_id"] == size.get("owner") for row in size.get("desired") or []):
                 return size["columns"], size["rows"]
 
-        grids = []
         for sid, bid, _ in tabs:
             send.finish(action("session.select", session_id=sid))
-            grids.append(wait_for("measured grid", lambda: measured(bid)))
+            wait_for("measured grid", lambda: measured(bid))
             time.sleep(.5)
+        grids = [measured(bid) for _, bid, _ in tabs]
+        assert all(grids), grids
 
         requests, typed = [], []
         for key, (sid, _, _) in zip("abc", tabs[:-1]):
@@ -392,6 +436,7 @@ if __name__ == "__main__":
     resume(SAURUS, hold=True)
     rapid(SAURUS, hold=True)
     rapid(SAURUS, hold=False, interval=.170)
+    shared_return(SAURUS)
     if args.baseline:
         for helper in (args.baseline, SAURUS):
             resume(helper, hold=False)
