@@ -234,7 +234,7 @@ Enable **Settings → Developer → New quick switcher** to search sessions, pan
 
 Each Mac window remembers its own tab. You can keep typing there while another client switches tabs or opens a new one. If someone closes your tab, Saurus selects a surviving tab. When you move the selected tab to another session, the window follows it.
 
-**Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions when `SAURUS_BLOCK` is set and ignore the prompt. Some clients require separate trust approval before they run hooks.
+**Settings → Integrations** previews skill and hook changes for Claude Code, Codex, OpenCode and Pi. Claude Code uses its own skill. The other three share `~/.agents/skills/saurus`. Removing that skill affects all three. [Codex](https://developers.openai.com/codex/hooks/) and [Claude Code](https://code.claude.com/docs/en/hooks) can also run session and prompt hooks. The hooks provide fixed instructions inside Saurus and ignore prompt text. SessionStart also reports the conversation ID to the local Saurus Server for [session restore](#restoring-foreground-programs). Some clients require separate trust approval before running hooks.
 
 Use `saurus skill status`, `saurus skill show` and `saurus skill setup --agent codex --dry-run` to inspect changes. Repeat `--agent` to select several tools. Omit `--dry-run` to apply and add `--session-naming` to include naming instructions. Use `saurus skill remove --agent codex` to remove managed entries. `--project` targets the repository root, skips project Codex hooks and uses Claude's local settings. Edited skills are preserved unless setup explicitly uses `--force`. JSON hook files are reformatted when changes are applied.
 
@@ -953,6 +953,20 @@ Run `saurus server install --dry-run` to inspect a proposed [systemd socket](htt
 ## Restoring foreground programs
 
 Quitting the Mac app leaves jobs running on the server. **Stopping a server ends its PTYs.** Save work before restarting to upgrade a server. With restore enabled, startup reconstructs the saved layout and opens new shells. A matching program may restart in its previous directory. Only the program itself can restore its in-memory work.
+
+### Agent conversations
+
+In source builds after 0.4.0, **Settings → Server → Session Restore** lists programs reporting on this Mac. Choose **Show Pane** to visit a conversation. The list updates as you work and when Lua rules change. **Restart Saurus Server…** checks again before you confirm. The local `saurus server status --json` command includes the same information in `program_restore`.
+
+- **Claude Code** — Open **Settings → Integrations** and install the Claude Code skill and hooks. In a new terminal, start Claude and send a message. The SessionStart hook tracks the active conversation, including changes after `/clear` or `/resume`. If Claude runs on another Saurus server, run `saurus skill setup --agent claude --dry-run` on that host to review the files, then omit `--dry-run` to install.
+- **Codex** — Recent builds can report a saved conversation directly. The Saurus SessionStart hook also supports agents that need it. Review any pending hooks in Codex with `/hooks`.
+- **Pi** — Start `pi` in a project directory and complete a turn. Saurus recognizes the managed Node launcher outside the project and its standard `pi --session UUID` report. Ephemeral sessions and custom launch options that change the report may leave you at a shell after restart.
+
+The native agent path works without rexd. Keep the agent running if you want it to return. A deliberate exit clears its resume record. A resumed conversation uses the agent’s own saved history. Unsaved input and in-flight operations can be lost. The server checks the local hook’s process ancestry and the pane’s foreground program before accepting an ID. Native reports take precedence.
+
+To check this locally, run `python3 scripts/check_agent_resume.py` with Claude Code, Codex, Pi and Node installed. Use `--agent claude`, `--agent codex` or `--agent pi` for a single agent. Add `--compare` to repeat against installed Rex. The test uses temporary profiles, a loopback model, a Lua listener and two server restarts per agent. It checks that a follow-up includes the earlier exchange and that an intentional exit leaves a working shell.
+
+### Lua resume rules
 
 By default, Saurus recognizes authenticated [program resume reports](https://www.superlogical.com/rex/docs/build/program-resume) for Claude, Codex, Copilot, Crush, Gemini, OpenCode, Pi and Vibe. A rule can instead opt into inspecting the foreground command with `detect = true`. The [Lua example](examples/resume.lua) limits automatic detection to an argument-free `htop` under `~/code`, changes how Claude’s model flag is handled and removes Codex’s environment override. Check the example before copying the relevant rules to the server’s configuration.
 
