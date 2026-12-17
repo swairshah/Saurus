@@ -1,8 +1,11 @@
 """Exercise the macOS server picker with real, private Rex and Saurus servers."""
 
+from contextlib import ExitStack
 import json
 import os
+import plistlib
 import socket
+import subprocess
 
 from check_rex_desktop import desktop, wait_for
 from compare import endpoint, REX, SAURUS
@@ -26,8 +29,30 @@ def check():
         def sessions(lab):
             return [s["session_id"] for s in json.loads(lab("ls", "--json"))["sessions"]]
 
+        def connected(server, client):
+            wait_for("desktop actions", lambda: json.loads(
+                server("-C", client, "actions", "--json")).get("actions"))
+            assert [sessions(saurus), sessions(rex)] == original
+
         original = [sessions(saurus), sessions(rex)]
-        for choice, expected in (("", saurus), ("automatic", rex), ("rex", rex),
+        # Change only the temporary app's preference while its first client
+        # is alive, then relaunch the same bundle without a command-line choice.
+        with ExitStack() as cleanup:
+            with desktop(saurus, False, local_choice="") as client:
+                connected(saurus, client)
+                info = saurus.home / "Saurus Lab.app/Contents/Info.plist"
+                domain = plistlib.loads(info.read_bytes())["CFBundleIdentifier"]
+                if not domain.startswith("local.saurus.lab."):
+                    raise RuntimeError("Expected a disposable app profile")
+                cleanup.callback(subprocess.run, ["/usr/bin/defaults", "delete", domain], check=True)
+                subprocess.run(["/usr/bin/defaults", "write", domain, "localServerChoice",
+                                "-string", "rex"], check=True)
+                connected(saurus, client)
+            with desktop(saurus, False, local_choice="", reuse=True, client_server=rex) as client:
+                connected(rex, client)
+            print("Saved Rex while connected to Saurus. Relaunch selected Rex and kept both sessions.")
+
+        for choice, expected in (("automatic", rex), ("rex", rex),
                                  ("saurus", saurus), ("automatic", saurus)):
             if choice == "automatic" and expected == saurus:
                 path = saurus.home / "Library/Application Support/rex/server.sock"
@@ -36,10 +61,8 @@ def check():
                     stale.bind(str(path))
                 path.chmod(0o600)
             with desktop(expected, False, local_choice=choice) as client:
-                wait_for("desktop actions", lambda: json.loads(
-                    expected("-C", client, "actions", "--json")).get("actions"))
-                assert [sessions(saurus), sessions(rex)] == original
-                print(choice or "default", "→", "Rex" if expected == rex else "Saurus")
+                connected(expected, client)
+                print(choice, "→", "Rex" if expected == rex else "Saurus")
         assert [sessions(saurus), sessions(rex)] == original
 
 

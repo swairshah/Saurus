@@ -45,7 +45,7 @@ The app and CLI share your local server by default. To run the server as a user 
 
 ### Choose the local server
 
-**Settings → Server → Local server** controls which server appears as **This Mac**. Quit and reopen Saurus to apply a change. All windows and Quick Terminal use the same choice.
+**Settings → Server → Local server** selects the server for **This Mac** on the next launch. **Connected to** shows the current connection. Press **⌘Q** in Saurus and reopen the same app to apply a change across all windows and Quick Terminal. Closing the window or clicking **Restart Server** leaves the current choice in effect.
 
 - **Saurus Server** is the default. It starts on demand.
 - **Automatic** checks for a running Rex Server on this Mac at launch and falls back to Saurus Server if Rex is unavailable.

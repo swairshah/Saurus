@@ -57,7 +57,7 @@ def desktop_copy(home, env, reference, reuse=False):
 
 @contextmanager
 def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None,
-            reuse=False, test_actions=False, local_choice=None):
+            reuse=False, test_actions=False, local_choice=None, client_server=None):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -104,7 +104,9 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
                 yield pid
 
     def client():
-        rows = json.loads(lab("client", "ls", "--json")).get("clients") or []
+        # A saved server choice can move a relaunched app to a different
+        # socket without changing its bundle, home or launch environment.
+        rows = json.loads((client_server or lab)("client", "ls", "--json")).get("clients") or []
         for row in rows:
             if (row.get("info") or {}).get("kind") != "app" or row.get("connection_state") != "connected":
                 continue
