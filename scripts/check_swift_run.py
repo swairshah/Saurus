@@ -29,6 +29,9 @@ def check():
                     assert "Saurus.app/Contents/MacOS/Saurus" in command, command
                     app = Path(command).parents[2]
                     assert app.parent.name == "Test"
+                    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                    assert info["CFBundleIdentifier"] == "local.saurus.development.test"
+                    assert info["CFBundleDisplayName"] == "Saurus Launch Check"
                     subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
                     assert (app / "Contents/Helpers/saurus").is_file()
                     icon = (ROOT / "dist/Saurus.app/Contents/Resources/Saurus.icns").read_bytes()

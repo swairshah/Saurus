@@ -157,20 +157,29 @@ struct LocalServerPicker: View {
   @State private var confirming = false
   @State private var relaunchFailed = false
   let current: LocalServer
+  // swift run and its launch check use their own preferences. The regular
+  // app has no separate display name and keeps its usual labels.
+  var appName =
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Saurus"
+
   var body: some View {
     if LocalServerLaunch.current.overridden {
-      Text("This launch uses a custom server location.").foregroundStyle(.secondary)
+      Text("This launch of \(appName) uses a custom server location.").foregroundStyle(.secondary)
     } else {
       Picker("Local server at launch", selection: $choice) {
         ForEach(LocalServerChoice.allCases, id: \.self) { Text($0.title).tag($0) }
       }
+      if appName != "Saurus" {
+        Text("\(appName) saves its server choice separately from Saurus.")
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
       if let message = choice.switchMessage(from: current) {
         VStack(alignment: .leading, spacing: 8) {
           Text(message).fixedSize(horizontal: false, vertical: true)
-          Button("Relaunch Saurus…") { confirming = true }
-            .alert("Relaunch Saurus to use \(choice.title)?", isPresented: $confirming) {
+          Button("Relaunch \(appName)…") { confirming = true }
+            .alert("Relaunch \(appName) to use \(choice.title)?", isPresented: $confirming) {
               Button("Cancel", role: .cancel) {}
-              Button("Relaunch Saurus") {
+              Button("Relaunch \(appName)") {
                 do {
                   try AppRelaunch.schedule()
                   NSApp.terminate(nil)
@@ -180,11 +189,11 @@ struct LocalServerPicker: View {
               }
             } message: {
               Text(
-                "Saurus will close all its windows and reopen. Your sessions will keep running on their current servers."
+                "\(appName) will close all its windows and reopen. Your sessions will keep running on their current servers."
               )
             }
           if relaunchFailed {
-            Text("Couldn’t relaunch Saurus. Check that the app is still installed before quitting.")
+            Text("Couldn’t relaunch \(appName). Check that the app is still installed before quitting.")
               .foregroundStyle(.red)
           }
         }

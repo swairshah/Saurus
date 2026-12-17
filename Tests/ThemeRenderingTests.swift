@@ -367,3 +367,34 @@ import Testing
   #expect(ws.local.connected && !ws.usesRex)
   #expect(defaults.string(forKey: LocalServerChoice.key) == "rex")
 }
+
+@Test @MainActor func developmentServerPickerNamesTheApp() throws {
+  _ = NSApplication.shared
+  let suite = "local.saurus.settings." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set("rex", forKey: LocalServerChoice.key)
+  func render(_ name: String) throws -> NSBitmapImageRep {
+    let form = Form {
+      Section("This Mac") { LocalServerPicker(current: .saurus, appName: name) }
+    }.formStyle(.grouped).defaultAppStorage(defaults)
+      .environment(\.colorScheme, .dark).frame(width: 525, height: 240)
+    let view = NSHostingView(rootView: form)
+    view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    view.layoutSubtreeIfNeeded()
+    let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: image)
+    return image
+  }
+  let regular = try render("Saurus")
+  let dev = try render("Saurus Dev")
+  let check = try render("Saurus Launch Check")
+  #expect(regular.tiffRepresentation != dev.tiffRepresentation)
+  #expect(dev.tiffRepresentation != check.tiffRepresentation)
+  if let folder = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] {
+    for (name, image) in [("Dev", dev), ("Launch-check", check)] {
+      try image.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent("Server-\(name).png"))
+    }
+  }
+}
