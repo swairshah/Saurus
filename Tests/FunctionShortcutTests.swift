@@ -3,11 +3,6 @@ import Testing
 
 @testable import Saurus
 
-@MainActor private final class FillAction: NSObject {
-  var count = 0
-  @objc func fill(_ sender: Any?) { count += 1 }
-}
-
 @Test @MainActor func functionMenuShortcut() throws {
   let ws = activityFixture()
   ws.shortcutEdits = []
@@ -17,21 +12,26 @@ import Testing
     "f1": ["action": "client.sidebar.toggle"],
     "ctrl+left": ["action": "client.sidebar.toggle"],
   ]]
-  let menu = NSMenu(title: "Window")
-  let target = FillAction()
-  let fill = menu.addItem(withTitle: "Fill", action: #selector(FillAction.fill(_:)), keyEquivalent: "f")
-  fill.keyEquivalentModifierMask = [.control, .function]
-  fill.target = target
   let event = try #require(NSEvent.keyEvent(
     with: .keyDown, location: .zero, modifierFlags: [.function, .control],
     timestamp: 2, windowNumber: 0, context: nil, characters: "\u{6}",
     charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
-  let pane = AccessibleTerminal(frame: .zero)
-  // Model the local event monitor, first responder and Window menu in order.
-  if !ws.handle(event) && !pane.performKeyEquivalent(with: event) {
-    #expect(menu.performKeyEquivalent(with: event))
+  // AppKit reserves Fn equivalents for system-provided items. Verify
+  // that both interceptors leave the original event for the Window menu.
+  let pane = AccessibleTerminal(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
+  let window = NSWindow(contentRect: pane.bounds, styleMask: .titled, backing: .buffered, defer: false)
+  window.contentView = pane
+  ws.window = window
+  defer { window.contentView = nil }
+  try #require(window.makeFirstResponder(pane))
+  #expect(!ws.handle(event))
+  #expect(!pane.performKeyEquivalent(with: event))
+  pane.pasteAttachment = { _, _ in
+    Issue.record("A system shortcut must not initiate a paste")
+    return true
   }
-  #expect(target.count == 1)
+  let fnPaste = try activityKey("v", 9, [.command, .function])
+  #expect(!pane.performKeyEquivalent(with: fnPaste))
   #expect(ws.sidebar)
   #expect(ws.handle(try activityKey("f", 3, .control)))
   #expect(!ws.sidebar)
