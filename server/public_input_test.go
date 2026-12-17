@@ -46,13 +46,17 @@ func TestDesktopReadsOnlyPipelineBoundedQueries(t *testing.T) {
 	list := func(limit float64) M {
 		return M{"block_id": "block:demo", "method": "list_dir", "args": M{"limit": limit}}
 	}
-	if !desktopRead(M{"method": "size"}) || !desktopRead(list(2000)) || !desktopRead(capture(M{
+	page := func(id, offset, limit float64) M {
+		return M{"block_id": "block:demo", "method": "blob_read", "args": M{"id": id, "offset": offset, "max_bytes": limit}}
+	}
+	if !desktopRead(M{"method": "size"}) || !desktopRead(page(1, 0, 512<<10)) || !desktopRead(list(2000)) || !desktopRead(capture(M{
 		"format": "vt", "max_bytes": float64(512 << 10), "area": area,
 	})) {
 		t.Fatal("viewport reads would stall input")
 	}
 	for _, p := range []M{
 		list(0), list(-1), list(2001), {"method": "list_dir", "args": M{"limit": 500.0}},
+		page(0, 1, 1024), page(1, -1, 1024), page(1, 0, 0), page(1, 1, 1<<20),
 		capture(M{"format": "vt", "area": area}),
 		capture(M{"format": "vt", "max_bytes": float64(1024)}),
 		capture(M{"format": "vt", "max_bytes": float64(1 << 20), "area": area}),

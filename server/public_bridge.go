@@ -1537,6 +1537,13 @@ func desktopRead(p M) bool {
 	case "list_dir":
 		limit := num(obj(p, "args"), "limit", 0)
 		return str(p, "block_id") != "" && limit > 0 && limit <= 2000
+	case "blob_read":
+		// Canvas can seek to the last page of an older server's capture.
+		// A specific blob ID keeps an overlapping capture independent.
+		a := obj(p, "args")
+		limit := num(a, "max_bytes", 0)
+		return str(p, "block_id") != "" && num(a, "id", 0) > 0 && num(a, "offset", -1) >= 0 &&
+			limit > 0 && limit <= 512<<10
 	case "format":
 		a := obj(p, "args")
 		limit := num(a, "max_bytes", 0)
