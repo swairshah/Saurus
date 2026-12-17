@@ -60,6 +60,31 @@ private func fragments(_ text: String, into stream: inout DisplayStream, size: I
   }
 }
 
+@Test func mixedColorsInRedraw() {
+  let palette = TextPalette([1: "#ff0000", 2: "#00ff00", 12: "#0000ff", 7: "#eeeeee"])
+  let cases = [
+    ("1;38;5;196;48;2;38;5;196;58;5;38;38:2:0:0:0:255", "1;31;48;2;38;5;196;58;5;38;94"),
+    (";38:5:46;38;2;0;0;255;;4:3;", ";32;94;;4:3;"),
+    ("38;5;255;58:2::38:5:196;48:5:38", "37;58:2::38:5:196;48:5:38"),
+    ("38;5;9;38;2;000;255;0;48;5;38", "38;5;9;32;48;5;38"),
+    ("38:2:1:255:0:0;38:5:196:;38:2::255::0;38;5;46", "38:2:1:255:0:0;38:5:196:;38:2::255::0;32"),
+    ("38;2;255;0;0;48;2;1", "38;2;255;0;0;48;2;1"),
+    ("38;2;255;0;0;58;9;38;5;46", "38;2;255;0;0;58;9;38;5;46"),
+    ("38;5;9999999999999999999999999;38;5;16", "38;5;9999999999999999999999999;94"),
+  ]
+  for (input, expected) in cases {
+    let packet = sgr + "?25l" + sgr + input + "mX" + sgr + "0m" + sgr + "?25h"
+    let mapped = sgr + "?25l" + sgr + expected + "mX" + sgr + "0m" + sgr + "?25h"
+    for size in 1...packet.utf8.count {
+      var stream = DisplayStream()
+      #expect(fragments(packet, into: &stream, size: size) == packet)
+      stream.palette = palette
+      #expect(fragments(packet, into: &stream, size: size) == mapped)
+      #expect(stream.atBoundary && stream.visible)
+    }
+  }
+}
+
 @Test func cursorControl() {
   var stream = DisplayStream()
   stream.forcedStyle = DisplayStream.shape("bar")

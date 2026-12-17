@@ -135,7 +135,7 @@ extension TerminalSelectionColors {
     if case .index(let n) = ink { slot = n }
     let rgb = ink.value
     if isText, let forcedPalette, (slot ?? 16) >= 16 {
-      slot = forcedPalette.closestIndex([rgb >> 16, (rgb >> 8) & 255, rgb & 255])
+      slot = forcedPalette.closestIndex(red: rgb >> 16, green: (rgb >> 8) & 255, blue: rgb & 255)
     }
     if var slot {
       if bright, isText, isBold, slot < 8 { slot += 8 }

@@ -12,14 +12,14 @@ struct TextPalette {
       return (i, c >> 16 & 255, c >> 8 & 255, c & 255)
     }
   }
-  func closestIndex(_ rgb: [Int]) -> Int? {
-    guard rgb.count == 3, rgb.allSatisfy({ (0...255).contains($0) }) else { return nil }
+  func closestIndex(red: Int, green: Int, blue: Int) -> Int? {
+    guard (0...255).contains(red), (0...255).contains(green), (0...255).contains(blue) else { return nil }
     var best = Int.max
     var nearest: Int?
     for (index, r, g, b) in entries {
-      let dr = r - rgb[0]
-      let dg = g - rgb[1]
-      let db = b - rgb[2]
+      let dr = r - red
+      let dg = g - green
+      let db = b - blue
       let distance = 3 * dr * dr + 6 * dg * dg + 2 * db * db
       if distance < best {
         best = distance
@@ -28,59 +28,108 @@ struct TextPalette {
     }
     return nearest
   }
-  func match(_ rgb: [Int]) -> String? {
-    guard let index = closestIndex(rgb) else { return nil }
-    return String(index < 8 ? index + 30 : index - 8 + 90)
-  }
 
-  func indexed(_ n: Int) -> String? {
+  private func indexed(_ n: Int) -> Int? {
     guard (16...255).contains(n) else { return nil }
-    if n >= 232 { return match(Array(repeating: 8 + (n - 232) * 10, count: 3)) }
+    if n >= 232 {
+      let gray = 8 + (n - 232) * 10
+      return closestIndex(red: gray, green: gray, blue: gray)
+    }
     let steps = [0, 95, 135, 175, 215, 255]
     let k = n - 16
-    return match([steps[k / 36], steps[(k / 6) % 6], steps[k % 6]])
+    return closestIndex(red: steps[k / 36], green: steps[(k / 6) % 6], blue: steps[k % 6])
   }
 
-  // Respect complete background/underline color parameters and both SGR syntaxes.
-  func foreground(_ sgr: String) -> String? {
-    if !sgr.contains("38") { return nil }
-    var changed = false
-    var output = [String]()
-    let tokens = sgr.components(separatedBy: ";")
-    var i = 0
-    while i < tokens.count {
-      let field = tokens[i]
-      var replacement: String?
-      var end = i + 1
-      if field.hasPrefix("38:") {
-        let parts = field.components(separatedBy: ":")
-        if parts.count == 3, parts[1] == "5", let n = Int(parts[2]) { replacement = indexed(n) }
-        if parts.count == 5 || (parts.count == 6 && ["", "0"].contains(parts[2])), parts[1] == "2" {
-          replacement = match(parts.suffix(3).compactMap { Int($0) })
-        }
-      } else if ["38", "48", "58"].contains(field) {
-        guard end < tokens.count else { return nil }
-        let mode = tokens[end]
-        guard mode == "2" || mode == "5" else { return nil }
-        end = i + (mode == "2" ? 5 : 3)
-        guard end <= tokens.count else { return nil }
-        if field == "38" {
-          if mode == "5", let n = Int(tokens[i + 2]) {
-            replacement = indexed(n)
-          } else if mode == "2" {
-            replacement = match(tokens[(i + 2)..<end].compactMap { Int($0) })
-          }
-        }
-      }
-      if let replacement {
-        changed = true
-        output.append(replacement)
-      } else {
-        output.append(contentsOf: tokens[i..<end])
-      }
-      i = end
+  private static func channel(_ digits: ArraySlice<UInt8>) -> Int? {
+    guard !digits.isEmpty else { return nil }
+    var value = 0
+    for byte in digits {
+      guard (48...57).contains(byte) else { return nil }
+      value = value * 10 + Int(byte - 48)
+      guard value <= 255 else { return nil }
     }
-    return changed ? output.joined(separator: ";") : nil
+    return value
+  }
+
+  // Split one SGR parameter at a time. A dense redraw can contain a color
+  // per cell. No strings or arrays of fields are needed on the main thread.
+  private struct Fields {
+    let bytes: ArraySlice<UInt8>
+    let delimiter: UInt8
+    // Index of the delimiter after the last field, or the end of the CSI body.
+    private(set) var end: Int
+    var hasNext: Bool { end < bytes.endIndex }
+
+    init(_ bytes: ArraySlice<UInt8>, delimiter: UInt8) {
+      self.bytes = bytes
+      self.delimiter = delimiter
+      end = bytes.startIndex - 1
+    }
+
+    mutating func next() -> ArraySlice<UInt8>? {
+      guard hasNext else { return nil }
+      let start = end + 1
+      end = bytes[start...].firstIndex(of: delimiter) ?? bytes.endIndex
+      return bytes[start..<end]
+    }
+  }
+
+  private func rgb(
+    _ red: ArraySlice<UInt8>, _ green: ArraySlice<UInt8>, _ blue: ArraySlice<UInt8>
+  ) -> Int? {
+    guard let r = Self.channel(red), let g = Self.channel(green),
+      let b = Self.channel(blue) else { return nil }
+    return closestIndex(red: r, green: g, blue: b)
+  }
+
+  func foreground(_ sequence: [UInt8]) -> Data? {
+    let body = sequence.dropFirst(2).dropLast()
+    guard body.count >= 6, body.contains(UInt8(ascii: "3")) else { return nil }
+    var fields = Fields(body, delimiter: UInt8(ascii: ";"))
+    var out = Data()
+    var start = 0
+    while let field = fields.next() {
+      let colon = field.starts(with: "38:".utf8)
+      let text = colon || field.elementsEqual("38".utf8)
+      // Skip complete background and underline groups. Channel values
+      // such as 38 must never be interpreted as new foreground codes.
+      guard text || field.elementsEqual("48".utf8) || field.elementsEqual("58".utf8) else { continue }
+      var args = colon ? Fields(field.dropFirst(3), delimiter: UInt8(ascii: ":")) : fields
+      let mode = args.next()
+      var index: Int?
+      if mode?.elementsEqual("5".utf8) == true, let value = args.next() {
+        if text, let n = Self.channel(value) { index = indexed(n) }
+      } else if mode?.elementsEqual("2".utf8) == true, let a = args.next(), let b = args.next(),
+        let c = args.next()
+      {
+        if colon, let fourth = args.next() {
+          // The only supported color space is the default (empty or zero).
+          guard a.isEmpty || a.elementsEqual("0".utf8) else { continue }
+          index = rgb(b, c, fourth)
+        } else if text {
+          index = rgb(a, b, c)
+        }
+      } else {
+        // An unknown colon group is self-contained. With semicolons its
+        // length is unknown, so leave the entire command untouched.
+        if colon { continue }
+        return nil
+      }
+      if colon {
+        guard !args.hasNext else { continue }
+      } else {
+        fields = args
+      }
+      if let index {
+        out.append(contentsOf: sequence[start..<field.startIndex])
+        out.append(index < 8 ? UInt8(ascii: "3") : UInt8(ascii: "9"))
+        out.append(UInt8(index % 8) + UInt8(ascii: "0"))
+        start = fields.end
+      }
+    }
+    guard start != 0 else { return nil }
+    out.append(contentsOf: sequence[start...])
+    return out
   }
 }
 
@@ -149,12 +198,7 @@ struct DisplayStream {
   }
   private mutating func finish() -> Data? {
     guard let last = sequence.last else { return nil }
-    if last == 0x6d, let palette,
-      let sgr = palette.foreground(
-        String(decoding: sequence.dropFirst(2).dropLast(), as: UTF8.self))
-    {
-      return Data("\u{1b}[\(sgr)m".utf8)
-    }
+    if last == 0x6d { return palette?.foreground(sequence) }
     if last == 0x71, sequence.count >= 4, sequence[sequence.count - 2] == 32 {
       let body = sequence.dropFirst(2).dropLast(2)
       guard body.allSatisfy({ (48...57).contains($0) }),
@@ -243,6 +287,19 @@ struct DisplayStream {
             break
           }
           i = base.distance(to: UnsafeRawPointer(esc))
+          // Standard SGRs have no cursor or screen side effects. Bypass
+          // the CSI buffer when the whole sequence can pass through in
+          // place. A partial or unusual CSI still uses the streaming path.
+          if palette == nil, i + 2 < bytes.count, bytes[i + 1] == 91 {
+            var end = i + 2
+            let limit = min(bytes.count, i + 512)
+            while end < limit, (48...59).contains(bytes[end]) { end += 1 }
+            if end < limit, bytes[end] == 0x6d {
+              partialUTF8 = 0
+              i = end + 1
+              continue
+            }
+          }
         }
         let byte = bytes[i]
         i += 1
