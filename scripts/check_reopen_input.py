@@ -29,7 +29,7 @@ def pid(lab, bid):
     return json.loads(lab("block", "call", "process", "-b", bid))["child"]["pid"]
 
 
-def native(server):
+def native(server, *, helper=SAURUS):
     with endpoint(server) as lab, endpoint(SAURUS) as other, delayed(lab, .120) as address:
         sid, first, a = job(lab, "Work")
         _, right, f = job(lab, "Right", split=first)
@@ -45,17 +45,20 @@ def native(server):
 
         before = identities()
         env = dict(lab.env, SAURUS_REOPEN_ADDRESS=address, SAURUS_OTHER_ADDRESS=other.address,
-                   SAURUS_TEST_HELPER=os.path.abspath(SAURUS), SAURUS_SPLIT_TARGET=right)
+                   SAURUS_TEST_HELPER=os.path.abspath(helper), SAURUS_SPLIT_TARGET=right)
         run = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteReopenTyping"],
                              cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=60)
         if run.returncode or "remoteReopenTyping() passed" not in run.stdout:
             raise AssertionError((run.stdout[-1900:], [p.read_text() for p in (a, b, c, d, e, f)]))
         assert before == identities()
-        for path, expected in [(a, ""), (b, "aababd"), (c, "c"), (d, "ef"), (e, ""), (f, "g")]:
+        for path, expected in [(a, ""), (b, "aababd"), (c, "c"), (d, "ef"), (e, ""), (f, "gh")]:
             check_log(path, expected)
+        for line in run.stdout.splitlines():
+            if line.startswith("Undo to Ghostty viewport"):
+                print(Path(server).name, Path(helper).name, line)
         print(Path(server).name, "restored six processes and their tab order. "
-              "Immediate keys, cancellation, two pending undos, a host switch and a split passed.")
+              "Immediate keys, cancellation, two pending undos, a host switch, a pane and a split tab passed.")
 
 
 def packaged(reference, primary=True, *, server=REX, trials=1):
@@ -120,6 +123,7 @@ if __name__ == "__main__":
     parser.add_argument("--reference", action="store_true", help="include a hidden, private Rex Mac profile")
     parser.add_argument("--rex-server", default=REX, help="launch this Rex server binary while keeping the current CLI")
     parser.add_argument("--trials", type=int, default=1, help="repeated closes per packaged app and connection")
+    parser.add_argument("--baseline", help="also measure native viewport echoes with an older helper")
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
@@ -128,4 +132,6 @@ if __name__ == "__main__":
     packaged(False, server=args.rex_server, trials=args.trials)
     packaged(False, False, server=args.rex_server, trials=args.trials)
     for binary in (args.rex_server, SAURUS):
+        if args.baseline:
+            native(binary, helper=args.baseline)
         native(binary)

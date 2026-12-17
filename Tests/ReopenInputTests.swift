@@ -55,6 +55,10 @@ import Testing
   func send(_ key: String) throws {
     try #require(ws.sendPaneKey(["key": key]))
   }
+  func reportEcho(_ name: String, since start: TimeInterval) {
+    let ms = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+    print("Undo to Ghostty viewport (\(name)) \(ms) ms")
+  }
   ws.connect(h)
   ws.connect(other)
   try await waitFor("two hosts") { h.connected && other.connected && h.sessions.count == 2 }
@@ -84,6 +88,7 @@ import Testing
       let handled = kind == .keyUp ? h.terminalLaunch?.release(event) == true : ws.handle(event)
       if !handled { window.sendEvent(event) }
     }
+    let start = ProcessInfo.processInfo.systemUptime
     try undo()
     try typeA(.keyDown)
     try typeA(.keyDown, repeating: true)
@@ -93,6 +98,7 @@ import Testing
     try typeA(.keyUp)
     try send("b")
     try await waitFor("first keys on reopened tab") { mounted(second, "ready>aabab") }
+    reportEcho("tab", since: start)
   }
 
   func changeSelectionAndUndoTwice() async throws {
@@ -136,9 +142,11 @@ import Testing
     }
     ws.select(other, away)
     try await waitFor("other machine") { mounted(awayID) }
+    let start = ProcessInfo.processInfo.systemUptime
     try undo()
     try send("f")
     try await waitFor("return to original host") { mounted(soloID, "ready>ef") }
+    reportEcho("session", since: start)
   }
 
   func restoreSplit() async throws {
@@ -151,9 +159,26 @@ import Testing
     try await waitFor("single pane") {
       ws.tab?.blocks.count == 1 && ws.block?.id != right && ws.recentCloses.last?.pending == false
     }
+    let start = ProcessInfo.processInfo.systemUptime
     try undo()
     try send("g")
     try await waitFor("restored split") { mounted(right, "ready>g") }
+    reportEcho("pane", since: start)
+
+    // Now both panes disappear in one close. Only the focused pane
+    // should receive the key, and both views need a fresh display.
+    try close()
+    try await waitFor("split tab closed") {
+      !h.hasPane(first) && !h.hasPane(right) && ws.recentCloses.last?.pending == false
+    }
+    let both = ProcessInfo.processInfo.systemUptime
+    try undo()
+    try send("h")
+    try await waitFor("restored both halves") {
+      mounted(right, "ready>gh") && ws.tab?.blocks.count == 2
+        && h.surfaces[first]?.session.readViewportText()?.contains("ready>") == true
+    }
+    reportEcho("split tab", since: both)
   }
 
   try await typeDuringUndo()
