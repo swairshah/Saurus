@@ -8,7 +8,7 @@ import json
 import sys
 import time
 
-from check_rex_desktop import desktop, wait_for
+from check_rex_desktop import desktop, lab_window, wait_for
 from check_tab_geometry import capture
 from compare import REX, endpoint
 
@@ -65,10 +65,6 @@ def signature(image, row):
             lo -= 1
         while hi < (image.width if horizontal else image.height) and same(hi):
             hi += 1
-        # The right and bottom borders follow the window's one-point rounding.
-        base, end = (1098, image.width) if horizontal else (707, image.height)
-        if end - hi <= 9 * scale:
-            hi -= end - base * scale
         return lo / scale, hi / scale
 
     last = next((y for y in range(654, 695) if not near(pixel(54, y), pixel(520, 175))), None)
@@ -78,7 +74,7 @@ def signature(image, row):
             near(pixel(520, 60), pixel(520, 175)), near(pixel(13, 155), pixel(520, 175)))
 
 
-def measure(reference):
+def measure(reference, target=None):
     name = "Rex" if reference else "Saurus"
     results = {}
     with endpoint(REX) as lab:
@@ -86,7 +82,11 @@ def measure(reference):
                                  sys.executable, "-I", "-c", PROGRAM))
         block = session["initial_windows"][0]["block_ids"][0]
         sid = session["session_id"]
-        with desktop(lab, reference, fresh=reference, test_actions=reference) as client:
+        with desktop(lab, reference, fresh=reference, test_actions=reference, window_size=target) as client:
+            _, dimensions = lab_window(lab.home, name)
+            if target is not None:
+                assert dimensions == target, (dimensions, target)
+            print(name, "window size in points", dimensions, flush=True)
             lab("window", "new", "Standby", "-s", sid, "--shell=none", "--", "/bin/cat")
             slots = json.loads(lab("session", "inspect", sid, "--json"))["windows"]
 
@@ -106,7 +106,7 @@ def measure(reference):
                 time.sleep(.3)
                 # Check the live terminal before remounting the view. A
                 # hidden Metal layer can retain its last frame until remount.
-                dimensions = wait_for(label, size)
+                before = wait_for(label, size)
                 lab("send", "-b", block, mode)
                 time.sleep(.12)
                 select(1)
@@ -121,9 +121,9 @@ def measure(reference):
                         return None
 
                 result = wait_for(f"{name} {label} colors", read)
-                assert dimensions == size(), (name, label, dimensions, size())
-                results[label] = dimensions, result
-                print(name, label, *dimensions, result, flush=True)
+                assert before == size(), (name, label, before, size())
+                results[label] = before, result
+                print(name, label, *before, result, flush=True)
 
             select(0)
             wait_for("initial grid", size)
@@ -166,12 +166,12 @@ def measure(reference):
                 actual = wait_for("live grid", size)
                 assert actual == expected, (name, value, image.size, actual, expected)
                 print(name, "limit", value, image.size, actual, flush=True)
-    return results
+    return results, dimensions
 
 
 if __name__ == "__main__":
-    reference = measure(True)
-    actual = measure(False)
+    reference, dimensions = measure(True)
+    actual, _ = measure(False, dimensions)
     for key, expected in reference.items():
         assert expected == actual[key], (key, expected, actual[key])
     print(f"Matched {len(reference)} padding cases and verified both live grid limits.")

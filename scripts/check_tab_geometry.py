@@ -7,45 +7,18 @@ removed with the temporary profile. Run on a display that fits 1098 x 707 pt.
 """
 
 import json
-from pathlib import Path
-import plistlib
 import subprocess
 import time
 
-import AppKit
 import Quartz
 from PIL import Image
 
-from check_rex_desktop import desktop, wait_for
+from check_rex_desktop import desktop, lab_window, wait_for
 from compare import REX, endpoint
 
 
 def capture(home, name):
-    # Never fall back to a desktop-wide capture or match a window by title.
-    app = home / f"{name} Lab.app"
-    ident = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
-    if not ident.startswith("local.saurus.lab."):
-        raise RuntimeError("Expected a disposable bundle")
-    instance, = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(ident)
-    if not instance.isHidden() or Path(instance.bundleURL().path()).resolve() != app.resolve():
-        raise RuntimeError("Expected a hidden copy in the lab profile")
-    pid = instance.processIdentifier()
-
-    def ready_window():
-        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0)
-        # The initial screen fraction can round up by one point in AppKit.
-        matches = [w for w in windows if w["kCGWindowOwnerPID"] == pid and
-                   w["kCGWindowBounds"]["Width"] in (1098, 1099) and
-                   w["kCGWindowBounds"]["Height"] in (707, 708)]
-        if len(matches) == 1:
-            return matches[0]
-
-    window = wait_for(f"{name} lab window at 1098 × 707 pt", ready_window)
-    if instance.isTerminated() or not instance.isHidden():
-        raise RuntimeError("Lab app changed while waiting for the window")
-    number = int(window["kCGWindowNumber"])
-    if number <= 0:
-        raise RuntimeError("Missing lab window")
+    number, _ = lab_window(home, name)
     path = home / "workspace.png"
     subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(number), str(path)],
                    check=True, timeout=15)
@@ -69,14 +42,18 @@ def span(image, *, x=None, y=None, start, end):
     raise AssertionError(f"No complete foreground span at {x=}, {y=}")
 
 
-def measure(reference):
+def measure(reference, target=None):
     name = "Rex" if reference else "Saurus"
     result = {}
     with endpoint(REX) as lab:
         session = json.loads(lab("new", "Tabs", "--json", "--shell=none", "--", "/bin/cat"))
         sid = session["session_id"]
         first = session["initial_windows"][0]
-        with desktop(lab, reference, fresh=reference, test_actions=reference) as client:
+        with desktop(lab, reference, fresh=reference, test_actions=reference, window_size=target) as client:
+            _, dimensions = lab_window(lab.home, name)
+            if target is not None:
+                assert dimensions == target, (dimensions, target)
+            print(name, "window size in points", dimensions, flush=True)
             def action(command, *args):
                 lab("-C", client, "do", command, *args)
 
@@ -134,14 +111,14 @@ def measure(reference):
                     result["fill"] = span(snapshot(), y=23, start=130, end=990)
                     action(fill, "value=false")
     print(name, result, flush=True)
-    return result
+    return result, dimensions
 
 
 if __name__ == "__main__":
     if not Quartz.CGPreflightScreenCaptureAccess():
         raise SystemExit("This optional comparison needs Screen Recording access.")
-    expected = measure(True)
-    actual = measure(False)
+    expected, dimensions = measure(True)
+    actual, _ = measure(False, dimensions)
     for key, bounds in expected.items():
         assert all(abs(a - b) <= 1 for a, b in zip(actual[key], bounds)), (key, actual[key], bounds)
     print(f"Matched {len(expected)} window measurements within one point.")

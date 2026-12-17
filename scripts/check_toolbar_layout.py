@@ -7,11 +7,11 @@ import plistlib
 import subprocess
 import time
 
-from check_rex_desktop import desktop, wait_for
+from check_rex_desktop import desktop, lab_window, wait_for
 from compare import endpoint, REX, SAURUS
 
 
-def measure(reference, server):
+def measure(reference, server, target=None):
     app = "Rex" if reference else "Saurus"
     label = app + (" on Rex Server" if server == REX else " on Saurus Server")
     samples = {}
@@ -24,7 +24,11 @@ def measure(reference, server):
         windows = json.loads(lab("session", "inspect", sid, "--json"))["windows"]
         single, split = windows
         assert single["focused_block_id"] == pane
-        with desktop(lab, reference, fresh=reference, test_actions=reference) as client:
+        with desktop(lab, reference, fresh=reference, test_actions=reference, window_size=target) as client:
+            _, dimensions = lab_window(lab.home, app)
+            if target is not None:
+                assert dimensions == target, (dimensions, target)
+            print(app, "window size in points", dimensions, flush=True)
             info = lab.home / f"{app} Lab.app/Contents/Info.plist"
             domain = plistlib.loads(info.read_bytes())["CFBundleIdentifier"]
             assert domain.startswith("local.saurus.lab.")
@@ -101,18 +105,16 @@ def measure(reference, server):
             assert samples["compact left"] == samples["compact right"]
             assert samples["restore margins"] == samples["cycle left"]
             print(label, samples, flush=True)
-    return samples
+    return samples, dimensions
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cross", action="store_true", help="exercise each app on both servers")
     args = parser.parse_args()
-    baseline = measure(True, REX)
-    pairs = [(False, SAURUS)]
-    if args.cross:
-        pairs.extend([(False, REX), (True, SAURUS)])
-    for ref, exe in pairs:
-        current = measure(ref, exe)
+    pairs = [(REX, REX), (SAURUS, SAURUS)] if args.cross else [(REX, SAURUS)]
+    for reference_server, server in pairs:
+        baseline, dimensions = measure(True, reference_server)
+        current, _ = measure(False, server, dimensions)
         assert current == baseline, (baseline, current)
         print(f"Matched {len(baseline)} toolbar and grid samples.", flush=True)

@@ -55,9 +55,42 @@ def desktop_copy(home, env, reference, reuse=False):
     return app
 
 
+def lab_window(home, name):
+    """Identify only the workspace in a fresh, hidden desktop copy."""
+    import AppKit
+    import Quartz
+
+    # Never fall back to a desktop-wide capture or match a window by title.
+    app = home / f"{name} Lab.app"
+    ident = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+    if not ident.startswith("local.saurus.lab."):
+        raise RuntimeError("Expected a disposable bundle")
+    instance, = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(ident)
+    if not instance.isHidden() or Path(instance.bundleURL().path()).resolve() != app.resolve():
+        raise RuntimeError("Expected a hidden copy in the lab profile")
+    pid = instance.processIdentifier()
+
+    def ready_window():
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0)
+        matches = [w for w in windows if w["kCGWindowOwnerPID"] == pid and
+                   w["kCGWindowBounds"]["Width"] >= 650 and
+                   w["kCGWindowBounds"]["Height"] >= 390]
+        if len(matches) == 1:
+            return matches[0]
+
+    window = wait_for(f"{name} lab workspace window", ready_window)
+    if instance.isTerminated() or not instance.isHidden():
+        raise RuntimeError("Lab app changed while waiting for the window")
+    number = int(window["kCGWindowNumber"])
+    if number <= 0:
+        raise RuntimeError("Missing lab window")
+    bounds = window["kCGWindowBounds"]
+    return number, (int(bounds["Width"]), int(bounds["Height"]))
+
+
 @contextmanager
 def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, last_window=None,
-            reuse=False, test_actions=False, local_choice=None, client_server=None):
+            reuse=False, test_actions=False, local_choice=None, client_server=None, window_size=None):
     root = lab.home
     env = {k: lab.env[k] for k in ("HOME", "SHELL", "ZDOTDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
                                    "XDG_DATA_HOME", "REX_CONFIG", "SAURUS_CONFIG", "SAURUS_HOME",
@@ -141,6 +174,18 @@ def desktop(lab, reference, *, relay_pids=None, fresh=False, launch_url=None, la
     if not reference and not fresh:
         options = ["-didOpenWorkspace", "YES",
                    "-preferences", '{ "general.client.remote_control" = "true"; }']
+    if window_size is not None:
+        # Rex's fresh window size varies even on the same display. Use
+        # AppKit's frame argument for this process only. No defaults write.
+        assert not reference and not reuse and app.parent == lab.home
+        import AppKit
+        screen = AppKit.NSScreen.mainScreen().visibleFrame()
+        width, height = window_size
+        x = round(screen.origin.x + (screen.size.width - width) / 2)
+        y = round(screen.origin.y + (screen.size.height - height) / 2)
+        frame = (x, y, width, height, *screen.origin, *screen.size)
+        options.extend(["-NSWindow Frame workspace-AppWindow-1",
+                        " ".join(str(int(v)) for v in frame) + " "])
     if local_choice:
         options.extend(["-localServerChoice", local_choice])
     if not reference and last_window:

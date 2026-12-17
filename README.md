@@ -882,7 +882,7 @@ The local build produces `dist/Saurus.app` and `dist/SaurusServer.app`. Both use
 
 With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to compare all 41 built-in themes across both Mac apps and both servers. This launches temporary copies with separate preferences. A program inside each terminal queries all 256 palette entries plus the foreground, background and cursor colors.
 
-Run `python3 scripts/check_toolbar_layout.py --cross` to compare fresh windows, toolbar placement, sidebar toggles and split grids on both servers.
+Run `python3 scripts/check_toolbar_layout.py --cross` to compare toolbar placement, sidebar toggles and split grids on both servers. The Mac comparison scripts use PyObjC to measure the hidden Rex window and open the disposable Saurus window at the same size.
 
 Run `python3 scripts/check_tab_geometry.py` to compare the window buttons, horizontal tabs and sidebar rows in hidden copies of both Mac apps. This optional check needs PyObjC, Pillow, existing Screen Recording access and room for a 1098 × 707 point window. It captures only the temporary windows and deletes the images when the test ends.
 
