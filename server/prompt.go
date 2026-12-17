@@ -191,7 +191,7 @@ func (d *Server) ask(action string, q question, caller *Peer) *prompt {
 		if !p.gui && str(p.Info, "kind") != "app" || (p.disableControl && p != caller) {
 			continue
 		}
-		if !p.gui && p.revision < 17 {
+		if !p.gui && p.revision < revClientCalls {
 			if fallback == "no_client" {
 				fallback = "unsupported"
 			}
@@ -204,7 +204,7 @@ func (d *Server) ask(action string, q question, caller *Peer) *prompt {
 		key := p.nextCall()
 		p.question = item
 		item.recipients[p] = key
-		if p.gui && p.revision < 17 {
+		if p.gui && p.revision < revClientCalls {
 			opts := M{}
 			for k, v := range q.options {
 				opts[k] = v

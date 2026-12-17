@@ -15,8 +15,6 @@ import (
 	"tailscale.com/net/tsaddr"
 )
 
-const controlProtocol = "rex.control.v1"
-
 func networkEndpoint(address string) bool {
 	return strings.HasPrefix(address, "https://") || strings.HasPrefix(address, "http://")
 }

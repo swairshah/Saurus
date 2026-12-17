@@ -54,7 +54,7 @@ type publicClient struct {
 
 func publicConnection(c *websocket.Conn, host string) *publicClient {
 	r := &publicClient{conn: c, endpoint: host, closed: make(chan struct{}), responses: make(chan M, maxInspectionBatch), desktop: make(chan M, 128), changed: make(chan struct{}, 1), attached: map[string]bool{}, views: map[string]M{}, revisions: map[string]bool{}, metadata: map[string]bool{}, exits: map[string]M{}}
-	c.SetReadLimit(16 << 20)
+	c.SetReadLimit(maxMessageBytes)
 	go r.read()
 	return r
 }

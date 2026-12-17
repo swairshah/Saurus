@@ -89,7 +89,7 @@ func main() {
 		args = append([]string{"open", "--"}, args...)
 	}
 	if e := run(args); e != nil {
-		if s, ok := e.(exitStatus); ok {
+		if s, ok := asExitStatus(e); ok {
 			os.Exit(int(s))
 		}
 		fmt.Fprintln(os.Stderr, e)

@@ -22,7 +22,7 @@ func versionInfo() M {
 }
 
 func serverBuild(info *debug.BuildInfo, timestamp string) M {
-	result := M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": 41, "api_min_revision": 0, "dirty": false}
+	result := M{"rex_version": version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": apiRevision, "api_min_revision": 0, "dirty": false}
 	if _, err := time.Parse(time.RFC3339, timestamp); err == nil {
 		result["built_at"] = timestamp
 	}
@@ -152,7 +152,7 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	defer d.Unlock()
 	// Once a stream has subscribed, it uses the public session API. The
 	// native CLI still has one-shot commands using labels before attaching.
-	if peer != nil && peer.revision > 0 && !peer.gui &&
+	if peer != nil && peer.publicAPI() &&
 		(peer.attached != nil || peer.scope != "" || blockOperation(method)) {
 		if err := validateControlTarget(method, p); err != nil {
 			return nil, err
@@ -160,7 +160,7 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	}
 	// Check the stream before consulting idempotency receipts. The native CLI
 	// also has shorthand commands with no session or with an unresolved label.
-	if sid := str(p, "session_id"); peer != nil && !peer.gui && peer.revision > 0 && strings.HasPrefix(sid, "session:") {
+	if sid := str(p, "session_id"); peer != nil && peer.publicAPI() && strings.HasPrefix(sid, "session:") {
 		// list_clients validates and canonicalizes its required ID before
 		// checking the stream, including on the first request.
 		scoped := peer.attached != nil && method != "session.list_clients" && strings.HasPrefix(method, "session.") &&
@@ -199,7 +199,7 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 // returns IDs in layout order. Project after lookup so a retried creation
 // keeps the same IDs even when the two clients use different interfaces.
 func (p *Peer) sessionReply(method string, data json.RawMessage) (any, error) {
-	if p != nil && !p.gui && p.revision > 0 {
+	if p != nil && p.publicAPI() {
 		switch method {
 		case "session.create", "session.new_window", "session.new_layer", "session.new_split":
 			var result M
@@ -235,7 +235,7 @@ func (d *Server) client(peer *Peer, key string) *Peer {
 	return nil
 }
 func (d *Server) request(peer *Peer, method string, p M) (any, error) {
-	if peer != nil && peer.revision > 0 && !peer.gui {
+	if peer != nil && peer.publicAPI() {
 		if err := validateLayoutInput(method, p); err != nil {
 			return nil, err
 		}
@@ -367,7 +367,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if u := str(obj(ts, "https"), "url"); u != "" {
 			listeners = append(listeners, M{"transport": "https", "endpoint": u})
 		}
-		status := M{"api_revision": 41, "api_min_revision": 0, "started_at": d.started, "instance_id": d.instance, "listeners": listeners, "tailscale": ts, "host_id": d.HostID, "session_count": len(d.Sessions), "exit_empty": d.opts.exitEmpty, "pid": os.Getpid(), "config": fields(d.config.configVersion, "generation hash")}
+		status := M{"api_revision": apiRevision, "api_min_revision": 0, "started_at": d.started, "instance_id": d.instance, "listeners": listeners, "tailscale": ts, "host_id": d.HostID, "session_count": len(d.Sessions), "exit_empty": d.opts.exitEmpty, "pid": os.Getpid(), "config": fields(d.config.configVersion, "generation hash")}
 		if pair != nil {
 			status["pairing"] = pair
 		}
@@ -525,7 +525,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			}
 			size, e := d.layoutSize(obj(opts, "layout"), 0)
 			if e != nil {
-				if failure, ok := e.(*requestError); ok {
+				if failure, ok := asRequestError(e); ok {
 					return nil, &requestError{failure.code, fmt.Sprintf("initial_windows[%d]: %s", i, failure.message), failure.status}
 				}
 				return nil, e
@@ -566,7 +566,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	sid, wid, key := str(p, "session_id"), str(p, "window_id"), str(p, "block_id")
 	// Public data requests must name the session and block explicitly.
 	// Don't resolve a missing ID to whichever pane happens to have focus.
-	if method == "data.connect" && peer.revision > 0 && !peer.gui {
+	if method == "data.connect" && peer.publicAPI() {
 		if s := d.session(sid); sid == "" || s == nil || s.ID != sid {
 			return nil, &requestError{"session_not_found", "session " + first(sid, "session:00000000-0000-0000-0000-000000000000") + " not found", 404}
 		}
@@ -577,7 +577,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			return nil, &requestError{"not_found", "block not found: " + first(key, "block:00000000-0000-0000-0000-000000000000"), 404}
 		}
 	}
-	if method == "block.close" && peer.revision > 0 && !peer.gui && (key == "") == (wid == "") {
+	if method == "block.close" && peer.publicAPI() && (key == "") == (wid == "") {
 		return nil, badRequest("send a block_id or a window_id")
 	}
 	if strings.HasPrefix(sid, "session:") && strings.HasPrefix(key, "block:") && blockOperation(method) {
@@ -656,7 +656,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	if undoErr != nil {
 		return nil, undoErr
 	}
-	keep := (!peer.gui && peer.revision > 0) || flag(p, "keep_session", false)
+	keep := peer.publicAPI() || flag(p, "keep_session", false)
 	// Only the native desktop uses this extra response field. Capture the shell
 	// directory before removal even when its prompt did not emit OSC 7.
 	if peer.gui && undo != nil && (method == "block.close" || method == "session.close_window") {

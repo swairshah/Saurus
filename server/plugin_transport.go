@@ -60,23 +60,23 @@ func pluginDial(ctx context.Context, info M) (*websocket.Conn, error) {
 		return nil, errors.New("invalid plugin base URL")
 	}
 	endpoint.Scheme = "ws"
-	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: pluginTimeout, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dialer := websocket.Dialer{Subprotocols: []string{controlProtocol}, HandshakeTimeout: pluginTimeout, NetDialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}
 	ws, _, e := dialer.DialContext(ctx, endpoint.JoinPath("api/control").String(), nil)
 	if e != nil {
 		return nil, e
 	}
-	ws.SetReadLimit(16 << 20)
+	ws.SetReadLimit(maxMessageBytes)
 	deadline, _ := ctx.Deadline()
 	ws.SetReadDeadline(deadline)
 	ws.SetWriteDeadline(deadline)
 	var welcome M
-	e = ws.WriteJSON(M{"type": "hello", "api_revision": 41})
+	e = ws.WriteJSON(M{"type": "hello", "api_revision": apiRevision})
 	if e == nil {
 		e = ws.ReadJSON(&welcome)
 	}
-	if e != nil || str(welcome, "type") != "welcome" || ws.Subprotocol() != "rex.control.v1" {
+	if e != nil || str(welcome, "type") != "welcome" || ws.Subprotocol() != controlProtocol {
 		ws.Close()
 		return nil, errors.New("invalid block plugin handshake")
 	}

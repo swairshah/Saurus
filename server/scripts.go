@@ -116,7 +116,7 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		if r.public != nil {
 			name := L.CheckString(1)
 			result, e := r.public.namedAction(M{"action": name, "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
-			if failure, ok := e.(*requestError); ok {
+			if failure, ok := asRequestError(e); ok {
 				e = fmt.Errorf("%s", strings.TrimPrefix(failure.message, "client.action: "))
 			}
 			if e == nil {
@@ -126,7 +126,7 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		}
 		if sid := str(ctx, "session_id"); sid != "" {
 			d.Lock()
-			if peer.revision > 0 && !peer.gui && peer.scope == "" && d.session(sid) != nil {
+			if peer.publicAPI() && peer.scope == "" && d.session(sid) != nil {
 				d.attachClient(peer, sid)
 			}
 			d.Unlock()

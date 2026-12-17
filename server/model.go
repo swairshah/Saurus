@@ -365,6 +365,29 @@ type State struct {
 	Hosts    []M        `json:"hosts"`
 	HostID   string     `json:"host_id"`
 }
+
+// Server is the daemon's whole state: sessions, blocks and connected peers.
+//
+// Locking. The embedded mutex guards State, blocks, peers and every other
+// field below it, and also the fields of each Block, Session and Peer the
+// server owns. It is not reentrant.
+//
+//   - Server.call takes the lock and runs Server.request under it, so a
+//     request handler and everything it calls must not lock again.
+//   - Goroutines that start elsewhere (PTY readers, timers, plugin and
+//     tailnet callbacks, the Lua runtime) take the lock themselves before
+//     they touch that state.
+//   - A method that expects the lock to be held says so in its comment, or
+//     has a name ending in Locked. When adding one, do the same.
+//   - Unlock with defer whenever the locked section calls anything that can
+//     panic or return early. A lock left held stops every pane.
+//   - Do not block on the network, a child process or another peer while
+//     holding the lock. Collect what is needed, unlock, then wait.
+//
+// pluginMu serializes plugin reconfiguration with disk snapshots (see
+// plugins.go). Lock order is pluginMu first, then the server lock; never
+// take pluginMu while holding the server lock. The plugins map itself is
+// read and written under the server lock.
 type Server struct {
 	agents         agentDirectory
 	rexdTempLink   string

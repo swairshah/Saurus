@@ -230,7 +230,7 @@ func (r *publicClient) submit(sid, bid, text string) (M, error) {
 	result, err := r.terminal(sid, bid, "input", M{"parts": []M{{"paste": text}, {"key": "enter"}}})
 	// Falling back after a lost acknowledgment could run a command twice.
 	// Only retry when the server explicitly lacks the input method.
-	if failure, ok := err.(*requestError); !ok || failure.code != "method_not_found" {
+	if failure, ok := asRequestError(err); !ok || failure.code != "method_not_found" {
 		return result, err
 	}
 	// Older servers encode bracketed paste and keyboard modes themselves.

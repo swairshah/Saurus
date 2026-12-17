@@ -62,7 +62,7 @@ func (b *Block) capture(text string, a M) (M, error) {
 	if e != nil {
 		return nil, e
 	}
-	if len(chunk) > 16<<20 || len(encoded(chunk)) > 16<<20-1024 {
+	if len(chunk) > maxMessageBytes || len(encoded(chunk)) > maxMessageBytes-1024 {
 		return nil, fmt.Errorf("too_large: set max_bytes")
 	}
 	if num(a, "max_bytes", 0) == 0 {

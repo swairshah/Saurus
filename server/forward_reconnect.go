@@ -177,7 +177,7 @@ func (g *forwardGroup) restoreConnection(parent context.Context) (*websocket.Con
 }
 
 func (g *forwardGroup) dial(ctx context.Context) (*websocket.Conn, error) {
-	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, NetDialContext: endpointDialer(g.host)}
+	dialer := websocket.Dialer{Subprotocols: []string{controlProtocol}, NetDialContext: endpointDialer(g.host)}
 	url := "ws://localhost/api/control"
 	if networkEndpoint(g.host) {
 		endpoint, err := validateHostURL(g.host)

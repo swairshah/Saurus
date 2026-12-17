@@ -293,7 +293,7 @@ func orderedRPC(method string, args M) bool {
 	return false
 }
 func (d *Server) control(w http.ResponseWriter, r *http.Request) {
-	up := websocket.Upgrader{CheckOrigin: d.checkOrigin, Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 5 * time.Second}
+	up := websocket.Upgrader{CheckOrigin: d.checkOrigin, Subprotocols: []string{controlProtocol}, HandshakeTimeout: 5 * time.Second}
 	c, e := up.Upgrade(w, r, nil)
 	if e != nil {
 		return
@@ -302,7 +302,7 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 	if source := remote(r); source != nil {
 		defer context.AfterFunc(source.ctx, func() { c.Close() })()
 	}
-	c.SetReadLimit(16 << 20)
+	c.SetReadLimit(maxMessageBytes)
 	var hello M
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if c.ReadJSON(&hello) != nil || str(hello, "type") != "hello" {
@@ -322,9 +322,9 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 	d.peers[p.ID] = p
 	p.send(encoded(M{
-		"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41,
-		"limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"},
-		"api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0,
+		"type": "welcome", "client": client, "protocol": controlProtocol, "api_server_revision": apiRevision,
+		"limits": M{"max_message_bytes": maxMessageBytes}, "carriers": []string{"websocket"},
+		"api_revision": min(apiRevision, num(hello, "api_revision", apiRevision)), "api_min_revision": 0,
 		"client_id": p.ID, "host_id": d.HostID, "seq": d.seq,
 		"server": M{
 			"name": "saurus", "version": version, "platform": runtime.GOOS,
@@ -412,6 +412,15 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			if release != nil {
 				defer release()
 			}
+			// One failed request must not end the process and every
+			// terminal it holds. The handlers release the server lock
+			// with defer, so it is free again by the time this runs.
+			defer func() {
+				if v := recover(); v != nil {
+					reportPanic("request "+method, v)
+					p.send(encoded(M{"type": "response", "id": msg["id"], "error": M{"code": "internal", "status": 500, "message": "the server failed to handle this request"}}))
+				}
+			}()
 			if !valid {
 				err = badRequest("expected an object for the request payload")
 			} else if pending != nil {
@@ -432,14 +441,16 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 				if method == "client.action" {
 					resp["error"] = M{"code": "internal", "status": 500, "message": err.Error()}
 				}
-				if failure, ok := err.(*requestError); ok {
+				if failure, ok := asRequestError(err); ok {
 					resp["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
 				}
 			}
-			d.Lock()
-			resp["seq"] = d.seq
-			p.send(encoded(resp))
-			d.Unlock()
+			func() {
+				d.Lock()
+				defer d.Unlock()
+				resp["seq"] = d.seq
+				p.send(encoded(resp))
+			}()
 		}
 		if orderedRPC(method, args) {
 			work := func() {
@@ -681,7 +692,7 @@ func dialWithStart(auto bool, launch *startRequest, metadata ...*M) (*websocket.
 	if err != nil {
 		return nil, fmt.Errorf("%w (check %s/server.log)", err, stateDir())
 	}
-	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}, HandshakeTimeout: 10 * time.Second, NetDialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+	dialer := websocket.Dialer{Subprotocols: []string{controlProtocol}, HandshakeTimeout: 10 * time.Second, NetDialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
 	return handshake(dialer, "ws://localhost/api/control", conn, metadata...)
 }
 
@@ -751,7 +762,7 @@ func welcomeClient(ctx context.Context, c *websocket.Conn, metadata ...*M) (*web
 			platform = "macos"
 		}
 	}
-	hello := M{"type": "hello", "api_revision": 41, "api_min_revision": 0, "client": M{"kind": kind, "name": name, "version": version, "platform": platform}}
+	hello := M{"type": "hello", "api_revision": apiRevision, "api_min_revision": 0, "client": M{"kind": kind, "name": name, "version": version, "platform": platform}}
 	if len(metadata) > 0 && metadata[0] != nil {
 		if token := str(*metadata[0], "reconnect_token"); token != "" {
 			hello["reconnect_token"] = token

@@ -22,7 +22,7 @@ func (r *publicClient) performQueued(target, origin string, item M) error {
 	args := fields(item, "action args")
 	args["client_id"], args["origin"] = target, origin
 	_, err := r.call("client.perform", args)
-	if failure, ok := err.(*requestError); ok {
+	if failure, ok := asRequestError(err); ok {
 		return fmt.Errorf("%s", strings.TrimPrefix(failure.message, "client.perform: "))
 	}
 	return err

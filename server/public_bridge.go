@@ -2266,7 +2266,7 @@ func replyDesktop(enc *json.Encoder, id any, answer M, err error) error {
 	response := M{"type": "response", "id": id, "payload": answer}
 	if err != nil {
 		response["error"] = M{"message": err.Error()}
-		if failure, ok := err.(*requestError); ok {
+		if failure, ok := asRequestError(err); ok {
 			response["error"] = M{"code": failure.code, "status": failure.status, "message": failure.message}
 		}
 	}

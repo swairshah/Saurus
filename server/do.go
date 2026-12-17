@@ -179,7 +179,7 @@ func doError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if _, ok := err.(exitStatus); ok {
+	if _, ok := asExitStatus(err); ok {
 		return err
 	}
 	status := 1

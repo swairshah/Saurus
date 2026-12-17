@@ -98,7 +98,7 @@ func (d *Server) beginPerform(caller *Peer, a M) *performance {
 		return q
 	}
 	// Legacy private clients have no reply frame for a performed command.
-	if target.gui && target.revision < 17 {
+	if target.gui && target.revision < revClientCalls {
 		target.send(encoded(M{"type": "perform", "external": target != caller, "action": name, "args": a["args"]}))
 		q.result = M{"performed_by": target.ID}
 		close(q.done)

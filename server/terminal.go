@@ -708,16 +708,21 @@ func (d *Server) spawn(b *Block, o M) error {
 		for {
 			n, e := f.Read(buf)
 			if n > 0 {
-				d.Lock()
-				if !b.closed {
-					before := b.State
-					b.consumePTY(buf[:n])
-					d.output(b, buf[:n])
-					if b.State != before && (b.State == "done" || b.State == "idle" && before == "working") {
-						d.previewCompletion(b)
+				// A parser fault on one chunk must not end the process
+				// or leave the server lock held for every other pane.
+				func() {
+					d.Lock()
+					defer d.Unlock()
+					defer survive("terminal output")
+					if !b.closed {
+						before := b.State
+						b.consumePTY(buf[:n])
+						d.output(b, buf[:n])
+						if b.State != before && (b.State == "done" || b.State == "idle" && before == "working") {
+							d.previewCompletion(b)
+						}
 					}
-				}
-				d.Unlock()
+				}()
 			}
 			if e != nil {
 				break
