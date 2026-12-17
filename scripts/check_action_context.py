@@ -106,7 +106,25 @@ def check_modes(reference, server):
             perform("client.mode.enter", name="explicit")
             perform("client.mode.exit_all")
             perform("client.mode.exit_all", False)
-        print(("Rex" if reference else "Saurus") + ": nested, duplicate and missing modes passed.")
+            for action, args in [
+                ("exit", {}), ("move", {"to": "left"}), ("count", {"digit": 2}),
+                ("select", {"mode": "char"}), ("swap_ends", {}),
+                ("find_again", {"direction": "same"}), ("search_again", {"direction": "same"}),
+            ]:
+                perform("pane.copy_mode." + action, False, **args)
+            perform("pane.copy_mode.enter")
+            perform("pane.copy_mode.enter", False)
+            perform("client.mode.exit_all", False)
+            perform("pane.copy_mode.swap_ends", False)
+            perform("pane.copy_mode.search_again", False, direction="same")
+            perform("pane.copy_mode.find_again", direction="same")
+            perform("pane.copy_mode.select", mode="char")
+            perform("pane.copy_mode.move", to="left")
+            perform("pane.copy_mode.swap_ends")
+            perform("pane.copy_mode.exit")
+            perform("pane.copy_mode.exit", False)
+        app = "Rex" if reference else "Saurus"
+        print(f"{app} with {'Rex' if server == REX else 'Saurus'} Server: key modes and copy actions passed.")
 
 
 def check_saved_host():

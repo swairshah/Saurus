@@ -464,15 +464,20 @@ extension Surface {
 }
 
 extension Workspace {
+  func beginCopyMode() -> Bool {
+    guard copyBuffer == nil, let target = block, !target.plugin,
+      let snapshot = host.surfaces[target.id]?.copySnapshot()
+    else { return false }
+    copyBuffer = snapshot
+    sampleCopyStyles()
+    return true
+  }
+
   func copyCommand(_ name: String, _ a: Object = [:]) {
     if name == "enter" {
-      guard let target = block, !target.plugin else { return }
-      guard let snapshot = host.surfaces[target.id]?.copySnapshot() else {
+      if commandAvailable("pane.copy_mode.enter"), !beginCopyMode() {
         show("Waiting for the terminal to appear")
-        return
       }
-      copyBuffer = snapshot
-      sampleCopyStyles()
       return
     }
     guard var buf = copyBuffer else { return }

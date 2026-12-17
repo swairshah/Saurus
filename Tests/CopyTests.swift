@@ -448,3 +448,27 @@ import Testing
   wide.move("line_start")
   #expect(wide.selected == "λ界")
 }
+
+@Test @MainActor func copyActionAvailabilityFollowsSelectionAndSearch() {
+  let ws = activityFixture()
+  #expect(ws.commandAvailable("pane.copy_mode.enter"))
+  #expect(!ws.beginCopyMode()) // Fixture has no mounted terminal.
+  #expect(!ws.commandAvailable("pane.copy_mode.exit"))
+  #expect(!ws.commandAvailable("pane.copy_mode.yank"))
+  ws.copyBuffer = CopyBuffer("one two")
+  #expect(!ws.commandAvailable("pane.copy_mode.enter"))
+  #expect(ws.commandAvailable("pane.copy_mode.exit"))
+  #expect(!ws.commandAvailable("client.mode.exit"))
+  #expect(ws.commandAvailable("pane.copy_mode.find_again"))
+  #expect(!ws.commandAvailable("pane.copy_mode.swap_ends"))
+  #expect(!ws.commandAvailable("pane.copy_mode.search_again"))
+  ws.copyCommand("select", ["mode": "char"])
+  ws.copyBuffer?.query = "two"
+  ws.copyCommand("enter")
+  #expect(ws.commandAvailable("pane.copy_mode.swap_ends"))
+  #expect(ws.commandAvailable("pane.copy_mode.search_again"))
+  ws.copyCommand("select", ["mode": "char"])
+  #expect(!ws.commandAvailable("pane.copy_mode.swap_ends"))
+  ws.copyCommand("exit")
+  #expect(!ws.commandAvailable("pane.copy_mode.search_again"))
+}

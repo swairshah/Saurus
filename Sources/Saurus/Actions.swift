@@ -566,6 +566,8 @@ extension Workspace {
     }
     if action == "pane.send_key" {
       guard sendPaneKey(args) else { return unavailable() }
+    } else if action == "pane.copy_mode.enter" {
+      guard beginCopyMode() else { return unavailable() }
     } else if let applied = performThemeAction(action, args) {
       if !applied {
         if action == "client.theme.change" {

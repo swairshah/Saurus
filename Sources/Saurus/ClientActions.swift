@@ -109,6 +109,14 @@ extension Workspace {
     if let command = HostCommand(rawValue: action) {
       return !command.candidates(in: self, target: args?["host"] as? String).isEmpty
     }
+    if action.hasPrefix("pane.copy_mode.") {
+      switch action {
+      case "pane.copy_mode.enter": return copyBuffer == nil && block?.plugin == false
+      case "pane.copy_mode.swap_ends": return copyBuffer?.anchor != nil
+      case "pane.copy_mode.search_again": return copyBuffer?.query.isEmpty == false
+      default: return copyBuffer != nil
+      }
+    }
     switch action {
     case "client.navigate.forward", "client.navigate.back":
       return !paneNavigation.choices(
