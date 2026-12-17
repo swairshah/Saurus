@@ -16,7 +16,9 @@ func TestByteStreamHandoff(t *testing.T) {
 	d := &Server{}
 	first, server := testSocketPair(t, byteProtocol)
 	defer first.Close()
-	s, hello := d.startBytes(server, "sender", nil)
+	clientPeer, peer := net.Pipe()
+	defer clientPeer.Close()
+	s, hello := d.startBytes(server, "sender", peer)
 	defer s.stop()
 	claim := func(principal, protocol string) (byteEndpoint, byte) {
 		d.Lock()
@@ -142,5 +144,55 @@ func TestByteStreamForwardOwnerLoss(t *testing.T) {
 	case <-s.done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("server retained the old forward")
+	}
+}
+
+func TestByteStreamPausedDownload(t *testing.T) {
+	// Wait for a new reader without reading the rest of the file into RAM.
+	for _, mode := range []string{"resume", "expire"} {
+		t.Run(mode, func(t *testing.T) {
+			d := &Server{}
+			_, conn := testSocketPair(t, byteProtocol)
+			s, hello := d.startBytes(conn, "sender", nil)
+			defer s.stop()
+			s.inputDone = true
+			s.pause()
+			written := make(chan error, 1)
+			go func() {
+				_, err := s.Write([]byte("unread"))
+				written <- err
+			}()
+			if mode == "expire" {
+				s.expire(conn)
+			} else {
+				d.Lock()
+				endpoint, reason := d.claimBytes(hello, "sender", byteProtocol)
+				d.Unlock()
+				if reason != 0 || endpoint.stream == nil {
+					t.Fatal("lost paused file")
+				}
+				client, newConn := testSocketPair(t, byteProtocol)
+				client.SetReadDeadline(time.Now().Add(2 * time.Second))
+				go endpoint.resume(newConn, 0)
+				if _, welcome, err := client.ReadMessage(); err != nil || len(welcome) != 32 || welcome[0] != 0x81 {
+					t.Fatal("resume greeting", err)
+				}
+				if _, body, err := client.ReadMessage(); err != nil || string(body) != "unread" {
+					t.Fatal("missing download suffix", err)
+				}
+			}
+			select {
+			case err := <-written:
+				if (mode == "expire") != (err != nil) {
+					t.Fatalf("%s: %v", mode, err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("blocked file producer")
+			}
+			s.stop()
+			if len(d.liveBytes) != 0 || d.pausedRelays != 0 {
+				t.Fatal("leaked a file reader")
+			}
+		})
 	}
 }

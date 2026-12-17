@@ -125,17 +125,10 @@ type byteSocket struct {
 }
 
 func (s *byteSocket) Write(data []byte) (int, error) {
-	n := 0
-	for len(data) > 0 {
-		size := min(len(data), 65536)
+	return writeFrames(data, func(chunk []byte) error {
 		s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		if e := s.conn.WriteMessage(websocket.BinaryMessage, data[:size]); e != nil {
-			return n, e
-		}
-		data = data[size:]
-		n += size
-	}
-	return n, nil
+		return s.conn.WriteMessage(websocket.BinaryMessage, chunk)
+	})
 }
 func (s *byteSocket) Read(p []byte) (int, error) {
 	if s.eof {
@@ -234,16 +227,25 @@ func (tr *transfer) receive(r io.Reader) error {
 	}
 	return commitTree(stage, tr.path, tr.roots)
 }
-func (d *Server) bytes(conn *websocket.Conn, t ticket, hello []byte) {
+func (d *Server) bytes(conn *websocket.Conn, t ticket, principal string) {
 	conn.SetReadLimit(4 << 20)
+	output, hello := d.startBytes(conn, principal, nil)
+	defer output.stop()
+	tr := t.transfer
+	output.mu.Lock()
+	output.inputDone = !tr.upload
+	output.mu.Unlock()
 	if e := conn.WriteMessage(websocket.BinaryMessage, hello); e != nil {
 		return
 	}
-	stream := &byteSocket{conn: conn}
-	tr := t.transfer
 	var e error
 	if tr.upload {
-		e = tr.receive(stream)
+		// File panes half-close their output on admission. Terminal
+		// inserts send just the final close after writing the paste path.
+		if tr.archive && output.frame(nil) != nil {
+			return
+		}
+		e = tr.receive(&byteSocket{conn: conn})
 		if e == nil && !tr.archive {
 			d.Lock()
 			e = t.owner.completeUpload(t.block, tr)
@@ -253,16 +255,23 @@ func (d *Server) bytes(conn *websocket.Conn, t ticket, hello []byte) {
 			}
 		}
 	} else {
-		e = tr.send(stream)
+		go output.watch(conn)
+		e = tr.send(output)
+		if e == nil {
+			e = output.frame(nil)
+		}
 	}
 	code, reason := websocket.CloseNormalClosure, ""
-	if e == nil {
-		stream.finish()
-	} else {
+	if e != nil {
 		code = websocket.CloseInternalServerErr
 		reason = "file transfer failed"
 	}
-	closeData(conn, code, reason)
+	if tr.upload {
+		output.retire()
+		closeData(conn, code, reason)
+	} else {
+		output.finish(code, reason)
+	}
 }
 func (d *Server) releaseTransientBlocks(peer *Peer) {
 	for _, s := range d.Sessions {

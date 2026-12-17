@@ -458,9 +458,7 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		if t.ref != "" {
 			t.block.forward.serve(ctx, d, conn, t.ref, principal)
 		} else {
-			welcome, key := dataWelcome(0)
-			defer d.finishByteStream(key, principal)
-			d.bytes(conn, t, welcome)
+			d.bytes(conn, t, principal)
 		}
 		return
 	}

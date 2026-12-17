@@ -51,6 +51,90 @@ def replaced(ws):
     raise AssertionError("superseded connection still received data")
 
 
+def files(lab, trace):
+    # Terminal downloads and archive uploads share the transport, with
+    # different meanings for the empty binary message in each direction.
+    fs, = trace.call("new_window", layout=dict(block=spec(lab.home, "fs.fs")))["block_ids"]
+
+    def transfer(provider, direction, **args):
+        args["ref"] = direction + ":" + str(uuid.uuid4())
+        ticket = trace.call("block.method", block_id=provider,
+                            method=direction + "_begin", args=args)["ticket"]
+        return greeting(lab, PROTOCOL, b"\x01" + urlsafe_b64decode(ticket + "=="))
+
+    dest = lab.home / "intact.bin"
+    dest.write_bytes(b"previous")
+    for bid, args in [(fs, dict(entries=1, roots=1, path=str(dest))),
+                      (trace.bid, dict(name="paste.bin"))]:
+        for offset in (0, 1):
+            ws, key = transfer(bid, "upload", size=8192, **args)
+            with closing(ws):
+                if bid == fs:
+                    assert ws.recv() == b""
+                ws.send_binary(b"x" * 16)
+                if offset:
+                    greeting(lab, PROTOCOL, resume(key, offset), reject=5)
+                else:
+                    new, welcome = greeting(lab, PROTOCOL, resume(key, 0))
+                    with closing(new):
+                        assert key[1:17] != welcome[1:17] and key[24:] == welcome[24:]
+                        if bid == fs:
+                            assert new.recv() == b""
+                        expect_close(new, 1001, b"data provider canceled")
+                replaced(ws)
+                assert dest.read_bytes() == b"previous"
+
+    # Unix send buffers differ. Find the last complete WebSocket message
+    # under backpressure from an independent copy of the exact same file.
+    # Supersede a second live connection at that boundary, reconstruct
+    # the file, and check the entire body for skipped or duplicated data.
+    src = lab.home / "large.bin"
+    data = bytes((i % 251 for i in range(32768)))
+    content = b"".join(i.to_bytes(4, "little") + data[4:] for i in range(256))
+    src.write_bytes(content)
+
+    def blocked():
+        ws, hello = transfer(trace.bid, "download", path=str(src))
+        received = bytearray()
+        while len(received) < 98304:
+            chunk = ws.recv()
+            assert chunk
+            received.extend(chunk)
+        time.sleep(.1)
+        return ws, hello, received
+
+    def drain(ws, received):
+        try:
+            while True:
+                chunk = ws.recv()
+                assert chunk
+                received.extend(chunk)
+        except (websocket.WebSocketConnectionClosedException, ConnectionResetError):
+            return len(received)
+
+    ws, hello, received = blocked()
+    with closing(ws):
+        greeting(lab, PROTOCOL, resume(hello, len(content) + 1), reject=5)
+        offset = drain(ws, received)
+        assert received == content[:offset] and 0 < offset < len(content)
+    ws, hello, received = blocked()
+    with closing(ws):
+        greeting(lab, PROTOCOL, resume(hello, 0), reject=3)
+        assert drain(ws, received) == offset
+    ws, hello, received = blocked()
+    with closing(ws):
+        response, key = replace(lab, hello, offset)
+        with closing(response):
+            assert drain(ws, received) == offset
+            while (chunk := response.recv()) != b"":
+                assert isinstance(chunk, bytes) and len(received) < len(content)
+                received.extend(chunk)
+            expect_close(response, 1000, b"")
+            assert received == content
+        greeting(lab, PROTOCOL, resume(key, len(content)), reject=3)
+    print(f"Verified both upload cancellations and resumed {len(content)} bytes at offset {offset}.")
+
+
 def check(server):
     with endpoint(server) as lab, bridge(
         [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
@@ -117,6 +201,7 @@ def check(server):
             replaced(ws)
             assert peer.recv(1) == b""
 
+        files(lab, trace)
         print(f"{Path(server).name} kept the half-closed tunnel, replayed missed bytes and rejected unsafe retries.")
 
 

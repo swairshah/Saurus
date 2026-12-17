@@ -33,6 +33,7 @@ type byteStream struct {
 	stopped    bool
 	pending    []byte
 	expiry     *time.Timer
+	resumeFile chan struct{}
 }
 
 // The registry keeps the exact connection for this generation so a
@@ -129,7 +130,7 @@ func (s *byteStream) finish(code int, reason string) {
 const maxPausedByteStreams = 128
 
 // Each detached writer holds at most maxPausedBytes until the original
-// principal reconnects. Bound all paused writers across every forward.
+// principal reconnects. Bound all paused writers across forwards and downloads.
 func (s *byteStream) pause() {
 	if s.expiry != nil {
 		return
@@ -143,6 +144,11 @@ func (s *byteStream) pause() {
 	}
 	d.pausedRelays++
 	d.Unlock()
+	if s.peer == nil {
+		// A download can suspend the producer at the last completed frame.
+		// Keep its open file and archive position instead of buffering the rest.
+		s.resumeFile = make(chan struct{})
+	}
 	conn := s.conn
 	s.expiry = time.AfterFunc(reconnectWindow, func() { s.expire(conn) })
 }
@@ -161,6 +167,10 @@ func (s *byteStream) unpause() {
 	}
 	s.expiry.Stop()
 	s.expiry = nil
+	if s.resumeFile != nil {
+		close(s.resumeFile)
+		s.resumeFile = nil
+	}
 	s.server.Lock()
 	s.server.pausedRelays--
 	s.server.Unlock()
@@ -188,10 +198,14 @@ func (s *byteStream) watch(conn *websocket.Conn) {
 }
 
 func (s *byteStream) Write(data []byte) (int, error) {
+	return writeFrames(data, s.frame)
+}
+
+func writeFrames(data []byte, send func([]byte) error) (int, error) {
 	n := 0
 	for len(data) > 0 {
 		size := min(len(data), 65536)
-		if err := s.frame(data[:size]); err != nil {
+		if err := send(data[:size]); err != nil {
 			return n, err
 		}
 		n += size
@@ -203,27 +217,34 @@ func (s *byteStream) Write(data []byte) (int, error) {
 func (s *byteStream) frame(data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped {
-		return net.ErrClosed
-	}
-	if s.expiry == nil {
-		s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		err := s.conn.WriteMessage(websocket.BinaryMessage, data)
-		if err == nil {
-			s.offset += uint64(len(data))
-			s.outputDone = len(data) == 0
-			return nil
+	for !s.stopped {
+		if s.expiry == nil {
+			s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			err := s.conn.WriteMessage(websocket.BinaryMessage, data)
+			if err == nil {
+				s.offset += uint64(len(data))
+				s.outputDone = len(data) == 0
+				return nil
+			}
+			if !s.inputDone || !displayInterrupted(err) {
+				return err
+			}
+			s.pause()
+			continue
 		}
-		if !s.inputDone || !displayInterrupted(err) {
-			return err
+		if ready := s.resumeFile; ready != nil {
+			s.mu.Unlock()
+			<-ready
+			s.mu.Lock()
+			continue
 		}
-		s.pause()
+		if len(data) == 0 || len(data) > maxPausedBytes-len(s.pending) {
+			return net.ErrClosed
+		}
+		s.pending = append(s.pending, data...)
+		return nil
 	}
-	if s.stopped || len(data) == 0 || len(data) > maxPausedBytes-len(s.pending) {
-		return net.ErrClosed
-	}
-	s.pending = append(s.pending, data...)
-	return nil
+	return net.ErrClosed
 }
 
 func (e byteEndpoint) resume(conn *websocket.Conn, offset uint64) {
