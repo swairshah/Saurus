@@ -832,7 +832,13 @@ final class Host: Identifiable {
       self.mountReadyPanes()
     }
     surface.awaiting = task
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
+    // Let @Published finish setting surfaceSize. A single pane has no
+    // siblings to collect, and mount still waits for Ghostty's parser grid.
+    if watching.count == 1 {
+      DispatchQueue.main.async(execute: task)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
+    }
   }
   // SwiftUI mounts a split tab one view at a time. Include all the measured
   // siblings in this frame, leaving any unmeasured views for their callbacks.
