@@ -23,6 +23,10 @@ func logicalKey(input M) string {
 			return string(unicode.ToLower(r))
 		}
 	}
+	return keySymbol(name)
+}
+
+func keySymbol(name string) string {
 	if result, ok := keySymbols[name]; ok {
 		return result
 	}
