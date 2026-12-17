@@ -885,9 +885,7 @@ final class Host: Identifiable {
 }
 
 @MainActor
-final class AccessibleTerminal: AppTerminalView {
-  weak var session: InMemoryTerminalSession?
-  weak var terminalState: TerminalViewState?
+final class AccessibleTerminal: TerminalInputView {
   weak var linkSurface: Surface?
   var pointerGesture: TerminalPointerGesture?
   var linkPress = false

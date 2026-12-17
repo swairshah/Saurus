@@ -1,0 +1,95 @@
+import AppKit
+import GhosttyTerminal
+import Testing
+
+@testable import Saurus
+
+// Drive the system text client callbacks deterministically without switching
+// the Mac's active keyboard layout or installing a third-party input method.
+@MainActor private final class CompositionView: TerminalInputView {
+  var interpret: ((NSEvent) -> Void)?
+  override func interpretKeyEvents(_ events: [NSEvent]) {
+    for event in events { interpret?(event) }
+  }
+  func mark(_ text: String) {
+    setMarkedText(
+      text, selectedRange: NSRange(location: text.utf16.count, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+  }
+  func commit(_ text: String) {
+    insertText(
+      NSAttributedString(string: text), replacementRange: NSRange(location: NSNotFound, length: 0))
+  }
+}
+
+private final class InputBytes: @unchecked Sendable {
+  private let lock = NSLock()
+  private var data = Data()
+  func append(_ bytes: Data) { lock.withLock { data.append(bytes) } }
+  func read() -> Data { lock.withLock { data } }
+}
+
+@Test @MainActor func terminalComposedText() async throws {
+  _ = NSApplication.shared
+  let view = CompositionView(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
+  let bytes = InputBytes()
+  let session = InMemoryTerminalSession(write: { bytes.append($0) }, resize: { _ in })
+  view.session = session
+  view.controller = TerminalController { $0.withCustom("macos-option-as-alt", "false") }
+  view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
+  let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
+  window.contentView = view
+  defer {
+    view.interpret = nil
+    window.contentView = nil
+  }
+  try #require(window.makeFirstResponder(view))
+  func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [],
+           interpret: @escaping (CompositionView) -> Void) throws {
+    view.interpret = { [unowned view] _ in interpret(view) }
+    defer { view.interpret = nil }
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      let event = try #require(NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: text,
+        charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+      let saved = NSApp.currentEvent
+      NSApp.setValue(event, forKey: "currentEvent")
+      defer { NSApp.setValue(saved, forKey: "currentEvent") }
+      if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
+    }
+  }
+
+  for mode in [0, 5, 8, 31] {
+    session.receive("\u{1b}[?2004h\u{1b}[=\(mode)u")
+    try #require(session.waitForPendingOutput())
+    let start = bytes.read().count
+    try key(7, "x") { $0.commit("x") }
+    try key(50, "", .option) { $0.mark("\u{60}") }
+    #expect(view.hasMarkedText())
+    try key(14, "e") { $0.commit("è") }
+    #expect(!view.hasMarkedText())
+    try key(45, "n") { $0.mark("に") }
+    try key(34, "i") { $0.mark("日本語") }
+    try key(36, "\r") { $0.commit("日本語") }
+    try key(0, "ệ") { $0.commit("ệ") }
+    try key(14, "e") { $0.mark("é") }
+    try key(53, "\u{1b}") { $0.unmarkText() }
+    #expect(!view.hasMarkedText())
+    view.mark("🧑")
+    view.commit("🧑‍💻")
+    #expect(!view.hasMarkedText())
+    try key(7, "x") { $0.commit("x") }
+    #expect(view.paste(text: "test"))
+    session.receive("\u{1b}[5n")
+    try #require(session.waitForPendingOutput())
+    for _ in 0..<150 {
+      if bytes.read().suffix(4) == Data("\u{1b}[0n".utf8) { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let sent = String(decoding: bytes.read().dropFirst(start), as: UTF8.self)
+    let ordinary = mode == 31 ? "\u{1b}[120;;120u\u{1b}[120;1:3u" : mode == 8 ? "\u{1b}[120u" : "x"
+    let expected = ordinary + "è日本語ệ🧑‍💻" + ordinary + "\u{1b}[200~test\u{1b}[201~\u{1b}[0n"
+    #expect(sent == expected, "flags \(mode) sent \(sent.debugDescription)")
+  }
+}
