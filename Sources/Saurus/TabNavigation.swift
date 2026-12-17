@@ -91,6 +91,14 @@ extension Workspace {
       allowShell = true
     }
     let affected = Set(scope.blocks.map(\.id))
+    if h.usesPublicBridge, !keepsEmptySession, allowShell, scope.session.tabs.count == 1,
+      let tab = scope.tab, !affected.isEmpty, affected.count == tab.blocks.count
+    {
+      // A Rex window close retains its parent. Ask the bridge to close
+      // the session as one undoable item only if this still covers it.
+      args["session_id"] = scope.session.id
+      args["last_tab_blocks"] = Array(affected)
+    }
     h.markClosing(affected, pending: true)
     let token = UUID().uuidString
     if undoSeconds == 0 {

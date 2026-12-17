@@ -610,6 +610,17 @@ final class Workspace: ObservableObject {
         hostPreferences.rememberSessions(h.usesPublicBridge ? h.sessions.map(\.id) : [], for: h)
       }
       h.sessionsEndpoint = h.activeAddress
+      if !isQuick && !keepsEmptySession, let bridge = h.bridge {
+        for empty in h.newlyEmptySessions(previous: previous) {
+          // Another window may already have removed it. A stale cleanup is
+          // harmless and must never replace the next pane with an error.
+          let token = UUID().uuidString
+          h.routes[token] = { _ in }
+          bridge.send("saurus.close_empty_session", [
+            "session_id": empty.id, "revision": empty.revision,
+          ], id: token)
+        }
+      }
       h.dividerMoves.reconcile(h.sessions)
       h.reconcileLayerBounds()
       for (block, queue) in h.uploads where !queue.attached {
@@ -825,6 +836,21 @@ final class Workspace: ObservableObject {
       }
     }
     open()
+  }
+  func selectEmptySession(_ h: Host, _ session: Session) {
+    guard !isQuick, session.label != "Quick Terminal",
+      h.sessions.contains(where: { $0.id == session.id && $0.tabs.isEmpty }) else { return }
+    cancelSessionAction()
+    pendingTarget = nil
+    h.cancelSelectionRequest()
+    tabSelection = nil
+    host = h
+    canvas = false
+    revealHost(h)
+    collapsed.remove(h.id)
+    collapsed.remove(session.id)
+    h.active = session.id
+    refresh()
   }
   func select(_ h: Host, _ tab: Tab, block: String? = nil, restoringZoom: Bool? = nil) {
     let target = block ?? tab.focused?.id ?? tab.focus

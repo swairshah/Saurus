@@ -72,6 +72,16 @@ extension Workspace {
     guard let action = sessionAction, action.mounting == nil else { return false }
     for h in hosts where action.includes(h) {
       guard let session = h.sessions.first(where: { $0.id == action.session }) else { continue }
+      if session.tabs.isEmpty, action.window == nil, action.block == nil, !isQuick,
+        session.label != "Quick Terminal"
+      {
+        // Selecting a retained session has no PTY to mount. Present the
+        // New Tab action and finish the request without waiting for input.
+        sessionAction = nil
+        selectEmptySession(h, session)
+        action.completion(nil)
+        return true
+      }
       let destination: Tab?
       if let window = action.window, confirmed !== h {
         destination = session.tabs.first { $0.id == window }

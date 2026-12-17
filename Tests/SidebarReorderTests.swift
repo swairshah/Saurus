@@ -193,6 +193,24 @@ import Testing
   try await event(.leftMouseUp, y: 277)
   try await Task.sleep(for: .milliseconds(200))
   #expect(h.sessions[1].tabs.map(\.id) == [initial[2].id, initial[1].id, initial[0].id])
+
+  // The retained session's placeholder must be clickable even when an
+  // unrelated tab is selected and the sidebar's drag gestures are enabled.
+  ws.prefs["interface.tab_closing.last_tab"] = "keep_session"
+  let retained = h.sessions[0]
+  let old = try #require(retained.tab)
+  h.call("session.close_window", ["session_id": retained.id, "window_id": old.id, "keep_session": true])
+  try await waitFor("keep the empty group") { h.sessions.first?.id == retained.id && h.sessions[0].tabs.isEmpty }
+  try await Task.sleep(for: .milliseconds(200))
+  view.layoutSubtreeIfNeeded()
+  try await event(.leftMouseDown, y: 122)
+  try await event(.leftMouseUp, y: 122)
+  try await waitFor("New Tab in retained group") {
+    h.session?.id == retained.id && h.tab != nil && h.tab?.id != old.id
+  }
+  #expect(h.sessions.count == 3)
+  ws.prefs.removeValue(forKey: "interface.tab_closing.last_tab")
+  ws.select(h, initial[2])
   try await event(.leftMouseDown, y: 88)
   try await event(.leftMouseUp, y: 88)
   #expect(ws.collapsed == [h.sessions[0].id])

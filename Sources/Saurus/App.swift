@@ -392,8 +392,13 @@ struct RootView: View {
   var empty: some View {
     VStack(spacing: 14) {
       Image(systemName: "rectangle.stack").font(.system(size: 32)).foregroundStyle(.tertiary)
-      Text("No Open Sessions").font(.title3.bold())
-      Button("New Session") { ws.newSession(ws.host) }.buttonStyle(.borderedProminent)
+      if let session = ws.host.session, !ws.isQuick, session.tabs.isEmpty {
+        Text(verbatim: session.label).font(.title3.bold()).lineLimit(1)
+        Button("New Tab") { ws.newTab(ws.host, session) }.buttonStyle(.borderedProminent)
+      } else {
+        Text("No Open Sessions").font(.title3.bold())
+        Button("New Session") { ws.newSession(ws.host) }.buttonStyle(.borderedProminent)
+      }
     }.frame(maxWidth: .infinity, maxHeight: .infinity).background(
       ws.background, in: RoundedRectangle(cornerRadius: 10))
   }

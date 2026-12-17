@@ -658,7 +658,9 @@ struct Sidebar: View {
             label: s.label, icon: "", plusTitle: "New Tab",
             collapsed: ws.collapsed.contains(s.id) && ws.filter.isEmpty,
             toggle: {
-              if ws.horizontal, let t = s.tab { ws.select(h, t) } else { toggle(s.id) }
+              if !ws.horizontal { toggle(s.id) }
+              else if let t = s.tab { ws.select(h, t) }
+              else { ws.selectEmptySession(h, s) }
             }, add: { ws.newTab(h, s) }, suppressHover: drag != nil || scrolling
           )
           .simultaneousGesture(
@@ -696,6 +698,20 @@ struct Sidebar: View {
           if !ws.horizontal
             && (!ws.collapsed.contains(s.id) || !ws.filter.isEmpty)
           {
+            if s.tabs.isEmpty {
+              Button {
+                ws.newTab(h, s)
+              } label: {
+                HStack(spacing: 7) {
+                  Image(systemName: "plus").frame(width: ws.sidebarGrid.iconWidth)
+                  Text("New Tab")
+                }
+                .font(.system(size: ws.sidebarGrid.font, weight: .medium))
+                .foregroundStyle(ws.ink.opacity(0.7)).padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: ws.sidebarGrid.row).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityLabel("New Tab in \(s.label)")
+            }
             ForEach(s.tabs) { tab in
               TabRow(
                 ws: ws, h: h, tab: tab, reordering: canReorder, lifted: dragging(h, tab.id),

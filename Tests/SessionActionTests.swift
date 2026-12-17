@@ -74,3 +74,49 @@ import Testing
   #expect(ws.resolveSessionAction())
   #expect(results == ["conflict", "ok"] && ws.block?.id == "late-0-pane")
 }
+
+@MainActor @Test func sessionActionCanSelectARetainedSessionWithoutAPane() {
+  let ws = activityFixture()
+  let host = ws.local
+  let empty = Session(["session_id": "empty", "label": "Empty", "revision": 3])
+  host.sessions.append(empty)
+  ws.collapsed = [host.id, empty.id]
+  var results = [String]()
+  ws.selectSession(["session_id": "empty"], id: "select", activate: false) {
+    results.append($0?.text("code") ?? "ok")
+  }
+  #expect(results == ["ok"] && ws.sessionAction == nil && ws.collapsed.isEmpty)
+  #expect(host.session?.id == "empty" && ws.block == nil)
+  let prior = host.sessions
+  #expect(!host.reconcileSelection(previous: prior, defaultSession: "work", quick: false))
+  #expect(host.session?.id == "empty" && ws.block == nil)
+  ws.selectSession(["session_id": "empty", "window_id": "future"], id: "wait", activate: false) {
+    results.append($0?.text("code") ?? "ok")
+  }
+  #expect(results == ["ok"] && ws.sessionAction?.id == "wait")
+  ws.cancelSessionAction()
+}
+
+@MainActor @Test func closeOnlyFreshlyEmptiedSessionsAfterAnExit() {
+  let host = activityFixture().local
+  let previous = [pickerSession("work")]
+  let empty = Session(["session_id": "work", "label": "Work", "revision": 2])
+  host.sessions = [empty]
+  #expect(host.newlyEmptySessions(previous: previous).map(\.id) == ["work"])
+  #expect(host.newlyEmptySessions(previous: []).isEmpty)
+  #expect(host.newlyEmptySessions(previous: [empty]).isEmpty)
+  host.connected = false
+  #expect(host.newlyEmptySessions(previous: previous).isEmpty)
+  host.connected = true
+  host.closingBlocks.insert("work-0-pane")
+  #expect(host.newlyEmptySessions(previous: previous).isEmpty)
+  host.closingBlocks.removeAll()
+  var destination = pickerSession("destination")
+  destination.tabs += previous[0].tabs
+  host.sessions = [empty, destination]
+  #expect(host.newlyEmptySessions(previous: previous).isEmpty)
+  host.sessions = [Session(["session_id": "work", "label": "Quick Terminal", "revision": 2])]
+  #expect(host.newlyEmptySessions(previous: previous).isEmpty)
+  host.sessions = [pickerSession("work", count: 0)]
+  #expect(host.newlyEmptySessions(previous: previous).isEmpty)
+}

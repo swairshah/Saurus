@@ -100,7 +100,9 @@ struct SidebarReorder {
     var list = [Row]()
     for s in sessions {
       let visible = !horizontal && !collapsed.contains(s.id)
-      let tabCount = group && visible ? s.tabs.count : 0
+      // The empty session's New Tab row travels with its heading. It is
+      // never itself a tab or a drag destination with a window ID.
+      let tabCount = visible ? (s.tabs.isEmpty ? 1 : group ? s.tabs.count : 0) : 0
       let height = grid.heading + grid.gap + grid.pitch * CGFloat(tabCount)
       list.append(Row(id: s.id, session: s.id, height: height))
       if !group && visible {

@@ -680,7 +680,7 @@ extension Workspace {
       if let s, let i = sessions.firstIndex(where: { $0.id == s.id }) {
         let next = sessions[
           (i + (name == "session.next" ? 1 : -1) + sessions.count) % sessions.count]
-        if let t = next.tab { select(h, t) }
+        if let t = next.tab { select(h, t) } else { selectEmptySession(h, next) }
       }
     case "session.rename":
       rename(.session(sid), on: h, to: renameLabel)

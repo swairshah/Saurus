@@ -3,6 +3,23 @@ import Foundation
 // A server advertises its default session and tab to new attachments. Each
 // Mac window keeps its own selection, including while it reconnects.
 extension Host {
+  // An exit or an external close can leave an empty session behind. Only
+  // consider the transition on this connection. A saved empty session or the
+  // source of a transferred tab remains a valid destination for a new tab.
+  func newlyEmptySessions(previous: [Session]) -> [Session] {
+    guard connected, !previous.isEmpty, sessions.contains(where: { $0.tabs.isEmpty }) else { return [] }
+    let old = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let liveTabs = Set(sessions.flatMap { $0.tabs.map(\.id) })
+    return sessions.filter { current in
+      guard current.tabs.isEmpty, current.label != "Quick Terminal",
+        let prior = old[current.id], !prior.tabs.isEmpty, current.revision > prior.revision
+      else { return false }
+      return prior.tabs.allSatisfy { tab in
+        !liveTabs.contains(tab.id) && !tab.blocks.contains { closingBlocks.contains($0.id) }
+      }
+    }
+  }
+
   func restoreWindow(_ target: WindowTarget) -> Bool {
     guard target.host == id else { return false }
     if let index = sessions.firstIndex(where: { session in
@@ -34,7 +51,11 @@ extension Host {
       {
         active = sessions[i].id
         sessions[i].active = selected
-      } else if !sessions.contains(where: { $0.id == active && !$0.tabs.isEmpty }) {
+      } else if !sessions.contains(where: {
+        // An explicit selection of a retained session survives later
+        // snapshots. Only losing an actual tab should trigger a handoff.
+        $0.id == active && (!$0.tabs.isEmpty || prior[active]?.tabs.isEmpty == true)
+      }) {
         lostLastTab = prior[active]?.tab != nil
         let regular = sessions.filter { $0.label != "Quick Terminal" }
         let open = regular.filter { !$0.tabs.isEmpty }
