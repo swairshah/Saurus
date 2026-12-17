@@ -16,10 +16,11 @@ func TestEventJobAllowsKeyWhilePreservingEventOrder(t *testing.T) {
 			bid := f.create()
 			dir := t.TempDir()
 			code := fmt.Sprintf(`
-local dir, kind = %q, %q
+local dir, kind, pane = %q, %q, %q
 local log = {}
-rex.bind("x", function(ctx)
-  assert(ctx.origin=="key" and ctx.block_id==rex.block_id)
+rex.bind("x", function(ctx, ev)
+  assert(ctx.origin=="key" and ctx.block_id==pane and ev.block_id==pane)
+  assert(rex.block_id==nil and rex.session_id==nil and rex.args==nil)
   table.insert(log,"key")
   assert(io.open(dir.."/go","w")):close()
   return true
@@ -52,7 +53,7 @@ rex.on("window_label_changed",function(ctx,ev)
   table.insert(log,"resumed")
 end)
 rex.action{name="trace",title="Trace",run=function() return table.concat(log,",") end}
-`, dir, kind)
+`, dir, kind, bid)
 			if err := os.WriteFile(configPath(), []byte(code), 0600); err != nil {
 				t.Fatal(err)
 			}
