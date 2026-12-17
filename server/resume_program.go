@@ -149,6 +149,9 @@ func (b *Block) inspectForeground(pid int, book *resumeBook) *liveCommand {
 		return nil
 	}
 	keep := map[string]bool{"PATH": true}
+	if b.resume != nil && len(b.resume.Argv) > 0 && b.resume.Argv[0] == "pi" {
+		keep["PI_MANAGED_INSTALL_ROOT"] = true
+	}
 	for _, entry := range book.active {
 		rule := obj(entry, "rule")
 		for key := range obj(rule, "env") {
@@ -235,6 +238,11 @@ func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {
 				if !sameProgram(path, executable) {
 					if script := scriptProgram(executable, started, live.cwd); !detected && sameProgram(path, script) {
 						argv = started[1:]
+					} else if !detected && target == "pi" {
+						path, reason = live.managedPiLauncher(path)
+						if reason != "" {
+							continue
+						}
 					} else if !detected || rule["run"] == nil {
 						reason = "program_mismatch"
 						continue

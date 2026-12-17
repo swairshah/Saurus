@@ -7,6 +7,7 @@ import select
 import shutil
 import subprocess
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +55,12 @@ class Model(BaseHTTPRequestHandler):
             self.event("content_block_stop", index=0)
             self.event("message_delta", delta=dict(stop_reason="end_turn", stop_sequence=None), usage=dict(output_tokens=5))
             self.event("message_stop")
+        elif self.path == "/v1/chat/completions":
+            for delta, reason in [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]:
+                data = dict(id="local", object="chat.completion.chunk", created=int(time.time()),
+                            model="fixture", choices=[dict(index=0, delta=delta, finish_reason=reason)])
+                self.wfile.write(b"data: " + json.dumps(data).encode() + b"\n\n")
+            self.wfile.write(b"data: [DONE]\n\n")
         elif self.path == "/v1/responses":
             item = dict(id="msg_local", type="message", role="assistant", status="completed",
                         content=[dict(type="output_text", text=ANSWER)])
@@ -88,6 +95,18 @@ def prepare(home, cwd, agent, exe, model):
         (config / ".claude.json").write_text(json.dumps(settings))
         subprocess.run([exe, "skill", "setup", "--agent", "claude", "--json"], check=True,
                        env=env, cwd=cwd, stdout=subprocess.PIPE, timeout=8)
+    elif agent == "pi":
+        node = shutil.which("node")
+        assert node, "Install Node to run the Pi restart check"
+        (home / "bin/node").symlink_to(node)
+        config = config / "agent"
+        config.mkdir()
+        provider = dict(baseUrl=endpoint + "/v1", api="openai-completions", apiKey=KEY,
+                        models=[dict(id="fixture")])
+        (config / "models.json").write_text(json.dumps(dict(providers={"saurus-test": provider})))
+        (config / "settings.json").write_text(json.dumps(dict(radiusIntroShown=True, defaultModel="fixture",
+                                                               defaultProvider="saurus-test")))
+        env.update(PI_OFFLINE="1")
     else:
         # Codex reports directly. Exercise that path with no hooks installed.
         env.update(CODEX_HOME=str(config))
@@ -149,7 +168,7 @@ def check(exe, agent, home, model):
         return json.loads(lab("block", "call", "process", "-b", bid))["foreground"]["name"] == "zsh"
 
     def ready():
-        return any(r["state"] == "idle" and r["app"] in ("claude-code", "codex") for r in status())
+        return any(r["state"] == "idle" and r["app"] == ("claude-code" if agent == "claude" else agent) for r in status())
 
     def turn(text):
         lab("send", "-b", bid, "--submit", text)
@@ -158,7 +177,7 @@ def check(exe, agent, home, model):
         row, = record(lab, bid)
         cmd = row["command"]
         assert row["cwd"] == str(cwd) and row["rule"] == agent and row["chosen"], row
-        assert Path(cmd[0]).name == agent and cmd[1] == ("--resume" if agent == "claude" else "resume")
+        assert Path(cmd[0]).name == agent and cmd[1] == {"claude": "--resume", "codex": "resume", "pi": "--session"}[agent]
         assert cmd[3:] == (["--tools", ""] if agent == "claude" else [])
         return row["owner"]["pid"], cmd[2]
 
@@ -167,7 +186,7 @@ def check(exe, agent, home, model):
         bid = info["initial_windows"][0]["block_ids"][0]
         wait_for("initial shell", shell)
         with watch_resume(lab, info["session_id"], bid, agent, cwd):
-            lab("send", "-b", bid, "--submit", 'claude --tools ""' if agent == "claude" else "codex")
+            lab("send", "-b", bid, "--submit", 'claude --tools ""' if agent == "claude" else agent)
             wait_for("interactive agent", ready, 12)
             if agent == "claude":
                 old = wait_for("initial session", lambda: record(lab, bid))[0]["command"][2]
@@ -184,8 +203,11 @@ def check(exe, agent, home, model):
         resumed, new_id = turn(SECOND)
         assert resumed != original and new_id == conversation
         assert model.continued.wait(2), "agent did not send the first exchange with its followup"
-        lab("send", "-b", bid, "--submit", "/exit")
-        wait_for("normal shell after /exit", shell)
+        if agent == "pi":
+            lab("send-key", "-b", bid, "ctrl+d")
+        else:
+            lab("send", "-b", bid, "--submit", "/exit")
+        wait_for("normal shell after exit", shell)
         wait_for("owner exit", lambda: not record(lab, bid))
     with server(exe, home, profile=env, client=exe) as lab:
         wait_for("shell after another restart", shell)
@@ -193,20 +215,20 @@ def check(exe, agent, home, model):
         check = home / "after-exit"
         wait_for("working shell", lambda: check.exists() and check.read_text().strip() == str(cwd))
         assert not record(lab, bid)
-    print(f"{Path(exe).name} resumed {agent} in the same pane, directory and conversation and honored /exit.")
+    print(f"{Path(exe).name} resumed {agent} in the same pane, directory and conversation and honored a deliberate exit.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare", action="store_true", help="also run against installed Rex")
-    parser.add_argument("--agent", choices=["claude", "codex"])
+    parser.add_argument("--agent", choices=["claude", "codex", "pi"])
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
         try:
             for exe in ([SAURUS, REX] if args.compare else [SAURUS]):
-                for agent in ([args.agent] if args.agent else ["claude", "codex"]):
+                for agent in ([args.agent] if args.agent else ["claude", "codex", "pi"]):
                     with TemporaryDirectory(dir="/tmp") as tmp:
                         check(exe, agent, Path(tmp).resolve(), model)
         finally:
