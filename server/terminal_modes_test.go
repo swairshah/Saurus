@@ -79,6 +79,24 @@ func TestTerminalModes(t *testing.T) {
 	}
 }
 
+func TestTerminalFocusReplay(t *testing.T) {
+	source := &Block{Cols: 80, Rows: 25, ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25)}
+	viewer := &Block{Cols: 80, Rows: 25, ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25)}
+	defer source.vt.Close()
+	defer source.ghost.free()
+	defer viewer.vt.Close()
+	defer viewer.ghost.free()
+	write, receive := terminalTestWriter(source), terminalTestWriter(viewer)
+	for _, change := range []string{"\x1b[?1004h", "\x1b[?1049h", "\x1b[?1004l", "\x1b[?1049l"} {
+		write(change)
+		receive(string(source.snapshot(terminalSizeRequest{})))
+		want, _ := source.ghost.mode(1004)
+		if got, _ := viewer.ghost.mode(1004); got != want {
+			t.Fatalf("after %q expected focus reporting %v, got %v", change, want, got)
+		}
+	}
+}
+
 func TestLocalCursorAppearanceReplay(t *testing.T) {
 	b := &Block{Cols: 80, Rows: 25, ghost: newScreen(80, 25), vt: vt.NewEmulator(80, 25)}
 	defer b.vt.Close()

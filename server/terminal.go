@@ -207,6 +207,11 @@ func (b *Block) snapshot(size terminalSizeRequest) []byte {
 	if alternate {
 		mode += "\x1b[?1049h"
 	}
+	// The portable snapshot rebuilds the screen from cells. A client
+	// joining later still needs the program's focus-reporting opt-in.
+	if enabled, _ := b.ghost.mode(1004); enabled {
+		mode += "\x1b[?1004h"
+	}
 	content := strings.ReplaceAll(b.format(true, alternate), "\n", "\r\n")
 	cursor := fmt.Sprintf("\x1b[0m\x1b[%d;%dH", pos.Y+1, pos.X+1)
 	if b.vt.CursorHidden() {
