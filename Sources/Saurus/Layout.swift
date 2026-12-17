@@ -245,8 +245,12 @@ struct Pane: View {
               CopyOverlay(ws: ws, buffer: buffer, slack: slack)
             }
           }
-          .overlay(alignment: .topTrailing) {
-            if focused && ws.search { FindBar(ws: ws, state: surface.state) }
+          .background {
+            if focused && ws.search {
+              Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { _ in
+                ws.findPanel?.reposition()
+              }
+            }
           }
           .padding(.trailing, ws.scrollerStyle == .legacy ? TerminalScroller.width : 0)
           .overlay(alignment: .trailing) {
@@ -441,37 +445,6 @@ struct Pane: View {
     }
   }
 }
-struct FindBar: View {
-  @ObservedObject var ws: Workspace
-  let state: TerminalViewState
-  @State var text = ""
-  @FocusState var active: Bool
-  @State var count = 0
-  var body: some View {
-    HStack(spacing: 5) {
-      Image(systemName: "magnifyingglass")
-      TextField("Find", text: $text).frame(width: 154).textFieldStyle(.plain).focused($active)
-        .onSubmit { ws.perform("client.find.next") }
-      Text(String(count)).font(.caption).foregroundStyle(.secondary)
-      IconButton("chevron.up", "Previous") { ws.perform("client.find.previous") }
-      IconButton("chevron.down", "Next") { ws.perform("client.find.next") }
-      IconButton("xmark", "Close") {
-        ws.search = false
-        ws.focus()
-      }
-    }.padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10)).padding(10)
-      .onAppear {
-        active = true
-        state.onSearch = { if case .total(let n) = $0 { count = n ?? 0 } }
-      }
-      .onDisappear {
-        state.onSearch = nil
-        _ = state.performBindingAction("end_search")
-      }
-      .onChange(of: text) { _, s in _ = state.performBindingAction("search:" + s) }
-  }
-}
-
 extension Layer {
   func shifted(toward direction: String, from prior: [CGFloat]? = nil) -> [CGFloat]? {
     var next = prior ?? bounds

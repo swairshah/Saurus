@@ -156,6 +156,7 @@ final class Workspace: ObservableObject {
     if let palette { return palette.listMode }
     return activityPopup == nil ? nil : .activity
   }
+  var findPanel: TerminalFindPanel?
   @Published var search = false
   private(set) var noticeLink: URL?
   private var noticeGeneration = 0
@@ -226,6 +227,7 @@ final class Workspace: ObservableObject {
   // another set_theme request when the palette or the active scheme changes.
   private var lastAppearance: (dark: Bool, definition: GhosttyThemeDefinition)?
   func updateAppearance() {
+    findPanel?.updateColors(self)
     controller.setColorScheme(dark ? .dark : .light)
     let current = definition(dark: dark)
     let publishTheme = lastAppearance?.dark != dark || lastAppearance?.definition != current
@@ -326,7 +328,15 @@ final class Workspace: ObservableObject {
       .keyDown, .keyUp, .swipe, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) {
       [weak self] event in
-      guard let self, event.window == self.window else { return event }
+      guard let self else { return event }
+      if let panel = self.findPanel, event.window === panel {
+        if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
+        guard event.type == .keyDown,
+          (panel.field.currentEditor() as? NSTextView)?.hasMarkedText() != true
+        else { return event }
+        return self.handle(event) ? nil : event
+      }
+      guard event.window == self.window else { return event }
       self.tabTooltip.dismiss()
       if self.pendingClose != nil && event.type != .keyDown && event.type != .keyUp { return event }
       if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
@@ -343,6 +353,7 @@ final class Workspace: ObservableObject {
     }
   }
   func stop() {
+    endFind(restoreFocus: false)
     pendingClose = nil
     cancelSidebarDrag = nil
     endSequence()
@@ -420,6 +431,7 @@ final class Workspace: ObservableObject {
     } catch { disconnected(h, error.localizedDescription) }
   }
   func disconnected(_ h: Host, _ issue: String) {
+    if host === h { endFind(restoreFocus: false) }
     if palette?.promptHostID == h.id { dismiss(cancel: false) }
     h.detach(issue.nonempty ?? "Disconnected", unexpected: true)
     if h === local { serverSettings.refresh(h) }
@@ -684,7 +696,7 @@ final class Workspace: ObservableObject {
       }
       if sequence.mode == "copy" { endSequence() }
       copyBuffer = nil
-      search = false
+      endFind(restoreFocus: false)
       focus()
     }
     host.deliverLaunchInput()

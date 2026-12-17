@@ -224,9 +224,7 @@ extension Workspace {
         return true
       }
       if search {
-        search = false
-        _ = surface?.performBindingAction("end_search")
-        focus()
+        endFind()
         return true
       }
       if filtering {
@@ -237,6 +235,10 @@ extension Workspace {
         tabSelection = nil
         return true
       }
+    }
+    if search && (key == "enter" || key == "shift+enter") {
+      perform(key == "enter" ? "client.find.next" : "client.find.previous")
+      return true
     }
     if (filtering || search) && !event.modifierFlags.contains(.command) {
       // Keep text editing local to the field, including unmodified letters.
@@ -781,8 +783,8 @@ extension Workspace {
       endSequence()
       modes = []
     case "client.navigate.back": stepThroughPanes(forward: false)
-    case "client.find.open": search = true
-    case "client.find.next", "client.find.previous": binding("navigate_search:" + dir)
+    case "client.find.open": openFind()
+    case "client.find.next", "client.find.previous": findPanel?.navigate(previous: dir == "previous")
     case "client.prompt.previous", "client.prompt.next":
       binding("jump_to_prompt:" + (dir == "next" ? "1" : "-1"))
     case "client.scroll.top", "client.scroll.bottom": binding("scroll_to_" + dir)
