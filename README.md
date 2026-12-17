@@ -100,7 +100,7 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘1–⌘8 · ⌘9 | Tab by sidebar order · last tab |
 | ⌘W · ⌥⌘W · ⇧⌘T | Close pane · close tab · reopen |
 | ⌘K · ⌘P | Choose session · pane |
-| ⇧⌘P | Command palette, including **Open Onboarding Session** and **Toggle Quick Terminal** |
+| ⇧⌘P | Search commands, sessions and tabs |
 | ⌘F · ⇧⌘C | Find · copy mode |
 | ⌃⌘I · ⇧⌘G | Insert path · go to directory |
 | ⌘Y | Quick Look for visible files and links |
@@ -169,17 +169,21 @@ Swipe left with two fingers to hide the left sidebar and right to show it. A rig
 
 Choose **System Settings → Appearance → Show scroll bars → Always** to keep a scroll bar beside each terminal and the sidebar. In overlay mode the terminal scroll bar appears as you scroll or resize the window. Incoming output leaves it hidden. Drag the thumb to move through terminal history or a frozen copy of the screen in Copy Mode.
 
+At the top of the sidebar, click the eye for **Activity**, ⌘ for the **Command Palette** or + for a new tab. As the sidebar narrows, the controls move into the **…** menu. The plus stays visible until the narrowest layout.
+
+Press ⇧⌘P and type a session name, tab title, program or path to jump to a terminal. Results include connected machines shown by your host filter. Use the arrow keys and Return to open a result. For commands, ⌘Return opens the shortcut recorder.
+
 The sidebar follows the macOS sidebar icon size until you choose 13, 14 or 15 points under **Settings → Interface → Window** or run **Change Sidebar Text Size** in the command palette. The reset arrow restores the system size. Session headings, tabs, icons and spacing scale together. Horizontal tabs keep their own size.
 
 Click the filter button at the foot of the sidebar. Choose **Online Hosts** to follow connection changes, click a host name to show just that host, or tick several checkboxes. New windows inherit your last choice. **All Hosts** restores the full list. Open **Disconnected** at the bottom to connect a paused host. A failed connection stays under its host with a **Retry** button. Press ⌥⌘F to filter by session, title or path and Escape to return to the terminal.
 
-Press ⌘. to see Activity. A split tab can have several reporting panes. Select one to focus that pane. The Dock badge counts a tab once even when two panes have unread updates. With horizontal tabs, Activity and ⌥⌘F open a searchable popup. Use the arrow keys to move, Return to visit a pane and Escape to dismiss it.
+Press ⌘. to see Activity. Right-click the eye to group by priority or by session. In priority view, **Done** shows the most recent completions first. The time beside each session comes from the program’s latest status report. A split tab can have several reporting panes. Select one to focus that pane. The Dock badge counts a tab once even when two panes have unread updates. With horizontal tabs, Activity and ⌥⌘F open a searchable popup. Use the arrow keys to move, Return to visit a pane and Escape to dismiss it.
 
 When an agent finishes or a terminal exits successfully, Saurus plays a [short chime](Sources/Saurus/Success.wav). A background pane gets a soft blue dot on its program icon. Visit that pane to clear the dot. In a split tab, visiting a different pane leaves the dot in place. A terminal that closes automatically can still sound the chime.
 
 Use **Settings → Notifications → Program activity → Done** to preview the sound, choose another tone or turn off the tab indicator. These choices take effect in open windows. **Play sounds** and **Volume** apply across statuses. Closing a tab yourself does not play the completion sound.
 
-Choose **Mute Tab** in the tab’s context menu to silence its alerts and exclude it from the Dock count. You’ll still see its status on the icon. The mute follows that tab across windows and relaunches. Turn off **Animate blocked tabs** under **Program activity** to keep the indicators still. Priority Activity shows the program’s message under its name and session.
+Choose **Mute Tab** in the tab’s context menu to silence its alerts and exclude it from the Dock count. You’ll still see its status on the icon. The mute follows that tab across windows and relaunches. Turn off **Animate blocked tabs** under **Program activity** to keep the indicators still. In priority view, active tasks show the program’s message under its name and session.
 
 When you close a pane, tab or session with work in progress, a blocked or failed task, a Done status or unread activity, Saurus lists the affected programs first. Click a program to visit its pane, press Return to close or Escape to cancel. A selection of tabs gets one confirmation. Saurus also warns about new output it received while a pane was hidden. Visiting the pane clears that warning. Plain output that’s still on the server won’t trigger a warning.
 
