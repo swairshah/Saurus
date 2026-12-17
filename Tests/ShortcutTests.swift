@@ -124,15 +124,19 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   try await waitFor("load") {
     h.connected && ws.block != nil && !h.config.rows("key_steps").isEmpty
   }
-  try await waitFor("server.version") { ws.serverVersion.running?.api?.upperBound == 41 }
-  ws.perform("client.pair_device")
-  #expect(ws.showingPairDevice)
-  ws.serverSettings.refresh(h)
-  try await waitFor("local pairing status") {
-    PairingStep(connected: h.connected, status: ws.serverSettings.status) == .disabled
+  let publicServer = env["SAURUS_KEY_PUBLIC"] == "1"
+  #expect(h.usesPublicBridge == publicServer)
+  if !publicServer {
+    try await waitFor("server.version") { ws.serverVersion.running?.api?.upperBound == 41 }
+    ws.perform("client.pair_device")
+    #expect(ws.showingPairDevice)
+    ws.serverSettings.refresh(h)
+    try await waitFor("local pairing status") {
+      PairingStep(connected: h.connected, status: ws.serverSettings.status) == .disabled
+    }
+    #expect(ws.serverSettings.status.object("pairing").text("state") == "off")
+    ws.showingPairDevice = false
   }
-  #expect(ws.serverSettings.status.object("pairing").text("state") == "off")
-  ws.showingPairDevice = false
   #expect(h.configError == "")
   ws.perform("session.switch")
   try press("j", 38)
@@ -232,6 +236,26 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   try await waitFor("reload") { h.config.rows("key_steps").count == 1 && ws.sequence.isEmpty }
   try press("k", 40, .control)
   #expect(!ws.sidebar)
+  // An independent CLI can reload the primary server while the window
+  // stays connected. The old binding must be replaced on this connection.
+  let generation = h.connectionGeneration
+  let revision = h.config.text("key_revision")
+  try "rex.bind('cmd+p>e','client.sidebar.toggle')".write(
+    to: config, atomically: true, encoding: .utf8)
+  let socket = try #require(env["SAURUS_SOCKET"])
+  try #require(socket.hasPrefix("/tmp/saurus-compare."))
+  let reload = Process()
+  reload.executableURL = helper
+  reload.arguments = ["-S", socket, "--autostart=false", "config", "reload"]
+  try reload.run()
+  try await waitFor("external reload") {
+    !reload.isRunning && h.config.text("key_revision") != revision
+  }
+  #expect(reload.terminationStatus == 0 && h.connectionGeneration == generation)
+  try press("p", 35, .command)
+  #expect(ws.sequence.keys == ["cmd+p"])
+  try press("e", 14)
+  #expect(ws.sidebar && ws.sequence.isEmpty)
 }
 
 @Test @MainActor func keyHintAppearance() throws {

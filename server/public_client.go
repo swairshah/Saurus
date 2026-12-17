@@ -35,6 +35,7 @@ type publicClient struct {
 	createdIDs  map[string]bool
 	closedIDs   map[string]bool
 	refreshList bool
+	refreshKeys bool
 	reloadViews bool
 	metadata    map[string]bool
 	foregrounds map[string]foregroundChange
@@ -124,6 +125,8 @@ func (r *publicClient) event(e M) {
 		}
 	}
 	switch name {
+	case "keymap_changed":
+		r.refreshKeys = true
 	case "session_created":
 		r.refreshList = true
 		if id := str(obj(p, "session"), "session_id"); id != "" && !sessionEvent && len(r.createdIDs) < maxControlBatch {

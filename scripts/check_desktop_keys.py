@@ -113,8 +113,8 @@ def list_keys(server):
         print(f"{Path(server).name} reported the switcher, palette and Activity bindings.")
 
 
-def check():
-    with endpoint(SAURUS) as lab:
+def check(server=SAURUS):
+    with endpoint(server) as lab:
         (lab.home / "init.lua").write_text(CONFIG)
         lab("config", "reload")
         out = lab.home / "keys.raw"
@@ -137,6 +137,7 @@ def check():
         env = dict(
             lab.env,
             SAURUS_KEY_LAB="1",
+            SAURUS_KEY_PUBLIC="1" if server == REX else "0",
             SAURUS_TEST_HELPER=os.fspath(Path(SAURUS).resolve()),
         )
         run = subprocess.run(
@@ -153,7 +154,7 @@ def check():
         actual = out.read_bytes()
         assert actual == (b"\x1b[122;;122u\x1b[122;1:2;122u\x1b[122;1:3u"
                           b"\x1b[116;9u\x1b[116;9:3u"), actual
-        print("One forwarded press, repeat and release reached the terminal.")
+        print(f"One forwarded press, repeat and release reached the terminal on {Path(server).name}.")
 
 
 def host_shortcuts(server):
@@ -286,6 +287,7 @@ if __name__ == "__main__":
     if os.access(REX, os.X_OK):
         focus_reports(REX)
         list_keys(REX)
+        check(REX)
     check()
     callback_input(SAURUS)
     host_shortcuts(SAURUS)

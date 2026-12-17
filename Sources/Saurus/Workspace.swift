@@ -463,6 +463,7 @@ final class Workspace: ObservableObject {
       "actions": h === local
         ? Self.offeredActions : Self.offeredActions.filter { $0.text("name") == "client.url.open" },
     ]
+    if h === local { subscription["shortcut_defaults"] = ShortcutBindings.serverDefaults }
     // Only the selected remote needs a display while the sidebar loads.
     // All other hosts stay on their control connections until selection.
     if (h !== local || usesRex) && (h === host || pendingTarget?.host == h.id) {

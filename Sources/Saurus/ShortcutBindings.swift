@@ -63,6 +63,25 @@ struct ShortcutBindings {
     "ctrl+shift+tab": "client.tab.previous", "shift+cmd+=": "client.font.increase",
     "alt+shift+cmd+n": "session.new.on_host",
   ]
+  // A public Rex server returns the surviving bindings, including any
+  // defaults it was given. Sending these lets the bridge distinguish a
+  // removed default from a key that was never configured.
+  static let serverDefaults: [Object] = {
+    var rows = [Object]()
+    func add(_ key: String, _ action: String, mode: String = "", args: Object = [:]) {
+      var row: Object = ["keys": [ShortcutStroke.normalize(key)], "action": action]
+      if !mode.isEmpty { row["mode"] = mode }
+      if !args.isEmpty { row["args"] = args }
+      rows.append(row)
+    }
+    for item in commands where !item.key.isEmpty { add(item.key, item.id) }
+    for (key, action) in aliases.sorted(by: { $0.key < $1.key }) { add(key, action) }
+    for n in 1...9 { add("cmd+\(n)", "client.tab.goto", args: ["index": n == 9 ? -1 : n]) }
+    for item in CopyShortcut.all {
+      for key in item.keys { add(key, item.action, mode: "copy", args: item.args) }
+    }
+    return rows
+  }()
   static func defaultCommand(_ key: String, searching: Bool = false) -> String? {
     if key == directoryKey { return searching ? "client.find.previous" : "pane.go_to_directory" }
     if key.hasPrefix("cmd+"), let n = Int(key.dropFirst(4)), (1...9).contains(n) {

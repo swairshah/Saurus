@@ -21,6 +21,7 @@ import (
 type publicDesktop struct {
 	*publicClient
 	config         M
+	keymapParams   M
 	orderedWrites  bool
 	orderedParts   bool
 	orderedResizes bool
@@ -321,6 +322,8 @@ func bootstrapTicket(reply M, sid, bid string) *controlQuery {
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
+	refreshKeys := d.refreshKeys
+	d.refreshKeys = false
 	reloadViews := force || d.reloadViews
 	newSessions := d.createdIDs
 	d.createdIDs = nil
@@ -353,6 +356,10 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	// A creation reply already identifies the shell. Ask for its metadata
 	// alongside the view, even when the server has not sent a revision yet.
 	var views, metadata controlBatch
+	var keys *controlQuery
+	if refreshKeys && d.keymapParams != nil {
+		keys = views.add("client.keymap", d.keymapParams)
+	}
 	queries := map[string]*controlQuery{}
 	early := map[string]paneInspection{}
 	requestView := func(sid string) {
@@ -497,6 +504,12 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	}
 	if err := d.exchange(views, 12*time.Second); err != nil {
 		return nil, err
+	}
+	// The display loop can continue to send input during this snapshot.
+	// Only publish new shortcuts here. Transport capabilities belong to
+	// the connection and stay fixed until the next subscription.
+	if keys != nil && keys.err == nil {
+		d.config = publicKeyConfig(keys.result, d.keymapParams)
 	}
 	sessions := []M{}
 	blocks := map[string]M{}
@@ -813,12 +826,22 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	if actions := list(p, "actions"); actions != nil {
 		params["actions"] = actions
 	}
+	if defaults := list(p, "shortcut_defaults"); len(defaults) > 0 {
+		params["defaults"] = []any{M{"name": desktopDefaultSource, "bindings": defaults}}
+	}
+	d.keymapParams = params
 	keys := batch.add("client.keymap", params)
 	if err := d.exchange(batch, 12*time.Second); err != nil {
 		return nil, err
 	}
 	if label != nil && label.err != nil {
 		return nil, label.err
+	}
+	if keys.err != nil && params["defaults"] != nil {
+		// Keep action discovery available on older servers which do not
+		// understand a Mac default or the defaults layer.
+		delete(params, "defaults")
+		keys.result, keys.err = d.call("client.keymap", params)
 	}
 	if keys.err == nil {
 		d.readActions(keys.result)
@@ -857,7 +880,6 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 }
 
 func (d *publicDesktop) readActions(v M) {
-	actions := M{}
 	d.orderedWrites, d.orderedParts, d.orderedResizes = false, false, false
 	rows := asMaps(v, "actions")
 	for _, a := range rows {
@@ -871,11 +893,8 @@ func (d *publicDesktop) readActions(v M) {
 				d.orderedResizes = true
 			}
 		}
-		if str(a, "kind") == "lua" && str(a, "name") != "" {
-			actions[str(a, "name")] = a
-		}
 	}
-	d.config = M{"actions": actions, "block_actions": paletteActions(rows)}
+	d.config = publicKeyConfig(v, d.keymapParams)
 }
 func (d *publicDesktop) refreshSoon() {
 	d.mu.Lock()
@@ -1935,9 +1954,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			case "server.config_reload":
 				answer, err = d.call(method, M{})
 				if err == nil {
-					if keys, e := d.call("client.keymap", M{"server_actions": "all"}); e == nil {
-						d.readActions(keys)
-					}
+					d.mu.Lock()
+					d.refreshKeys = true
+					d.mu.Unlock()
 					d.refreshSoon()
 				}
 			case "saurus.watch":
