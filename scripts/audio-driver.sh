@@ -1,13 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib.sh
 driver="${1:-.build/SaurusAudio.driver}"
 flags=(-std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -fvisibility=hidden -O2
        -mmacosx-version-min=15.0 -framework CoreAudio -framework CoreFoundation)
-sign=(--sign -)
+signing_flags development
 if [[ "${2:-}" == --distribution ]]; then
     flags+=(-arch arm64 -arch x86_64)
-    sign=(--sign "${SAURUS_SIGN_IDENTITY:?Set a Developer ID Application identity}" --timestamp --options runtime)
+    signing_flags distribution
 fi
 mkdir -p "$driver/Contents/MacOS"
 install -m 0644 audio/Info.plist "$driver/Contents/"

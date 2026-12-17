@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib.sh
 mkdir -p .build
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -24,11 +25,11 @@ products="$PWD/.build/release"
 destination="$PWD/dist"
 running=0
 distribution=0
-sign=(--sign -)
+signing_flags development
 if [[ "${1:-}" == --distribution ]]; then
     distribution=1
     destination="$destination/macos"
-    sign=(--sign "${SAURUS_SIGN_IDENTITY:?Set a Developer ID Application identity}" --timestamp --options runtime)
+    signing_flags distribution
     : "${SAURUS_UPDATE_SEED_FILE:?Specify the release update signing key}"
 fi
 if [[ "${1:-}" == --swift-run ]]; then

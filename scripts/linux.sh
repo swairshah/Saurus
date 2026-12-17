@@ -2,6 +2,7 @@
 # Static Linux servers with the same libghostty-vt version as the macOS helper.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/lib.sh
 mkdir -p .build/vt-linux dist
 root="$PWD/.build/vt-linux"
 export ZIG_GLOBAL_CACHE_DIR="$root/cache"
@@ -12,25 +13,14 @@ case "$(uname -sm)" in
     *) echo "Run the release cross-build on macOS" >&2; exit 1 ;;
 esac
 
-download() {
-    local url=$1 file=$2 digest=$3
-    if [[ ! -f "$file" ]]; then
-        curl --fail --location --silent --show-error --retry 3 "$url" -o "$file.part"
-        echo "$digest  $file.part" | shasum -a 256 -c -
-        mv "$file.part" "$file"
-    else
-        echo "$digest  $file" | shasum -a 256 -c -
-    fi
-}
 tool="zig-$host-macos-0.17.0"
 zig="$root/$tool/zig"
-src=libghostty-vt-1.1.0
+src=libghostty-vt-$GHOSTTY_VT_VERSION
 (
     cd "$root"
-    download "https://ziglang.org/download/0.17.0/$tool.tar.xz" "$tool.tar.xz" "$hash"
-    base=https://release.files.ghostty.org/libghostty-vt/1.1.0
-    download "$base/$src.tar.gz" "$src.tar.gz" e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
-    download "$base/$src-deps.tar.gz" "$src-deps.tar.gz" a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+    fetch_verified "https://ziglang.org/download/0.17.0/$tool.tar.xz" "$tool.tar.xz" "$hash"
+    fetch_verified "$GHOSTTY_VT_URL/$src.tar.gz" "$src.tar.gz" "$GHOSTTY_VT_SOURCE_SHA256"
+    fetch_verified "$GHOSTTY_VT_URL/$src-deps.tar.gz" "$src-deps.tar.gz" "$GHOSTTY_VT_DEPS_SHA256"
     if [[ ! -e "$tool/.extracted" ]]; then
         tar xf "$tool.tar.xz"
         touch "$tool/.extracted"

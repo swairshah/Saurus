@@ -2,6 +2,7 @@
 # Build a stapleable, headless Mac bundle. Keep Resources beside MacOS for
 # the server's shell integration and the hash-pinned audio driver.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 source_app="${1:?Missing signed Saurus.app}"
 bundle="${2:?Missing server bundle path}"
 contents="$bundle/Contents"
@@ -22,10 +23,10 @@ plutil -insert CFBundleExecutable -string saurus "$info"
 plutil -insert CFBundlePackageType -string APPL "$info"
 plutil -insert LSBackgroundOnly -bool true "$info"
 if [[ "${3:-}" == --development ]]; then
-    codesign --force --sign - "$bundle"
+    signing_flags development
 else
-    codesign --force --sign "${SAURUS_SIGN_IDENTITY:?Set a Developer ID Application identity}" \
-        --timestamp --options runtime "$bundle"
+    signing_flags distribution
 fi
+codesign --force "${sign[@]}" "$bundle"
 codesign --verify --strict --deep "$bundle"
 "$contents/MacOS/saurus" microphone install --dry-run

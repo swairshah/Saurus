@@ -5,23 +5,14 @@ cd "$(dirname "$0")/.."
 if [[ "$(uname -sm)" != "Darwin arm64" ]]; then
     echo "The offline VM test requires an Apple Silicon Mac" >&2; exit 1
 fi
+. scripts/lib.sh
 mkdir -p .build/linux-test
 cd .build/linux-test
-fetch() {
-    local url=$1 dest=$2 hash=$3
-    if [[ ! -f "$dest" ]]; then
-        curl --fail --location --silent --show-error --retry 3 "$url" -o "$dest.part"
-        echo "$hash  $dest.part" | shasum -a 256 -c -
-        mv "$dest.part" "$dest"
-    else
-        echo "$hash  $dest" | shasum -a 256 -c -
-    fi
-}
 base=https://dl-cdn.alpinelinux.org/alpine/v3.25
 iso=alpine-virt-3.25.1-aarch64.iso
-fetch "$base/releases/aarch64/$iso" "$iso" cf1d3e11b10a910f56c09f5c72209f895ad568cc1bf05518958c3d1675bd4ebd
-fetch "$base/community/aarch64/qemu-x86_64-11.1.4-r0.apk" qemu.apk 9f815f79d1e74194c7a63d5636bd3396a3c01a56363f1b6441a5a37ec4854747
-fetch "$base/main/aarch64/zsh-5.9.2-r0.apk" zsh.apk a6875f9419e45ca2baa69ddfe12c5af579c7cbd5ca66a6c6b3efa3faa464f713
+fetch_verified "$base/releases/aarch64/$iso" "$iso" cf1d3e11b10a910f56c09f5c72209f895ad568cc1bf05518958c3d1675bd4ebd
+fetch_verified "$base/community/aarch64/qemu-x86_64-11.1.4-r0.apk" qemu.apk 9f815f79d1e74194c7a63d5636bd3396a3c01a56363f1b6441a5a37ec4854747
+fetch_verified "$base/main/aarch64/zsh-5.9.2-r0.apk" zsh.apk a6875f9419e45ca2baa69ddfe12c5af579c7cbd5ca66a6c6b3efa3faa464f713
 swiftc ../../scripts/linux-vm.swift -o launch
 echo '<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>' > vm.plist
 codesign -s - -f --entitlements vm.plist launch
