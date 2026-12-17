@@ -85,6 +85,7 @@ func (d *Server) previousFocus(peer *Peer, p M) (M, error) {
 			continue
 		}
 		d.focus(peer, s, w, v.id)
+		d.tidy()
 		d.event("active_window_changed", M{"session_id": s.ID, "window_id": w.ID, "block_id": v.id})
 		d.event("session_view_changed", M{"session_id": s.ID})
 		return M{"reversed": true, "session_id": s.ID, "window_id": w.ID, "block_id": v.id, "cursor": v.at}, nil

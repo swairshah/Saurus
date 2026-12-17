@@ -424,6 +424,13 @@ func (d *Server) tidy() {
 		if s.Label == "" {
 			s.Label = defaultSessionName(s.ID)
 		}
+		// Resolve the final selection before notifying any terminal or plugin.
+		if s.window(s.Active) == nil {
+			s.Active = ""
+			if len(s.Windows) > 0 {
+				s.Active = s.Windows[0].ID
+			}
+		}
 		for _, w := range s.Windows {
 			if w.Label == "" {
 				w.Label = defaultLabel("Window", w.ID)
@@ -435,6 +442,25 @@ func (d *Server) tidy() {
 			} else if w.tiledID == "" {
 				w.tiledID = id("layer")
 			}
+			if active := w.layer(w.Focus); active == nil || active.Minimized {
+				var next *Layer
+				for _, l := range w.Layers {
+					if !l.Minimized && (next == nil || l.lastUsed > next.lastUsed) {
+						next = l
+					}
+				}
+				if next == nil {
+					next = w.Layers[0]
+					next.Minimized = false
+				}
+				w.Focus = next.preferredBlock()
+			}
+			// Moving the focused pane to a new layer preserves focus.
+			// A layout refresh alone must not promote that layer in history.
+			if w.Focus != w.recordedFocus {
+				w.recordFocus()
+			}
+			w.reconcileZoom()
 			for _, l := range w.Layers {
 				l.Blocks = nil
 				// Public rectangles and focus span the entire window, including
@@ -461,37 +487,17 @@ func (d *Server) tidy() {
 						}
 					}
 					b.Session = s.ID
-					d.pluginFocus(s, w, b)
+					focused := s.Active == w.ID && w.Focus == k
+					if b.Creator == terminal {
+						b.syncLayoutFocus(focused)
+					} else if b.plugin != nil {
+						b.pluginFocus(focused)
+					}
 					b.Window = w.ID
 					b.Layer = l.ID
 					b.Placement = "placed"
 					l.Blocks = append(l.Blocks, b)
 				}
-			}
-			if active := w.layer(w.Focus); active == nil || active.Minimized {
-				var next *Layer
-				for _, l := range w.Layers {
-					if !l.Minimized && (next == nil || l.lastUsed > next.lastUsed) {
-						next = l
-					}
-				}
-				if next == nil {
-					next = w.Layers[0]
-					next.Minimized = false
-				}
-				w.Focus = next.preferredBlock()
-			}
-			// Moving the focused pane to a new layer preserves focus.
-			// A layout refresh alone must not promote that layer in history.
-			if w.Focus != w.recordedFocus {
-				w.recordFocus()
-			}
-			w.reconcileZoom()
-		}
-		if s.window(s.Active) == nil {
-			s.Active = ""
-			if len(s.Windows) > 0 {
-				s.Active = s.Windows[0].ID
 			}
 		}
 	}

@@ -81,6 +81,38 @@ func decodeKeyEvent(input M) (M, error) {
 	return input, nil
 }
 
+// Each session has one selected pane. Keep that selection separate from
+// explicit client focus events: a layout refresh must not undo a focus-out
+// from a viewer that just lost its key window.
+func (b *Block) syncLayoutFocus(focused bool) {
+	out := !focused
+	if b.layoutFocusOut != out {
+		// An exited or backpressured PTY must not prevent a layout edit.
+		if b.setFocusOut(out) == nil {
+			b.layoutFocusOut = out
+		}
+	}
+}
+
+func (b *Block) setFocusOut(out bool) error {
+	if b.focusOut == out {
+		return nil
+	}
+	if b.ghost != nil {
+		if enabled, _ := b.ghost.mode(1004); enabled {
+			seq := "\x1b[I"
+			if out {
+				seq = "\x1b[O"
+			}
+			if err := b.write([]byte(seq)); err != nil {
+				return err
+			}
+		}
+	}
+	b.focusOut = out
+	return nil
+}
+
 // block.event acknowledges delivery without the byte count of terminal.write.
 // Focus starts inside the terminal and only transitions are reported to the PTY.
 func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
@@ -104,20 +136,10 @@ func (d *Server) terminalEvent(peer *Peer, b *Block, event M) error {
 		data, err = b.ghost.paste(str(payload, "text"))
 	case "focus":
 		action, e := inputAction(payload, "in", "out")
-		if e != nil || action == "" || b.focusOut == (action == "out") {
+		if e != nil || action == "" {
 			return e
 		}
-		if enabled, _ := b.ghost.mode(1004); enabled {
-			seq := "\x1b[I"
-			if action == "out" {
-				seq = "\x1b[O"
-			}
-			if err := b.write([]byte(seq)); err != nil {
-				return err
-			}
-		}
-		b.focusOut = action == "out"
-		return nil
+		return b.setFocusOut(action == "out")
 	case "mouse", "wheel":
 		return b.pointerEvent(kind, payload, &peer.pointer, d.terminalEvents(b))
 	default:

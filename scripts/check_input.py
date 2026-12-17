@@ -246,6 +246,77 @@ def wait_for_modes(send, pane, out):
     raise AssertionError("raw event fixture did not enable focus tracking")
 
 
+def focus_reports(server):
+    with endpoint(server) as lab:
+        def program(name, mode="pointer"):
+            return ["--shell=none", "--", sys.executable, "-c", COLLECT, str(lab.home / name), mode]
+
+        initial = json.loads(lab("new", "Focus", "--json", *program("left")))
+        sid = initial["session_id"]
+        cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+        with bridge(cmd, lab.env, raw=True) as (send, _):
+            def register(name, bid, session=sid):
+                pane = dict(session_id=session, block_id=bid)
+                wait_for_modes(send, pane, lab.home / name)
+                return pane
+
+            def focus(pane):
+                send("session.focus_block", **pane)
+
+            def event(pane, action):
+                send("block.event", **pane, event=dict(type="focus", payload=dict(action=action)))
+
+            def check(name, pane, expected):
+                # A marker on the same input queue makes missing and duplicate
+                # reports observable without a timing assumption.
+                send("block.method", **pane, method="write", args=dict(data="!"))
+                for _ in range(200):
+                    data = (lab.home / name).read_bytes()
+                    if data.endswith(b"!"):
+                        break
+                    time.sleep(.01)
+                want = b"".join(b"\x1b[" + c.encode() for c in expected) + b"!"
+                assert data == want, (name, data, want)
+
+            send("session.attach", session_id=sid)
+            left = register("left", initial["initial_windows"][0]["block_ids"][0])
+            split = json.loads(lab("split", "-b", left["block_id"], "--json", *program("right")))
+            right = register("right", split["block_ids"][0])
+            focus(right)
+            focus(left)
+            focus(left)
+            event(left, "out")
+            focus(left)
+            focus(right)
+            event(right, "in")
+            lab("window", "new", "bg", "-s", sid, "--focus=false", *program("tab"))
+            tab = register("tab", send("session.view", session_id=sid)["windows"][1]["focused_block_id"])
+            other = json.loads(lab("new", "Other", "--json", *program("other")))
+            send("session.attach", session_id=other["session_id"])
+            independent = register("other", other["initial_windows"][0]["block_ids"][0], other["session_id"])
+            focus(tab)
+            focus(independent)
+            focus(tab)
+            send("block.close", **tab, undoable_for_secs=30)
+            send("client.undo_close")
+            focus(right)
+            check("left", left, "OIO")
+            check("right", right, "OIOIOI")
+            check("tab", tab, "IO")
+            check("other", independent, "")
+            # A plain terminal must never receive unsolicited escape sequences.
+            plain = json.loads(lab("split", "-b", right["block_id"], "--json", *program("plain", "plain")))
+            silent = dict(session_id=sid, block_id=plain["block_ids"][0])
+            for _ in range(200):
+                if (lab.home / "plain").exists():
+                    break
+                time.sleep(.01)
+            focus(right)
+            focus(silent)
+            check("plain", silent, "")
+    print(Path(server).name, "reported pane, window and undo transitions once per session.")
+
+
 def pointer_moves():
     # The original single-byte format ends at cell 222. UTF-8 switches
     # to multibyte coordinates at 95. Both boundaries matter on wide screens.
@@ -449,6 +520,8 @@ if __name__ == "__main__":
     builds = [SAURUS]
     if os.environ.get("SAURUS_PORTABLE"):
         builds.append(os.environ["SAURUS_PORTABLE"])
+    for server in [REX, *builds]:
+        focus_reports(server)
     compare_pointers(builds)
     input_actions(REX)
     input_actions(SAURUS)

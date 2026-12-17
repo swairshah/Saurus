@@ -104,11 +104,7 @@ func (d *Server) pluginEvent(name string, data M) {
 	}
 }
 
-func (d *Server) pluginFocus(s *Session, w *Window, b *Block) {
-	if b.plugin == nil {
-		return
-	}
-	focused := s.Active == w.ID && w.Focus == b.ID && !w.layer(b.ID).Minimized
+func (b *Block) pluginFocus(focused bool) {
 	if b.plugin.focused != focused {
 		b.plugin.focused = focused
 		action := "out"
