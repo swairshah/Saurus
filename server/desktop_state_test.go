@@ -6,6 +6,45 @@ import (
 	"testing"
 )
 
+func TestTerminalReportsDoNotRefreshTheSidebar(t *testing.T) {
+	f := setup(t)
+	bid := f.create()
+	f.call("saurus.subscribe", M{"state_deltas": true})
+	d := f.d
+	d.Lock()
+	defer d.Unlock()
+	rev := f.p.subscription.revision
+	b := d.blocks[bid]
+	viewer := &Peer{ID: id("client"), scope: "all", out: make(chan []byte, 4)}
+	d.peers[viewer.ID] = viewer
+	emit := d.terminalEvents(b)
+	for _, name := range []string{"bell", "clipboard_written"} {
+		emit(name, M{})
+		select {
+		case data := <-viewer.out:
+			var msg M
+			if err := json.Unmarshal(data, &msg); err != nil {
+				t.Fatal(err)
+			}
+			session := obj(obj(msg, "payload"), "payload")
+			event := obj(session, "event")
+			if str(session, "session_id") != b.Session || str(obj(event, "payload"), "name") != name {
+				t.Fatalf("event %s lost: %s", name, data)
+			}
+		default:
+			t.Fatalf("session listener missed %s", name)
+		}
+	}
+	if f.p.subscription.revision != rev {
+		t.Fatal("terminal report sent a redundant desktop state")
+	}
+	b.Title = "new title"
+	emit("title_changed", M{"title": b.Title})
+	if f.p.subscription.revision != rev+1 {
+		t.Fatal("title change did not update sidebar")
+	}
+}
+
 func TestDesktopSessionReferences(t *testing.T) {
 	decode := func(message M) M {
 		var v M

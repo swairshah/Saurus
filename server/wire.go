@@ -185,7 +185,10 @@ func (d *Server) publish(name string, data M, intermediate bool) {
 		}
 	}
 	d.pluginEvent(name, data)
+	// Bells and clipboard reports travel with the terminal bytes and have
+	// public events, but don't change any persisted session or sidebar field.
 	transient := intermediate || strings.HasPrefix(name, "client_") || name == "terminal.desktop_notification" ||
+		name == "terminal.bell" || name == "terminal.clipboard_written" ||
 		name == "terminal.progress_report" || name == "terminal.ports_changed" ||
 		name == "terminal.selection_copied" || name == "terminal.url_clicked"
 	if !intermediate && name == "block_owner_changed" {
