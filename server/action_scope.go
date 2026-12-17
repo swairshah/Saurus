@@ -5,6 +5,24 @@ import (
 	"strings"
 )
 
+// An all-session subscription also permits control calls for each session.
+// Data streams still require an individual attachment (see data.connect).
+func (p *Peer) requireSession(sid string) error {
+	if p.revision != 0 && !p.gui && p.scope == "" && !p.attached[sid] {
+		return &requestError{"conflict", "stream is not attached to session " + sid, 409}
+	}
+	return nil
+}
+
+func blockOperation(method string) bool {
+	switch method {
+	case "block.method", "block.event", "block.close", "session.describe_block":
+		return true
+	}
+	// Built-in and plug-in creators have dotted names.
+	return strings.Count(method, ".") >= 2 && !strings.HasPrefix(method, "server.") && !strings.HasPrefix(method, "saurus.")
+}
+
 // Resolve the target once, while holding the server lock. User code is free to
 // move focus without changing where an unconsumed key goes.
 func (d *Server) actionScope(peer *Peer, p M, required bool) (*Block, error) {
@@ -26,8 +44,8 @@ func (d *Server) actionScope(peer *Peer, p M, required bool) (*Block, error) {
 	if s == nil || s.ID != sid {
 		return nil, &requestError{"session_not_found", "no such session", 404}
 	}
-	if peer.revision != 0 && !peer.gui && !peer.attached[sid] && peer.scope == "" {
-		return nil, &requestError{"conflict", "stream is not attached to session " + sid, 409}
+	if err := peer.requireSession(sid); err != nil {
+		return nil, err
 	}
 	p["session_id"] = sid
 	if bid == "" {

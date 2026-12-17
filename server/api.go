@@ -136,6 +136,17 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	}
 	d.Lock()
 	defer d.Unlock()
+	// Check the stream before consulting idempotency receipts. The native CLI
+	// also has shorthand commands with no session or with an unresolved label.
+	if sid := str(p, "session_id"); peer != nil && !peer.gui && peer.revision > 0 && strings.HasPrefix(sid, "session:") {
+		scoped := peer.attached != nil && strings.HasPrefix(method, "session.") &&
+			method != "session.attach" && method != "session.bootstrap" && method != "session.attach_all"
+		if scoped || blockOperation(method) {
+			if err := peer.requireSession(sid); err != nil {
+				return nil, err
+			}
+		}
+	}
 	key, prev, err := d.lookup(peer.principal(), method, p)
 	if err != nil {
 		return nil, err
@@ -490,6 +501,11 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	if method == "block.close" && peer.revision > 0 && !peer.gui && (key == "") == (wid == "") {
 		return nil, badRequest("send a block_id or a window_id")
 	}
+	if strings.HasPrefix(sid, "session:") && strings.HasPrefix(key, "block:") && blockOperation(method) {
+		if b := d.blocks[key]; b == nil || b.Session != sid || b.held {
+			return nil, &requestError{"not_found", "block not found: " + key, 404}
+		}
+	}
 	if sid != "" && d.session(sid) == nil {
 		t, e := d.resolve(sid, "", "session")
 		if e != nil {
@@ -813,6 +829,8 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		args := obj(p, "args")
 		if method == "block.event" {
 			args = obj(p, "event")
+		} else if _, ok := p["args"].(M); !ok && p["args"] != nil {
+			return nil, badRequest("expected terminal method arguments to be an object")
 		}
 		return d.terminalMethod(peer, b, name, args)
 	}

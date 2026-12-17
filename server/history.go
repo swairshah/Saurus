@@ -56,8 +56,10 @@ func (d *Server) previousFocus(peer *Peer, p M) (M, error) {
 	}
 	cursor := uint64(n)
 	sid, wid := str(p, "session_id"), str(p, "window_id")
-	if sid != "" && !peer.gui && peer.revision != 0 && peer.scope == "" && !peer.attached[sid] {
-		return nil, &requestError{"conflict", "stream is not attached to session " + sid, 409}
+	if sid != "" {
+		if err := peer.requireSession(sid); err != nil {
+			return nil, err
+		}
 	}
 	miss := M{"reversed": false}
 	h := d.history[peer.principal()]

@@ -1007,7 +1007,8 @@ func run(argv []string) error {
 			}
 			p = M{"session_id": t["session_id"]}
 		}
-		if (public && verb == "api" || !public && (method == "client.action" || method == "client.key")) && method != "session.attach" && str(p, "session_id") != "" {
+		attachAPI := verb == "api" && (public || blockOperation(method))
+		if (attachAPI || !public && (method == "client.action" || method == "client.key")) && method != "session.attach" && str(p, "session_id") != "" {
 			if _, e = rpc(c, "session.attach", M{"session_id": p["session_id"]}); e != nil {
 				return e
 			}
@@ -1115,6 +1116,11 @@ func external(name string, args ...string) error {
 	return syscall.Exec(path, append([]string{name}, args...), os.Environ())
 }
 func attach(c *websocket.Conn, p M) error {
+	if sid := str(p, "session_id"); strings.HasPrefix(sid, "session:") {
+		if _, err := rpc(c, "session.attach", M{"session_id": sid}); err != nil {
+			return err
+		}
+	}
 	v, e := rpc(c, "session.describe_block", p)
 	if e != nil {
 		return e

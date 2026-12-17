@@ -23,9 +23,18 @@ local missing,problem=rex.block("elsewhere")
 assert(missing==nil and problem:find("no block matches",1,true),problem)
 local other=assert(rex.block(other_id))
 assert(other~=pane and other.session_id==other_sid and other.id==other_id)
+local denied,why=other:process()
+assert(not denied and why:find("stream is not attached to session "..other_sid,1,true),why)
+local written,problem=other:write{data="wrong-session"}
+assert(not written and problem:find("stream is not attached to session "..other_sid,1,true),problem)
+if rex.wait then
+  rex.wait("session_created",.01)
+  assert(other:process())
+end
 local typed=assert(rex.block(pane,"com.superlogical.terminal"))
 assert(typed==pane and typed:process())
 assert(not rex.block(pane,"wrong"):process())
+assert(not pane:process(42) and not pane:write("bad"))
 assert(pane:call("process", {session_id="wrong",block_id="wrong"}))
 local ok,err=pcall(pane.process,{})
 assert(not ok and tostring(err):find("colon",1,true))
@@ -62,7 +71,8 @@ rex.action{name="reuse",title="Reuse",run=function(ctx)
  return "ok"
 end}
 rex.action{name="moved",title="Moved",run=function(ctx)
- assert(saved.session_id==ctx.session_id and not saved:process())
+ local result,why=saved:process()
+ assert(saved.session_id==ctx.session_id and not result and why:find("block not found: "..saved.id,1,true))
  assert(rex.block(saved.id).session_id~=ctx.session_id)
  return "ok"
 end}

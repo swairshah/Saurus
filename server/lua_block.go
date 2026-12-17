@@ -213,7 +213,7 @@ func (r *Runtime) luaBlockMethod(name string) lua.LGFunction {
 				method = h.creator + "." + fn
 				// A creator-qualified block method must not turn into a
 				// control call such as session.destroy or client.action.
-				if !strings.Contains(h.creator, ".") || strings.HasPrefix(method, "server.") {
+				if !strings.Contains(h.creator, ".") || !blockOperation(method) {
 					return push(L, nil, fmt.Errorf("netapi: no handler for method %q", method))
 				}
 			}
