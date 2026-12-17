@@ -2,6 +2,30 @@ package main
 
 import "time"
 
+// Adjacent tab closes share the server's ordered control queue. Only
+// pipeline explicit windows of one attached session. The final reviewed
+// close and Undo must wait until the preceding requests have finished.
+func (d *publicDesktop) queuedTabClose(p M, writes map[string]pendingWrite) M {
+	wid := str(p, "window_id")
+	if wid == "" || p["last_tab_blocks"] != nil || p["undoable_for_secs"] == nil ||
+		p["block_id"] != nil || p["layer_id"] != nil || p["anchor_id"] != nil {
+		return nil
+	}
+	for sid, view := range d.views {
+		if !d.attached[sid] || first(str(p, "session_id"), sid) != sid ||
+			findRow(view, "windows", "window_id", wid) == nil {
+			continue
+		}
+		for _, write := range writes {
+			if write.closing != sid {
+				return nil
+			}
+		}
+		return M{"session_id": sid, "window_id": wid, "undoable_for_secs": p["undoable_for_secs"]}
+	}
+	return nil
+}
+
 // A window can vanish while another client still holds its shell for
 // Undo. Only a permanent close sends block_closed for the missing panes.
 func (d *publicDesktop) trackEmptySession(sid string, view M, closed map[string]bool) {

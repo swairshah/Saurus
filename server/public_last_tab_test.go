@@ -237,3 +237,41 @@ func TestReviewedWindowRejectsUnexpectedSplit(t *testing.T) {
 		t.Fatal("reviewing the new split did not allow the close")
 	}
 }
+
+func TestQueueOnlyAdjacentReviewedWindowCloses(t *testing.T) {
+	d := &publicDesktop{publicClient: &publicClient{
+		views: map[string]M{
+			"s":     {"windows": []any{M{"window_id": "a"}, M{"window_id": "b"}}},
+			"other": {"windows": []any{M{"window_id": "c"}}},
+		},
+		attached: map[string]bool{"s": true, "other": true},
+	}}
+	p := M{"window_id": "b", "undoable_for_secs": 30, "keep_session": true}
+	pending := map[string]pendingWrite{"first": {closing: "s"}}
+	for _, writes := range []map[string]pendingWrite{nil, pending} {
+		args := d.queuedTabClose(p, writes)
+		if str(args, "session_id") != "s" || str(args, "window_id") != "b" ||
+			args["undoable_for_secs"] != 30 || len(args) != 3 {
+			t.Fatal("incorrect window close request", args)
+		}
+	}
+	for _, skip := range []M{
+		{"window_id": "c", "undoable_for_secs": 30},
+		{"window_id": "a", "session_id": "other", "undoable_for_secs": 30},
+		{"window_id": "b", "last_tab_blocks": []any{"pane"}, "undoable_for_secs": 30},
+		{"window_id": "gone", "undoable_for_secs": 30},
+		{"window_id": "a", "undoable": true},
+		{"session_id": "s", "undoable_for_secs": 30},
+	} {
+		if d.queuedTabClose(skip, pending) != nil {
+			t.Fatal("close crossed the wrong boundary", skip)
+		}
+	}
+	if canDispatchSelection(pending) || canPassDivider("split", pending) ||
+		canPassWrites("client.undo_close", nil, false, pending) || canPassWrites("block.method", nil, true, pending) {
+		t.Fatal("a later request passed a pending close")
+	}
+	if d.queuedTabClose(p, map[string]pendingWrite{"resize": {ordered: true}}) != nil {
+		t.Fatal("a close passed a pending resize")
+	}
+}

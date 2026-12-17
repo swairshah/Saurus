@@ -1660,6 +1660,11 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 		case <-awaitingMount:
 			awaitingMount = nil
 		case <-stalled:
+			for _, w := range writes {
+				if w.closing != "" {
+					return fmt.Errorf("tab close timed out")
+				}
+			}
 			return fmt.Errorf("terminal input timed out")
 		case notice := <-d.notices:
 			if err := enc.Encode(notice); err != nil {
@@ -1679,6 +1684,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				m["id"] = original
 				if write, ok := writes[id]; ok {
 					delete(writes, id)
+					if write.closing != "" && m["error"] == nil {
+						d.signal()
+					}
 					if len(writes) == 0 {
 						barrier, stalled = false, nil
 					} else {
@@ -1867,6 +1875,23 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				deferred <- msg
 				holdSelection = true
 				continue
+			}
+			if method == "session.close_window" && p["last_tab_blocks"] == nil {
+				if err := finishRefresh(); err != nil {
+					return err
+				}
+				if args := d.queuedTabClose(p, writes); args != nil {
+					id, err := d.sendControl("desktop:", method, args)
+					if err != nil {
+						return err
+					}
+					pending[id] = msg["id"]
+					writes[id] = pendingWrite{closing: str(args, "session_id")}
+					if stalled == nil {
+						stalled = time.After(12 * time.Second)
+					}
+					continue
+				}
 			}
 			if method == "session.resize_pane" && d.streams[bid] != nil &&
 				(refreshed == nil || published != nil) && canPassDivider(str(p, "split_id"), writes) {
