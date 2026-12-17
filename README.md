@@ -692,7 +692,9 @@ When you leave a session on Rex Server, Saurus closes its terminal streams and k
 
 If an image upload finishes after you switch sessions, Saurus sends the path to the original pane. It can refresh that pane without waiting for you to switch back. Saurus Server sends a single notice when a hidden session produces new output. On return, Saurus applies short updates in order or requests a fresh screen for larger updates and changed terminal sizes. Sending input directly to a hidden pane lets its view receive short echoes immediately. Older servers may continue streaming output.
 
-On Rex Server, Saurus prepares one paused pane per host when a job reports completion. This lets you see the last line as soon as you switch back if the snapshot is ready. Saurus waits for selection to download histories longer than 4,096 screen rows or of unknown length. If the job starts streaming again, Saurus buffers up to 8 KiB of additional output before discarding the preview. A later visit then gets a fresh screen.
+When a job reports completion on Saurus Server or Rex Server, the Mac can prepare one paused pane per host. If the screen is ready, you see it as soon as you switch back. Hidden panes stay idle while the preview waits. The server can still send a late shell prompt or replace the screen if the terminal size changed.
+
+Saurus waits for selection to download histories longer than 4,096 screen rows or of unknown length. Saurus Server also skips previews larger than 256 KiB. If the job starts streaming again, 8 KiB of new output invalidates the preview. A later visit then gets a fresh screen.
 
 Each window keeps up to 48 background panes on its selected host. Saurus releases older views as it reaches the limit and clears background views when macOS reports memory pressure. Switching hosts or disconnecting releases the previous host’s views and size requests. The processes continue running on the server.
 
