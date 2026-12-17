@@ -35,8 +35,8 @@ def check():
             assert [sessions(saurus), sessions(rex)] == original
 
         original = [sessions(saurus), sessions(rex)]
-        # Change only the temporary app's preference while its first client
-        # is alive, then relaunch the same bundle without a command-line choice.
+        # Change only the temporary app's preference while each client is
+        # alive. Reopen the same bundle without a command-line choice.
         with ExitStack() as cleanup:
             with desktop(saurus, False, local_choice="") as client:
                 connected(saurus, client)
@@ -50,7 +50,13 @@ def check():
                 connected(saurus, client)
             with desktop(saurus, False, local_choice="", reuse=True, client_server=rex) as client:
                 connected(rex, client)
-            print("Saved Rex while connected to Saurus. Relaunch selected Rex and kept both sessions.")
+                print("Saved Rex while connected to Saurus. Relaunch selected Rex and kept both sessions.")
+                subprocess.run(["/usr/bin/defaults", "write", domain, "localServerChoice",
+                                "-string", "saurus"], check=True)
+                connected(rex, client)
+            with desktop(saurus, False, local_choice="", reuse=True) as client:
+                connected(saurus, client)
+                print("Saved Saurus while connected to Rex. Relaunch returned to Saurus and kept both sessions.")
 
         for choice, expected in (("automatic", rex), ("rex", rex),
                                  ("saurus", saurus), ("automatic", saurus)):
