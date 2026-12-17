@@ -531,6 +531,22 @@ The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./
 
 To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to test both shortcut layouts and the command palette. Add `SAURUS_TEST_REXD_LEGACY=1` to test the compatibility wrapper. See the [test coverage and limits](docs/PARITY.md).
 
+### Built-in service panes
+
+Lua can put a file transfer, audio device or tunnel in a tab or split. This action body opens a speaker pane in the selected session.
+
+```lua
+local tab = assert(rex.session.new_window {
+    layout = rex.layout.block { flavor = "com.superlogical.audio.speaker", label = "Speaker" },
+    focus = true
+})
+return tab.block_ids[1]
+```
+
+On the Mac, choose **status** and click **Run** to check the device. Opening the pane alone sends no audio. The other built-in flavors are `com.superlogical.audio.microphone`, `com.superlogical.fs.fs`, `com.superlogical.tunnel.listen` and `com.superlogical.tunnel.dial`. Tunnel panes expose **info**. File transfers use a separate data connection for the file contents.
+
+When session restoration is enabled, Saurus Server restores audio panes, dial endpoints, Unix socket listeners and loopback listeners. File transfer panes disappear on restart. Public listeners and SSH agent routes require a new request. A listener that cannot bind its address is skipped. Restored panes keep their IDs and await a new owner.
+
 ### Executable block plugins
 
 The [counter example](examples/counter.go) implements a standalone block with `value`, `add` and `stats` methods. Try it without touching your running server or config by running `python3 scripts/check_plugins.py` after a build. The check creates disposable servers and also runs against the installed Rex helper when available.
