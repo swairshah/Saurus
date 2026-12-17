@@ -132,3 +132,104 @@ func TestPublicDirectoryRefresh(t *testing.T) {
 	}
 	refresh(nil, all)
 }
+
+func TestPublicPrimaryHostDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint string
+		request, track bool
+	}{
+		{"local Rex", "unix:///tmp/primary.sock", true, true},
+		{"secondary socket", "unix:///tmp/secondary.sock", false, false},
+		{"network", "https://studio.example.com", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, peer := testSocketPair(t, "rex.control.v1")
+			d := &publicDesktop{publicClient: publicConnection(conn, tc.endpoint)}
+			changed := wireEvent("hosts_changed", M{"hash": "changed"})
+			key := id("host")
+			entries := M{"hosts": []M{
+				{"label": "missing ID", "endpoints": []string{"ssh://missing"}},
+				{"id": id("host"), "label": "broken", "endpoints": []string{}},
+				{"id": key, "label": "Studio", "endpoints": []string{"ssh://office", "/tmp/studio.sock"}, "icon": "macmini"},
+			}}
+			done := make(chan error, 1)
+			run := func(startup bool, payload, failure M) {
+				t.Helper()
+				go func() {
+					var err error
+					if startup {
+						_, err = d.subscribe(M{"local_hosts": tc.request})
+					} else {
+						_, err = d.snapshot(false, nil)
+					}
+					done <- err
+				}()
+				// Require the initial directory alongside the other startup
+				// calls, even before a single reply has arrived.
+				var methods []string
+				if startup {
+					methods = []string{"session.bootstrap", "client.keymap"}
+				}
+				if tc.track && (startup || payload != nil || failure != nil) {
+					methods = append(methods, "hosts.list")
+				}
+				var replies []M
+				for _, method := range methods {
+					var req M
+					if err := peer.ReadJSON(&req); err != nil || req["method"] != method {
+						t.Fatalf("expected %s, got %v (%v)", method, req, err)
+					}
+					reply := M{"type": "response", "id": req["id"], "payload": M{}}
+					switch method {
+					case "session.bootstrap":
+						reply["payload"] = M{"client_id": "me", "attach_all": M{"sessions": []M{}}}
+					case "hosts.list":
+						reply["payload"], reply["error"] = payload, failure
+						if failure != nil {
+							// A second update during the list request must survive it.
+							d.event(changed)
+						}
+					}
+					replies = append(replies, reply)
+				}
+				for _, reply := range replies {
+					if err := peer.WriteJSON(reply); err != nil {
+						t.Fatal(err)
+					}
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("unexpected extra round trip")
+				}
+			}
+			run(true, entries, nil)
+			if !tc.track {
+				d.event(changed)
+				if len(d.hosts) != 0 || len(d.changed) != 0 || d.refreshHosts {
+					t.Fatal("followed a secondary directory")
+				}
+				return
+			}
+			if len(d.hosts) != 1 || d.hosts[0]["host_id"] != key || d.hosts[0]["address"] != "ssh://office" ||
+				obj(d.hosts[0], "record")["icon"] != "macmini" ||
+				!slices.Equal(d.hosts[0]["endpoints"].([]string), []string{"ssh://office", "/tmp/studio.sock"}) {
+				t.Fatal(d.hosts)
+			}
+			run(false, nil, nil)
+			d.event(changed)
+			d.event(changed)
+			run(false, nil, M{"code": "not_supported"})
+			if len(d.hosts) != 1 {
+				t.Fatal("lost saved hosts on a failed refresh or an unrelated snapshot")
+			}
+			run(false, M{"hosts": []M{}}, nil)
+			if d.hosts == nil || len(d.hosts) != 0 {
+				t.Fatal("did not apply the final empty list")
+			}
+		})
+	}
+}

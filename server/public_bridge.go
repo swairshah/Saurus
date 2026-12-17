@@ -22,6 +22,7 @@ import (
 type publicDesktop struct {
 	*publicClient
 	config         M
+	hosts          []M
 	keymapParams   M
 	orderedWrites  bool
 	orderedParts   bool
@@ -325,11 +326,28 @@ func bootstrapTicket(reply M, sid, bid string) *controlQuery {
 	return nil
 }
 
+func (d *publicDesktop) readHosts(q *controlQuery) {
+	// An older server can reject this optional method. Keep the last
+	// directory on a failed refresh. An empty array really removes all hosts.
+	if q == nil || q.err != nil || list(q.result, "hosts") == nil {
+		return
+	}
+	rows := []M{}
+	for _, row := range asMaps(q.result, "hosts") {
+		if record, err := validatedHost(row); err == nil && validHostID(str(record, "id")) {
+			rows = append(rows, desktopHost(record))
+		}
+	}
+	d.hosts = rows
+}
+
 func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	d.mu.Lock()
 	update, dirty, changed := d.refreshList, d.revisions, d.metadata
 	refreshKeys := d.refreshKeys
 	d.refreshKeys = false
+	refreshHosts := d.refreshHosts
+	d.refreshHosts = false
 	reloadViews := force || d.reloadViews
 	newSessions := d.createdIDs
 	d.createdIDs = nil
@@ -366,6 +384,10 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	var keys *controlQuery
 	if refreshKeys && d.keymapParams != nil {
 		keys = views.add("client.keymap", d.keymapParams)
+	}
+	var hosts *controlQuery
+	if refreshHosts {
+		hosts = views.add("hosts.list", M{})
 	}
 	queries := map[string]*controlQuery{}
 	early := map[string]paneInspection{}
@@ -519,6 +541,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	if keys != nil && keys.err == nil {
 		d.config = publicKeyConfig(keys.result, d.keymapParams)
 	}
+	d.readHosts(hosts)
 	sessions := []M{}
 	blocks := map[string]M{}
 	inspections := map[string]paneInspection{}
@@ -631,7 +654,7 @@ func (d *publicDesktop) snapshot(force bool, initial M) (M, error) {
 	result := M{
 		"type": "state", "public_bridge": true, "live_programs": true, "sizes_on_watch": true, "prepare_tab": true,
 		"terminal_notifications": true,
-		"state":                  M{"sessions": sessions, "active_session_id": d.active, "hosts": []M{}}, "config": d.config,
+		"state":                  M{"sessions": sessions, "active_session_id": d.active, "hosts": d.hosts}, "config": d.config,
 	}
 	if exits := d.prunePanes(blocks); len(exits) != 0 {
 		result["successful_exits"] = exits
@@ -787,7 +810,12 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
 	d.startupTabs = startupTickets{}
+	// Only the Mac's primary local socket supplies its saved host list.
+	// Never follow directories advertised by secondary or network servers.
+	trackHosts := flag(p, "local_hosts", false) && socketEndpoint(d.endpoint)
+	d.hosts = []M{}
 	d.mu.Lock()
+	d.trackHosts, d.refreshHosts = trackHosts, false
 	d.work = make(map[string]workReport)
 	d.notices = nil
 	if flag(p, "terminal_notifications", false) {
@@ -845,6 +873,10 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	}
 	d.keymapParams = params
 	keys := batch.add("client.keymap", params)
+	var hosts *controlQuery
+	if trackHosts {
+		hosts = batch.add("hosts.list", M{})
+	}
 	if err := d.exchange(batch, 12*time.Second); err != nil {
 		return nil, err
 	}
@@ -860,6 +892,7 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	if keys.err == nil {
 		d.readActions(keys.result)
 	}
+	d.readHosts(hosts)
 	initial := attached.result
 	if attached.err != nil {
 		// Older public servers only support separate directory and view requests.

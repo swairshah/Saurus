@@ -198,10 +198,15 @@ func (d *Server) rebuildHosts() {
 		return strings.Compare(strings.ToLower(str(a, "label")), strings.ToLower(str(c, "label")))
 	})
 	for _, v := range b.rows {
-		addresses := hostAddresses(v)
-		b.desktop = append(b.desktop, M{"host_id": v["id"], "label": v["label"], "address": addresses[0], "endpoints": addresses, "record": v})
+		b.desktop = append(b.desktop, desktopHost(v))
 	}
 	b.hash = fmt.Sprintf("%x", sha256.Sum256(encoded(b.rows)))
+}
+
+// Both the native overlay and a public hosts.list reply use validated records.
+func desktopHost(record M) M {
+	addresses := hostAddresses(record)
+	return M{"host_id": record["id"], "label": record["label"], "address": addresses[0], "endpoints": addresses, "record": record}
 }
 
 const maxHostFile = 1 << 20

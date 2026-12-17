@@ -30,19 +30,21 @@ type publicClient struct {
 	attached       map[string]bool
 	views          map[string]M
 	// Events are coalesced by session, not discarded during reconciliation.
-	mu          sync.Mutex
-	revisions   map[string]bool
-	createdIDs  map[string]bool
-	closedIDs   map[string]bool
-	refreshList bool
-	refreshKeys bool
-	reloadViews bool
-	metadata    map[string]bool
-	foregrounds map[string]foregroundChange
-	work        map[string]workReport
-	exits       map[string]M
-	exitOrder   []string
-	script      *Runtime
+	mu           sync.Mutex
+	revisions    map[string]bool
+	createdIDs   map[string]bool
+	closedIDs    map[string]bool
+	refreshList  bool
+	refreshKeys  bool
+	trackHosts   bool
+	refreshHosts bool
+	reloadViews  bool
+	metadata     map[string]bool
+	foregrounds  map[string]foregroundChange
+	work         map[string]workReport
+	exits        map[string]M
+	exitOrder    []string
+	script       *Runtime
 
 	legacyActionCaller string
 }
@@ -127,6 +129,11 @@ func (r *publicClient) event(e M) {
 		}
 	}
 	switch name {
+	case "hosts_changed":
+		if !r.trackHosts || sessionEvent {
+			return
+		}
+		r.refreshHosts = true
 	case "keymap_changed":
 		r.refreshKeys = true
 	case "session_created":
