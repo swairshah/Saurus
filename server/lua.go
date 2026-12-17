@@ -314,6 +314,11 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 		panic(e)
 	}
 	api := r.api.RawGetString("rex").(*lua.LTable)
+	layout := api.RawGetString("layout").(*lua.LTable)
+	layout.RawSetString("block", L.NewFunction(luaLayoutBlock))
+	for _, direction := range []string{"horizontal", "vertical"} {
+		layout.RawSetString(direction, L.NewFunction(luaLayoutSplit(direction)))
+	}
 	if kind == clientRuntime {
 		for _, name := range []string{"args", "exec", "ui", "plugin"} {
 			api.RawSetString(name, lua.LNil)

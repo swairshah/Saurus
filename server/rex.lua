@@ -468,10 +468,6 @@ local function blocks(server)
   end})
 end
 rex.block=blocks()
-function rex.layout.block(spec) return {block=spec} end
-for _,direction in ipairs({"horizontal","vertical"}) do
-  rex.layout[direction]=function(r,a,b)return {split={direction=direction,ratio=r,before=a,after=b}} end
-end
 function rex.host(h)
   loadOnly("host")
   local host=_declare_host(h,source())

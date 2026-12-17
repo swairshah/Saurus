@@ -11,6 +11,32 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// Validate the constructor arguments at the caller's Lua source line.
+// Layout nodes still refer to the original tables until the session RPC.
+func luaLayoutBlock(L *lua.LState) int {
+	spec := L.CheckTable(1)
+	node := L.NewTable()
+	node.RawSetString("block", spec)
+	L.Push(node)
+	return 1
+}
+
+func luaLayoutSplit(direction string) lua.LGFunction {
+	return func(L *lua.LState) int {
+		ratio := L.CheckNumber(1)
+		before, after := L.CheckTable(2), L.CheckTable(3)
+		split := L.NewTable()
+		split.RawSetString("direction", lua.LString(direction))
+		split.RawSetString("ratio", ratio)
+		split.RawSetString("before", before)
+		split.RawSetString("after", after)
+		node := L.NewTable()
+		node.RawSetString("split", split)
+		L.Push(node)
+		return 1
+	}
+}
+
 // rex.json.encode returns nil and an error on conversion failures. Other
 // API calls turn the same conversion failures into Lua errors.
 func encodeLua(L *lua.LState) (n int) {
