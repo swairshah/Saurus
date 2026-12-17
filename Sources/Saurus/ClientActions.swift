@@ -81,17 +81,18 @@ enum ClientActions {
     case "client.setting.terminal.advanced_fonts.character_spacing":
       return spacing(a.text("value")) != nil
     case "client.setting.terminal.typography.font": return !a.text("value").isEmpty
-    case "client.setting.terminal.typography.size": return fontSize(22, a) != nil
+    case "client.setting.terminal.typography.size": return fontSize(TerminalTypography.defaultSize, a) != nil
     default: return true
     }
   }
   static func fontSize(_ current: Double, _ a: Object) -> Double? {
-    var result = a["reset"] as? Bool == true ? 22.0 : number(a, "value")
+    var result = a["reset"] as? Bool == true ? TerminalTypography.defaultSize : number(a, "value")
     for key in ["increase", "decrease"] where a[key] != nil {
-      guard let n = integer(a, key), n >= 0 else { return nil }
-      result = (result ?? current) + Double(n) * (key == "increase" ? 1 : -1)
+      guard let n = integer(a, key) else { return nil }
+      let amount = Double(n) * TerminalTypography.sizeStep
+      result = (result ?? current) + (key == "increase" ? amount : -amount)
     }
-    return result.map { min(72, max(7, $0)) }
+    return result.map(TerminalTypography.size)
   }
   static func tabIndex(_ requested: Int, count: Int) -> Int? {
     if count > 0 && requested == -1 { return count - 1 }

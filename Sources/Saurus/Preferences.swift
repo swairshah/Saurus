@@ -33,6 +33,15 @@ struct Preference: Identifiable {
   }
   var toggle: Bool { ["true", "false"].contains(initial) }
   var action: String { "client.setting." + id }
+  // These settings accept fractional values or use a non-unit step.
+  var numericStep: Double? {
+    switch id {
+    case CursorStroke.key: return CursorStroke.step
+    case CursorTiming.key: return Double(CursorTiming.step)
+    case TerminalTypography.heightKey: return 1
+    default: return nil
+    }
+  }
 
   func choiceTitle(_ value: String) -> String {
     if id == AppearanceMode.key, let mode = AppearanceMode(rawValue: value) { return mode.title }
@@ -198,7 +207,7 @@ let preferences = [
   Preference("notifications.activity.sound_volume", "Volume (%)", "50", [], 0...100),
   Preference("notifications.activity.system_notifications", "Show system notifications", "false"),
   Preference("notifications.macos.terminal_notifications", "Show terminal notifications", "false"),
-  Preference("terminal.typography.line_height", "Line height (%)", "0", [], -20...60),
+  Preference(TerminalTypography.heightKey, "Line height (%)", "0", [], TerminalTypography.heights),
   Preference("terminal.advanced_fonts.character_spacing", "Character spacing", "0", [], -3...10),
   Preference("terminal.advanced_fonts.ligatures", "Use ligatures", "true"),
   Preference("terminal.advanced_fonts.synthesize", "Synthesize missing styles", "true"),
@@ -344,6 +353,8 @@ extension Workspace {
     let key = item.id
     var value = key == "general.client.label" ? Self.clientLabelText(input) : input
     switch key {
+    case TerminalTypography.heightKey:
+      value = TerminalTypography.height(input)
     case CursorStroke.key:
       value = CursorStroke.text(CursorStroke.width(input))
     case CursorTiming.key:
@@ -402,7 +413,7 @@ extension Workspace {
       setPreference(item, ["true", "false"].contains(value) ? value : String(current != "true"))
       return
     }
-    if item.limits != nil || item.id == CursorStroke.key {
+    if item.limits != nil || item.numericStep != nil {
       if item.id == SidebarGrid.key && args["reset"] as? Bool == true {
         setPreference(item, "")
         return
@@ -412,8 +423,7 @@ extension Workspace {
         input(item.title, value: current) { self.change(item, ["value": $0]) }
         return
       }
-      if item.id == CursorStroke.key || item.id == CursorTiming.key {
-        let step = item.id == CursorStroke.key ? CursorStroke.step : Double(CursorTiming.step)
+      if let step = item.numericStep {
         let start = Double(value) ?? Double(current) ?? 0
         let delta = (ClientActions.number(args, "increase") ?? 0)
           - (ClientActions.number(args, "decrease") ?? 0)
@@ -457,6 +467,8 @@ struct PreferenceRow: View {
     let value = Binding<String>(get: { ws.option(item.id) }, set: { ws.setPreference(item, $0) })
     if CursorControl.supports(item.id) {
       LabeledContent(item.title) { CursorControl(ws: ws, item: item) }
+    } else if item.id == TerminalTypography.heightKey {
+      LabeledContent(item.title) { LineHeightControl(ws: ws) }
     } else if item.toggle {
       Toggle(
         item.title,

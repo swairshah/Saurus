@@ -225,7 +225,7 @@ final class Workspace: ObservableObject {
     pendingTarget = target
     host = local
     hosts = [local]
-    if size == 0 { size = 22 }
+    if size == 0 { size = TerminalTypography.defaultSize }
     if horizontal { sidebar = false }
     dark = appearanceMode.isDark(in: NSApp?.effectiveAppearance)
     NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)

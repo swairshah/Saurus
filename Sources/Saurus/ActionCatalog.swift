@@ -73,7 +73,6 @@ extension ClientActions {
 
     static func setting(_ item: Preference) -> Self {
       switch item.id {
-      case CursorStroke.key: return .numeric
       case "terminal.colors.contrast": return .toggle
       case "terminal.advanced_fonts.character_spacing": return .string
       case "interface.toolbar.layout": return Self(["value": .choice(["above", "left", "right"])])
@@ -84,7 +83,7 @@ extension ClientActions {
         return Self(["value": .choice(["fade", "move", "off"])])
       default:
         if item.toggle { return .toggle }
-        if item.limits != nil { return .numeric }
+        if item.limits != nil || item.numericStep != nil { return .numeric }
         if !item.options.isEmpty { return Self(["value": .choice(item.options)]) }
         return .string
       }

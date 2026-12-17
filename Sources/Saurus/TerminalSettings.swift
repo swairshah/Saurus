@@ -363,6 +363,24 @@ private struct SelectionSample: View {
   }
 }
 
+struct LineHeightControl: View {
+  @ObservedObject var ws: Workspace
+
+  var body: some View {
+    let height = Binding<Double>(
+      get: { ws.metric(TerminalTypography.heightKey) },
+      set: { n in ws.perform("client.setting.terminal.typography.line_height", ["value": n]) })
+    let limits = TerminalTypography.heights
+    HStack(spacing: 4) {
+      TextField("Line height", value: height, format: .number)
+        .textFieldStyle(.roundedBorder).frame(width: 53)
+      Stepper("Line height", value: height, in: Double(limits.lowerBound)...Double(limits.upperBound))
+        .labelsHidden()
+      Text("%").foregroundStyle(.secondary)
+    }
+  }
+}
+
 private struct FontSettings: View {
   @ObservedObject var ws: Workspace
   @State private var showing = false
@@ -370,11 +388,6 @@ private struct FontSettings: View {
     Binding(
       get: { ws.typeface.style },
       set: { p in ws.perform("client.setting.terminal.typography.style", ["value": p]) })
-  }
-  private var height: Binding<Int> {
-    Binding(
-      get: { Int(ws.metric("terminal.typography.line_height")) },
-      set: { n in ws.perform("client.setting.terminal.typography.line_height", ["value": n]) })
   }
   private var preview: some View {
     let theme = ws.definition(dark: ws.dark)
@@ -393,7 +406,7 @@ private struct FontSettings: View {
       if !bold && styles.italic { return baseFont.italic() }
       return baseFont
     }
-    let spacing = ws.size * Double(height.wrappedValue) / 100
+    let spacing = ws.size * ws.metric(TerminalTypography.heightKey) / 100
     return GeometryReader { g in
       VStack(alignment: .leading, spacing: spacing) {
         HStack(spacing: 0) {
@@ -450,13 +463,11 @@ private struct FontSettings: View {
         VStack(alignment: .leading, spacing: 7) {
           Text("Font size").foregroundStyle(.secondary)
           HStack(spacing: 4) {
-            TextField(
-              "Font size",
-              value: Binding(get: { Int(ws.size) }, set: { ws.size = Double(min(72, max(7, $0))) }),
-              format: .number
-            )
-            .textFieldStyle(.roundedBorder).frame(width: 52)
-            Stepper("Font size", value: $ws.size, in: 7...72).labelsHidden()
+            let points = Binding(get: { ws.size }, set: { ws.size = TerminalTypography.size($0) })
+            TextField("Font size", value: points, format: .number)
+              .textFieldStyle(.roundedBorder).frame(width: 52)
+            Stepper("Font size", value: points, in: TerminalTypography.sizes, step: TerminalTypography.sizeStep)
+              .labelsHidden()
             Text("pt").foregroundStyle(.secondary)
           }
         }
@@ -484,12 +495,7 @@ private struct FontSettings: View {
         Divider().frame(height: 49)
         VStack(alignment: .leading, spacing: 7) {
           Text("Line height").foregroundStyle(.secondary)
-          HStack(spacing: 4) {
-            TextField("Line height", value: height, format: .number).textFieldStyle(.roundedBorder)
-              .frame(width: 53)
-            Stepper("Line height", value: height, in: -20...60).labelsHidden()
-            Text("%").foregroundStyle(.secondary)
-          }
+          LineHeightControl(ws: ws)
         }
       }.font(.system(size: 12.5)).frame(height: 66)
       preview

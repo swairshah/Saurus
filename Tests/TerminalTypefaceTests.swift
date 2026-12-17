@@ -15,6 +15,35 @@ private func saveTypographyDefaults() -> () -> Void {
   }
 }
 
+@Test @MainActor func terminalTypographyDefaultsAndAdjustments() throws {
+  _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
+  for key in ["font", "fontSize", "preferences"] {
+    UserDefaults.standard.removeObject(forKey: key)
+  }
+  let ws = Workspace()
+  #expect(ws.size == 12 && ws.font == "Menlo")
+  let size = "client.setting.terminal.typography.size"
+  let height = "client.setting.terminal.typography.line_height"
+  ws.perform(size, ["value": 13.75])
+  ws.perform(size, ["increase": 2])
+  ws.perform(height, ["value": 1.75])
+  ws.perform(height, ["decrease": 2])
+  #expect(ws.size == 14.75 && ws.metric(TerminalTypography.heightKey) == -0.25)
+  #expect(ws.controller.lastConfigurationIssue == nil)
+  #expect(ws.controller.renderedConfig.contains("adjust-cell-height = -0.25%"))
+  let restored = Workspace()
+  #expect(restored.size == 14.75 && restored.metric(TerminalTypography.heightKey) == -0.25)
+  ws.perform(height, ["value": 999])
+  #expect(ws.metric(TerminalTypography.heightKey) == 100)
+  ws.perform(height, ["value": -99])
+  #expect(ws.metric(TerminalTypography.heightKey) == -25)
+  ws.perform(height, ["reset": true])
+  ws.perform(size, ["reset": true])
+  #expect(ws.size == 12 && ws.option(TerminalTypography.heightKey) == "0")
+}
+
 @Test @MainActor func variableTerminalWeight() throws {
   _ = NSApplication.shared
   let restore = saveTypographyDefaults()

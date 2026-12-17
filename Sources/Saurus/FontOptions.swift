@@ -1,12 +1,26 @@
 import AppKit
 import SwiftUI
 
+enum TerminalTypography {
+  static let defaultSize = 12.0
+  static let sizes = 8.0...64.0
+  static let sizeStep = 0.5
+  static let heightKey = "terminal.typography.line_height"
+  static let heights = -25...100
+
+  static func size(_ points: Double) -> Double {
+    min(sizes.upperBound, max(sizes.lowerBound, points))
+  }
+
+  static func height(_ raw: String) -> String {
+    guard let number = Double(raw), number.isFinite else { return "0" }
+    let n = min(Double(heights.upperBound), max(Double(heights.lowerBound), number))
+    return n.rounded() == n ? String(Int(n)) : String(n)
+  }
+}
+
 extension Workspace {
-  static let preferredTerminalFont: String = {
-    let available = NSFontManager.shared.availableFontFamilies
-    return ["IosevkaTerm Nerd Font Mono", "Iosevka Slab", "Menlo"].first(where: available.contains)
-      ?? "Menlo"
-  }()
+  static let preferredTerminalFont = "Menlo"
   var typeface: TerminalTypeface {
     TerminalTypeface(family: font, style: option("terminal.typography.style"), size: size, prefs: prefs)
   }

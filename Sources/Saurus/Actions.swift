@@ -797,7 +797,8 @@ extension Workspace {
     case "client.scroll.page_up", "client.scroll.page_down": binding("scroll_" + dir)
     case "client.scroll.lines": binding("scroll_page_lines:" + String(a["count"] as? Int ?? 1))
     case "client.font.increase", "client.font.decrease", "client.font.reset":
-      size = dir == "reset" ? 22 : min(72, max(7, size + (dir == "increase" ? 1 : -1)))
+      size = dir == "reset" ? TerminalTypography.defaultSize
+        : TerminalTypography.size(size + (dir == "increase" ? 1 : -1))
       commitAppearance()
     case "client.sidebar.toggle": showSidebar(!sidebar)
     case "client.list.next", "client.list.previous":
