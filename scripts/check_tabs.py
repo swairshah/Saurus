@@ -36,8 +36,8 @@ def check():
         assert not result.returncode and "desktopTabShortcuts() passed" in result.stdout
 
 
-def pipelined():
-    with endpoint(SAURUS) as lab:
+def pipelined(server):
+    with endpoint(server) as lab:
         lab("new","order","--shell=none","--","/bin/cat")
         sid = json.loads(lab("ls","--json"))["sessions"][0]["session_id"]
         block = json.loads(lab("block","ls","--json"))["blocks"][0]
@@ -55,7 +55,7 @@ def pipelined():
                 api.finish(closed)
                 assert api.finish(undo)["block_id"] == bid
         assert pid() == before
-        print("100 pipelined close and undo pairs kept the original shell process.")
+        print(f"{Path(server).name}: 100 pipelined close and undo pairs kept the original shell process.")
 
 
 def whole_session_range(server, rtt=0):
@@ -87,8 +87,8 @@ def whole_session_range(server, rtt=0):
 
 
 if __name__ == "__main__":
-    pipelined()
     check()
     for server in (SAURUS, REX):
+        pipelined(server)
         whole_session_range(server)
     whole_session_range(REX, .120)

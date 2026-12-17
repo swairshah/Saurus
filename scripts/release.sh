@@ -33,6 +33,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_history.py
   python3 scripts/check_audio.py
   python3 scripts/check_tabs.py
+  python3 scripts/check_reopen_input.py
   python3 scripts/check_reconnect.py
   python3 scripts/check_terminal_launch.py
   if python3 -c 'import websocket' 2>/dev/null; then

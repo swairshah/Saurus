@@ -241,6 +241,18 @@ With the fix, each frame stayed in place at release on both Rex Server and Sauru
 
 Previously, every tab waited for the preceding server reply. Saurus now sends adjacent closes in order on one connection. An undo or a final close that might remove the session waits for the preceding replies. After each trial, seven separate undo actions restored the tabs in reverse close order with their original process IDs. The small difference between the updated Saurus and Rex medians is below the polling interval.
 
+## Typing immediately after Undo Close
+
+The [reopen test](../scripts/check_reopen_input.py) used two tabs on Rex Server build 2441 with 120 ms of simulated round-trip delay. It sent `s` to the second tab, closed it, then sent `a` to the first. As soon as the Mac app acknowledged Undo Close, the test sent `b`. After restoration it sent `c`. Each terminal logged its input independently.
+
+| Mac app | First tab | Reopened tab |
+| --- | --- | --- |
+| Rex build 2441 | `a` | `sbc` |
+| Saurus at `2411828`, primary or saved host | `ab` | `sc` |
+| Saurus with the fix, primary or saved host | `a` | `sbc` |
+
+The earlier Saurus build accepted `b` while the first tab still had focus. Saurus now waits for the server to identify the restored pane and for Ghostty to attach its view. A later manual selection cancels the pending input. The test checks where the bytes arrived and whether the original process survived. It does not measure when the display showed the echo.
+
 ## Moving a selected group of tabs
 
 [The Mac workspace test](../scripts/check_remote_tab_moves.py) selected seven adjacent tabs out of nine, moved them in both directions, transferred them into a second session between two live terminals and moved them back. It then issued two opposite shortcuts without waiting for the first reply. The Mac immediately showed each new order. The measurements below include the wait for the server to confirm the layout, with 120 ms of simulated round-trip delay.
@@ -270,6 +282,7 @@ python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_remote_tab_close.py --reference
+python3 scripts/check_reopen_input.py --reference
 python3 scripts/check_remote_tab_moves.py
 python3 scripts/check_remote_tab_moves.py --large
 python3 scripts/check_floating.py

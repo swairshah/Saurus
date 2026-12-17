@@ -210,6 +210,8 @@ The [light](docs/screenshots/workspace-light.png) and [dark](docs/screenshots/wo
 
 Press ⇧⌘T to reopen the newest pane, tab or session closed in this window. **Settings → Interface → Undo Close** controls how long the server keeps closed processes alive. The default is 30 seconds. Choose **Off** or a duration up to 5 minutes. You can also run **Change Undo Close Time** in the command palette and enter seconds. Disconnecting releases those processes. If the process has expired, Saurus can reopen a single terminal tab with a fresh shell in its last known directory. It keeps up to 64 close records in window memory. That fallback never reruns the previous command or restores output.
 
+You can start typing as soon as you press ⇧⌘T. Saurus holds your keys until the restored terminal is ready, even if it’s on another host. Selecting a different tab before the restore finishes discards those pending keys.
+
 If another client on Rex Server closes and immediately restores a pane, tab or session you’re viewing, Saurus reconnects the display to the original shell. A hidden session keeps its saved terminal size and resumes output when you return.
 
 In **Settings → Interface → Quick Terminal**, record a global shortcut and choose This Mac or a configured host. **Customize quick terminal** selects a display, pin edge, width, height and toolbar behavior. Choose Custom to adjust pane style and transparency independently. Escape hides the panel. The server keeps its **Quick Terminal** session. The screen sharing switch requests that macOS exclude the panel. Some capture apps may still record it.
@@ -899,6 +901,8 @@ python3 scripts/reverse.py
 With Rex installed, `check_input.py` and `check_send_key.py` compare the bytes delivered to programs on disposable servers. To include the portable server, build it with `(cd server && CGO_ENABLED=0 go build -o ../.build/portable-cli .)` and set `SAURUS_PORTABLE="$PWD/.build/portable-cli"` for both checks.
 
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
+
+After `swift test` and `scripts/build.sh`, run `python3 scripts/check_reopen_input.py --reference` to compare typing immediately after ⇧⌘T in the two Mac apps. The test adds a 120 ms round trip and records the exact input and process IDs in temporary terminals.
 
 After `swift test` and `scripts/build.sh`, run `python3 scripts/check_sidebar_header.py` to test the sidebar buttons with a live terminal on each server. Run `python3 scripts/check_action_context.py` to compare the two Mac clients’ command responses in isolated profiles.
 
