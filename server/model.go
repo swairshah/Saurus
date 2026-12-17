@@ -843,6 +843,7 @@ func (d *Server) save() error {
 			b.Foreground = nil
 			b.Progress = nil
 			b.StatusTitle = ""
+			b.StatusUpdatedAt = ""
 			b.StatusApp = ""
 			b.StatusPID = 0
 			b.RecordCount = 0

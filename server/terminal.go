@@ -44,6 +44,7 @@ type Block struct {
 	StatusApp                       string `json:"app,omitempty"`
 	StatusPID                       int    `json:"status_pid,omitempty"`
 	StatusTitle                     string `json:"status_title,omitempty"`
+	StatusUpdatedAt                 string `json:"status_updated_at,omitempty"`
 	RecordCount                     int    `json:"status_count,omitempty"`
 	StatusRows                      []M    `json:"status_rows,omitempty"`
 	blobs                           []blob
@@ -380,6 +381,17 @@ func desktopStatusRows(records []M) []M {
 	return rows
 }
 
+// RFC 3339 strings with different offsets or fractional widths don't sort
+// chronologically. Compare only on equal priority, including on Rex hosts.
+func newerStatus(candidate, current string) bool {
+	if current == "" {
+		return candidate != ""
+	}
+	a, e1 := time.Parse(time.RFC3339Nano, candidate)
+	b, e2 := time.Parse(time.RFC3339Nano, current)
+	return e1 == nil && (e2 != nil || a.After(b))
+}
+
 func (b *Block) summarize() {
 	rank := map[string]int{"blocked": 5, "error": 4, "working": 3, "done": 2, "idle": 1}
 	b.State = ""
@@ -399,7 +411,7 @@ func (b *Block) summarize() {
 	}
 	newest := ""
 	for key, record := range b.records {
-		if s := str(record, "state"); rank[s] > rank[b.State] || (rank[s] == rank[b.State] && str(record, "updated_at") > newest) {
+		if s := str(record, "state"); rank[s] > rank[b.State] || (rank[s] == rank[b.State] && newerStatus(str(record, "updated_at"), newest)) {
 			newest = str(record, "updated_at")
 			b.StatusTitle = str(record, "title")
 			b.StatusApp = str(record, "app")
@@ -420,6 +432,7 @@ func (b *Block) summarize() {
 			b.Message = first(str(record, "msg"), str(record, "title"))
 		}
 	}
+	b.StatusUpdatedAt = newest
 }
 func (b *Block) prompt() []string {
 	var removed []string

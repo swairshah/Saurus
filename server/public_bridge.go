@@ -205,7 +205,7 @@ func (info paneInspection) details() M {
 		for _, rec := range records {
 			state := str(rec, "state")
 			order := map[string]int{"idle": 1, "done": 2, "working": 3, "running": 3, "blocked": 4, "error": 5}[state]
-			if order >= rank {
+			if order > rank || (order == rank && !newerStatus(str(primary, "updated_at"), str(rec, "updated_at"))) {
 				primary = rec
 				result["state"] = state
 				result["message"] = rec["msg"]
@@ -214,6 +214,9 @@ func (info paneInspection) details() M {
 				result["progress"] = rec["progress"]
 				rank = order
 			}
+		}
+		if updated := str(primary, "updated_at"); updated != "" {
+			result["status_updated_at"] = updated
 		}
 		if pid := num(obj(primary, "owner"), "pid", 0); pid > 0 {
 			result["status_pid"] = pid

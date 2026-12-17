@@ -78,8 +78,13 @@ func TestDesktopTaskRows(t *testing.T) {
 	b := f.d.blocks[id]
 	b.status("state=working:app=claude:title=UmV2aWV3")
 	b.status("id=tests:state=blocked:msg=YXBwcm92ZQ")
+	updated := str(b.records["tests"], "updated_at")
+	reported := b.StatusUpdatedAt
 	rows, summary := b.StatusRows, b.State
 	f.d.Unlock()
+	if updated == "" || reported != updated {
+		t.Fatal("missing timestamp for the blocked task", reported, updated)
+	}
 	if len(rows) != 2 || str(rows[0], "title") != "Review" || str(rows[1], "effective_app") != "claude" ||
 		str(rows[1], "msg") != "approve" || summary != "blocked" {
 		t.Fatal(rows, summary)
@@ -93,7 +98,8 @@ func TestDesktopTaskRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(stateDir(), "state.json"))
-	if err != nil || bytes.Contains(data, []byte("status_rows")) || bytes.Contains(data, []byte("approve")) {
+	if err != nil || bytes.Contains(data, []byte("status_rows")) || bytes.Contains(data, []byte("approve")) ||
+		bytes.Contains(data, []byte("status_updated_at")) {
 		t.Fatalf("task text persisted: %v", err)
 	}
 	f.d.Lock()
@@ -107,6 +113,27 @@ func TestDesktopTaskRows(t *testing.T) {
 	}
 	if len(b.StatusRows) != 8 || b.RecordCount != 10 || bytes.Contains(encoded(b.StatusRows), []byte("owner")) {
 		t.Fatal(b.StatusRows)
+	}
+}
+
+func TestDesktopStatusTime(t *testing.T) {
+	early := M{"id": "a", "state": "done", "title": "First", "updated_at": "2026-12-15T12:00:00Z"}
+	late := M{"id": "b", "state": "done", "title": "Second", "updated_at": "2026-12-15T12:00:00.000003Z"}
+	idle := M{"id": "c", "state": "idle", "updated_at": "2026-12-16T12:00:00Z"}
+	b := &Block{records: map[string]M{"a": early, "b": late, "c": idle}}
+	b.summarize()
+	if b.StatusTitle != "Second" || b.StatusUpdatedAt != late["updated_at"] {
+		t.Fatal("wrong native primary", b.StatusTitle, b.StatusUpdatedAt)
+	}
+	info := paneInspection{process: &controlQuery{}, title: &controlQuery{},
+		status: &controlQuery{result: M{"records": []any{late, early, idle}}}}
+	if got := info.details(); got["status_title"] != "Second" || got["status_updated_at"] != late["updated_at"] {
+		t.Fatal("wrong public primary", got)
+	}
+	clear(b.records)
+	b.summarize()
+	if b.StatusUpdatedAt != "" {
+		t.Fatal("stale activity timestamp")
 	}
 }
 
