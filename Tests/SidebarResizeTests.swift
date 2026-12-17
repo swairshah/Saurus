@@ -167,8 +167,10 @@ extension WorkspaceInteractionTests {
     win.alphaValue = 0
     win.isReleasedWhenClosed = false
     win.isExcludedFromWindowsMenu = true
-    let view = NSHostingView(rootView: DividerFixture(ws: ws, save: { _ in })
-      .ignoresSafeArea(.container, edges: .top))
+    // A key test window can still belong to a background process. Set
+    // appearance independently of which app has keyboard focus on this Mac.
+    let fixture = DividerFixture(ws: ws, save: { _ in }).ignoresSafeArea(.container, edges: .top)
+    let view = NSHostingView(rootView: fixture.environment(\.appearsActive, true))
     win.contentView = view
     WorkspaceChrome.configure(win, quick: false, compactCenter: nil)
     ws.window = win
@@ -192,7 +194,8 @@ extension WorkspaceInteractionTests {
         try await Task.sleep(for: .milliseconds(60))
       }
     }
-    func checkHeader(_ width: CGFloat, clickBadge: Bool = false) async throws {
+    func checkHeader(_ width: CGFloat, active: Bool = true, clickBadge: Bool = false) async throws {
+      view.rootView = fixture.environment(\.appearsActive, active)
       ws.width = width
       try await Task.sleep(for: .milliseconds(125))
       view.layoutSubtreeIfNeeded()
@@ -264,16 +267,18 @@ extension WorkspaceInteractionTests {
         x: Int((buttonX + 8) * CGFloat(pixels.pixelsWide) / width),
         y: Int((WorkspaceChrome.centerY - 4.5) * CGFloat(pixels.pixelsHigh) / area.height)
       )?.usingColorSpace(.sRGB))
-      #expect(dot.alphaComponent > 0.9 && dot.blueComponent > dot.redComponent + 0.08)
+      #expect(abs(dot.alphaComponent - (active ? 1 : 0.5)) < 0.05)
+      #expect(dot.blueComponent > dot.redComponent + 0.08)
       if let dir = ProcessInfo.processInfo.environment["SAURUS_HEADER_RENDER"] {
         let data = try #require(pixels.representation(using: .png, properties: [:]))
-        let file = clickBadge ? "header-restored.png" : "header-\(Int(width)).png"
+        let file = !active ? "header-inactive.png" : clickBadge ? "header-restored.png" : "header-\(Int(width)).png"
         try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
       }
     }
     try await checkHeader(167)
     try await checkHeader(222)
     try await checkHeader(480)
+    try await checkHeader(480, active: false)
     // A title-bar press in a background window must reach the command
     // itself, including the unread badge over the Activity button.
     for point in [

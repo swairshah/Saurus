@@ -193,6 +193,84 @@ private struct WindowChromeFixture: View {
   }
 }
 
+@Test @MainActor func backgroundWindowDimsOnlyNavigation() throws {
+  let ws = activityFixture()
+  ws.width = 240
+  ws.headers = true
+  ws.local.sessions = [activitySession(["", "", "", ""])]
+  let pane = Pane(ws: ws, block: try #require(ws.block), surface: nil, focused: true,
+                  layer: try #require(ws.tab?.layers.first), move: { _ in }, finish: {})
+  for dark in [true, false] {
+    ws.dark = dark
+    ws.theme = dark ? TerminalSchemes.defaultDark : TerminalSchemes.defaultLight
+    for horizontal in [false, true] {
+      ws.horizontal = horizontal
+      ws.sidebar = !horizontal
+      ws.prefs = [ToolbarLayout.key: horizontal ? "above" : "left",
+                  "interface.appearance.style": "classic", "interface.appearance.tint": "true",
+                  SidebarGrid.key: "13", "interface.tabs.count": "1"]
+      let content = VStack(spacing: 0) {
+        if horizontal { TopBar(ws: ws) }
+        WindowChromeFixture(ws: ws, pane: pane)
+      }.frame(width: 780, height: 236).background { ws.workspaceBackdrop }
+        .environment(\.colorScheme, dark ? .dark : .light)
+      let view = NSHostingView(rootView: content.environment(\.appearsActive, true))
+      view.frame = CGRect(origin: .zero, size: view.fittingSize)
+      func render(_ active: Bool) throws -> NSBitmapImageRep {
+        view.rootView = content.environment(\.appearsActive, active)
+        view.layoutSubtreeIfNeeded()
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        if let dir = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] {
+          let name = "navigation-\(ws.theme)-\(horizontal ? "above" : "left")-\(active).png"
+          try image.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+        }
+        return image
+      }
+      let front = try render(true)
+      let back = try render(false)
+      let restored = try render(true)
+      func pixel(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> [Int] {
+        let c = try #require(image.colorAt(x: x * image.pixelsWide / 780, y: y * image.pixelsHigh / 236)?
+          .usingColorSpace(.displayP3))
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) }
+      }
+      let strip = try pixel(back, 125, 4)
+      let expected = dark ? [10, 13, 18] : [249, 249, 249]
+      #expect(zip(strip, expected).allSatisfy { abs($0 - $1) <= 2 }, "\(ws.theme) \(strip)")
+      // Compare opacity in the bitmap's native blending space. Converting
+      // Generic RGB to Display P3 after blending changes the midpoint.
+      func contrast(_ image: NSBitmapImageRep, _ xs: Range<Int>, _ ys: Range<Int>) throws -> Int {
+        func green(_ x: Int, _ y: Int) throws -> Int {
+          let c = try #require(image.colorAt(x: x * image.pixelsWide / 780, y: y * image.pixelsHigh / 236))
+          return Int((c.greenComponent * 255).rounded())
+        }
+        let base = try green(125, 4)
+        var peak = 0
+        for y in ys {
+          for x in xs { peak = max(peak, abs(try green(x, y) - base)) }
+        }
+        return peak
+      }
+      let title = horizontal ? (182..<222, 13..<33) : (47..<85, 80..<101)
+      let button = horizontal ? (750..<779, 10..<36) : (200..<236, 12..<40)
+      for (x, y) in [title, button] {
+        let full = try contrast(front, x, y)
+        let dim = try contrast(back, x, y)
+        #expect(full > 85 && abs(dim * 2 - full) < 10, "\(ws.theme) \(x) \(full) → \(dim)")
+        #expect(try contrast(restored, x, y) == full)
+      }
+      let paneX = horizontal ? 42 : 274
+      let paneY = horizontal ? 61 : 15
+      let paneTitle = try contrast(front, paneX..<(paneX + 38), paneY..<(paneY + 20))
+      #expect(paneTitle > 100)
+      #expect(try contrast(back, paneX..<(paneX + 38), paneY..<(paneY + 20)) == paneTitle)
+      #expect(try pixel(front, 500, 160) == pixel(back, 500, 160))
+    }
+  }
+}
+
 @Test @MainActor func compactWindowControlPlacement() {
   let ws = Workspace()
   ws.prefs = ["interface.panes.density": "compact"]

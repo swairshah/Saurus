@@ -463,6 +463,17 @@ struct HorizontalTabs: View {
     }.frame(height: ws.tabHeight)
   }
 }
+// Keep the window backdrop, pane headers and terminal content at their own
+// opacities. Only the navigation controls fade when the window loses focus.
+struct NavigationOpacity: ViewModifier {
+  @Environment(\.appearsActive) private var active
+
+  func body(content: Content) -> some View {
+    // Blend overlapping layers (such as a badge and its backing) once.
+    content.compositingGroup().opacity(active ? 1 : 0.5)
+  }
+}
+
 struct TopBar: View {
   @ObservedObject var ws: Workspace
   var body: some View {
@@ -505,6 +516,7 @@ struct TopBar: View {
     }.padding(.trailing, ws.horizontal ? 3 : 0)
     .frame(height: ws.toolbarHeight)
     .background(WindowDragArea())
+    .modifier(NavigationOpacity())
   }
 }
 struct WindowDragArea: NSViewRepresentable {

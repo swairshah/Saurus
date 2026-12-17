@@ -379,13 +379,16 @@ struct Pane: View {
           ws.showSidebar(true)
         }
           .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+          .modifier(NavigationOpacity())
           .padding(.trailing, 9)
           .frame(
             width: max(0, WorkspaceChrome.toggleX + 6 - ws.sidebarExtent), alignment: .trailing
           )
           .clipped().contentShape(Rectangle())
           .allowsHitTesting(!ws.sidebar).accessibilityHidden(ws.sidebar)
-        if ws.showsHistoryButtons && !ws.sidebar { HistoryButtons(ws: ws) }
+        if ws.showsHistoryButtons && !ws.sidebar {
+          HistoryButtons(ws: ws).modifier(NavigationOpacity())
+        }
       }
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
         .frame(width: ws.sidebar ? 15 : 20)
@@ -443,6 +446,7 @@ struct Pane: View {
           ws.showSidebar(true)
         }
         .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
+        .modifier(NavigationOpacity())
       }
     }
     .foregroundStyle(ws.ink).padding(.horizontal, 7)

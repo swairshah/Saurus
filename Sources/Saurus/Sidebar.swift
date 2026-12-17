@@ -628,6 +628,7 @@ struct Sidebar: View {
           }
       }.padding(.horizontal, history ? 10 : 13).frame(height: SidebarGrid.footer)
     }.foregroundStyle(ws.ink)
+      .modifier(NavigationOpacity())
       .accessibilityElement(children: .contain).accessibilityLabel("Sidebar Tabs")
   }
   @ViewBuilder func hostSection(_ section: SidebarHosts.Section, separated: Bool) -> some View {
