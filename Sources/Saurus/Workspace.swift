@@ -541,9 +541,12 @@ final class Workspace: ObservableObject {
     case "output", "replay":
       let id = msg.text("block_id")
       h.discardPreview(block: id)
-      guard let surface = h.surfaces[id],
-        let bytes = Data(base64Encoded: msg.text("data"))
-      else { return }
+      guard let surface = h.surfaces[id] else { return }
+      if let buffered = surface.initialScreen?.append(msg) {
+        if !buffered { disconnected(h, "Terminal display could not finish resizing. Reconnecting…") }
+        return
+      }
+      guard let bytes = Data(base64Encoded: msg.text("data")) else { return }
       let replay = msg.text("type") == "replay"
       if !replay && !bytes.isEmpty && !h.watching.contains(id) { h.unseenOutput.insert(id) }
       let wasAlternate = surface.display.alternateScreen

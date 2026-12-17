@@ -261,7 +261,7 @@ struct Pane: View {
                 copy.resize(columns: Int(size.columns), rows: Int(size.rows))
                 ws.copyBuffer = copy
               }
-              ws.host.attached(block.id, surface)
+              ws.host.attached(block.id, surface, measured: size)
             }
           }
           .onReceive(surface.state.$isFocused) { v in if v && !focused { activate() } }

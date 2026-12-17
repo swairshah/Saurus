@@ -1,8 +1,73 @@
+import AppKit
 import Foundation
 import GhosttyTerminal
 import Testing
 
 @testable import Saurus
+
+@Test @MainActor func initialScreenKeepsReplayAndLiveBytesOnTheirOriginalPane() {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  let host = ws.local
+  host.workspace = ws
+  let first = Surface("pane", bridge: Bridge(""), controller: ws.controller)
+  first.preferences(ws)
+  host.surfaces["pane"] = first
+  func send(_ type: String, _ text: String) {
+    ws.receive(["type": type, "block_id": "pane", "data": Data(text.utf8).base64EncodedString()], host)
+  }
+  first.initialScreen = InitialScreen()
+  send("replay", "\u{1b}[?1049")
+  send("output", "h")
+  #expect(first.initialScreen?.messages.count == 2)
+  #expect(!first.display.alternateScreen)
+  host.releaseInitialScreen("pane", first)
+  #expect(first.initialScreen == nil)
+  #expect(first.display.alternateScreen)
+
+  first.initialScreen = InitialScreen()
+  send("replay", "\u{1b}[?1049h")
+  let replacement = Surface("pane", bridge: Bridge(""), controller: ws.controller)
+  replacement.preferences(ws)
+  host.surfaces["pane"] = replacement
+  host.releaseInitialScreen("pane", first)
+  #expect(!replacement.display.alternateScreen)
+}
+
+@Test @MainActor func measuredMountStartsInputBeforeReflowAndReleasesOneScreen() async {
+  let output = SurfaceOutput()
+  let view = TerminalGridMetrics(
+    columns: 110, rows: 31, widthPixels: 1100, heightPixels: 620,
+    cellWidthPixels: 10, cellHeightPixels: 20)
+  let provisional = InMemoryTerminalViewport(columns: 80, rows: 24)
+  var measured = InMemoryTerminalViewport(columns: 110, rows: 31, cellWidthPixels: 10)
+  var requests = [[String: Int]]()
+  var screens = 0
+  func mount() -> Bool {
+    output.mountMeasured(view, onReady: { screens += 1 }) { requests.append($0) }
+  }
+  output.resize(nil, "a", provisional)
+  #expect(!mount())
+  output.measure(nil, "a", measured)
+  #expect(!mount())  // Incomplete cell pixels.
+  measured.cellHeightPixels = 20
+  output.measure(nil, "a", measured)
+  #expect(mount())
+  #expect(!mount())
+  #expect(requests == [["cols": 110, "rows": 31, "cell_width_px": 10, "cell_height_px": 20]])
+  // The window changes size before the parser reports its first real grid.
+  var newer = measured
+  newer.columns = 100
+  output.measure(nil, "a", newer)
+  output.resize(nil, "a", provisional)
+  output.resize(nil, "a", measured)
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  #expect(screens == 0)
+  output.resize(nil, "a", newer)
+  output.resize(nil, "a", newer)
+  await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+  #expect(screens == 1)
+}
 
 @Test @MainActor func replayWaitsForParserGrid() async {
   let a = SurfaceOutput()

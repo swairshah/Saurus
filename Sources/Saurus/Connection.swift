@@ -876,9 +876,7 @@ final class Host: Identifiable {
     }
   }
 
-  // Ghostty creates a provisional grid before SwiftUI lays out the pane.
-  // Resize the PTY first. The subscription takes a snapshot and starts
-  // live output under the same server lock, so no output falls in between.
+  // The subscription orders the measured PTY size before the first key.
   func subscribeReadyPanes(activating id: String? = nil, sizes: [String: [String: Int]] = [:]) {
     deferredRelease?.cancel()
     deferredRelease = nil
@@ -914,9 +912,15 @@ final class Host: Identifiable {
     }
     call("saurus.watch", request)
   }
-  func attached(_ id: String, _ surface: Surface) {
+  func attached(_ id: String, _ surface: Surface, measured: TerminalGridMetrics? = nil) {
     guard surfaces[id] === surface, !surface.ready else { return }
     surface.awaiting?.cancel()
+    if let measured, mountSelectedPane(id, surface, measured) {
+      // Let SwiftUI finish publishing the size before replaying native events.
+      workspace?.completeMountedSessionAction(on: self)
+      DispatchQueue.main.async { [weak self] in self?.deliverLaunchInput() }
+      return
+    }
     let task = DispatchWorkItem { [weak self, weak surface] in
       guard let self, let surface, self.surfaces[id] === surface, !surface.ready else { return }
       self.mountReadyPanes()
@@ -930,6 +934,34 @@ final class Host: Identifiable {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: task)
     }
   }
+
+  // An explicitly selected terminal can start an ordered resize while
+  // Ghostty reflows. Keep split mounts atomic and restored windows passive.
+  private func mountSelectedPane(_ id: String, _ surface: Surface, _ size: TerminalGridMetrics) -> Bool {
+    guard usesPublicBridge, supportsTabPreparation, sizesOnWatch, watching == [id],
+      pendingTabGrids.contains(id), !closingBlocks.contains(id),
+      let window = workspace?.window, surface.state.attachedPlatformView?.window === window
+    else { return false }
+    return surface.output.mountMeasured(
+      size,
+      onReady: { [weak self, weak surface] in
+        guard let self, let surface else { return }
+        self.releaseInitialScreen(id, surface)
+      }
+    ) { measured in
+      surface.initialScreen = InitialScreen()
+      surface.awaiting = nil
+      surface.ready = true
+      subscribeReadyPanes(activating: id, sizes: [id: measured])
+    }
+  }
+
+  func releaseInitialScreen(_ id: String, _ surface: Surface) {
+    guard surfaces[id] === surface, let screen = surface.initialScreen else { return }
+    surface.initialScreen = nil
+    for message in screen.messages { workspace?.receive(message, self) }
+  }
+
   // SwiftUI mounts a split tab one view at a time. Include all the measured
   // siblings in this frame, leaving any unmeasured views for their callbacks.
   private func mountReadyPanes(allowPartial: Bool = false) {
@@ -1160,6 +1192,7 @@ final class SurfaceOutput: @unchecked Sendable {
   private var queuedKeys = [Data: (key: ScriptedKey, session: String)]()
   private var grid = Grid()
   private var onResize: (@MainActor @Sendable () -> Void)?
+  private var onInitialGrid: (@MainActor @Sendable () -> Void)?
 
   // Ghostty's IO thread tells us when reflow is complete, but only the
   // platform view reports cell pixels. Either callback can arrive first.
@@ -1232,9 +1265,28 @@ final class SurfaceOutput: @unchecked Sendable {
       ], keyboard: true)
     }
   }
-  // AppKit can measure the new view before Ghostty's IO thread has applied
-  // that size. An immediate replay into the smaller grid scrolls the prompt
-  // off screen. Subscribe only after both sides agree on the cell grid.
+  // Only reserve the exact view measurement, including both pixel metrics.
+  // A late callback from the provisional grid must never undo that resize.
+  @MainActor func mountMeasured(
+    _ measurement: TerminalGridMetrics, onReady: @escaping @MainActor @Sendable () -> Void,
+    subscribe: ([String: Int]) -> Void
+  ) -> Bool {
+    lock.withLock {
+      guard active, grid.sent == nil, let measured = grid.measured,
+        measured.cellWidthPixels > 0, measured.cellHeightPixels > 0,
+        measurement.columns == measured.columns, measurement.rows == measured.rows,
+        measurement.cellWidthPixels == measured.cellWidthPixels,
+        measurement.cellHeightPixels == measured.cellHeightPixels,
+        let size = Self.resizeArguments(measured), !grid.matches(size) else { return false }
+      grid.sent = size
+      onResize = nil
+      onInitialGrid = onReady
+      subscribe(size)
+      return true
+    }
+  }
+
+  // Normal mounts subscribe once the view and parser agree on the cell grid.
   @MainActor static func mount(
     _ mounts: [(String, SurfaceOutput, [String: Int])],
     waitForSiblings: (@MainActor () -> Void)? = nil,
@@ -1284,8 +1336,30 @@ final class SurfaceOutput: @unchecked Sendable {
   }
   // Hold the output lock through enqueue so the two callbacks cannot swap order.
   private func sendResizeIfNeeded(_ bridge: Bridge?, _ id: String) {
+    if let onInitialGrid {
+      guard let measured = grid.measured, let size = Self.resizeArguments(measured),
+        grid.matches(size) else { return }
+      self.onInitialGrid = nil
+      DispatchQueue.main.async(execute: onInitialGrid)
+    }
     guard active, let args = grid.nextResize() else { return }
     bridge?.send("block.method", ["block_id": id, "method": "resize", "args": args])
+  }
+}
+
+// Keep the first replay and any following live bytes in order until the
+// parser has its real grid. Bound a stalled renderer to one public snapshot
+// (256 MiB, base64 on the helper pipe) plus a small burst of live output.
+struct InitialScreen {
+  private(set) var messages = [Object]()
+  private var remaining = 344 << 20
+
+  mutating func append(_ message: Object) -> Bool {
+    let bytes = message.text("data").utf8.count
+    guard messages.count < 4096, bytes <= remaining else { return false }
+    remaining -= bytes
+    messages.append(message)
+    return true
   }
 }
 
@@ -1305,6 +1379,7 @@ final class Surface {
   var linkSource: (() -> PreviewSource?)?
   var hoveredLink: String?
   var ready = false
+  var initialScreen: InitialScreen?
   var awaiting: DispatchWorkItem?
   // A measured grid can accept keystrokes while the display is connecting.
   // Wheel input first needs Ghostty to know whether to scroll history, emit
