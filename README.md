@@ -209,6 +209,8 @@ In **Settings → Terminal → Typography**, click **Choose…** to search monos
 
 New profiles use Menlo at 12 pt with a block cursor and smooth terminal resizing. Saurus keeps your saved font, size, cursor style and resizing preference. The font stepper moves by 0.5 pt. You can enter fractional sizes from 8 to 64 pt and adjust line height from −25% to 100%.
 
+Use **⌘=** or **⇧⌘=** to enlarge text in the focused pane and **⌘−** to shrink it. Each press changes the size by 1 pt. Other panes keep their sizes. Switch tabs and back to pick up where you left off. **⌘0** returns the pane to the current Typography setting. To change the default across windows, use Settings or `client.setting.terminal.typography.size`.
+
 Under **Cursor**, click after the prompt to move the preview cursor. **Adjust thickness** moves in 0.25 px steps from 0.5 to 3 px. Choose **Custom** under **Blink speed** to enter an interval from 0 to 2,000 ms. The stepper moves by 50 ms. Zero keeps the cursor steady.
 
 Choose a trail under **Cursor shader**, then click either line in the editor preview. **Off** hides the trail and remembers your selection. For shortcuts and Lua, `client.setting.terminal.cursor.shader` selects an effect and `client.setting.terminal.cursor.shaders` turns it on or off.
