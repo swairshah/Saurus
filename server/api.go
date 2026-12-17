@@ -229,6 +229,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		peer.gui = true
 		peer.notices = flag(p, "terminal_notifications", false)
 		peer.selectExpiry = flag(p, "selection_expiry", false)
+		peer.offerPreviews = flag(p, "completion_previews", false)
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)
 		}
@@ -246,6 +247,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		desired := map[string]*Block{}
 		selected := str(p, "prefetch_session_id")
 		deferBackground := flag(p, "defer_background", false)
+		preview := str(p, "completion_preview")
 		background := backgroundPanes{}
 		for _, v := range list(p, "blocks") {
 			k, _ := v.(string)
@@ -260,7 +262,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				if reset {
 					d.setOwnership(peer, b, true, !take, changes)
 				}
-				background.watch(peer, b, selected, reset, deferBackground)
+				background.watch(peer, b, selected, reset, deferBackground, preview)
 			}
 		}
 		for k, b := range peer.watch {

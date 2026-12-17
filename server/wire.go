@@ -57,6 +57,8 @@ type Peer struct {
 	background     backgroundPanes
 	subscription   *desktopSubscription
 	notifyPaused   bool
+	offerPreviews  bool
+	nextPreview    time.Time
 	responders     map[string]*Block
 	gui            bool
 	notices        bool

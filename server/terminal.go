@@ -704,9 +704,13 @@ func (d *Server) spawn(b *Block, o M) error {
 			if n > 0 {
 				d.Lock()
 				if !b.closed {
+					before := b.State
 					b.writeVT(buf[:n])
 					b.writeEmulator(buf[:n])
 					d.output(b, buf[:n])
+					if b.State != before && (b.State == "done" || b.State == "idle" && before == "working") {
+						d.previewCompletion(b)
+					}
 				}
 				d.Unlock()
 			}

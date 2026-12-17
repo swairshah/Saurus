@@ -1,14 +1,18 @@
 package main
 
+import "time"
+
 // Cap deferred changes and explicit background echoes per pane. Larger
 // bursts fall back to a snapshot when the user returns.
 const backgroundOutputLimit = 8 << 10
+const completionPreviewLimit = 256 << 10
 
 type backgroundPane struct {
 	session  string
 	bytes    int
 	paused   bool
 	deferred *deferredOutput
+	preview  string
 }
 
 // Only native subscriptions have direct access to the terminal on return.
@@ -52,12 +56,19 @@ func (panes backgroundPanes) pause(bid string, n int) (paused, firstWrite bool) 
 
 func (p *Peer) deferOutput(bid string, data []byte) bool {
 	paused, first := p.background.pause(bid, len(data))
-	pending := p.background[bid].deferred
+	pane := p.background[bid]
+	pending := pane.deferred
 	if !paused && pending == nil {
 		return false
 	}
 	if pending != nil {
-		if paused {
+		if pane.preview != "" && len(pending.data)+len(data) >= backgroundOutputLimit {
+			// The job resumed. Discard the speculative screen and return to
+			// ordinary replay on selection, even if an ack is in flight.
+			p.send(encoded(M{"type": "saurus.preview_expired", "token": pane.preview}))
+			pane.preview, pane.deferred = "", nil
+			p.background[bid] = pane
+		} else if paused && pane.preview == "" {
 			pending.data = nil
 		} else {
 			// The PTY reader reuses its read buffer.
@@ -70,13 +81,60 @@ func (p *Peer) deferOutput(bid string, data []byte) bool {
 	return true
 }
 
-func (next backgroundPanes) watch(p *Peer, b *Block, selected string, reset, deferBackground bool) {
+// A completed job is likely to be selected just after its notification.
+// Offer a bounded replacement screen without waking the parked renderer.
+// Keep the pane paused until the viewer confirms it used that exact screen.
+func (d *Server) previewCompletion(b *Block) {
+	if b.held || !b.ghost.atGround() {
+		return
+	}
+	now := time.Now()
+	var packet []byte
+	var token string
+	for _, p := range d.peers {
+		if !p.offerPreviews || p.watch[b.ID] != b || now.Before(p.nextPreview) || len(p.out) >= cap(p.out)/2 {
+			continue
+		}
+		pane := p.background[b.ID]
+		size := b.desired[p.ID]
+		if !pane.paused || pane.session != b.Session || size.cols != b.Cols || size.rows != b.Rows {
+			continue
+		}
+		// Throttle attempts as well as successful sends. A densely styled
+		// screen can exceed the byte budget even with very little history.
+		p.nextPreview = now.Add(time.Second)
+		if packet == nil {
+			history, _, _, valid := b.ghost.capturePosition()
+			if !valid || history+b.Rows > maxCompletionRows {
+				return
+			}
+			data := b.snapshot(size)
+			if len(data) == 0 || len(data) > completionPreviewLimit {
+				return
+			}
+			token = id("preview")
+			packet = encoded(M{"type": "saurus.completion_preview", "session_id": b.Session,
+				"block_id": b.ID, "token": token, "data": data})
+		}
+		// The prompt may arrive a few PTY reads after the status report.
+		pane.preview = token
+		pane.deferred = &deferredOutput{grid: b.gridVersion}
+		p.background[b.ID] = pane
+		p.send(packet)
+	}
+}
+
+func (next backgroundPanes) watch(p *Peer, b *Block, selected string, reset, deferBackground bool, preview string) {
 	hidden := selected != "" && selected != b.Session
 	prior := p.background[b.ID]
 	if hidden && !reset && prior.session == b.Session && (deferBackground || prior.deferred == nil) {
 		// Keep the budget and any explicit echo across unrelated layout updates.
 		next[b.ID] = prior
 		return
+	}
+	if selected == b.Session && prior.session == b.Session && preview != "" && preview == prior.preview {
+		// catchUp still requires a fresh screen after a resize or handoff.
+		prior.paused = false
 	}
 	p.catchUp(b, prior, reset)
 	if hidden {
