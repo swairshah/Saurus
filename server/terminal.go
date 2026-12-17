@@ -578,7 +578,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		}
 	}
 	if resuming != nil {
-		payload := M{"program_path": resuming.ProgramPath, "command": resuming.Command, "cwd": resuming.Cwd, "env": resuming.Env, "helper": exe}
+		payload := M{"program_path": resuming.ProgramPath, "command": resuming.Command, "cwd": resuming.Cwd, "env": resuming.Env, "review": resuming.Review, "helper": exe}
 		env = append(env, restartVariable+"="+string(encoded(payload)))
 	}
 	if !d.opts.noRestore && os.Geteuid() != 0 {

@@ -17,6 +17,9 @@ func (saved *savedProgram) authorized(book *resumeBook) bool {
 	if saved == nil || !resumeArgvOK(saved.Command) || !checkedFile(saved.ProgramPath) || !filepath.IsAbs(saved.Cwd) {
 		return false
 	}
+	if saved.Review != "" && (!saved.validReview() || reviewLauncher(saved.Review) == "") {
+		return false
+	}
 	info, e := os.Stat(saved.Cwd)
 	if e != nil || !info.IsDir() {
 		return false
@@ -104,6 +107,9 @@ func execResumeProgram() error {
 		if err = os.Setenv(key, value); err != nil {
 			return err
 		}
+	}
+	if saved.Review != "" {
+		return saved.execReview()
 	}
 	return syscall.Exec(saved.ProgramPath, saved.Command, os.Environ())
 }

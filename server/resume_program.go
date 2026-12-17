@@ -22,6 +22,7 @@ type savedProgram struct {
 	Command     []string `json:"command"`
 	Env         []string `json:"env,omitempty"`
 	Detected    bool     `json:"detected,omitempty"`
+	Review      string   `json:"review,omitempty"`
 	FixedRule   string   `json:"fixed_rule,omitempty"`
 }
 
@@ -123,6 +124,7 @@ type liveCommand struct {
 	cwd    string
 	env    map[string]string
 	report *Resume
+	review string
 }
 
 func (b *Block) liveProgram(book *resumeBook) *liveCommand {
@@ -136,14 +138,18 @@ func (b *Block) liveProgram(book *resumeBook) *liveCommand {
 	if b.resume == nil && !book.detect {
 		return nil
 	}
-	live := b.inspectForeground(pid, book)
+	child := 0
+	if b.resume != nil {
+		child = b.resume.reviewChild
+	}
+	live := b.inspectForeground(pid, book, child)
 	if live != nil && b.resume != nil {
 		live.cwd, live.report = b.resume.Cwd, b.resume
 	}
 	return live
 }
 
-func (b *Block) inspectForeground(pid int, book *resumeBook) *liveCommand {
+func (b *Block) inspectForeground(pid int, book *resumeBook, child int) *liveCommand {
 	owner := b.foregroundOwner(pid)
 	if owner == nil {
 		return nil
@@ -171,7 +177,11 @@ func (b *Block) inspectForeground(pid int, book *resumeBook) *liveCommand {
 	if !filepath.IsAbs(cwd) {
 		return nil
 	}
-	return &liveCommand{pid, owner, args, cwd, env, nil}
+	live := &liveCommand{pid: pid, owner: owner, argv: args, cwd: cwd, env: env}
+	if child != 0 {
+		return live.reviewAgent(child, keep)
+	}
+	return live
 }
 
 func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {
@@ -198,6 +208,9 @@ func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {
 		return nil, nil
 	}
 	ownerName := first(str(live.owner, "name"), filepath.Base(executable))
+	if live.review != "" {
+		ownerName = "rexstack"
+	}
 	view := M{"owner": M{"pid": live.pid, "name": ownerName}, "program": filepath.Base(target), "cwd": live.cwd, "reported_at": timestamp}
 	if detected {
 		view["source"] = "detected"
@@ -270,7 +283,11 @@ func (live *liveCommand) choose(book *resumeBook) (M, *savedProgram) {
 					reason = "program_not_found"
 					continue
 				}
-				saved := &savedProgram{Rule: str(entry, "name"), Command: command, Cwd: live.cwd, ProgramPath: path, Detected: detected, FixedRule: fixed}
+				saved := &savedProgram{Rule: str(entry, "name"), Command: command, Cwd: live.cwd, ProgramPath: path, Detected: detected, FixedRule: fixed, Review: live.review}
+				if saved.Review != "" && !saved.validReview() {
+					reason = "command_mismatch"
+					continue
+				}
 				for _, key := range slices.Sorted(maps.Keys(obj(rule, "env"))) {
 					if v, found := live.env[key]; found && allowedResumeEnv(rule, key) {
 						saved.Env = append(saved.Env, key+"="+v)

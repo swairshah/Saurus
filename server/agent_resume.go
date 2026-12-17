@@ -42,25 +42,27 @@ func reportAgentSession(input io.Reader, block string) {
 	_, _ = publicConnection(conn, "").call("saurus.agent_resume", M{"block_id": block, "conversation_id": event.ID})
 }
 
-// Start at the kernel's Unix socket peer PID. Only the hook's own shell
-// wrappers may sit between the helper and the foreground program. A nested
-// agent, pipeline or another pane cannot replace the foreground conversation.
-func agentHookParent(helper, foreground int) bool {
+// Follow only the hook's own shell wrappers from the kernel's socket peer.
+// A non-foreground result is never trusted without a separate launcher check.
+func agentHookProcess(helper, foreground int) int {
 	if helper <= 1 || foreground <= 1 || helper == foreground {
-		return false
+		return 0
 	}
 	pid, _ := processDetails(helper)
 	for depth := 0; pid > 1 && depth < 8; depth++ {
 		if pid == foreground {
-			return true
+			return pid
 		}
 		parent, info := processDetails(pid)
-		if info["user_id"] != os.Geteuid() || !resumeShell(str(info, "path")) {
-			return false
+		if info["user_id"] != os.Geteuid() {
+			return 0
+		}
+		if !resumeShell(str(info, "path")) {
+			return pid
 		}
 		pid = parent
 	}
-	return false
+	return 0
 }
 
 // Only the foreground executable and an allowlisted UUID select the command.
@@ -110,10 +112,15 @@ func (d *Server) agentResume(peer *Peer, p M) (M, error) {
 	if b.resume != nil && b.resume.PID == pid && !b.resume.hook {
 		return M{}, nil
 	}
-	if !agentHookParent(helper, pid) {
+	agent := agentHookProcess(helper, pid)
+	if agent == 0 {
 		return M{}, nil
 	}
-	live := b.inspectForeground(pid, &d.config.resume)
+	child := 0
+	if agent != pid {
+		child = agent
+	}
+	live := b.inspectForeground(pid, &d.config.resume, child)
 	if live == nil {
 		return M{}, nil
 	}
@@ -121,7 +128,7 @@ func (d *Server) agentResume(peer *Peer, p M) (M, error) {
 	if argv == nil {
 		return M{}, nil
 	}
-	b.resume = &Resume{PID: pid, Time: time.Now().Unix(), Argv: argv, Cwd: live.cwd, hook: true}
+	b.resume = &Resume{PID: pid, Time: time.Now().Unix(), Argv: argv, Cwd: live.cwd, hook: true, reviewChild: child}
 	d.checkProgram(b, false)
 	return M{}, nil
 }

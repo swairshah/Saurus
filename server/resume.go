@@ -20,12 +20,13 @@ import (
 // A report is just a request. Only a rule-matched command from the foreground
 // program can be retained for restart. The token is private to this PTY.
 type Resume struct {
-	PID   int      `json:"pid"`
-	Time  int64    `json:"time"`
-	Argv  []string `json:"argv"`
-	Cwd   string   `json:"cwd"`
-	Clear bool     `json:"clear,omitempty"`
-	hook  bool     // A native report takes precedence over a SessionStart fallback.
+	PID         int      `json:"pid"`
+	Time        int64    `json:"time"`
+	Argv        []string `json:"argv"`
+	Cwd         string   `json:"cwd"`
+	Clear       bool     `json:"clear,omitempty"`
+	hook        bool     // A native report takes precedence over a SessionStart fallback.
+	reviewChild int      // Only set after verifying the installed rex-stack launcher.
 }
 
 var resumeKey = regexp.MustCompile(`^[a-z]{1,32}$`)

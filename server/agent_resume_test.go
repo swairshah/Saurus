@@ -18,11 +18,11 @@ func TestAgentResumeIsLocalAndRequiresAParent(t *testing.T) {
 			t.Errorf("nonlocal agent hook: %v", err)
 		}
 	}
-	if agentHookParent(0, os.Getpid()) || agentHookParent(os.Getpid(), os.Getpid()) ||
-		agentHookParent(os.Getpid(), 1) || agentHookParent(os.Getpid(), 0) {
+	if agentHookProcess(0, os.Getpid()) != 0 || agentHookProcess(os.Getpid(), os.Getpid()) != 0 ||
+		agentHookProcess(os.Getpid(), 1) != 0 || agentHookProcess(os.Getpid(), 0) != 0 {
 		t.Fatal("allowed a missing or self-reported foreground process")
 	}
-	if os.Getppid() > 1 && !agentHookParent(os.Getpid(), os.Getppid()) {
+	if os.Getppid() > 1 && agentHookProcess(os.Getpid(), os.Getppid()) != os.Getppid() {
 		t.Fatal("immediate parent is not recognized")
 	}
 }
