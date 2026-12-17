@@ -114,3 +114,22 @@ import Testing
   host.routes.removeValue(forKey: fresh)?(["error": ["message": "offline"]])
   #expect(host.routes.isEmpty && ws.copyBuffer?.pendingStyles.isEmpty == true)
 }
+
+@Test @MainActor func copyRegionDropsBlobReferencesOnDisconnect() throws {
+  let ws = activityFixture()
+  let host = ws.local
+  host.workspace = ws
+  host.bridge = Bridge("")
+  var buf = CopyBuffer("one\ntwo\nthree", columns: 40)
+  buf.page = 1
+  buf.top = 1
+  buf.formattedHistory = .init(blob: 7, total: 13, head: "one\n")
+  ws.copyBuffer = buf
+  ws.sampleCopyStyles(neighbors: false)
+  #expect(!host.routes.isEmpty)
+  host.detach("lost connection")
+  #expect(ws.copyBuffer?.snapshotID == buf.snapshotID)
+  #expect(ws.copyBuffer?.pendingStyles.isEmpty == true)
+  #expect(ws.copyBuffer?.formattedHistory == nil)
+  #expect(host.routes.isEmpty)
+}

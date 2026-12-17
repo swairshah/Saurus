@@ -135,6 +135,12 @@ extension Host {
     uploads.removeAll()
     endConnection(unexpected: unexpected)
     connectionGeneration &+= 1
+    // Frozen text and decoded spans survive a disconnect. The server's
+    // blob IDs and in-flight reads belong to the old connection.
+    if let workspace, workspace.copyBuffer != nil, workspace.host === self {
+      workspace.copyBuffer?.formattedHistory = nil
+      workspace.copyBuffer?.pendingStyles.removeAll()
+    }
     (workspace?.openForwards ?? PortForwards.shared).stopSignIns(for: self)
     desktopSnapshots = DesktopSnapshots()
     pendingTabOrders.removeAll()
