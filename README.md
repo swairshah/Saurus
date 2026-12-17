@@ -701,6 +701,8 @@ If a connection drops, Saurus retries the saved host. When it reaches the same e
 
 Saurus Server holds a disconnected client for up to one minute and keeps at most 256 such clients. The app keeps its single-use reconnect token in memory and sends it only to the original endpoint. Use a matching remote helper for recovery over SSH. Choosing **Disconnect**, quitting Saurus or switching to a different endpoint starts a fresh client on the next connection. Running shells survive as long as their sessions and server stay alive.
 
+If only a file download drops, `saurus cp` and Quick Look try once to continue from the last complete chunk. This works when the server still has the file open and agrees on the exact byte count. If recovery fails, retry the copy or reopen the preview. Saurus waits for the server to confirm success before replacing files in a download. It never automatically resends an upload.
+
 ### Open or share a service
 
 With a remote session selected, use **Forward Port…** in the command palette. Enter a port, a `host:port` pair, or an HTTP or HTTPS URL. Use `8080:3000` to listen specifically on local port 8080 and connect to remote port 3000. For a running forward, press Return to open it or Option-Return to close it. **Close Port Forward…** lists the app’s forwards across all hosts. Saved ports in **Settings → Remote Hosts** still use the same port on both sides.
@@ -725,6 +727,8 @@ Both commands default to a free loopback port. Use `--port` for a fixed listenin
 ### Recovering port forwards
 
 On a native HTTPS or Unix socket connection, the forwarding helper registers the short hostname as its client label. If the control connection drops, the helper tries to resume its original client before reclaiming the session’s forwards by ID. Listeners keep their assigned ports. Reconnect any open connections to those ports. If the helper itself was killed, run the same fixed mapping again on that machine to reclaim the idle forward. Starting a new command with port 0 requests a new port.
+
+If just the data connection drops after your program closes its sending side, Saurus tries to finish reading the reply from the original destination. While your program can still send data, Saurus closes the interrupted connection to avoid repeating any part of a request.
 
 Use `./dist/saurus forward ls -A` to see all sessions. A disconnected helper appears as `away` while its client record exists. Saurus keeps that record for one minute. After expiry, `forward close -s SESSION --orphaned` removes abandoned forwards from that session. To close specific forwards, supply their short or full IDs. Use `forward close -s SESSION --all` to close every forward in that session, including live ones.
 
