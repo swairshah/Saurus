@@ -126,6 +126,17 @@ def exercise(exe, server):
                 )
             run("send", "-b", key, "done")
             check(b"done")
+            if exe == SAURUS:
+                # The server pastes all attachments in one operation. Only
+                # the directories vary between the two server implementations.
+                names = [f"{mode}.png", f"{mode} π's $(1)!.jpg"]
+                for name in names:
+                    (test.home / name).write_bytes(b"data")
+                run("insert", "-s", session["session_id"], "-b", key, "--", *names)
+                uploads = test.home / "state/uploads"
+                first, second = (next(uploads.rglob(name)) for name in names)
+                escaped = f"{first} {second.parent}/{mode}\\ π\\'s\\ \\$\\(1\\)\\!.jpg "
+                check(pasted(escaped.encode()))
         print(
             Path(exe).name,
             "→",

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -107,14 +108,26 @@ func (p *Peer) completeUpload(b *Block, tr *transfer) error {
 		}
 		entries = group.entries
 	}
-	paths := make([]string, 0, len(entries))
+	// Each attachment is one shell argument. Leave a separator for the
+	// next paste or keystroke and bracket the entire batch just once.
+	var paths strings.Builder
 	for _, item := range entries {
-		if strings.IndexFunc(item.path, unicode.IsControl) >= 0 {
+		if item.path == "" || !utf8.ValidString(item.path) || strings.IndexFunc(item.path, unicode.IsControl) >= 0 {
 			return fmt.Errorf("invalid upload directory")
 		}
-		paths = append(paths, "'"+strings.ReplaceAll(item.path, "'", "'\\''")+"'")
+		for _, c := range item.path {
+			if strings.ContainsRune(" !\"#$&'()*;<>?[\\]`{|}~", c) {
+				paths.WriteByte('\\')
+			}
+			paths.WriteRune(c)
+		}
+		paths.WriteByte(' ')
 	}
-	if e := b.write([]byte(strings.Join(paths, " "))); e != nil {
+	data, err := b.ghost.paste(paths.String())
+	if err != nil {
+		return err
+	}
+	if e := b.write(data); e != nil {
 		return e
 	}
 	delete(p.uploads, tr.batch)
