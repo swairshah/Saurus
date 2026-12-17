@@ -56,6 +56,22 @@ The helper now sends the new terminal sizes and ownership requests before the ke
 
 In a separate packaged Saurus run, the test selected each of four previously unopened sessions on a saved host and sent a scripted key 70 ms after selection returned. The time from the key command to the remote read was 192, 173, 177 and 168 ms before the change and 63, 62, 64 and 63 ms after it. This excludes physical keyboard and display latency. An isolated Rex Mac client also delivered each key once to the intended terminal. Its automation commands went through the delayed primary connection, so the timings are not directly comparable.
 
+## Typing when returning to a full-screen session
+
+The [native Mac test](../Tests/RemoteTerminalTests.swift) alternates between two existing sessions running on the alternate screen, the terminal mode used by many editors and coding agents. It types a different character on each return, in the same event loop turn as the selection. The test checks the text in the original Ghostty view and the [test driver](../scripts/check_cold_input.py) verifies what each remote process read.
+
+Each row lists four returns in milliseconds. A local relay added 120 ms of round-trip delay to Rex Server build 2440. The first two rows come from one bridge test. The third comes from a separate run in a hidden AppKit window.
+
+| From selection to | Earlier `0bd5402` | Updated `62d29cd` |
+| --- | --- | --- |
+| Key read by the remote process | 314, 319, 318, 317 | 62, 64, 63, 65 |
+| Echo received by the helper | 378, 382, 381, 380 | 250, 254, 249, 255 |
+| Echo in the Ghostty viewport | 383, 385, 389, 391 | 255, 259, 260, 259 |
+
+The Mac first requests the retained pane’s display and then activates it for keyboard input. Previously that second request held up the key until the display reconnected. Now an addressed key can travel while activation waits for the same pane and session. A change in the pane set or a new measurement still preserves the order of operations. The viewport measurements exclude physical display scanout.
+
+In the packaged Mac app, the test also returned to four sessions on the primary screen. It issued `pane.send_key` immediately after `session.select`. From the key command to receipt by the remote process, the earlier build took 311, 315, 321 and 319 ms. The updated build took 92, 95, 97 and 94 ms. Each session retained the two characters typed on its first and second visits in order.
+
 ## Typing while switching panes
 
 Two visible splits ran a raw terminal echo command on Rex Server. The [bridge test](../scripts/check_remote_latency.py) sends a focus request and one character together. For an alternate screen, it also asks the server to check which client controls the grid. Each result below is the median of six switches at 120 ms simulated round-trip delay, measured until the helper returned the character from the correct terminal.
@@ -97,7 +113,7 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 ```sh
 python3 scripts/check_remote_startup.py
 python3 scripts/check_remote_latency.py
-python3 scripts/check_cold_input.py --packaged --reference
+python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_floating.py
