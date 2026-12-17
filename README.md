@@ -500,7 +500,9 @@ After loading this action, run `./dist/saurus do -b "$SAURUS_BLOCK" project_root
 Use `rex.exec.start` to stream output or write to a running process. It returns a read-only handle with a `pid`. [examples/jobs.lua](examples/jobs.lua) shows how to send input, close the pipe and collect output. Try it with `./dist/saurus do -s demo examples/jobs.lua`. You can also select a window and a named pane with `-w` and `-b`.
 
 - Set `stdin = true` to use `job:write(text)`. Call `job:close_stdin()` when done. It returns no values. Output sent to a callback is omitted from the result.
-- Use `job:wait(0)` to poll. While the process is running, it returns `nil, "timeout"` and leaves the process running. Use `job:wait()` to wait for completion. Subsequent waits return the same result table.
+- Use `job:wait(0)` to poll. It returns `nil, "timeout"` while work is pending. A background child can keep an output pipe open after `job:running()` becomes false. Use `job:wait()` to collect the remaining output. Subsequent waits return the same result table.
+- If a stdout or stderr callback fails, `job:wait()` returns `nil` and an error naming the stream. You can report the error and keep using other jobs. Later waits on the failed handle return the same error.
+- In a `saurus do` script, waiting on one job runs that job’s output callbacks. The outer event loop also handles output between events and timers. In a configured action, waiting on one job can run output callbacks from the action’s other jobs.
 - To stop a command after a deadline, pass a positive `timeout` in seconds when launching it. Invalid arguments and option values return `nil, error` before launch. Unknown options produce a warning with the source location and are ignored.
 
 Use `saurus open https://example.org` or `saurus open report.pdf` to send links and files to an attached desktop client. To select a client explicitly, add `-C LABEL`. The Mac helper sets `BROWSER=saurus-open` in new terminals when the launcher is available and no browser is configured. `SAURUS_BROWSER=off` disables this behavior. The app must allow remote control. Local file requests and requests from other hosts require confirmation. Remote files use the same temporary Quick Look download as ⌘Y. A remote localhost link with a port can start a loopback forward. Close that forward in Settings → Server.
@@ -510,6 +512,8 @@ When a sign-in page from a remote host redirects to a local port, Saurus can sen
 This works with `saurus open`, `rex open` and ⌘-click on an HTTPS sign-in link with an explicit HTTP callback to `localhost`, `127.0.0.1` or `[::1]` on port 1024 or higher. The temporary forward closes five seconds after the last reply, after ten minutes at most, or when the host disconnects. You can close it sooner in **Settings → Server → Port forwarding**.
 
 ### Loading Lua modules
+
+To share a module between `init.lua` and `saurus do`, check `rex.args` when the module loads. It’s `nil` in the configuration and a table in a script, even when the script has no arguments.
 
 In `init.lua` or a file passed to `saurus do`, `require("plugins.git_title")` looks for `plugins/git_title.lua`, then `plugins/git_title/init.lua` beside the entry file. This works even when the shell is in a different directory. For a symlink, the module directory is the folder containing the link.
 
