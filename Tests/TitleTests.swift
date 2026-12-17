@@ -73,7 +73,14 @@ import Testing
     }
     throw NSError(domain: "\(label) \(h.status) \(ws.notice) \(h.sessions.map(\.label))", code: 1)
   }
-  try await waitFor("ready") { h.connected && h.sessions.first?.tabs.count == 2 }
+  // The session list can arrive before the bridge resolves the process and
+  // working directory. Compare a restored title with the running fixture.
+  try await waitFor("initial cat title") {
+    guard h.connected, let tabs = h.sessions.first?.tabs, tabs.count == 2,
+      let pane = tabs.first?.focused else { return false }
+    return !pane.metadataPending && !pane.cwd.isEmpty
+      && (pane.program as NSString).lastPathComponent == "cat"
+  }
   let session = try #require(h.sessions.first)
   let first = session.tabs[0]
   let second = session.tabs[1]
