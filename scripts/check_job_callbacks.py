@@ -32,6 +32,18 @@ end
 failures()
 '''
 
+PIPE = r'''
+-- The shell exits now. Its child writes again after the shell's timeout.
+local child = assert(rex.exec.start({"/bin/sh","-c",
+  'printf first; (sleep .6; printf last) & exit 0'}, {timeout=.3}))
+local early,reason = child:wait(.18)
+assert(early==nil and reason=="timeout")
+assert(not child:running())
+local result = assert(child:wait(2))
+assert(result.ok and result.code==0 and not result.timed_out)
+assert(result.stdout=="firstlast" and result==child:wait())
+'''
+
 ORDER = r'''
 local seen = ""
 local function record(s) seen = seen..s end
@@ -90,19 +102,19 @@ def check(server):
     with endpoint(server) as lab:
         lab("new", "jobs", "--shell=none", "--", "/bin/cat")
         config = ('rex.action{name="callbacks",title="Job callbacks",run=function()\n'
-                  + ERRORS + ORDER + 'return 42 end}')
+                  + ERRORS + PIPE + ORDER + 'return 42 end}')
         (lab.home / "init.lua").write_text(config)
         lab("config", "reload")
         for cli in (REX, SAURUS):
             prefix = [cli, "-S", lab.address, "--autostart=false", "do", "-s", "jobs"]
-            for args in (["callbacks"], ["-e", "local cli=true\n" + ERRORS + ORDER + SCRIPT, "--fail-fast"],
+            for args in (["callbacks"], ["-e", "local cli=true\n" + ERRORS + PIPE + ORDER + SCRIPT, "--fail-fast"],
                          ["-e", STOP]):
                 result = subprocess.run([*prefix, *args], cwd=lab.home, env=lab.env,
                                         capture_output=True, text=True, timeout=12)
                 expected = (4, "") if args[-1] == STOP else (0, "42")
                 assert (result.returncode, result.stdout.strip()) == expected, (
                     cli, server, args[0], result.stdout, result.stderr)
-            print(f"{Path(cli).name} on {Path(server).name} passed callback failures, ordering, timers and stop.")
+            print(f"{Path(cli).name} on {Path(server).name} passed callbacks, inherited pipes, timers and stop.")
 
 
 if __name__ == "__main__":

@@ -150,9 +150,13 @@ type luaProcess struct {
 	detach      bool
 }
 
+// A background child can hold an inherited pipe after the original command
+// exits. Signal zero checks only the process. Wait still collects the last
+// bytes and publishes its result after the output readers have finished.
 func (p *luaProcess) running() bool {
-	return !p.finished()
+	return !p.finished() && !errors.Is(p.cmd.Process.Signal(syscall.Signal(0)), os.ErrProcessDone)
 }
+
 func (p *luaProcess) finished() bool {
 	select {
 	case <-p.done:
@@ -161,11 +165,10 @@ func (p *luaProcess) finished() bool {
 		return false
 	}
 }
-func (p *luaProcess) stop() {
-	if !p.running() {
-		return
+func (p *luaProcess) stop() bool {
+	if p.finished() || p.cmd.Process.Signal(syscall.SIGTERM) != nil {
+		return false
 	}
-	_ = p.cmd.Process.Signal(syscall.SIGTERM)
 	go func() {
 		select {
 		case <-p.done:
@@ -173,6 +176,7 @@ func (p *luaProcess) stop() {
 			p.cmd.Process.Kill()
 		}
 	}()
+	return true
 }
 
 // Only one Lua stack may run at once. A command can wait for I/O without
@@ -516,8 +520,7 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 		select {
 		case err = <-waited:
 		case <-fire:
-			timedOut = true
-			p.stop()
+			timedOut = p.stop()
 			err = <-waited
 		}
 		code := cmd.ProcessState.ExitCode()
