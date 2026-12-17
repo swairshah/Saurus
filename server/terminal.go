@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -665,15 +666,7 @@ func (d *Server) spawn(b *Block, o M) error {
 		}
 		return true
 	})
-	b.vt.RegisterOscHandler(7501, func(data []byte) bool {
-		body := strings.TrimPrefix(string(data), "7501;")
-		if body == "?" {
-			b.write([]byte("\x1b]7501;?\x1b\\"))
-		} else {
-			b.reportStatus(body, event)
-		}
-		return true
-	})
+	b.registerProgramStatus(event)
 	b.vt.RegisterOscHandler(133, func(data []byte) bool {
 		if strings.HasPrefix(string(data), "133;A") {
 			if ids := b.prompt(); len(ids) > 0 {
@@ -718,8 +711,7 @@ func (d *Server) spawn(b *Block, o M) error {
 				d.Lock()
 				if !b.closed {
 					before := b.State
-					b.writeVT(buf[:n])
-					b.writeEmulator(buf[:n])
+					b.consumePTY(buf[:n])
 					d.output(b, buf[:n])
 					if b.State != before && (b.State == "done" || b.State == "idle" && before == "working") {
 						d.previewCompletion(b)
@@ -783,6 +775,51 @@ func (d *Server) spawn(b *Block, o M) error {
 	}
 	return nil
 }
+
+const programStatusReply = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+
+func (b *Block) registerProgramStatus(event func(string, M)) {
+	b.vt.RegisterOscHandler(7501, func(data []byte) bool {
+		body := strings.TrimPrefix(string(data), "7501;")
+		if body == "?" {
+			b.writeReply([]byte(programStatusReply))
+		} else {
+			b.reportStatus(body, event)
+		}
+		return true
+	})
+}
+
+// Pi probes keyboard support, program status and device attributes in one
+// write. It treats the device attributes reply as the end of negotiation.
+// Ghostty answers the first and last, while the OSC handler above answers
+// the middle one. Let both parsers finish a possible probe before feeding
+// later bytes to Ghostty. Only the parser decides whether to send a reply.
+func (b *Block) consumePTY(data []byte) {
+	start := 0
+	for pos := 0; pos < len(data); {
+		i := bytes.IndexAny(data[pos:], "\a\\")
+		if i < 0 {
+			break
+		}
+		pos += i + 1
+		probe := "\x1b]7501;?\x1b\\"
+		if data[pos-1] == '\a' {
+			probe = "\x1b]7501;?\a"
+		}
+		// The beginning of the sequence may be in the previous PTY read.
+		if bytes.HasSuffix([]byte(probe), data[max(0, pos-len(probe)):pos]) {
+			b.writeVT(data[start:pos])
+			b.writeEmulator(data[start:pos])
+			start = pos
+		}
+	}
+	if start < len(data) {
+		b.writeVT(data[start:])
+		b.writeEmulator(data[start:])
+	}
+}
+
 func (b *Block) writeReply(data []byte) {
 	select {
 	case b.input <- append([]byte(nil), data...):

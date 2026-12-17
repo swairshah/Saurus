@@ -90,3 +90,26 @@ func TestTerminalDeviceReplies(t *testing.T) {
 	b.responders.Store(1)
 	check("\x1b[5n\x1b[6n\x1b[18t\x1b[?996n", "")
 }
+
+func TestAgentStartupProbesKeepWireOrder(t *testing.T) {
+	b, _, _ := replyFixture(t)
+	b.registerProgramStatus(nil)
+	for _, end := range []string{"\x1b\\", "\a"} {
+		query := []byte("\x1b[?u\x1b]7501;?" + end + "\x1b[c")
+		for split := 0; split <= len(query); split++ {
+			b.consumePTY(query[:split])
+			b.consumePTY(query[split:])
+			var got []byte
+			for len(b.input) > 0 {
+				got = append(got, (<-b.input)...)
+			}
+			if string(got) != "\x1b[?0u"+programStatusReply+"\x1b[?62;22c" {
+				t.Fatalf("%q split at %d: %q", query, split, got)
+			}
+		}
+	}
+	b.consumePTY([]byte("\x1b]7501;?\x18\x1b]2;literal 7501;?\a"))
+	if len(b.input) != 0 {
+		t.Fatal("answered canceled or unrelated OSC")
+	}
+}
