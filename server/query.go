@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 type blob struct {
@@ -108,49 +110,86 @@ func (b *Block) readBlob(a M) (M, error) {
 func (b *Block) listDir(a M) (M, error) {
 	dir := expand(str(a, "path"))
 	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(b.Cwd, dir)
+		// A shell or agent can chdir without sending OSC 7. Resolve from
+		// its live directory even if the last reported path is stale.
+		base := b.Cwd
+		if pid := b.foreground(); pid > 0 {
+			if _, process := processDetails(pid); filepath.IsAbs(str(process, "cwd")) {
+				base = str(process, "cwd")
+			}
+		}
+		dir = filepath.Join(base, dir)
 	}
+	dir = filepath.Clean(dir)
 	limit := int(num(a, "limit", 0))
 	if limit < 1 {
 		limit = 2000
 	}
-	files, err := os.ReadDir(dir)
-	status := "ok"
-	switch {
-	case errors.Is(err, syscall.ENOTDIR):
-		status = "not_dir"
-	case os.IsNotExist(err):
-		status = "missing"
-	case os.IsPermission(err):
-		status = "denied"
-	case err != nil:
-		return nil, err
-	}
-	prefix := strings.ToLower(str(a, "prefix"))
+	userHome := home()
 	entries := []M{}
-	truncated := false
-	for _, f := range files {
-		if !strings.HasPrefix(strings.ToLower(f.Name()), prefix) {
-			continue
+	result := func(status string, truncated bool) M {
+		return M{"path": dir, "home": userHome, "status": status, "entries": entries, "truncated": truncated}
+	}
+	// Do not block on a FIFO when the user types its name as a folder.
+	fd, err := unix.Open(dir, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		switch {
+		case errors.Is(err, syscall.ENOTDIR):
+			return result("not_dir", false), nil
+		case os.IsNotExist(err):
+			return result("missing", false), nil
+		case os.IsPermission(err):
+			return result("denied", false), nil
 		}
-		isdir := f.IsDir()
-		link := f.Type()&os.ModeSymlink != 0
-		path := filepath.Join(dir, f.Name())
-		if link {
-			if st, err := os.Stat(path); err == nil {
+		return nil, fmt.Errorf("listing directory %s: %w", dir, &os.PathError{Op: "open", Path: dir, Err: err})
+	}
+	folder := os.NewFile(uintptr(fd), dir)
+	defer folder.Close()
+	prefix := strings.ToLower(str(a, "prefix"))
+	files := flag(a, "files", false)
+	// The wire limit includes JSON escaping and the two path strings.
+	// Enumerate in filesystem order and stop as soon as a match won't
+	// fit. The client sorts the returned rows for display.
+	remaining := (48 << 10) - 1024 - len(encoded(dir)) - len(encoded(userHome))
+	for {
+		batch, err := folder.ReadDir(128)
+		if err == io.EOF {
+			return result("ok", false), nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("listing directory %s: %w", dir, err)
+		}
+		for _, f := range batch {
+			name := f.Name()
+			if prefix != "" && !strings.HasPrefix(strings.ToLower(name), prefix) {
+				continue
+			}
+			isdir := f.IsDir()
+			link := f.Type()&os.ModeSymlink != 0
+			if link {
+				st, err := os.Stat(filepath.Join(dir, name))
+				if err != nil {
+					continue // no reachable target to open
+				}
 				isdir = st.IsDir()
 			}
+			if !isdir && !files {
+				continue
+			}
+			row := M{"name": name}
+			if !isdir {
+				row["file"] = true
+			}
+			if link {
+				row["symlink"] = true
+			}
+			remaining -= len(encoded(row)) + 1
+			if len(entries) >= limit || remaining <= 0 {
+				return result("ok", true), nil
+			}
+			entries = append(entries, row)
 		}
-		if !isdir && !flag(a, "files", false) {
-			continue
-		}
-		if len(entries) >= limit {
-			truncated = true
-			break
-		}
-		entries = append(entries, M{"name": f.Name(), "file": !isdir, "symlink": link})
 	}
-	return M{"path": dir, "home": home(), "status": status, "entries": entries, "truncated": truncated}, nil
 }
 func (b *Block) inputMode() (M, error) {
 	t, e := unix.IoctlGetTermios(int(b.pty.Fd()), termiosRead)
