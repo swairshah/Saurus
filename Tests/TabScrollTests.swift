@@ -315,6 +315,39 @@ private struct ScrollTestTabs: View {
     s.session.readViewportText()?.contains("workspace > completed") == true
       && (s.state.scrollbar?.total ?? 0) > 110
   }
+  // Exercise the real renderer. A changing counter alone doesn't show that
+  // the selected row is visible or that Escape gives the terminal focus.
+  try press("f", 3, .command)
+  let find = try #require(ws.findPanel)
+  find.changeQuery("TASK-")
+  try await wait("120 matches") {
+    find.counter.stringValue == "1/120" && find.selected == 0
+  }
+  try press("g", 5, [.command, .shift])
+  try await wait("wrap to the oldest result") {
+    find.counter.stringValue == "120/120" && s.session.readViewportText()?.contains("task-001") == true
+  }
+  try press("g", 5, .command)
+  try await wait("wrap to the newest result") {
+    find.counter.stringValue == "1/120" && s.session.readViewportText()?.contains("task-120") == true
+  }
+  find.changeQuery("task-052")
+  try await wait("middle result") {
+    find.counter.stringValue == "1/1" && s.session.readViewportText()?.contains("task-052") == true
+  }
+  try press("\u{1b}", 53)
+  try await wait("focus after finding a result") {
+    ws.findPanel == nil && window.firstResponder === s.state.attachedPlatformView
+  }
+  print("Find wrapped through 120 results, revealed row 52 and returned focus to the terminal")
+  ws.perform("client.scroll.bottom")
+  // Ghostty can repaint before publishing the new scrollbar offset.
+  try await wait("return to prompt") {
+    guard let bar = s.state.scrollbar else { return false }
+    return bar.offset + bar.len == bar.total
+      && s.session.readViewportText()?.contains("workspace > completed") == true
+  }
+
   let start = ProcessInfo.processInfo.systemUptime
   try press("c", 8, [.command, .shift])
   let live = try #require(ws.copyBuffer)

@@ -1,4 +1,4 @@
-"""Exercise the Mac client's local copy buffer with two delayed private servers."""
+"""Exercise Find and copy mode with two delayed private servers."""
 
 import json
 from pathlib import Path
@@ -63,7 +63,7 @@ def check(exe):
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_COPY_ADDRESS=address)
         result = subprocess.run(
-            ["swift", "test", "--skip-build", "--filter", "desktopCopyViewport"],
+            ["swift", "test", "--disable-xctest", "--skip-build", "--filter", "desktopCopyViewport"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=60)
         print(Path(exe).name, result.stdout, flush=True)
