@@ -21,8 +21,17 @@ enum LocalServerChoice: String, CaseIterable {
     switch self {
     case .saurus: "Start Saurus Server if needed."
     case .automatic:
-      "Use Rex Server if it’s already running on this Mac. Otherwise use Saurus Server."
-    case .rex: "Wait for Rex Server on this Mac. Start it in Rex if it’s offline."
+      "At launch, use Rex Server if it’s running on this Mac. Otherwise use Saurus Server."
+    case .rex: "If Rex Server is offline, start it in Rex. Saurus will wait for it."
+    }
+  }
+
+  func switchMessage(from current: LocalServer) -> String? {
+    switch (self, current) {
+    case (.rex, .saurus), (.saurus, .rex):
+      "Quit Saurus (⌘Q) and reopen it to use \(title). Existing sessions stay on \(current.title)."
+    case (.automatic, _), (.rex, .rex), (.saurus, .saurus):
+      nil
     }
   }
 }
@@ -31,7 +40,6 @@ enum LocalServerChoice: String, CaseIterable {
 // on that server even if the connection drops or the preference changes.
 struct LocalServerLaunch: Sendable {
   static let current = LocalServerLaunch()
-  let choice: LocalServerChoice
   let overridden: Bool
   let immediate: LocalServer?
   private let probe: Task<LocalServer, Never>?
@@ -42,7 +50,7 @@ struct LocalServerLaunch: Sendable {
     path: String = HostEndpoint.localRexPath,
     helper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/saurus")
   ) {
-    choice =
+    let choice =
       defaults.string(forKey: LocalServerChoice.key).flatMap(LocalServerChoice.init) ?? .saurus
     // Custom sockets and isolated development profiles must stay isolated.
     let socket = environment["SAURUS_SOCKET"]?.nonempty
@@ -103,18 +111,19 @@ struct LocalServerLaunch: Sendable {
 
 struct LocalServerPicker: View {
   @AppStorage(LocalServerChoice.key) private var choice = LocalServerChoice.saurus
-  private let launch = LocalServerLaunch.current
+  let current: LocalServer
   var body: some View {
-    Picker("Local server", selection: $choice) {
-      ForEach(LocalServerChoice.allCases, id: \.self) { Text($0.title).tag($0) }
-    }.disabled(launch.overridden)
-    if launch.overridden {
+    if LocalServerLaunch.current.overridden {
       Text("This launch uses a custom server location.").foregroundStyle(.secondary)
     } else {
-      Text(choice.detail).foregroundStyle(.secondary)
-      if choice != launch.choice {
-        Text("Applies when you next open Saurus. Existing sessions stay on their current server.")
-          .font(.callout).foregroundStyle(.secondary)
+      Picker("Local server at launch", selection: $choice) {
+        ForEach(LocalServerChoice.allCases, id: \.self) { Text($0.title).tag($0) }
+      }
+      if let message = choice.switchMessage(from: current) {
+        Label(message, systemImage: "arrow.clockwise.circle")
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text(choice.detail).foregroundStyle(.secondary)
       }
     }
   }

@@ -24,7 +24,9 @@ struct ServerPanel: View {
   var body: some View {
     Form {
       Section("This Mac") {
-        LocalServerPicker()
+        LocalServerPicker(current: ws.hostPreferences.localServer)
+      }
+      Section("Current connection") {
         LabeledContent(
           ws.local.connected ? "Connected to" : "Waiting for",
           value: ws.hostPreferences.localServer.title)
@@ -37,7 +39,7 @@ struct ServerPanel: View {
         } else {
           Button("Pair Device with QR Code…") { showAddress = true }
             .sheet(isPresented: $showAddress) { PairDeviceSheet(ws: ws, settings: settings) }
-          Button("Restart Server…") { ws.restartLocal() }
+          Button("Restart Saurus Server…") { ws.restartLocal() }
         }
       }
       ServerVersionSection(version: ws.serverVersion, started: status.text("started_at"))

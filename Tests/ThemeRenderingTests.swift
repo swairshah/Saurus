@@ -283,15 +283,23 @@ import Testing
   }
 }
 
-@Test @MainActor func serverSettingsFollowTheWindowTheme() async throws {
+@Test(arguments: [LocalServer.saurus, .rex])
+@MainActor func serverSettingsFollowTheWindowTheme(current: LocalServer) async throws {
   _ = NSApplication.shared
-  let ws = Workspace()
+  // Render the same saved choice before and after relaunch in a private profile.
+  let suite = "local.saurus.settings." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set("rex", forKey: LocalServerChoice.key)
+  let ws = Workspace(hostPreferences: HostPreferences(defaults, localServer: current))
+  ws.local.connected = true
   ws.prefs = ["interface.appearance.tint": "true"]
   ws.dayTheme = "Buttercream Diner"
   ws.nightTheme = "Charcoal Atelier"
   ws.dark = false
   let view = NSHostingView(
-    rootView: Preferences(ws: ws, section: "Server").frame(width: 740, height: 520))
+    rootView: Preferences(ws: ws, section: "Server")
+      .defaultAppStorage(defaults).frame(width: 740, height: 520))
   let frame = CGRect(x: 0, y: 0, width: 740, height: 520)
   let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
@@ -318,7 +326,8 @@ import Testing
       #expect(try pixel(224, y) == header, "\(ws.theme) margin at y=\(y)")
     }
     if let folder = ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] {
-      let file = dark ? "Server-dark.png" : "Server-light.png"
+      let prefix = current == .rex ? "Server-rex" : "Server"
+      let file = prefix + (dark ? "-dark.png" : "-light.png")
       try image.representation(using: .png, properties: [:])?.write(
         to: URL(fileURLWithPath: folder).appendingPathComponent(file))
     }

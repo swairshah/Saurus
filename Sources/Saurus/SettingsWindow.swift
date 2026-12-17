@@ -239,7 +239,8 @@ struct Preferences: View {
     let showUpdates = matches(
       "App Version Software Update Check for Updates Update Channel Automatic Updates Download Install Stable Preview Snapshot"
     )
-    let showServer = matches("Local server This Mac Rex Server Saurus Server Automatic startup")
+    let showServer = matches(
+      "Local server at launch This Mac Current connection Rex Server Saurus Server Automatic startup")
     let showNetwork = !ws.usesRex && matches(
       "Built-in Tailscale Device name Sign in Pairing QR code Allow tailnet members")
     let showOutbound = matches(TailnetPolicy.title + " outbound remote host magicdns ts.net")
@@ -274,7 +275,7 @@ struct Preferences: View {
       }
       if showServer || showNetwork || showOutbound || showAPI || showOrigins {
         Section("Server") {
-          if showServer { link("Local server", "Server") }
+          if showServer { link("Local server at launch", "Server") }
           if showNetwork { link("Built-in Tailscale", "Server") }
           if showOutbound { link(TailnetPolicy.title, "Developer") }
           if showAPI { link("Local API URL", "Developer") }

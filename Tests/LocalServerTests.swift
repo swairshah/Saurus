@@ -3,6 +3,18 @@ import Testing
 
 @testable import Saurus
 
+@Test func localServerNoticeDescribesOnlyAnActualSwitch() throws {
+  for (choice, current) in [(LocalServerChoice.rex, LocalServer.saurus), (.saurus, .rex)] {
+    let message = try #require(choice.switchMessage(from: current))
+    #expect(message.contains("⌘Q"))
+    #expect(message.contains("reopen it to use \(choice.title)"))
+    #expect(message.contains("stay on \(current.title)"))
+    #expect(LocalServerChoice.automatic.switchMessage(from: current) == nil)
+  }
+  #expect(LocalServerChoice.saurus.switchMessage(from: .saurus) == nil)
+  #expect(LocalServerChoice.rex.switchMessage(from: .rex) == nil)
+}
+
 @Test func localServerChoiceIsOptInAndRespectsCustomSockets() async throws {
   let suite = "local.saurus.server." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
