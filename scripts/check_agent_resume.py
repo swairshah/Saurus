@@ -35,6 +35,13 @@ class Model(BaseHTTPRequestHandler):
         self.event("content_block_delta", index=0, delta=dict(type="text_delta", text=ANSWER))
         return "end_turn"
 
+    def chat_content(self, data):
+        return {"role": "assistant", "content": ANSWER}, "stop"
+
+    def response_item(self, data):
+        return dict(id="msg_local", type="message", role="assistant", status="completed",
+                    content=[dict(type="output_text", text=ANSWER)])
+
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = data.get("messages", data.get("input", []))
@@ -60,14 +67,14 @@ class Model(BaseHTTPRequestHandler):
             self.event("message_delta", delta=dict(stop_reason=reason, stop_sequence=None), usage=dict(output_tokens=5))
             self.event("message_stop")
         elif self.path == "/v1/chat/completions":
-            for delta, reason in [({"role": "assistant", "content": ANSWER}, None), ({}, "stop")]:
+            content, finish = self.chat_content(data)
+            for delta, reason in [(content, None), ({}, finish)]:
                 data = dict(id="local", object="chat.completion.chunk", created=int(time.time()),
                             model="fixture", choices=[dict(index=0, delta=delta, finish_reason=reason)])
                 self.wfile.write(b"data: " + json.dumps(data).encode() + b"\n\n")
             self.wfile.write(b"data: [DONE]\n\n")
         elif self.path == "/v1/responses":
-            item = dict(id="msg_local", type="message", role="assistant", status="completed",
-                        content=[dict(type="output_text", text=ANSWER)])
+            item = self.response_item(data)
             self.event("response.created", response=dict(id="resp_local", status="in_progress"))
             self.event("response.output_item.done", output_index=0, item=item)
             self.event("response.completed", response=dict(id="resp_local", status="completed", output=[item]))
