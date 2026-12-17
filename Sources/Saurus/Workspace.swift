@@ -190,6 +190,8 @@ final class Workspace: ObservableObject {
   @Published var notice = "" {
     didSet { if notice.isEmpty { noticeLink = nil } }
   }
+  @Published private(set) var controlNotice: String?
+  private var dismissControlNotice: Task<Void, Never>?
   @Published var reloadingConfiguration: ConfigurationReload?
   @Published var configurationIssues = [ConfigurationIssue]()
   @Published var modes: [(String, Bool)] = []
@@ -392,6 +394,8 @@ final class Workspace: ObservableObject {
     }
   }
   func stop() {
+    dismissControlNotice?.cancel()
+    controlNotice = nil
     sessionAction = nil
     endFind(restoreFocus: false)
     pendingClose = nil
@@ -929,6 +933,24 @@ final class Workspace: ObservableObject {
     }
     focus()
   }
+  func showControlNotice(requester: Object, title: String) {
+    // The caller supplies its label. Keep it to one line and the action
+    // title local. Arguments can contain pasted text, paths or URLs.
+    let info = requester.object("info")
+    let label = [info.text("label"), info.text("name")].lazy.compactMap { value in
+      value.components(separatedBy: .controlCharacters.union(.newlines))
+        .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines).nonempty
+    }.first ?? "Another client"
+    let message = "\(label.prefix(48)): \(title)"
+    if controlNotice != message { controlNotice = message }
+    dismissControlNotice?.cancel()
+    let deadline = ContinuousClock.now + .seconds(2)
+    dismissControlNotice = Task { [weak self] in
+      try? await Task.sleep(until: deadline, clock: .continuous)
+      if !Task.isCancelled { self?.controlNotice = nil }
+    }
+  }
+
   func show(_ text: String, copyLink: URL? = nil) {
     noticeGeneration += 1
     let generation = noticeGeneration

@@ -38,10 +38,13 @@ import Testing
   #expect(ws.paletteStep == start)
   request("this-window", from: local)
   #expect(ws.paletteStep == start + 1)
+  #expect(ws.controlNotice == nil)
   ws.prefs[key] = "true"
-  request("other-client", from: local)
   request("other-client", from: remote)
+  #expect(ws.controlNotice == nil)
+  request("other-client", from: local)
   #expect(ws.paletteStep == start + 2)
+  #expect(ws.controlNotice == "Another client: Highlight Next List Row")
   ws.prefs[key] = "false"
   local.rememberConnection(["client_id": "after-reconnect"])
   request("this-window", from: local)
@@ -52,6 +55,44 @@ import Testing
   window.active = false
   request("after-reconnect", from: local)
   #expect(ws.paletteStep == start + 3)
+}
+
+@Test @MainActor func remoteControlNoticesFollowSuccessfulReplies() async throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = ["general.client.remote_control": "true"]
+  let window = ListActionWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  ws.window = window
+  ws.local.rememberConnection(["client_id": "this-window"])
+  ws.openCommands()
+  defer { ws.stop() }
+  func request(_ info: Object, action: String = "client.list.next") {
+    ws.performRequest([
+      "action": action, "call_id": UUID().uuidString, "origin": "cli",
+      "requester": ["client_id": "other-window", "info": info],
+    ], ws.local)
+  }
+  request(["name": "saurus"], action: "unknown")
+  #expect(ws.controlNotice == nil)
+  window.active = false
+  request(["name": "saurus"])
+  #expect(ws.controlNotice == nil)
+  window.active = true
+  request(["name": "saurus"])
+  #expect(ws.controlNotice == "saurus: Highlight Next List Row")
+  ws.show("Sign in", copyLink: URL(string: "https://example.com"))
+  request(["name": "Saurus", "label": "Runner\nOne"])
+  #expect(ws.controlNotice == "Runner One: Highlight Next List Row")
+  #expect(ws.notice == "Sign in" && ws.noticeLink != nil)
+  // Wait for the dismissal to run on the shared main actor. Other window
+  // tests may keep it busy when both this test and the timer become ready.
+  for _ in 0..<200 {
+    if ws.controlNotice == nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(ws.controlNotice == nil)
 }
 
 @Test @MainActor func contextualActionsAreDistinct() throws {

@@ -514,7 +514,9 @@ extension Workspace {
     return ActionSearch.ordered(actions + settings + contextual)
   }()
 
-  private static let offeredNames = Set(offeredActions.map { $0.text("name") })
+  private static let offeredTitles = Dictionary(
+    uniqueKeysWithValues: offeredActions.map { ($0.text("name"), $0.text("title")) })
+  private static let offeredNames = offeredTitles.keys
 
   // Only consume a response to a Lua action we sent to This Mac. A remote
   // host or arbitrary RPC result must never become a window command.
@@ -608,13 +610,14 @@ extension Workspace {
     if source === local, let pending = sessionAction, !pending.id.isEmpty { sessionAction = nil }
     // A Lua shortcut invoked by this window can perform an action on its
     // own connection. An action's origin string alone is not proof of that.
-    let requester = payload.object("requester").text("client_id")
-    let ownRequest = source === local && !requester.isEmpty && requester == source.controlID
+    let requester = payload.object("requester")
+    let caller = requester.text("client_id")
+    let ownRequest = source === local && !caller.isEmpty && caller == source.controlID
     guard ownRequest || enabled("general.client.remote_control") else {
       return decline(
         "refused", "To allow actions from other clients, turn on Remote Control in Settings → General.")
     }
-    guard Self.offeredNames.contains(action) else {
+    guard let title = Self.offeredTitles[action] else {
       return decline("not_supported", "This version of Saurus does not offer that action.")
     }
     var args = payload.object("args")
@@ -628,26 +631,29 @@ extension Workspace {
       return decline("bad_request", "Invalid or missing arguments for \(action).")
     }
     func unavailable() {
-      let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
       return decline("not_supported", "\"\(title)\" isn't available here right now.")
     }
     guard commandAvailable(action, args: args) else { return unavailable() }
     let generation = source.connectionGeneration
+    let performed: (Any) -> Void = { [weak self, weak source] result in
+      guard let source, source.connectionGeneration == generation else { return }
+      if !ownRequest { self?.showControlNotice(requester: requester, title: title) }
+      source.call("client.reply", ["call_id": id, "result": result])
+    }
     if performClientSelection(action, args, id: id, completion: { [weak source] failure in
       guard let source, source.connectionGeneration == generation else { return }
       if let failure {
         source.call("client.reply", ["call_id": id, "error": failure])
       } else {
-        source.call("client.reply", ["call_id": id, "result": NSNull()])
+        performed(NSNull())
       }
     }) { return }
     if action == "client.url.open" {
-      let network = payload.object("requester").object("principal").text("transport") == "https"
-      let generation = source.connectionGeneration
+      let network = requester.object("principal").text("transport") == "https"
       receiveOpen(args.text("url"), from: source, fromNetwork: network) { [weak source] opened in
         guard let source, source.connectionGeneration == generation else { return }
         if opened {
-          source.call("client.reply", ["call_id": id, "result": NSNull()])
+          performed(NSNull())
         } else {
           source.call("client.reply", [
             "call_id": id, "error": ["code": "refused", "message": "The URL was not opened."],
@@ -660,9 +666,7 @@ extension Workspace {
       if action == "client.update.set_channel", !Updates.shared.phase.canChangeChannel {
         return decline("refused", "An update is in progress.")
       }
-      updateAction(action, args) { [weak source] status in
-        source?.call("client.reply", ["call_id": id, "result": status])
-      }
+      updateAction(action, args) { status in performed(status) }
       return
     }
     if let setting = TerminalFontAction(rawValue: action), let value = args["value"] as? String {
@@ -685,7 +689,7 @@ extension Workspace {
     } else {
       perform(action, args, origin: payload.text("origin").nonempty ?? "api", fromAPI: true)
     }
-    source.call("client.reply", ["call_id": id, "result": NSNull()])
+    performed(NSNull())
   }
   private func canPerformBlockAction(_ name: String) -> Bool {
     guard let block, host.connected, !host.closingBlocks.contains(block.id),

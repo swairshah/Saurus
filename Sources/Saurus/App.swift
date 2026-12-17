@@ -335,7 +335,7 @@ struct RootView: View {
           PaletteView(ws: ws, model: p).id(p.id).zIndex(5)
         }
       }
-      if !ws.notice.isEmpty || !ws.local.configError.isEmpty || !ws.modes.isEmpty
+      if !ws.notice.isEmpty || ws.controlNotice != nil || !ws.local.configError.isEmpty || !ws.modes.isEmpty
         || !ws.sequence.isEmpty
       {
         ShortcutOverlay(ws: ws)

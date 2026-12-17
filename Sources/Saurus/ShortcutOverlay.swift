@@ -3,10 +3,12 @@ import SwiftUI
 struct ShortcutOverlay: View {
   @ObservedObject var ws: Workspace
   var body: some View {
-    Group {
+    let message = ws.notice.nonempty ?? ws.local.configError.nonempty
+    let control = ws.showsKeyHints || message != nil ? nil : ws.controlNotice
+    return Group {
       if ws.showsKeyHints {
         hints
-      } else if let message = ws.notice.nonempty ?? ws.local.configError.nonempty {
+      } else if let message {
         if let link = ws.noticeLink {
           HStack(spacing: 12) {
             Text(message).lineLimit(1).truncationMode(.middle)
@@ -22,10 +24,18 @@ struct ShortcutOverlay: View {
         } else {
           badge(message)
         }
+      } else if let control {
+        Text(verbatim: control)
+          .font(.system(size: 12))
+          .lineLimit(1).truncationMode(.middle).foregroundStyle(ws.ink)
+          .padding(.horizontal, 12).frame(height: 30)
+          .background(ws.raisedSurface, in: Capsule())
+          .overlay(Capsule().strokeBorder(ws.ink.opacity(0.16), lineWidth: 0.6))
+          .allowsHitTesting(false)
       } else if let mode = ws.modes.last?.0 {
         badge(mode)
       }
-    }.padding(16)
+    }.padding(control == nil ? 16 : ws.compactPanes ? 9 : 26)
   }
   var choices: [(String, String)] {
     var actions = ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
