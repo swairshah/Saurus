@@ -111,6 +111,7 @@ extension FocusedValues {
 // The app draws the controls beside them in the full-size content view.
 enum WorkspaceChrome {
   static let centerY: CGFloat = 26
+  static let tabCenter: CGFloat = 23
   static let toggleX: CGFloat = 107
   static let toolbarID = NSToolbar.Identifier("Saurus.Workspace")
 
@@ -129,6 +130,24 @@ enum WorkspaceChrome {
       toolbar.allowsUserCustomization = false
       window.toolbar = toolbar
     }
+    alignTabControls(in: window)
+  }
+
+  // The compact AppKit toolbar has smaller insets than the 46 pt tab
+  // strip. Move the native buttons together, keeping their system spacing.
+  @MainActor static func alignTabControls(in window: NSWindow) {
+    guard window.toolbarStyle == .unifiedCompact, window.toolbar?.identifier == toolbarID,
+      !window.styleMask.contains(.fullScreen), let close = window.standardWindowButton(.closeButton)
+    else { return }
+    let box = close.convert(close.bounds, to: nil)
+    let dx = tabCenter - box.midX
+    let dy = window.frame.height - tabCenter - box.midY
+    guard abs(dx) > 0.25 || abs(dy) > 0.25 else { return }
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind), let parent = button.superview else { continue }
+      let rect = button.convert(button.bounds, to: nil).offsetBy(dx: dx, dy: dy)
+      button.setFrameOrigin(parent.convert(rect, from: nil).origin)
+    }
   }
 }
 
@@ -138,7 +157,18 @@ struct WindowRef: NSViewRepresentable {
     weak var workspace: Workspace?
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      let center = NotificationCenter.default
+      center.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+      center.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
+      if let window {
+        for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification] {
+          center.addObserver(self, selector: #selector(realign), name: name, object: window)
+        }
+      }
       attach()
+    }
+    @objc private func realign(_ notification: Notification) {
+      if let window { WorkspaceChrome.alignTabControls(in: window) }
     }
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
@@ -273,7 +303,9 @@ struct RootView: View {
     .focusedSceneValue(\.currentWorkspace, ws)
     .focusedSceneValue(\.saurusMenus, menus)
     .onChange(of: ws.horizontal && !ws.bottomToolbar) { _, compact in
-      if !ws.isQuick { ws.window?.toolbarStyle = compact ? .unifiedCompact : .unified }
+      guard !ws.isQuick, let window = ws.window else { return }
+      window.toolbarStyle = compact ? .unifiedCompact : .unified
+      WorkspaceChrome.alignTabControls(in: window)
     }
     .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
@@ -388,7 +420,7 @@ struct TopBar: View {
         IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }
       }
     }.padding(.trailing, ws.horizontal ? 3 : 0)
-    .frame(height: ws.bottomToolbar ? 44 : ws.horizontal ? 46 : 2 * WorkspaceChrome.centerY).background(
+    .frame(height: ws.bottomToolbar ? 44 : 2 * (ws.horizontal ? WorkspaceChrome.tabCenter : WorkspaceChrome.centerY)).background(
       WindowDragArea())
   }
 }

@@ -107,6 +107,24 @@ import Testing
       try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("bar-" + stage + ".png"))
     }
   }
+  WorkspaceChrome.configure(window, quick: false, compact: true)
+  for width in [710, 945, 820] {
+    window.setContentSize(NSSize(width: width, height: 420))
+    try await Task.sleep(for: .milliseconds(60))
+    root.layoutSubtreeIfNeeded()
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      let button = try #require(window.standardWindowButton(kind))
+      let rect = button.convert(button.bounds, to: nil)
+      let y = window.frame.height - WorkspaceChrome.tabCenter
+      #expect(abs(rect.midY - y) <= 0.5)
+      if kind == .closeButton { #expect(abs(rect.midX - WorkspaceChrome.tabCenter) <= 0.5) }
+      #expect(root.hitTest(NSPoint(x: rect.midX, y: y)) === button)
+    }
+  }
+  WorkspaceChrome.configure(window, quick: false, compact: false)
+  let close = try #require(window.standardWindowButton(.closeButton))
+  let restored = close.convert(close.bounds, to: nil)
+  #expect(abs(restored.midY - (window.frame.height - WorkspaceChrome.centerY)) <= 1)
 }
 private struct WindowChromeFixture: View {
   @ObservedObject var ws: Workspace
