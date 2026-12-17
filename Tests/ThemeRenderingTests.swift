@@ -300,14 +300,17 @@ import Testing
   let view = NSHostingView(
     rootView: Preferences(ws: ws, section: "Server")
       .defaultAppStorage(defaults).frame(width: 740, height: 520))
-  let frame = CGRect(x: 0, y: 0, width: 740, height: 520)
+  let frame = CGRect(x: -8000, y: -8000, width: 740, height: 520)
   let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
   window.alphaValue = 0
   window.isExcludedFromWindowsMenu = true
   window.contentView = view
   window.orderBack(nil)
-  defer { window.close() }
+  defer {
+    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    window.close()
+  }
 
   for dark in [false, true] {
     ws.dark = dark
@@ -332,4 +335,35 @@ import Testing
         to: URL(fileURLWithPath: folder).appendingPathComponent(file))
     }
   }
+
+  guard current == .saurus, ProcessInfo.processInfo.environment["SAURUS_SETTINGS_PROOFS"] != nil
+  else { return }
+  // Click the pending switch, then cancel the sheet. The saved choice should
+  // still take effect on a later launch without changing this connection.
+  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    let event = try #require(NSEvent.mouseEvent(
+      with: type, location: CGPoint(x: 302, y: frame.height - 186), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    window.sendEvent(event)
+  }
+  for _ in 0..<60 where window.attachedSheet == nil {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  let alert = try #require(window.attachedSheet)
+  try await Task.sleep(for: .milliseconds(350))
+  let escape = try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: alert.windowNumber,
+    context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+    isARepeat: false, keyCode: 53))
+  if alert.contentView?.performKeyEquivalent(with: escape) != true {
+    alert.firstResponder?.keyDown(with: escape)
+  }
+  for _ in 0..<60 where window.attachedSheet != nil {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(window.attachedSheet == nil)
+  #expect(ws.local.connected && !ws.usesRex)
+  #expect(defaults.string(forKey: LocalServerChoice.key) == "rex")
 }
