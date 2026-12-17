@@ -928,6 +928,7 @@ func run(argv []string) error {
 				p["side"] = "before"
 				p["ratio"] = ratio
 			} else {
+				p["side"] = "after"
 				p["ratio"] = 1 - ratio
 			}
 		}
