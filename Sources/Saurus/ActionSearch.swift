@@ -33,6 +33,14 @@ struct ActionSearch: Decodable {
     let haystack = text.lowercased()
     return tokens.allSatisfy { haystack.contains($0) }
   }
+
+  static func rank(_ title: String, needle: String, tokens: [Substring]) -> Int {
+    let name = title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+    if name == needle { return 0 }
+    if name.hasPrefix(needle) { return 1 }
+    if name.contains(needle) { return 2 }
+    return tokens.allSatisfy { name.contains($0) } ? 3 : 4
+  }
 }
 
 extension Preference {

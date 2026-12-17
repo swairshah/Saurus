@@ -624,15 +624,10 @@ extension Workspace {
       if palette != nil {
         dismiss()
       } else {
-        let available = choices().filter {
-          switch $0.id {
-          case "client.host.forward_port": return host !== local && host.connected
-          case "client.host.close_port_forward": return !PortForwards.shared.items.isEmpty
-          default: return true
-          }
-        }
         palette = Palette(
-          title: "Search commands…", choices: available, editsShortcuts: true, listMode: .palette)
+          title: "Search commands, sessions, and tabs…",
+          choices: CommandResults.commands(choices(), in: self), editsShortcuts: true,
+          listMode: .palette)
       }
     case "session.new", "session.new.on_host": newSession(h, label ?? "")
     case "session.switch": navigation("session")

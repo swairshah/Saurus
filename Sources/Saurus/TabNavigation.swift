@@ -52,6 +52,10 @@ extension Workspace {
       return
     }
     let (destination, next) = tabs[target]
+    visitTab(destination, next)
+  }
+
+  func visitTab(_ destination: Host, _ next: Tab) {
     if !isQuick, destination !== host || next.id != tab?.id,
       AppPresence.shared.revealTabOnOtherSpace(from: self, host: destination, tab: next)
     {

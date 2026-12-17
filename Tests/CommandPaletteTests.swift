@@ -1,0 +1,161 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import Saurus
+
+private func namedSession(_ name: String, _ titles: [String]) -> Session {
+  let windows: [Object] = titles.enumerated().map { index, title in
+    let id = "\(name)-\(index)"
+    let pane: Object = [
+      "block_id": id + "-pane", "session_id": name, "window_id": id,
+      "program": index == 0 ? "claude" : "codex", "cwd": "/projects/\(name)",
+    ]
+    return [
+      "window_id": id, "label": title, "focused_block_id": pane.text("block_id"),
+      "layers": [["layer_id": id + "-layer", "blocks": [pane]]],
+    ]
+  }
+  return Session(["session_id": name, "label": name, "windows": windows])
+}
+
+@MainActor private func paletteWorkspace() -> Workspace {
+  let ws = activityFixture()
+  ws.local.sessions = [
+    namedSession("zephyr-patrol", ["Ember journal", "Atlas tests"]),
+    namedSession("zephyr-build", ["Builder"]),
+    namedSession("home", ["Notes"]), namedSession("Quick Terminal", ["Zephyr hidden"]),
+  ]
+  ws.local.active = "home"
+  ws.unread = ["zephyr-patrol-0", "zephyr-build-0"]
+  ws.refresh()
+  ws.perform("client.palette.toggle")
+  return ws
+}
+
+@Test @MainActor func commandPaletteSearchAndLiveSelection() throws {
+  let ws = paletteWorkspace()
+  let model = try #require(ws.palette)
+  func results(_ query: String) -> [CommandResults.Row] {
+    CommandResults(ws, model: model, query: query).rows
+  }
+  let initial = results("")
+  #expect(initial.prefix(8).map(\.title) == [
+    "Change Session…", "Rename Session", "Rename Tab", "Add Remote Host…",
+    "New Session", "New Tab", "Go to Directory…", "New Window",
+  ])
+  #expect(initial.first?.unread == true && initial.allSatisfy { $0.heading == nil })
+  let found = results("ZePhYr")
+  #expect(found.compactMap(\.heading) == [.sessions, .tabs])
+  #expect(found.map(\.title) == [
+    "zephyr-build", "zephyr-patrol", "Builder", "Ember journal", "Atlas tests",
+  ])
+  #expect(found.map(\.unread) == [true, true, true, true, false])
+  #expect(found.allSatisfy { $0.choice == nil })
+  #expect(results("new tab").first?.choice?.id == "client.tab.new")
+  #expect(results("new tab").dropFirst().first?.choice?.id == "client.tab.move_to_new_window")
+  #expect(results("home").prefix(2).map(\.current) == [true, true])
+  #expect(results("patrol atlas").first?.title == "Atlas tests")
+  #expect(results("zzzqqq000000").isEmpty)
+  ws.collapsed = [ws.local.id, "zephyr-patrol"]
+  ws.local.sessions[0].active = "zephyr-patrol-1"
+  found[1].open(in: ws)
+  #expect(ws.tab?.id == "zephyr-patrol-1" && ws.collapsed.isEmpty)
+  ws.local.sessions[0].tabs.removeFirst()
+  found[3].open(in: ws)
+  #expect(ws.tab?.id == "zephyr-patrol-1")
+}
+
+@Test @MainActor func commandPaletteIdentifiesServersAndFilters() throws {
+  let ws = paletteWorkspace()
+  let remote = Host("studio", "Studio", "unix:///tmp/palette-test")
+  remote.connected = true
+  remote.sessions = ws.local.sessions
+  ws.hosts.append(remote)
+  ws.dismiss()
+  ws.perform("client.palette.toggle")
+  let model = try #require(ws.palette)
+  #expect(model.choices.prefix(9).map(\.title) == [
+    "Change Session…", "Rename Session", "Rename Tab", "Switch Host", "Add Remote Host…",
+    "Disconnect Host…", "Remove Host…", "New Session", "New Session on Host…",
+  ])
+  func matches() -> [CommandResults.Row] {
+    CommandResults(ws, model: model, query: "Atlas tests").rows
+  }
+  let tabs = matches()
+  #expect(tabs.count == 2 && Set(tabs.map(\.id)).count == 2)
+  let target = try #require(tabs.first { $0.host === remote })
+  #expect(target.subtitle.contains("Studio"))
+  ws.hostFilter = .only([ws.local.id])
+  #expect(matches().count == 1)
+  ws.hostFilter = .all
+  remote.connected = false
+  target.open(in: ws)
+  #expect(ws.host === ws.local && matches().count == 1)
+  remote.connected = true
+  target.open(in: ws)
+  #expect(ws.host === remote && ws.tab?.label == "Atlas tests")
+}
+
+extension WorkspaceInteractionTests {
+  @Test @MainActor func commandPaletteKeyboardAndLayout() async throws {
+    let ws = paletteWorkspace()
+    let model = try #require(ws.palette)
+    let frame = CGRect(x: 0, y: 0, width: 780, height: 610)
+    let view = NSHostingView(rootView: PaletteView(ws: ws, model: model)
+      .frame(width: frame.width, height: frame.height))
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.alphaValue = 0
+    window.isExcludedFromWindowsMenu = true
+    window.contentView = view
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    func settle() async throws {
+      try await Task.sleep(for: .milliseconds(85))
+      view.layoutSubtreeIfNeeded()
+    }
+    func input(_ parent: NSView) -> NSTextField? {
+      if let field = parent as? SearchInput.Field { return field }
+      for child in parent.subviews {
+        if let found = input(child) { return found }
+      }
+      return nil
+    }
+    try await settle()
+    let card = try #require(model.card.view)
+    let field = try #require(input(view))
+    let delegate = try #require(field.delegate as? SearchInput.Coordinator)
+    #expect(field.placeholderString == "Search commands, sessions, and tabs…")
+    #expect(card.bounds.size == CGSize(width: 330, height: 500))
+    func search(_ text: String) async throws {
+      field.stringValue = text
+      delegate.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+      try await settle()
+    }
+    if let folder = ProcessInfo.processInfo.environment["SAURUS_COMMAND_PROOFS"] {
+      for dark in [true, false] {
+        ws.dark = dark
+        ws.theme = dark ? "Charcoal Atelier" : "Buttercream Diner"
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        for query in ["", "zephyr", "new tab", "zzzqqq000000"] {
+          try await search(query)
+          let area = view.convert(card.bounds, from: card)
+          let rep = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+          view.cacheDisplay(in: area, to: rep)
+          let file = (dark ? "dark" : "light") + "-" + query + ".png"
+          try rep.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+        }
+      }
+    }
+    try await search("zephyr")
+    #expect(abs(card.bounds.height - 335) < 3)
+    ws.paletteConfirm += 1
+    try await settle()
+    #expect(window.attachedSheet == nil)
+    ws.paletteStep += 3
+    try await settle()
+    #expect(delegate.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+    #expect(ws.tab?.label == "Ember journal" && ws.palette == nil)
+  }
+}

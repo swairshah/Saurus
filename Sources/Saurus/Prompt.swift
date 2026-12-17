@@ -65,8 +65,7 @@ extension Palette {
     if !query.isEmpty {
       let needle = query.joined(separator: " ")
       func rank(_ title: String) -> Int {
-        let name = title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "…"))
-        return name == needle ? 0 : name.hasPrefix(needle) ? 1 : name.contains(needle) ? 2 : 3
+        ActionSearch.rank(title, needle: needle, tokens: query)
       }
       matches = choices.filter { item in
         let haystack = [item.title, item.subtitle, item.detail, item.keywords].joined(
