@@ -91,10 +91,10 @@ extension Host {
   }
 
   @discardableResult
-  func holdTerminalInput(for pane: String? = nil) -> TerminalLaunchInput {
+  func holdTerminalInput(for pane: String? = nil, using input: TerminalLaunchInput? = nil) -> TerminalLaunchInput {
     // A scripted selection can also request the same hold for its resize.
-    if let pane, let pending = terminalLaunch, pending.pane == pane { return pending }
-    let launch = TerminalLaunchInput()
+    if input == nil, let pane, let pending = terminalLaunch, pending.pane == pane { return pending }
+    let launch = input ?? TerminalLaunchInput()
     launch.pane = pane
     terminalLaunch = launch
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak launch] in

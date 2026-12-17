@@ -7,8 +7,13 @@ final class ClosedTab {
   let sessionID, sessionLabel, label: String
   var directory: String?
   var paneIDs = Set<String>()
+  var terminalIDs = Set<String>()
   var pending = true
-  var requested = false
+  enum Restore { case idle, waiting, sent }
+  var restore = Restore.idle
+  // The current host owns this hold until the response identifies the
+  // restored pane. An explicit selection or a second Undo replaces it.
+  weak var input: TerminalLaunchInput?
 
   init(host: Host, session: Session, tab: Tab?, allowShell: Bool) {
     self.host = host
@@ -118,14 +123,17 @@ extension Workspace {
     }
     let item = ClosedTab(host: h, session: scope.session, tab: scope.tab, allowShell: allowShell)
     item.paneIDs = affected
+    item.terminalIDs = Set(scope.blocks.filter { !$0.plugin && !$0.onboarding }.map(\.id))
     recentCloses.append(item)
     if recentCloses.count > 64 { recentCloses.removeFirst() }
     h.routes[token] = { [weak self, weak h] message in
       guard let self else { return }
       item.pending = false
+      defer { if item.restore == .waiting, let h { sendReadyRestores(on: h) } }
       if let text = message.object("error").text("message").nonempty {
         h?.markClosing(affected, pending: false)
         recentCloses.removeAll { $0 === item }
+        discardReopenInput(item)
         show(text)
         return
       }
@@ -134,25 +142,51 @@ extension Workspace {
       {
         item.directory = path
       }
-      if item.requested { restore(item) }
     }
     bridge.send(method, args, id: token)
   }
 
   func reopen() {
     recentCloses.removeAll { $0.host == nil }
-    guard let item = recentCloses.last(where: { !$0.requested }) else {
+    guard let item = recentCloses.last(where: { $0.restore == .idle }), let h = item.host else {
       if recentCloses.isEmpty { host.openTab("client.undo_close") }
       return
     }
-    item.requested = true
-    if !item.pending { restore(item) }
+    host.cancelSelectionRequest()
+    item.input = host.holdTerminalInput()
+    item.restore = .waiting
+    sendReadyRestores(on: h)
+  }
+
+  var waitingToReopen: Bool {
+    guard let input = host.terminalLaunch else { return false }
+    return recentCloses.contains { $0.input === input }
+  }
+
+  private func discardReopenInput(_ item: ClosedTab) {
+    if let input = item.input, host.terminalLaunch === input { host.terminalLaunch = nil }
+    item.input = nil
+  }
+
+  // Close acknowledgements normally arrive oldest first. The server pops
+  // its undo stack newest first, even for shortcuts pressed before any reply.
+  private func sendReadyRestores(on h: Host) {
+    for item in recentCloses.reversed() where item.host === h && item.restore == .waiting {
+      guard !item.pending else { return }
+      item.restore = .sent
+      restore(item)
+    }
+  }
+
+  private func failedRestore(_ item: ClosedTab) {
+    item.restore = .idle
+    discardReopenInput(item)
   }
 
   private func restore(_ item: ClosedTab) {
     guard let h = item.host, let bridge = h.bridge, h.connected, hosts.contains(where: { $0 === h })
     else {
-      item.requested = false
+      failedRestore(item)
       show("Reconnect to the original host to reopen this tab.")
       return
     }
@@ -170,7 +204,7 @@ extension Workspace {
         {
           restartShell(item, h)
         } else {
-          item.requested = false
+          failedRestore(item)
           show(text)
         }
         return
@@ -180,16 +214,25 @@ extension Workspace {
     bridge.send("client.undo_close", [:], id: token)
   }
 
-  private func restored(_ item: ClosedTab, _ h: Host, _ payload: Object) {
+  private func restored(_ item: ClosedTab, _ h: Host, _ payload: Object, newShell: Bool = false) {
     // A server may coalesce close and immediate undo into one snapshot.
     h.markClosing(item.paneIDs, pending: false)
     recentCloses.removeAll { $0 === item }
+    // Even a superseded undo restores the process. Only the latest selection
+    // may take focus or deliver its buffered events.
+    guard let input = item.input, host.terminalLaunch === input else { return }
+    host.terminalLaunch = nil
+    h.cancelSelectionRequest()
     host = h
     revealHost(h)
     collapsed.remove(h.id)
     let sid = payload.text("session_id").nonempty ?? item.sessionID
     collapsed.remove(sid)
-    h.selectResult(payload, session: sid)
+    input.confirm(payload)
+    if window != nil, let pane = input.pane, newShell || item.terminalIDs.contains(pane) {
+      h.holdTerminalInput(for: pane, using: input)
+    }
+    h.followCreatedTab(payload, session: sid)
     refresh()
     focus()
   }
@@ -199,11 +242,12 @@ extension Workspace {
   private func restartShell(_ item: ClosedTab, _ h: Host) {
     guard let cwd = item.directory, let bridge = h.bridge else {
       recentCloses.removeAll { $0 === item }
+      discardReopenInput(item)
       show("The server no longer has that pane or session.")
       return
     }
     guard let layout = terminalLayout(on: h, directory: cwd) else {
-      item.requested = false
+      failedRestore(item)
       return
     }
     let window: Object = ["layout": layout, "window_label": item.label, "focus": true]
@@ -219,11 +263,11 @@ extension Workspace {
     h.routes[token] = { [weak self, weak h] message in
       guard let self, let h else { return }
       if let error = message.object("error").text("message").nonempty {
-        item.requested = false
+        failedRestore(item)
         show(error)
         return
       }
-      restored(item, h, message.object("payload"))
+      restored(item, h, message.object("payload"), newShell: true)
       show("Opened a new shell in \(cwd).")
     }
     bridge.send(exists ? "session.new_window" : "session.create", args, id: token)

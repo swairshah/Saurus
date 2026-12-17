@@ -694,7 +694,7 @@ final class Workspace: ObservableObject {
         }
       }
       if resolveSessionAction() { return }
-      if resume && resumeAfterLastTab() { return }
+      if resume && !waitingToReopen && resumeAfterLastTab() { return }
       refresh()
     default: break
     }
