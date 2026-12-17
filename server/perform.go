@@ -222,7 +222,7 @@ func (d *Server) inspectClient(id string) (M, error) {
 		}
 		return nil, &requestError{"not_found", "client " + id + " not found", 404}
 	}
-	v := M{"client": d.clientSummary(p)}
+	v := M{"client": p.summary()}
 	if len(p.offered) > 0 {
 		v["actions"] = p.offered
 	}

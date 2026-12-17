@@ -16,16 +16,17 @@ const maxLostClients = 256
 // Keep only a resumable identity. An independent terminal data socket
 // remains on its block under this client ID until detach or expiry.
 type lostClient struct {
-	key       [32]byte
-	principal string
-	origin    string
-	summary   M
-	attached  map[string]bool
-	scope     string
-	disabled  bool
-	owners    map[string]uint64
-	waiting   map[string]bool
-	until     time.Time
+	key         [32]byte
+	principal   string
+	origin      string
+	summary     M
+	attached    map[string]bool
+	memberships map[string]sessionPresence
+	scope       string
+	disabled    bool
+	owners      map[string]uint64
+	waiting     map[string]bool
+	until       time.Time
 }
 
 func (p *Peer) issueReconnectToken() string {
@@ -51,14 +52,18 @@ func (d *Server) resume(p *Peer, token string, now time.Time) *lostClient {
 		delete(d.lost, id)
 		p.ID, p.joined = id, old.summary["connected_at"].(time.Time)
 		p.attached, p.scope, p.disableControl = old.attached, old.scope, old.disabled
+		// Restore the observed sessions now. A fresh subscription will pick
+		// up any sessions created offline and start sending snapshots again.
+		p.memberships = old.memberships
+		p.joinedAs = obj(old.summary, "principal")
 		return old
 	}
 	return nil
 }
 
 func (d *Server) restorePeer(p *Peer, old *lostClient) {
-	for sid := range p.attached {
-		d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "connected"})
+	for _, sid := range p.sessionIDs() {
+		d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.clientPrincipal(), "connection_state": "connected"})
 	}
 	changes := ownershipChanges{}
 	for id, epoch := range old.owners {
@@ -87,15 +92,15 @@ func (d *Server) restorePeer(p *Peer, old *lostClient) {
 		}
 	}
 	changes.publish(d)
-	if !bytes.Equal(encoded(p.summary()["info"]), encoded(old.summary["info"])) {
-		d.event("client_changed", M{"client": p.summary()})
+	if summary := p.summary(); !bytes.Equal(encoded(summary["info"]), encoded(old.summary["info"])) {
+		d.event("client_changed", M{"client": summary})
 	}
 }
 
 func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 	delete(d.peers, p.ID)
 	if abrupt && !d.stopping && (p.remote == nil || p.remote.ctx == nil || p.remote.ctx.Err() == nil) &&
-		(len(p.attached) > 0 || p.scope != "" || p.gui) {
+		(len(p.attached) > 0 || p.scope != "" || p.gui || len(p.memberships) > 0) {
 		if d.lost == nil {
 			d.lost = make(map[string]*lostClient)
 		}
@@ -108,7 +113,7 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 			}
 			d.forgetClient(first)
 		}
-		summary := d.clientSummary(p)
+		summary := p.summary()
 		// Keep a bounded description even when a client supplied large or
 		// unrecognized hello fields. Never retain its action schemas.
 		info := M{}
@@ -125,7 +130,7 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 		summary["connection_state"], summary["connection_lost_at"] = "lost", now
 		old := &lostClient{
 			key: p.reconnectKey, principal: p.principal(), origin: p.origin, summary: summary,
-			attached: maps.Clone(p.attached), scope: p.scope, disabled: p.disableControl,
+			attached: maps.Clone(p.attached), memberships: maps.Clone(p.memberships), scope: p.scope, disabled: p.disableControl,
 			owners: map[string]uint64{}, waiting: map[string]bool{}, until: now.Add(reconnectWindow),
 		}
 		d.lost[p.ID] = old
@@ -136,28 +141,30 @@ func (d *Server) disconnect(p *Peer, abrupt bool, now time.Time) {
 				old.waiting[id] = true
 			}
 		}
-		for sid := range p.attached {
-			if d.session(sid) != nil {
-				d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.identity(), "connection_state": "lost", "connection_lost_at": now})
-			}
+		ids, _ := summary["session_ids"].([]string)
+		for _, sid := range ids {
+			d.event("client_connection_changed", M{"session_id": sid, "client_id": p.ID, "principal": p.clientPrincipal(), "connection_state": "lost", "connection_lost_at": now})
 		}
 	}
 	d.releasePeer(p)
 	if d.lost[p.ID] == nil {
-		d.clientLeft(p.ID, p.identity(), p.attached)
+		d.clientLeft(p.ID, p.clientPrincipal(), p.memberships)
 	}
 }
 
-func (d *Server) clientLeft(id string, principal M, attached map[string]bool) {
+func (d *Server) clientLeft(id string, principal M, sessions map[string]sessionPresence) {
 	for key, t := range d.tickets {
 		if t.terminal != nil && t.terminal.clientID == id {
 			delete(d.tickets, key)
 		}
 	}
-	for sid := range attached {
-		if s := d.session(sid); s != nil {
+	if len(sessions) != 0 {
+		for _, s := range d.Sessions {
+			if _, present := sessions[s.ID]; !present {
+				continue
+			}
 			s.viewers = remove(s.viewers, id)
-			d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": principal})
+			d.event("client_disconnected", M{"session_id": s.ID, "client_id": id, "principal": principal})
 		}
 	}
 	d.event("client_left", M{"client_id": id})
@@ -180,11 +187,14 @@ func (d *Server) forgetClient(id string) {
 		delete(b.desired, id)
 		delete(b.themes, id)
 	}
-	d.clientLeft(id, obj(old.summary, "principal"), old.attached)
+	d.clientLeft(id, obj(old.summary, "principal"), old.memberships)
 }
 
 func (d *Server) detachLostClients(sid string) {
 	for id, old := range d.lost {
+		if _, present := old.memberships[sid]; !present {
+			continue
+		}
 		// Freeze the sessions each desktop saw at disconnect. Closed
 		// sessions disappear, but new ones wait until the next subscription.
 		ids, _ := old.summary["session_ids"].([]string)
@@ -195,10 +205,8 @@ func (d *Server) detachLostClients(sid string) {
 				old.summary["session_ids"] = slices.Delete(slices.Clone(ids), i, i+1)
 			}
 		}
-		if !old.attached[sid] {
-			continue
-		}
 		delete(old.attached, sid)
+		delete(old.memberships, sid)
 		d.event("client_disconnected", M{"session_id": sid, "client_id": id, "principal": old.summary["principal"]})
 	}
 }

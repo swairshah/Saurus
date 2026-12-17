@@ -71,7 +71,11 @@ type Peer struct {
 	disableControl bool
 	joined         time.Time
 	attached       map[string]bool
-	scope          string
+	// A desktop observes the whole tree. Its presence does not grant
+	// explicit stream attachments or duplicate the public event feed.
+	memberships map[string]sessionPresence
+	joinedAs    M
+	scope       string
 }
 
 func (p *Peer) principal() string {

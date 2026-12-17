@@ -78,9 +78,9 @@ func TestTunnelConnectionLifetime(t *testing.T) {
 	f.d.disconnect(f.p, true, time.Now())
 	tickets := len(f.d.tickets)
 	now := time.Now()
-	lost := f.d.clients(sid)
+	lost := f.d.clients(sid, false)
 	f.d.expireClients(now.Add(time.Minute))
-	expired := f.d.clients(sid)
+	expired := f.d.clients(sid, false)
 	f.d.Unlock()
 	if len(lost) != 1 || str(lost[0], "connection_state") != "lost" || len(expired) != 0 {
 		t.Fatal("expected one away client for both tunnels, expiring after one minute")

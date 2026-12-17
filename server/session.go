@@ -361,18 +361,59 @@ func (d *Server) resizeTerminal(b *Block, size terminalSizeRequest, p *Peer) err
 	}
 	payload := M{"session_id": b.Session, "block_id": b.ID, "creator_name": terminal, "columns": cols, "rows": rows, "cell_width_px": b.cellWidth, "cell_height_px": b.cellHeight, "owner": b.Owner}
 	if p != nil {
-		payload["principal"] = p.summary()["principal"]
+		payload["principal"] = p.identity()
 	}
 	d.event("terminal.size_changed", payload)
 	return nil
 }
+func (d *Server) sessionCreated(s *Session) {
+	d.event("session_created", M{"session_id": s.ID, "label": s.Label})
+	for _, peer := range d.peers {
+		if peer.gui {
+			d.joinSession(peer, s.ID, true)
+		}
+	}
+}
+
+// A session has one participant per client even if it is both visible
+// in the native sidebar and explicitly attached through the public API.
+func (d *Server) joinSession(peer *Peer, sid string, desktop bool) {
+	if peer.memberships == nil {
+		peer.memberships = make(map[string]sessionPresence)
+	}
+	entry, present := peer.memberships[sid]
+	if !present {
+		entry.since = time.Now().UTC()
+	}
+	entry.desktop = entry.desktop || desktop
+	peer.memberships[sid] = entry
+	if !present {
+		d.event("client_connected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.clientPrincipal(), "connected_at": entry.since})
+	}
+}
+
+func (d *Server) leaveSession(peer *Peer, sid string) {
+	if _, present := peer.memberships[sid]; present {
+		delete(peer.memberships, sid)
+		d.event("client_disconnected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.clientPrincipal()})
+	}
+}
+
+func (d *Server) detachSession(sid string) {
+	for _, peer := range d.peers {
+		d.leaveSession(peer, sid)
+		delete(peer.attached, sid)
+	}
+	d.detachLostClients(sid)
+}
+
 func (d *Server) attachClient(peer *Peer, sid string) {
 	if !peer.attached[sid] {
 		peer.attach(sid)
 		if s := d.session(sid); s != nil {
 			s.viewers = append(s.viewers, peer.ID)
 		}
-		d.event("client_connected", M{"session_id": sid, "client_id": peer.ID, "principal": peer.summary()["principal"], "connected_at": peer.joined})
+		d.joinSession(peer, sid, false)
 	}
 }
 
@@ -388,7 +429,9 @@ func (d *Server) detachClient(peer *Peer, s *Session) {
 	changes.publish(d)
 	delete(peer.attached, s.ID)
 	s.viewers = remove(s.viewers, peer.ID)
-	d.event("client_disconnected", M{"session_id": s.ID, "client_id": peer.ID, "principal": peer.identity()})
+	if !peer.memberships[s.ID].desktop {
+		d.leaveSession(peer, s.ID)
+	}
 }
 
 // Closing a whole session detaches each viewer in turn. Those handoffs

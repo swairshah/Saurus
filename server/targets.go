@@ -374,7 +374,7 @@ func (s targetSet) complete(prefix string) M {
 func (d *Server) selectClients(caller string) targetSet {
 	set := targetSet{kinds: []string{"client"}}
 	var apps []target
-	for _, row := range d.clients("") {
+	for _, row := range d.clients("", false) {
 		info := obj(row, "info")
 		candidate := target{
 			Kind: "client", Client: str(row, "client_id"),

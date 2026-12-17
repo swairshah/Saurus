@@ -254,7 +254,13 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if offered := asMaps(p, "actions"); len(offered) > 0 {
 			peer.offerActions(offered)
 		}
-		peer.Label = initialClientLabel(str(p, "label"))
+		if label := initialClientLabel(str(p, "label")); peer.Label != label {
+			peer.Label = label
+			d.event("client_changed", M{"client": peer.summary()})
+		}
+		for _, s := range d.Sessions {
+			d.joinSession(peer, s.ID, true)
+		}
 		peer.restoreSession, peer.restoreFrom = str(p, "preferred_session_id"), d.Active
 		peer.subscribeDesktop(d, flag(p, "state_deltas", false))
 		return M{"client_id": peer.ID}, nil
@@ -399,12 +405,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	case "client.actions":
 		return d.config.meta, nil
 	case "client.list", "session.list_clients":
-		clients := d.clients(str(p, "session_id"))
-		if method == "session.list_clients" {
-			for _, client := range clients {
-				delete(client, "session_ids")
-			}
-		}
+		clients := d.clients(str(p, "session_id"), method == "session.list_clients")
 		if kinds := list(p, "kinds"); len(kinds) > 0 {
 			clients = slices.DeleteFunc(clients, func(c M) bool {
 				kind := str(obj(c, "info"), "kind")
@@ -431,7 +432,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		if peer.Label != label {
 			peer.Label = label
-			d.event("client_changed", M{"client": d.clientSummary(peer)})
+			d.event("client_changed", M{"client": peer.summary()})
 		}
 		return M{}, nil
 	case "client.reply":
@@ -510,7 +511,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		d.Sessions = append(d.Sessions, s)
 		d.Active = s.ID
 		d.tidy()
-		d.event("session_created", M{"session_id": s.ID, "label": s.Label})
+		d.sessionCreated(s)
 		result := M{"session_id": s.ID}
 		if len(windows) > 0 {
 			result["initial_windows"] = windows
@@ -721,13 +722,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		d.Sessions = remove(d.Sessions, s)
 		d.tidy()
-		for _, client := range d.peers {
-			if client.attached[sid] {
-				d.event("client_disconnected", M{"session_id": sid, "client_id": client.ID, "principal": client.identity()})
-				delete(client.attached, sid)
-			}
-		}
-		d.detachLostClients(sid)
+		d.detachSession(sid)
 		// A permanent close advances once per placed pane, with just one
 		// final view event. Detached blocks only publish their close.
 		if placed := len(closed) - len(s.Detached); placed > 0 {

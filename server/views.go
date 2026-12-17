@@ -59,6 +59,15 @@ func (p *Peer) readClientInfo(client M) {
 	}
 }
 
+// The participant keeps its original identity across a helper restart.
+// Authentication and server.whoami always use the current transport.
+func (p *Peer) clientPrincipal() M {
+	if p.joinedAs != nil {
+		return p.joinedAs
+	}
+	return p.identity()
+}
+
 func (p *Peer) summary() M {
 	info := maps.Clone(p.Info)
 	if info == nil {
@@ -68,57 +77,47 @@ func (p *Peer) summary() M {
 		info["kind"] = "app"
 		info["name"] = "Saurus"
 	}
-	v := M{"client_id": p.ID, "principal": p.identity(), "connection_state": "connected", "connected_at": p.joined}
+	v := M{"client_id": p.ID, "principal": p.clientPrincipal(), "connection_state": "connected", "connected_at": p.joined}
 	if p.Label != "" {
 		info["label"] = p.Label
 	}
 	if len(info) > 0 {
 		v["info"] = info
 	}
-	if len(p.attached) > 0 {
-		ids := []string{}
-		for k, attached := range p.attached {
-			if attached {
-				ids = append(ids, k)
-			}
-		}
-		slices.Sort(ids)
+	if ids := p.sessionIDs(); len(ids) > 0 {
 		v["session_ids"] = ids
 	}
 	return v
 }
 
-// A native desktop receives the whole session tree through one subscription.
-// Report those sessions to observers without creating explicit attachments,
-// which would also subscribe it to duplicate events and affect data tickets.
-func (d *Server) clientSummary(p *Peer) M {
-	row := p.summary()
-	if !p.gui {
-		return row
-	}
-	delete(row, "session_ids")
-	if len(d.Sessions) != 0 {
-		ids := make([]string, len(d.Sessions))
-		for i, s := range d.Sessions {
-			ids[i] = s.ID
-		}
-		slices.Sort(ids)
-		row["session_ids"] = ids
-	}
-	return row
+type sessionPresence struct {
+	since   time.Time
+	desktop bool
 }
 
-func (d *Server) clients(sid string) []M {
+func (p *Peer) sessionIDs() []string {
+	return slices.Sorted(maps.Keys(p.memberships))
+}
+
+func (d *Server) clients(sid string, participants bool) []M {
 	result := []M{}
+	add := func(row M, presence sessionPresence) {
+		if participants {
+			delete(row, "session_ids")
+			if sid != "" {
+				row["connected_at"] = presence.since
+			}
+		}
+		result = append(result, row)
+	}
 	for _, p := range d.peers {
-		if sid == "" || p.attached[sid] || p.gui && slices.ContainsFunc(d.Sessions, func(s *Session) bool { return s.ID == sid }) {
-			result = append(result, d.clientSummary(p))
+		if presence, ok := p.memberships[sid]; sid == "" || ok {
+			add(p.summary(), presence)
 		}
 	}
 	for _, old := range d.lost {
-		ids, _ := old.summary["session_ids"].([]string)
-		if sid == "" || old.attached[sid] || slices.Contains(ids, sid) {
-			result = append(result, maps.Clone(old.summary))
+		if presence, ok := old.memberships[sid]; sid == "" || ok {
+			add(maps.Clone(old.summary), presence)
 		}
 	}
 	slices.SortStableFunc(result, func(a, b M) int { return a["connected_at"].(time.Time).Compare(b["connected_at"].(time.Time)) })

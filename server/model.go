@@ -701,6 +701,7 @@ func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep ...bool
 	}
 	if len(s.Windows) == 0 && len(s.Detached) == 0 && !(len(keep) > 0 && keep[0]) {
 		d.Sessions = remove(d.Sessions, s)
+		d.detachSession(s.ID)
 	}
 }
 func (d *Server) closeBlock(s *Session, w *Window, k string, undo *undoHold, keep ...bool) {
@@ -784,7 +785,7 @@ func (d *Server) restoreClose(peer *Peer) error {
 	d.Active = s.ID
 	d.tidy()
 	if wasHidden {
-		d.event("session_created", M{"session_id": s.ID, "label": s.Label})
+		d.sessionCreated(s)
 		if i := slices.Index(d.Sessions, s); i >= 0 && i < len(d.Sessions)-1 {
 			d.event("session_moved", M{"session_id": s.ID, "before_session_id": d.Sessions[i+1].ID})
 		}

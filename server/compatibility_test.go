@@ -474,3 +474,103 @@ func TestOnboardingOwnershipFollowsAttachedClient(t *testing.T) {
 	other.call("session.disown_block", M{"session_id": sid})
 	check("", "", "")
 }
+
+func TestDesktopSessionPresence(t *testing.T) {
+	f := setup(t)
+	sid := str(f.call("session.create", M{"label": "lab"}), "session_id")
+	f.call("session.attach_all", M{"event_scope": "all"})
+	newApp := func(pid int) *Peer {
+		return &Peer{ID: id("client"), joined: time.Now().UTC().Add(-time.Minute), local: M{"pid": pid},
+			Info: M{"name": "Saurus", "kind": "app"}, revision: 41, out: make(chan []byte, 32)}
+	}
+	app := newApp(11)
+	token := app.issueReconnectToken()
+	f.d.Lock()
+	f.d.peers[app.ID] = app
+	f.d.Unlock()
+	desktop := fixture{t, f.d, app}
+	expect := func(names ...string) []M {
+		t.Helper()
+		var events []M
+		var got []string
+		for len(f.p.out) != 0 {
+			var packet M
+			if err := json.Unmarshal(<-f.p.out, &packet); err != nil {
+				t.Fatal(err)
+			}
+			event := obj(packet, "payload")
+			if event["type"] == "session_event" {
+				if obj(event, "payload")["session_id"] != sid {
+					t.Fatal("wrong session", event)
+				}
+				event = obj(obj(event, "payload"), "event")
+			}
+			got = append(got, str(event, "type"))
+			events = append(events, obj(event, "payload"))
+		}
+		if !slices.Equal(names, got) {
+			t.Fatalf("expected %v, received %v", names, got)
+		}
+		return events
+	}
+	desktop.call("saurus.subscribe", M{"label": "Lab"})
+	events := expect("client_changed", "client_connected")
+	first := events[1]
+	if first["client_id"] != app.ID || first["connected_at"] == nil ||
+		obj(events[0], "client")["session_ids"] != nil || len(app.attached) != 0 || len(app.out) != 1 {
+		t.Fatal("invalid initial subscription", events)
+	}
+	check := func(state string) {
+		t.Helper()
+		client := findRow(f.call("client.list", M{"session_id": sid}), "clients", "client_id", app.ID)
+		row := findRow(f.call("session.list_clients", M{"session_id": sid}), "clients", "client_id", app.ID)
+		if row["connected_at"] != first["connected_at"] || row["connected_at"] == client["connected_at"] ||
+			row["connection_state"] != state || num(obj(row, "principal"), "pid", 0) != 11 {
+			t.Fatal("participant did not retain its own join time and identity", row, client)
+		}
+	}
+	check("connected")
+	desktop.call("saurus.subscribe", M{"label": "Lab"})
+	desktop.call("session.attach", M{"session_id": sid})
+	desktop.call("session.detach", M{"session_id": sid})
+	expect()
+	check("connected")
+	now := time.Now().UTC()
+	f.d.Lock()
+	f.d.disconnect(app, true, now)
+	f.d.Unlock()
+	lost := expect("client_connection_changed")[0]
+	if lost["connection_state"] != "lost" || lost["connection_lost_at"] == nil {
+		t.Fatal(lost)
+	}
+	check("lost")
+	next := newApp(22)
+	f.d.Lock()
+	old := f.d.resume(next, token, now)
+	if old == nil {
+		f.d.Unlock()
+		t.Fatal("could not restore desktop")
+	}
+	f.d.peers[next.ID] = next
+	f.d.restorePeer(next, old)
+	f.d.Unlock()
+	if next.gui || next.attached[sid] || next.identity()["pid"] != 22 {
+		t.Fatal("restoring presence changed the authenticated socket or restored access")
+	}
+	recovered := expect("client_connection_changed", "client_changed")
+	if recovered[0]["connection_state"] != "connected" || len(list(obj(recovered[1], "client"), "session_ids")) != 1 {
+		t.Fatal(recovered)
+	}
+	check("connected")
+	desktop.p = next
+	desktop.call("saurus.subscribe", M{"label": "Lab"})
+	expect("client_changed")
+	f.d.Lock()
+	f.d.disconnect(next, true, now)
+	f.d.expireClients(now.Add(reconnectWindow))
+	f.d.Unlock()
+	expect("client_connection_changed", "client_disconnected", "client_left")
+	if len(asMaps(f.call("session.list_clients", M{"session_id": sid}), "clients")) != 0 {
+		t.Fatal("expired desktop remained in the session")
+	}
+}
