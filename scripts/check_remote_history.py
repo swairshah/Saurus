@@ -61,12 +61,12 @@ def check(server, count):
             print(next(line for line in proc.stdout.splitlines() if line.startswith("History viewport")), flush=True)
 
 
-def packaged(reference):
+def packaged(reference, rtt_ms=0):
     """Use the same action queue and actual history delivery on each Mac app."""
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(REX))
         meter = Meter()
-        address = stack.enter_context(delayed(lab, 0, meter=meter))
+        address = stack.enter_context(delayed(lab, rtt_ms / 1000, meter=meter))
         local = metered_profile(stack, lab, primary=True, address=address)
         sessions = []
         for i in range(4):
@@ -107,7 +107,7 @@ def packaged(reference):
             wait_for("missing input", lambda: path.stat().st_size)
             received, actual = path.read_text().split()
             assert actual == key and owner(bid) == client
-            print("Rex" if reference else "Saurus", key,
+            print("Rex" if reference else "Saurus", key, f"at {rtt_ms} ms RTT,",
                   f"selection to first 100 KiB {(delivery - start) * 1000:.1f} ms, "
                   f"scripted key to PTY {(float(received) - typed) * 1000:.1f} ms", flush=True)
             time.sleep(.15)
@@ -120,11 +120,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--desktop", action="store_true", help="compare packaged Saurus and Rex on Rex Server")
+    parser.add_argument("--rtt-ms", type=int, default=0, help="round-trip delay for the packaged clients")
     args = parser.parse_args()
+    if args.rtt_ms < 0 or (args.rtt_ms and not args.desktop):
+        parser.error("--rtt-ms needs --desktop and a nonnegative delay")
     for _ in range(args.repeat):
         if args.desktop:
-            packaged(False)
-            packaged(True)
+            packaged(False, args.rtt_ms)
+            packaged(True, args.rtt_ms)
             continue
         for executable in (REX, SAURUS):
             for lines in (8000, 20000):
