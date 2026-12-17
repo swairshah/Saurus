@@ -1,6 +1,53 @@
+import AppKit
 import Testing
 
 @testable import Saurus
+
+@Test @MainActor func remotePromptsRequireAnActiveActionOnTheSelectedHost() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = ["general.client.remote_control": "false"]
+  let remote = Saurus.Host("lab", "Project", "unix:///unused")
+  let other = Saurus.Host("other", "Other", "unix:///another")
+  remote.connected = true
+  other.connected = true
+  remote.config = ["actions": ["review": ["title": "Review"]]]
+  remote.bridge = Bridge(remote.address)
+  remote.sessions = [Session(["session_id": "one"]), Session(["session_id": "two"])]
+  remote.active = "one"
+  ws.hosts += [remote, other]
+  ws.host = remote
+  let request: Object = [
+    "action": "review", "origin": "key", "call_id": "1",
+    "prompt": ["kind": "input", "title": "Review note"],
+  ]
+  ws.prompt(request, remote)
+  #expect(ws.palette == nil)
+  ws.performRemoteAction("host:lab:review", origin: "palette")
+  let token = try #require(remote.pendingHostActions.keys.first)
+  ws.prompt(request, other)
+  ws.prompt(request.merging(["action": "unrelated"]) { _, new in new }, remote)
+  ws.prompt(["request_id": "1", "kind": "input", "options": ["title": "Old"],
+             "action": "review"], remote)
+  #expect(ws.palette == nil)
+  remote.active = "two"
+  ws.prompt(request, remote)
+  #expect(ws.palette == nil)
+  remote.active = "one"
+  ws.prompt(request, remote)
+  #expect(ws.palette?.title == "Project · Review note")
+  #expect(ws.palette?.hostActionToken == token)
+  ws.receive(["type": "response", "id": token, "payload": Object()], remote)
+  #expect(ws.palette == nil && remote.pendingHostActions.isEmpty)
+  ws.prompt(request, remote)
+  #expect(ws.palette == nil)
+  ws.performRemoteAction("host:lab:review", origin: "key")
+  ws.prompt(request, remote)
+  #expect(ws.palette != nil)
+  remote.detach("Disconnected")
+  #expect(ws.palette == nil && remote.pendingHostActions.isEmpty)
+  #expect(!ws.enabled("general.client.remote_control"))
+}
 
 @Test func inputPromptKeepsSpacesAndSeparatesHosts() throws {
   var answer: Object = [:]

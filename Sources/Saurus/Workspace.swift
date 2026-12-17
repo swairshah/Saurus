@@ -30,6 +30,7 @@ struct Palette: Identifiable {
   var multiple: (([String]) -> Void)?
   var requestID = ""
   var promptHostID = ""
+  var hostActionToken: String?
   var allowsOther = false
   var renameTarget: RenameTarget?
   var optionReturn: ((String) -> Void)?
@@ -993,18 +994,33 @@ final class Workspace: ObservableObject {
     if cancel { p?.cancel?() }
     focus()
   }
+  // Public prompts carry the action name and a connection-local question ID.
+  // Only a current palette or shortcut invocation in this window may present
+  // its own questions with Remote Control off. Never trust a claimed origin.
+  private func hostActionToken(for message: Object, on source: Host) -> String? {
+    guard source !== local, source === host, source.connected, !source.label.isEmpty,
+      !message.text("call_id").isEmpty, let name = message.text("action").nonempty
+    else { return nil }
+    let matches = source.pendingHostActions.filter { _, request in
+      request.action == name && request.session == source.session?.id && request.block == block?.id
+    }
+    return matches.count == 1 ? matches.keys.first : nil
+  }
+
   func prompt(_ msg: Object, _ h: Host) {
     let legacy = msg.text("call_id").isEmpty
     let id = msg.text(legacy ? "request_id" : "call_id")
     guard !id.isEmpty else { return }
     let opts = msg.object(legacy ? "options" : "prompt")
     let kind = legacy ? msg.text("kind") : opts.text("kind")
+    let actionToken = hostActionToken(for: msg, on: h)
     guard palette == nil, activityPopup == nil, !isQuick || window?.isVisible == true,
-      h === local || enabled("general.client.remote_control"),
-      let p = Palette.question(
+      h === local || actionToken != nil || enabled("general.client.remote_control"),
+      var p = Palette.question(
         kind: kind, options: opts, requestID: id, hostID: h.id,
         sender: h === local ? "" : h.label,
         reply: { [weak h] result in
+          if let actionToken, h?.pendingHostActions[actionToken] == nil { return }
           if legacy {
             var value: Any = NSNull()
             if let text = result["text"] as? String {
@@ -1032,6 +1048,7 @@ final class Workspace: ObservableObject {
       }
       return
     }
+    p.hostActionToken = actionToken
     palette = p
     let token = p.id
     let timeout =

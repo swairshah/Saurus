@@ -591,6 +591,7 @@ final class Host: Identifiable {
   var legacyIcons = [String: String]()
   var replies = [String: (Object) -> Void]()
   var routes = [String: (Object) -> Void]()
+  var pendingHostActions = [String: (action: String, session: String?, block: String?)]()
   var watching = Set<String>()
   var watchedGuides = [String: String]()
   var openingGuide = false

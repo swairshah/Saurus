@@ -450,12 +450,25 @@ extension Workspace {
   }
 
   func performRemoteAction(_ id: String, origin: String, args: Object = [:]) {
-    guard let action = remoteAction(id) else { return }
+    guard let action = remoteAction(id), let bridge = host.bridge else { return }
+    let source = host
     var params: Object = ["origin": origin, "action": action, "args": args]
-    if let sid = host.session?.id {
+    if let sid = source.session?.id {
       params["session_id"] = sid
       params["block_id"] = block?.id
     }
-    host.call("client.action", params)
+    // Each picker has a different call ID. Keep the original request until
+    // the Lua action returns, including between a pick and its follow-up.
+    let token = UUID().uuidString
+    source.pendingHostActions[token] = (action, source.session?.id, block?.id)
+    source.routes[token] = { [weak self, weak source] response in
+      source?.pendingHostActions[token] = nil
+      guard let self, let source else { return }
+      if palette?.hostActionToken == token { dismiss(cancel: false) }
+      if source.connected, let error = response.object("error").text("message").nonempty {
+        show(error)
+      }
+    }
+    bridge.send("client.action", params, id: token)
   }
 }
