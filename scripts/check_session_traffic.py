@@ -195,10 +195,51 @@ def unopened_tabs(reference):
         print("Rex" if reference else "Saurus", "kept all 64 tabs after output in the final unseen pane.")
 
 
-def dropped_display(*, lose_frame=False, retire=False):
+def replace_reference_display(server):
+    """Drop only the client side of a live Rex Mac display twice."""
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        meter, stranded, opened = Meter(), {}, []
+        address = stack.enter_context(delayed(
+            lab, .04, meter=meter, connections=opened, stranded=stranded))
+        local = metered_profile(stack, lab, True, address)
+        row = json.loads(lab("new", "Live", "--json", "--shell=none", "--", "/bin/sh", "-c",
+                             "stty raw -echo; printf 'ready>'; exec /bin/cat"))
+        bid = row["initial_windows"][0]["block_ids"][0]
+
+        def owner():
+            return json.loads(lab("block", "call", "size", "-b", bid))["owner"]
+
+        stack.enter_context(desktop(local, True, relay_pids=meter, fresh=True, test_actions=True))
+        initial = wait_for("display owner", owner)
+        wait_for("mounted terminal", lambda: len(meter.data()[0]) == 1)
+        time.sleep(.5)
+        for char in ("Y", "Z"):
+            active, before = meter.data()
+            original, = active
+            count = len(opened)
+            stranded[original] = threading.Event()
+            original.shutdown(socket.SHUT_RDWR)
+            assert stranded[original].wait(3), "server kept the old connection"
+            wait_for("replacement", lambda: len(meter.data()[0] - active) == 1)
+            time.sleep(.2)
+            delivered = meter.data()[1]
+            # A greeting, ping and HTTP upgrade fit well below the size
+            # of a new Ghostty snapshot. A retry needs a second dial.
+            assert 0 < delivered - before < 1024 and len(opened) == count + 1
+            assert owner() == initial
+            lab("send", "-b", bid, char * 256)
+            wait_for("echo after replacement", lambda: meter.data()[1] >= delivered + 256)
+            # Meter.record runs on arrival at the relay, before delivery.
+            time.sleep(.18)
+        print(f"Rex Mac replaced two live displays on {Path(server).name} without a fresh snapshot.")
+
+
+def dropped_display(*, lose_frame=False, retire=False, half_open=False):
     """Interrupt just one pane, holding the replacement while both PTYs receive keys."""
     meter = Meter()
     opened = []
+    stranded = {}
     gate = threading.Event()
     initial = threading.Event()
     initial.set()
@@ -210,7 +251,7 @@ def dropped_display(*, lose_frame=False, retire=False):
         return initial if lose_frame else None
 
     with endpoint(REX) as lab, delayed(
-        lab, .04, meter=meter, connections=opened, reply_gate=gate_for_connection
+        lab, .04, meter=meter, connections=opened, reply_gate=gate_for_connection, stranded=stranded
     ) as address:
         command = ["--shell=none", "--", "/bin/sh", "-c", "stty raw -echo; printf 'ready>'; exec /bin/cat"]
         info = json.loads(lab("new", "Loss", "--json", *command))
@@ -244,6 +285,8 @@ def dropped_display(*, lose_frame=False, retire=False):
                     baseline = meter.data()[1]
                     lab("send", "-b", first, "!")
                     wait_for("held server output", lambda: meter.data()[1] > baseline)
+                if half_open:
+                    stranded[original] = threading.Event()
                 original.shutdown(socket.SHUT_RDWR)
                 initial.set()
                 wait_for("lost display socket", lambda: original not in meter.data()[0])
@@ -259,6 +302,12 @@ def dropped_display(*, lose_frame=False, retire=False):
                     assert not json.loads(lab("block", "call", "size", "-b", first))["owner"]
                     print("Retiring the dropped display cancelled its pending upgrade and released its grid.")
                     return
+                if half_open:
+                    # The old server socket has received no EOF. Let the
+                    # replacement claim it before sending any new PTY bytes.
+                    assert not stranded[original].is_set()
+                    gate.set()
+                    assert stranded[original].wait(3), "old display never retired"
                 write(first, "y")
                 expected = "ready>!y" if lose_frame else "ready>y"
                 wait_for("input during reconnect", lambda: expected in lab("capture", "-b", first, "--trim"))
@@ -277,7 +326,8 @@ def dropped_display(*, lose_frame=False, retire=False):
             assert owner and all(json.loads(lab("block", "call", "size", "-b", bid))["owner"] == owner
                                  for bid in (first, second))
             recovery = "a snapshot" if lose_frame else "only missing output"
-            print(f"Recovered one Rex display with {recovery}. Both panes kept input and size ownership.")
+            kind = "a half-open" if half_open else "an interrupted"
+            print(f"Recovered {kind} Rex display with {recovery}. Both panes kept input and size ownership.")
 
 
 def parked_input():
@@ -402,9 +452,12 @@ if __name__ == "__main__":
         measured(REX, True)
     for executable in (REX, SAURUS):
         measured(executable, False)
+        if args.reference:
+            replace_reference_display(executable)
     dropped_display()
     dropped_display(lose_frame=True)
     dropped_display(retire=True)
+    dropped_display(half_open=True)
     parked_input()
     for executable in (REX, SAURUS):
         completed_history(executable)

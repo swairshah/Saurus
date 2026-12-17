@@ -18,7 +18,7 @@ from reverse import bridge
 
 
 @contextmanager
-def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
+def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None, stranded=None):
     # Schedule bytes independently, so a burst pays one round trip rather
     # than an artificial sleep per packet. This covers both control and data.
     path = lab.home / "delayed.sock"
@@ -41,6 +41,13 @@ def delayed(lab, rtt, *, reply_gate=None, connections=None, meter=None):
                 if select.select([src], [], [], wait)[0]:
                     data = src.recv(65536)
                     if not data:
+                        # Simulate a lost link where the server still thinks
+                        # the client is connected until a replacement arrives.
+                        if stranded is not None:
+                            if not downstream and src in stranded:
+                                return
+                            if downstream and dst in stranded:
+                                stranded[dst].set()
                         # A graceful EOF follows the final frame. Preserve
                         # its delivery time unless the test cuts the link.
                         while queued:
