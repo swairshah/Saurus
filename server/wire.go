@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -657,6 +658,11 @@ func dialWithStart(auto bool, launch *startRequest, metadata ...*M) (*websocket.
 	path := socketPath()
 	connect := func() (net.Conn, error) { return net.DialTimeout("unix", path, time.Second) }
 	conn, err := connect()
+	// An inaccessible socket can belong to a running server. Starting
+	// another daemon can hide the original sandbox or permissions error.
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return nil, fmt.Errorf("cannot connect to Saurus Server: %w", err)
+	}
 	if err == nil && launch != nil && len(launch.env) > 0 {
 		fmt.Fprintln(os.Stderr, "Server is already running. Environment unchanged:", strings.Join(slices.Sorted(maps.Keys(launch.env)), ", "))
 	}
