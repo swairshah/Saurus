@@ -34,6 +34,19 @@ struct ScriptedKey {
     return Dictionary(uniqueKeysWithValues: names.map { ("[" + $0.filter { $0 != "_" } + "]", $0) })
   }()
 
+  // Display physical bindings using the same key names as logical ones.
+  // Never substitute that name in the binding itself or on the wire.
+  private static let labels = Dictionary(uniqueKeysWithValues: logical.compactMap { key, position in
+    position == "unidentified" ? nil : (position, key == " " ? "space" : key)
+  })
+
+  static func positionLabel(_ key: String) -> String? {
+    guard key.hasPrefix("["), key.hasSuffix("]"), let name = positions[key.lowercased()]
+    else { return nil }
+    if name.hasPrefix("f"), Int(name.dropFirst()) != nil { return name.uppercased() }
+    return labels[name] ?? String(key.dropFirst().dropLast())
+  }
+
   let name, text, modifiers: String
 
   init?(_ raw: String) {

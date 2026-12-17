@@ -68,7 +68,7 @@ struct SidebarHostPicker: View {
           Image(systemName: "magnifyingglass").frame(width: 16)
           Text("Filter Tabs…")
           Spacer()
-          if let key = ws.shortcuts.shortcuts["client.sidebar.filter.focus"]?.nonempty {
+          if let key = ws.shortcuts.displayKey(for: "client.sidebar.filter.focus") {
             Text(pretty(key)).foregroundStyle(.secondary)
           }
         }.frame(height: 23).contentShape(Rectangle())

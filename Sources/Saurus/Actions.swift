@@ -109,11 +109,16 @@ func pretty(_ key: String) -> String {
     "delete": "⌦", "backspace": "⌫", "home": "↖", "end": "↘", "pageup": "⇞", "pagedown": "⇟",
   ]
   if key.contains(">"), let path = ShortcutSequence.parse(key), path.keys.count > 1 {
-    return path.keys.map(pretty).joined(separator: "  ")
+    return path.keys.map(pretty).joined(separator: " › ")
   }
   if key == "+" { return key }
   if key.hasSuffix("++") { return pretty(String(key.dropLast(2))) + "+" }
-  return key.components(separatedBy: "+").map { symbols[$0] ?? $0.uppercased() }.joined()
+  return key.components(separatedBy: "+").map { part in
+    if let label = ScriptedKey.positionLabel(part) {
+      return symbols[label] ?? (label.count == 1 ? label.uppercased() : label)
+    }
+    return symbols[part] ?? part.uppercased()
+  }.joined()
 }
 
 extension Workspace {
@@ -398,7 +403,7 @@ extension Workspace {
     return false
   }
   func choices(forShortcuts: Bool = false) -> [Choice] {
-    let bindings = shortcuts.shortcuts
+    let bindings = shortcuts.preferredKeys
     var items = commands.map { c in
       Choice(
         id: c.id, title: ActionSearch.byName[c.id]?.title ?? c.title,

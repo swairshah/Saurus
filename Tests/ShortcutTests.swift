@@ -756,7 +756,7 @@ extension WorkspaceInteractionTests {
   let palette = try #require(ws.palette)
   #expect(palette.editsShortcuts)
   let action = try #require(palette.visibleChoices("rex-stack files").first)
-  #expect(action.id == "rexstack_files" && action.shortcut == "⌘P  E")
+  #expect(action.id == "rexstack_files" && action.shortcut == "⌘P › E")
   func press(_ held: Bool) throws -> Bool {
     let event = try #require(NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0,
@@ -840,7 +840,8 @@ extension WorkspaceInteractionTests {
     let removed = ShortcutBindings(config: ["key_steps": [bind([alias], id, remove: true)]], overrides: [:])
     #expect(removed.displayKey(for: id) == original)
     let remapped = ShortcutBindings(config: ["key_steps": [bind(["ctrl+b", "a"], id)]], overrides: [:])
-    #expect(remapped.displayKey(for: id) == "ctrl+b>a")
+    #expect(remapped.displayKey(for: id) == alias)
+    #expect(remapped.keys(for: id).contains("ctrl+b>a"))
   }
 }
 
@@ -853,9 +854,35 @@ extension WorkspaceInteractionTests {
   ws.local.config = ["key_steps": [bind(["cmd+t"], action, remove: true)]]
   #expect(ws.shortcutHelp("New Tab", action) == "New Tab")
   ws.local.config = ["key_steps": [bind(["ctrl+b", "c"], action)]]
-  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃B  C)")
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌘T)")
+  #expect(MenuSnapshot(ws).shortcut(action)?.key == "t")
+  ws.local.config = ["key_steps": [
+    bind(["cmd+t"], action, remove: true), bind(["ctrl+b", "c"], action),
+  ]]
+  #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃B › C)")
+  #expect(MenuSnapshot(ws).shortcut(action) == nil)
   ws.shortcutOverrides = [action: "ctrl+cmd+l"]
   #expect(ws.shortcutHelp("New Tab", action) == "New Tab (⌃⌘L)")
+}
+
+@Test func shortcutLabelsPreferTheLatestSurvivingSingleStroke() {
+  let id = "session.rename"
+  let first = bind(["ctrl+u"], id)
+  let second = bind(["ctrl+y"], id)
+  let short = bind(["cmd+p", "r"], id)
+  let long = bind(["cmd+p", "s", "r"], id)
+  func compile(_ steps: [Object]) -> ShortcutBindings {
+    ShortcutBindings(config: ["key_steps": steps], overrides: [:])
+  }
+  #expect(compile([short, long]).displayKey(for: id) == "cmd+p>s>r")
+  #expect(compile([long, short]).displayKey(for: id) == "cmd+p>r")
+  #expect(compile([first, second, short, long]).displayKey(for: id) == "ctrl+y")
+  #expect(compile([second, first, short]).displayKey(for: id) == "ctrl+u")
+  let removed = compile([first, second, short, bind(["ctrl+y"], id, remove: true)])
+  #expect(removed.displayKey(for: id) == "ctrl+u")
+  #expect(removed.keys(for: id) == ["cmd+p>r", "ctrl+u"])
+  let displaced = compile([first, long, bind(["ctrl+u"], "client.tab.new")])
+  #expect(displaced.displayKey(for: id) == "cmd+p>s>r")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_KEY_FALLBACK"] != nil))

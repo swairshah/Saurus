@@ -73,6 +73,9 @@ struct ShortcutBindings {
     !name.isEmpty && (declaredModes.contains(name) || graph[ShortcutSequence(mode: name)] != nil)
   }
   private(set) var shortcuts = [String: String]()
+  // Preserve declaration order in the editor, but keep a one-stroke
+  // shortcut visible in menus and hints when a sequence is added.
+  private(set) var preferredKeys = [String: String]()
   private var alternatives = [String: [String]]()
   private var paths = [String: ShortcutSequence]()
   private(set) var applied = [ShortcutEdit: Binding]()
@@ -331,6 +334,15 @@ struct ShortcutBindings {
     for (id, choices) in alternatives where shortcuts[id]?.nonempty == nil {
       shortcuts[id] = choices.first
     }
+    preferredKeys = shortcuts
+    for (id, choices) in alternatives {
+      guard let primary = shortcuts[id], path(for: id, key: primary).keys.count > 1 else { continue }
+      // Earlier winners are stored in ascending definition order. If all
+      // shortcuts are sequences, keep the last one regardless of length.
+      if let single = choices.last(where: { path(for: id, key: $0).keys.count == 1 }) {
+        preferredKeys[id] = single
+      }
+    }
   }
 
   func keys(for id: String) -> [String] {
@@ -343,7 +355,7 @@ struct ShortcutBindings {
   // Prefer the palette alias only while both defaults are active.
   // A recorded binding or a Lua removal takes precedence.
   func displayKey(for id: String) -> String? {
-    guard let primary = shortcuts[id]?.nonempty else { return nil }
+    guard let primary = preferredKeys[id]?.nonempty else { return nil }
     let alias: String
     switch (id, primary) {
     case ("pane.split.right", "shift+cmd+right"): alias = "cmd+d"
@@ -364,7 +376,7 @@ struct ShortcutBindings {
 
   func matchingKey(_ filter: ShortcutFilter, for item: Choice) -> String? {
     let key = shortcuts[item.id] ?? ""
-    if filter.query.isEmpty { return key }
+    if filter.query.isEmpty { return preferredKeys[item.id] ?? "" }
     if filter.matches(key) { return key }
     if let hit = alternatives[item.id]?.first(where: filter.matches) { return hit }
     return filter.matches(item) ? key : nil

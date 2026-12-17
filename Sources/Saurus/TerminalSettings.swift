@@ -126,7 +126,7 @@ extension Preferences {
   }
 
   private var terminalSessions: some View {
-    let shortcut = pretty(ws.shortcuts.shortcuts["pane.insert_path"] ?? "")
+    let shortcut = pretty(ws.shortcuts.displayKey(for: "pane.insert_path") ?? "")
     let startup = string("terminal.shell.command")
     return Group {
       group(

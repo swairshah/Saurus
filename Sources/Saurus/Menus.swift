@@ -26,7 +26,7 @@ struct MenuSnapshot: Equatable {
       allFloatingWindows = tab.floatingToggle(all: true)
     }
     searching = ws.search
-    keys = ws.shortcuts.shortcuts
+    keys = ws.shortcuts.preferredKeys
   }
   func shortcut(_ name: String) -> KeyboardShortcut? {
     let spec = keys[name] ?? commands.first(where: { $0.id == name })?.key ?? ""
