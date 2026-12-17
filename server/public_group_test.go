@@ -273,6 +273,77 @@ func TestMeasuredMountEligibility(t *testing.T) {
 	}
 }
 
+// A first visit overlaps the sidebar requests. A stale, unsolicited or
+// mismatched reply must not hide a live session or override the saved tab.
+func TestDesktopLargeFirstVisit(t *testing.T) {
+	conn, server := testSocketPair(t, "rex.control.v1")
+	d := &publicDesktop{publicClient: publicConnection(conn, "")}
+	var ids []string
+	var directory, entries []M
+	for i := range maxControlBatch + 4 {
+		sid := id("session")
+		session := M{"session_id": sid}
+		ids = append(ids, sid)
+		directory = append(directory, session)
+		entries = append(entries, M{"session": session, "view": M{"session_id": sid, "revision": i + 1}})
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.subscribe(M{"preferred_session_id": ids[0]})
+		done <- err
+	}()
+	read := func(method string) M {
+		t.Helper()
+		var q M
+		if err := server.ReadJSON(&q); err != nil || q["method"] != method {
+			t.Fatalf("expected %s, got %v: %v", method, q["method"], err)
+		}
+		return q
+	}
+	reply := func(q, result M) {
+		t.Helper()
+		if err := server.WriteJSON(M{"type": "response", "id": q["id"], "payload": result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := read("session.bootstrap")
+	reply(read("client.keymap"), M{})
+	reply(start, M{"client_id": "client", "attach_all": M{"sessions": directory}, "selected_session": entries[0]})
+	a, b := read("session.bootstrap"), read("session.bootstrap")
+	for i, request := range []M{a, b} {
+		p := obj(request, "payload")
+		members := list(p, "attach_session_ids")
+		first := 1 + i*maxControlBatch
+		if p["event_scope"] != "session" || p["data_tickets"] != nil || p["preferred_session_id"] != nil ||
+			len(members) != min(maxControlBatch, len(ids)-first) {
+			t.Fatal("bad request scope", p)
+		}
+		for j, member := range members {
+			if member != ids[first+j] {
+				t.Fatal("wrong attachment", member)
+			}
+		}
+	}
+	reply(b, M{"client_id": "another client", "attached_sessions": entries[maxControlBatch+1:]})
+	// Omit one target and supply an unsolicited view from the next group.
+	reply(a, M{"client_id": "client", "attached_sessions": entries[2 : maxControlBatch+2]})
+	for _, i := range []int{1, maxControlBatch + 1, maxControlBatch + 2, maxControlBatch + 3} {
+		q := read("session.attach")
+		if obj(q, "payload")["session_id"] != ids[i] {
+			t.Fatal("unexpected fallback", q)
+		}
+		reply(q, M{"client_id": "client", "view": entries[i]["view"]})
+	}
+	select {
+	case err := <-done:
+		if err != nil || d.active != ids[0] || !slices.Equal(ids, d.sessions) || len(d.attached) != len(ids) {
+			t.Fatal("failed first launch", err, d.active, len(d.attached))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("additional control round trip")
+	}
+}
+
 func TestDesktopStartupRoundTrips(t *testing.T) {
 	for _, flavor := range []string{"current", "legacy"} {
 		t.Run(flavor, func(t *testing.T) {

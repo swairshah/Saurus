@@ -49,6 +49,10 @@ def relaunch():
                     local("-C", client, "do", "pane.send_key", "key=" + key)
                     wait_for("input in saved tab",
                              lambda: lab("capture", "-b", bid, "--trim").strip() == "ready>" + key)
+                    current = {s["session_id"] for s in json.loads(lab("ls", "--json"))["sessions"]}
+                    clients = json.loads(lab("client", "ls", "--json"))["clients"]
+                    owner = next(c for c in clients if c["client_id"] == grid["owner"])
+                    assert set(owner["session_ids"]) == current, "stale remote session list after relaunch"
                     assert len(connections) == 2, "expected one control and one selected display"
                     print(f"Saved tab, launch {i+1}: {elapsed} ms to measured PTY, correct key {key}", flush=True)
 
@@ -117,9 +121,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", help="Path to a previous Saurus helper")
     parser.add_argument("--packaged", action="store_true", help="Relaunch the Mac app with a saved remote tab")
+    parser.add_argument("--large", action="store_true", help="Also connect to 48 sessions without saved IDs")
     args = parser.parse_args()
     pair = (args.baseline, SAURUS) if args.baseline else (SAURUS,)
     many_sessions(pair * 3, restore=True)
     quick_switch(pair * 3)
+    if args.large:
+        many_sessions(pair * 3, count=48)
     if args.packaged:
         relaunch()

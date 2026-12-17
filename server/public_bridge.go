@@ -253,6 +253,49 @@ func bootstrapViews(reply M) map[string]M {
 	return views
 }
 
+// The first connection has no saved sidebar IDs. With a large directory,
+// one session.attach per view would take several serial control batches.
+// Request the remaining views together, without tickets or a new selection.
+// Keep the first directory authoritative. Snapshot reconciles in-flight
+// revisions and retries individual missing or rejected attachments.
+func (d *publicDesktop) fetchStartupViews(initial M) error {
+	client := str(initial, "client_id")
+	sessions := asMaps(obj(initial, "attach_all"), "sessions")
+	if client == "" || len(sessions) <= maxControlBatch {
+		return nil
+	}
+	known := bootstrapViews(initial)
+	var missing []string
+	for _, session := range sessions {
+		if sid := str(session, "session_id"); sid != "" && known[sid] == nil {
+			missing = append(missing, sid)
+		}
+	}
+	if len(missing) <= maxControlBatch {
+		return nil
+	}
+	var views controlBatch
+	for group := range slices.Chunk(missing, maxControlBatch) {
+		views.add("session.bootstrap", M{"event_scope": "session", "attach_session_ids": group})
+	}
+	if err := d.exchange(views, 12*time.Second); err != nil {
+		return err
+	}
+	for _, q := range views {
+		if q.err != nil || str(q.result, "client_id") != client {
+			continue
+		}
+		requested := q.params["attach_session_ids"].([]string)
+		for _, entry := range asMaps(q.result, "attached_sessions") {
+			sid := str(obj(entry, "session"), "session_id")
+			if slices.Contains(requested, sid) && str(obj(entry, "view"), "session_id") == sid {
+				initial["attached_sessions"] = append(list(initial, "attached_sessions"), entry)
+			}
+		}
+	}
+	return nil
+}
+
 func terminalTicketRequest() []M {
 	return []M{{"creator_name": terminal, "data_ref_id": "terminal", "subprotocol": dataProtocol}}
 }
@@ -790,6 +833,11 @@ func (d *publicDesktop) subscribe(p M) (M, error) {
 	if firstDial != nil {
 		d.prepareStartup(initial, str(p, "startup_window_id"), firstDial)
 		firstDial = nil
+	}
+	if len(list(p, "attach_session_ids")) == 0 && attached.err == nil {
+		if err := d.fetchStartupViews(initial); err != nil {
+			return nil, err
+		}
 	}
 	return d.snapshot(true, initial)
 }
