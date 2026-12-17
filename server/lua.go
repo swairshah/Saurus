@@ -27,6 +27,7 @@ type Runtime struct {
 	api          *lua.LTable
 	frame        *actionFrame
 	scriptMode   bool
+	scriptExit   bool
 	scriptCaller *Peer
 	diagnostics  []M
 	hostWarnings []M

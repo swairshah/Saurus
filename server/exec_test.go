@@ -116,6 +116,42 @@ func TestStreamingCallbackDuringSleep(t *testing.T) {
 		t.Fatal("missing result")
 	}
 }
+
+func TestCLIJobOutput(t *testing.T) {
+	f := setup(t)
+	r := newRuntime(f.d)
+	defer r.L.Close()
+	defer r.finishWork()
+	r.scope().cliReady = make(chan struct{}, 1)
+	script := `
+local seen = ""
+local a = assert(rex.exec.start({"/bin/echo","held"},{stdout=function(chunk) seen=seen..chunk end}))
+local total = 0
+local echo = assert(rex.exec.start({"/bin/cat"},{
+  stdin=true, timeout=5, stdout=function(chunk)
+    assert(chunk==string.rep("x",#chunk))
+    total=total+#chunk
+  end
+}))
+-- The echo exceeds both the OS pipe and the buffered callback queue.
+-- The write must make progress without triggering the unrelated callback.
+local size = 3*1024*1024
+assert(echo:write(string.rep("x",size)))
+echo:close_stdin()
+assert(echo:wait(4).ok and total==size)
+for i=1,34 do assert(rex.exec({"/usr/bin/true"}).ok) end
+assert(seen=="")
+assert(a:wait(2).ok and seen=="held\n")
+assert(echo:wait().ok and total==size)
+`
+	if err := r.L.DoString(script); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.scope().jobs); n >= 32 {
+		t.Fatalf("retained %d completed jobs", n)
+	}
+}
+
 func TestLuaActionExec(t *testing.T) {
 	f := setup(t)
 	f.create()

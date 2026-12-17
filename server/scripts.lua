@@ -74,7 +74,7 @@ local function pump(name,filter,timeout,failFast)
       end
     end
     if name==false and listening==0 and next(timers)==nil then return end
-    local msg=_next_event(math.min(60,math.max(0,due-_now())),mode)
+    local msg=_next_event(math.min(60,math.max(0,due-_now())),mode,callbacks)
     if msg then
       local ev=msg.event or _event(msg.name,msg.data)
       local ctx=context("event",ev)

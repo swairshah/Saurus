@@ -32,21 +32,77 @@ end
 failures()
 '''
 
+ORDER = r'''
+local seen = ""
+local function record(s) seen = seen..s end
+local first = assert(rex.exec.start({"/usr/bin/printf","A"}, {stdout=record}))
+for i=1,50 do
+  if not first:running() then break end
+  if cli then rex.sleep(.01) else rex.exec({"/bin/sleep",".01"}) end
+end
+assert(not first:running())
+if cli then
+  rex.wait("window_created",.04)
+  assert(seen=="")
+end
+assert(rex.exec({"/bin/sleep",".05"}).ok)
+local other = assert(rex.exec.start({"/bin/cat"}, {stdin=true,stdout=record}))
+assert(other:write("B"))
+other:close_stdin()
+assert(other:wait(2).ok)
+assert(seen==(cli and "B" or "AB"),seen)
+assert(first:wait(2).ok)
+assert(seen==(cli and "BA" or "AB"),seen)
+'''
+
+SCRIPT = r'''
+local h = assert(rex.exec.start({"/usr/bin/printf","X"}, {stdout=record}))
+local nested = assert(rex.exec.start({"/usr/bin/printf","Y"}, {
+  stdout=function(s) record(s); assert(h:wait(2).ok) end
+}))
+assert(nested:wait(2).ok and seen=="BAYX",seen)
+local echo = assert(rex.exec.start({"/bin/cat"}, {stdin=true,stdout=record,timeout=3}))
+assert(echo:write("Z"))
+rex.sleep(.06)
+assert(echo:write("z"))
+echo:close_stdin()
+assert(seen=="BAYX",seen)
+local count=0
+rex.every(.02,function()
+  count=count+1
+  assert(count<100,seen)
+  if seen=="BAYXZz" then
+    assert(echo:wait(2).ok)
+    print(42)
+    rex.stop()
+  end
+end)
+'''
+
+STOP = r'''
+local h=assert(rex.exec.start({"/bin/echo","ok"}, {stdout=function() rex.stop(4) end}))
+h:wait(2)
+error("ran after stop")
+'''
+
 
 def check(server):
     with endpoint(server) as lab:
         lab("new", "jobs", "--shell=none", "--", "/bin/cat")
-        config = 'rex.action{name="callbacks",title="Job callbacks",run=function()\n' + ERRORS + 'return 42 end}'
+        config = ('rex.action{name="callbacks",title="Job callbacks",run=function()\n'
+                  + ERRORS + ORDER + 'return 42 end}')
         (lab.home / "init.lua").write_text(config)
         lab("config", "reload")
         for cli in (REX, SAURUS):
             prefix = [cli, "-S", lab.address, "--autostart=false", "do", "-s", "jobs"]
-            for args in (["callbacks"], ["-e", ERRORS + "print(42)"]):
+            for args in (["callbacks"], ["-e", "local cli=true\n" + ERRORS + ORDER + SCRIPT, "--fail-fast"],
+                         ["-e", STOP]):
                 result = subprocess.run([*prefix, *args], cwd=lab.home, env=lab.env,
                                         capture_output=True, text=True, timeout=12)
-                assert result.returncode == 0 and result.stdout.strip() == "42", (
+                expected = (4, "") if args[-1] == STOP else (0, "42")
+                assert (result.returncode, result.stdout.strip()) == expected, (
                     cli, server, args[0], result.stdout, result.stderr)
-            print(f"{Path(cli).name} on {Path(server).name} recovered from both callback failures.")
+            print(f"{Path(cli).name} on {Path(server).name} passed callback failures, ordering, timers and stop.")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,8 +18,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A Runtime owns a Lua VM. Readers enqueue callbacks and never enter that VM
-// from subprocess goroutines. Even nested waits drain the same queue.
+// Readers enqueue output and never enter Lua from subprocess goroutines.
+// Server actions share a callback queue. In a CLI script, wait() drains
+// only its own handle, and the outer event loop services all handles.
 type outputChunk struct {
 	stream *captureStream
 	text   string
@@ -27,6 +29,43 @@ type processScope struct {
 	jobs     []*luaProcess
 	chunks   chan outputChunk
 	finished chan struct{}
+	cliReady chan struct{}
+	nextJob  int
+}
+
+// Long-running listeners can launch a command on every event. Once all
+// output has been delivered, only the Lua handle needs to retain the result.
+func (s *processScope) track(p *luaProcess) {
+	if len(s.jobs) >= 32 && len(s.jobs)%32 == 0 {
+		s.jobs = slices.DeleteFunc(s.jobs, func(job *luaProcess) bool {
+			return job.finished() && len(job.chunks) == 0
+		})
+		s.nextJob = 0
+	}
+	s.jobs = append(s.jobs, p)
+}
+
+func wakeOutput(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// A nested wait may have already consumed the output that woke the loop.
+// Rotate after each chunk so one busy child cannot starve the others.
+func (s *processScope) nextCLIOutput() (outputChunk, bool) {
+	for range s.jobs {
+		p := s.jobs[s.nextJob]
+		s.nextJob = (s.nextJob + 1) % len(s.jobs)
+		select {
+		case out := <-p.chunks:
+			wakeOutput(s.cliReady)
+			return out, true
+		default:
+		}
+	}
+	return outputChunk{}, false
 }
 
 func (r *Runtime) scope() *processScope {
@@ -55,6 +94,9 @@ func (r *Runtime) callback(out outputChunk) {
 	// Report the first callback error through this handle's wait. Keep
 	// draining both pipes so the command can exit and other jobs can run.
 	if err := r.L.CallByParam(lua.P{Fn: s.callback, Protect: true}, lua.LString(out.text)); err != nil {
+		if r.scriptExit {
+			r.L.RaiseError("script stopped")
+		}
 		s.job.callbackErr = fmt.Errorf("rex.exec: %s callback: %w", s.name, err)
 	}
 }
@@ -75,7 +117,13 @@ func (s *captureStream) Write(p []byte) (int, error) {
 		select {
 		case <-s.scope.finished:
 			return n, nil
-		case s.scope.chunks <- outputChunk{s, string(p)}:
+		case s.job.chunks <- outputChunk{s, string(p)}:
+			if s.scope.cliReady != nil {
+				wakeOutput(s.scope.cliReady)
+				if len(s.job.chunks) == cap(s.job.chunks) {
+					wakeOutput(s.job.full)
+				}
+			}
 		}
 	} else {
 		left := s.limit - s.buf.Len()
@@ -93,6 +141,8 @@ type luaProcess struct {
 	stdin       io.WriteCloser
 	stdinClosed bool
 	done        chan struct{}
+	chunks      chan outputChunk
+	full        chan struct{}
 	result      M
 	// Only the Lua thread dispatches callbacks and caches wait results.
 	callbackErr error
@@ -101,11 +151,14 @@ type luaProcess struct {
 }
 
 func (p *luaProcess) running() bool {
+	return !p.finished()
+}
+func (p *luaProcess) finished() bool {
 	select {
 	case <-p.done:
-		return false
-	default:
 		return true
+	default:
+		return false
 	}
 }
 func (p *luaProcess) stop() {
@@ -126,8 +179,17 @@ func (p *luaProcess) stop() {
 // owning that stack, but the connection keeps its ordered request slot.
 // Capture all mutable runtime fields before parking and resume before
 // invoking any output callbacks.
-func (r *Runtime) processEvent(L *lua.LState, done <-chan struct{}, written <-chan error, deadline <-chan time.Time) (outputChunk, error) {
-	chunks := r.scope().chunks
+func (r *Runtime) processEvent(L *lua.LState, p *luaProcess, written <-chan error, deadline <-chan time.Time) (outputChunk, error) {
+	var full <-chan struct{}
+	chunks, done := p.chunks, p.done
+	if written != nil {
+		done = nil
+		if p.full != nil {
+			// A CLI write isn't a wait. Only service callbacks here if
+			// both pipes could fill and block a bidirectional transfer.
+			chunks, full = nil, p.full
+		}
+	}
 	var disconnected <-chan struct{}
 	if r.peer != nil {
 		disconnected = r.peer.done
@@ -135,21 +197,27 @@ func (r *Runtime) processEvent(L *lua.LState, done <-chan struct{}, written <-ch
 	if r.canPark(L) {
 		defer r.park(L)()
 	}
-	select {
-	case chunk := <-chunks:
-		return chunk, nil
-	case <-done:
-		return outputChunk{}, nil
-	case err := <-written:
-		return outputChunk{}, err
-	case <-deadline:
-		return outputChunk{}, fmt.Errorf("timeout")
-	case <-disconnected:
-		return outputChunk{}, fmt.Errorf("client disconnected")
-	case <-r.stop:
-		return outputChunk{}, fmt.Errorf("configuration reloaded")
-	case <-r.d.stop:
-		return outputChunk{}, fmt.Errorf("server stopped")
+	for {
+		select {
+		case <-full:
+			if len(p.chunks) == cap(p.chunks) {
+				return <-p.chunks, nil
+			}
+		case chunk := <-chunks:
+			return chunk, nil
+		case <-done:
+			return outputChunk{}, nil
+		case err := <-written:
+			return outputChunk{}, err
+		case <-deadline:
+			return outputChunk{}, fmt.Errorf("timeout")
+		case <-disconnected:
+			return outputChunk{}, fmt.Errorf("client disconnected")
+		case <-r.stop:
+			return outputChunk{}, fmt.Errorf("configuration reloaded")
+		case <-r.d.stop:
+			return outputChunk{}, fmt.Errorf("server stopped")
+		}
 	}
 }
 
@@ -160,13 +228,12 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 		defer timer.Stop()
 		deadline = timer.C
 	}
-	scope := r.scope()
 	for {
-		if !p.running() {
-			n := len(scope.chunks)
+		if p.finished() {
+			n := len(p.chunks)
 			for i := 0; i < n; i++ {
 				select {
-				case out := <-scope.chunks:
+				case out := <-p.chunks:
 					r.callback(out)
 				default:
 				}
@@ -180,7 +247,7 @@ func (r *Runtime) waitProcess(L *lua.LState, p *luaProcess, timeout float64) int
 			L.Push(p.completed)
 			return 1
 		}
-		out, err := r.processEvent(L, p.done, nil, deadline)
+		out, err := r.processEvent(L, p, nil, deadline)
 		if err != nil {
 			return push(L, nil, err)
 		}
@@ -266,7 +333,7 @@ func (r *Runtime) handleWrite(L *lua.LState) int {
 	result := make(chan error, 1)
 	go func(w io.Writer) { _, e := io.WriteString(w, data); result <- e }(p.stdin)
 	for {
-		out, e := r.processEvent(L, nil, result, nil)
+		out, e := r.processEvent(L, p, result, nil)
 		if out.stream == nil {
 			if errors.Is(e, os.ErrClosed) {
 				e = errors.New("h:write: stdin is closed")
@@ -395,6 +462,12 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 	}
 	scope := r.scope()
 	p := &luaProcess{cmd: cmd, done: make(chan struct{}), detach: flag(opts, "detach", false)}
+	if scope.cliReady == nil {
+		p.chunks = scope.chunks
+	} else if len(callbacks) > 0 {
+		p.chunks = make(chan outputChunk, 64)
+		p.full = make(chan struct{}, 1)
+	}
 	limit := 16 << 20
 	captureOut := flag(opts, "stdout", true) && callbacks["stdout"] == nil
 	captureErr := flag(opts, "stderr", true) && callbacks["stderr"] == nil
@@ -425,7 +498,7 @@ func (r *Runtime) runProcess(L *lua.LState, async, session bool) int {
 		}
 		return push(L, nil, fmt.Errorf("%s: %w", argv[0], e))
 	}
-	scope.jobs = append(scope.jobs, p)
+	scope.track(p)
 	timeout := num(opts, "timeout", 0)
 	go func() {
 		defer close(p.done)

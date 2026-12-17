@@ -27,7 +27,6 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	}
 	r.register("_script_log", setLog)
 	started := time.Now()
-	stopped := false
 	code := 0
 	set := r.register
 	origin := first(str(p, "origin"), "cli")
@@ -41,6 +40,7 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		})
 	}
 	if cmd != nil {
+		r.scope().cliReady = make(chan struct{}, 1)
 		set("_script_notice", func(L *lua.LState) int {
 			r.scriptLog(L.CheckString(1))
 			return 0
@@ -66,10 +66,10 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		}
 		return 0
 	})
-	set("_stopped", func(L *lua.LState) int { return push(L, stopped, nil) })
+	set("_stopped", func(L *lua.LState) int { return push(L, r.scriptExit, nil) })
 	set("_end_script", func(L *lua.LState) int {
 		code = L.OptInt(1, 0)
-		stopped = true
+		r.scriptExit = true
 		L.RaiseError("script stopped")
 		return 0
 	})
@@ -81,6 +81,11 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		if mode != "sleep" {
 			events = r.events.ready(mode == "wait")
 		}
+		scope := r.scope()
+		var output <-chan struct{}
+		if L.CheckBool(3) {
+			output = scope.cliReady
+		}
 		select {
 		case <-peer.done:
 			L.RaiseError("client disconnected")
@@ -88,7 +93,12 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 			L.RaiseError("server stopped")
 		case <-timer.C:
 			return 0
-		case out := <-r.scope().chunks:
+		case <-output:
+			if out, ok := scope.nextCLIOutput(); ok {
+				r.callback(out)
+			}
+			return 0
+		case out := <-scope.chunks:
 			r.callback(out)
 			return 0
 		case <-events:
@@ -159,19 +169,19 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	result, err := r.invoke("__script")
 	r.loading = false
 	if cmd != nil {
-		if err == nil && !stopped && cmd.action != "" {
+		if err == nil && !r.scriptExit && cmd.action != "" {
 			result, err = cmd.scriptAction(r)
 		}
-		if stopped && code == 0 {
+		if r.scriptExit && code == 0 {
 			result, err = nil, nil
 		}
-		if err == nil && (!stopped || code == 0) {
+		if err == nil && (!r.scriptExit || code == 0) {
 			if err = cmd.printResult(result); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if err == nil && !stopped && (cmd == nil || cmd.action == "") {
+	if err == nil && !r.scriptExit && (cmd == nil || cmd.action == "") {
 		if cmd == nil {
 			_, err = r.invoke("_drain")
 		} else {
@@ -182,7 +192,7 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 			_, err = r.invoke("_drain", cmd.duration.Seconds(), cmd.failFast, scope)
 		}
 	}
-	if stopped {
+	if r.scriptExit {
 		if code < 0 || code > 255 {
 			return nil, fmt.Errorf("exit status out of range")
 		}
