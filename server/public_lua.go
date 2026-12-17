@@ -37,7 +37,11 @@ func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 		}
 		ctx["client_id"] = t["client_id"]
 	}
-	vm := newRuntime(&Server{stop: r.closed})
+	var file string
+	if cmd != nil {
+		file = cmd.scriptFile
+	}
+	vm := newRuntimeAt(&Server{stop: r.closed}, file)
 	vm.public = r
 	vm.peer = &Peer{done: r.closed}
 	defer vm.L.Close()

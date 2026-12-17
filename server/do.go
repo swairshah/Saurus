@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -49,6 +50,7 @@ type doInvocation struct {
 	args       doArguments
 	action     string
 	scriptName string
+	scriptFile string // Only set when this process read a script from disk.
 	code       string
 	origin     string
 	json       bool
@@ -145,6 +147,9 @@ func parseDo(args []string, options map[string]string, stdin io.Reader) (*doInvo
 			body, err = io.ReadAll(stdin)
 		} else {
 			body, err = os.ReadFile(target)
+			if err == nil {
+				cmd.scriptFile, err = filepath.Abs(target)
+			}
 		}
 		if err != nil {
 			return nil, doUsage("reading script: %v", err)
@@ -229,7 +234,7 @@ func (cmd *doInvocation) run(r *publicClient, p M, options map[string]string) er
 	if err != nil {
 		return doUsage("%v", err)
 	}
-	p["script"], p["script_name"], p["args"] = cmd.code, cmd.scriptName, args
+	p["script"], p["script_name"], p["args"] = cmd.code, first(cmd.scriptFile, cmd.scriptName), args
 	p["verbose"] = options["-v"] == "true" || options["--verbose"] == "true"
 	p["all"] = options["--all"] == "true"
 	out, err := r.runLua(p, cmd)

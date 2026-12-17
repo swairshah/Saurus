@@ -165,7 +165,7 @@ func (r *Runtime) invoke(name string, args ...any) (result any, err error) {
 	}
 	return fromLua(L.Get(-1), 0), nil
 }
-func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, configPath()) }
+func newRuntime(d *Server) *Runtime { return newRuntimeAt(d, "") }
 func newRuntimeAt(d *Server, file string) *Runtime {
 	L := lua.NewState()
 	// All action threads inherit this configuration's lifetime. Canceling
@@ -223,15 +223,33 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	if e := L.DoString(bootstrap); e != nil {
 		panic(e)
 	}
-	path := filepath.Dir(file)
+	// Only a file opened by this process supplies a module root. In
+	// particular, script names in RPC payloads are display names, not paths.
 	pkg := L.GetGlobal("package").(*lua.LTable)
-	pkg.RawSetString("path", lua.LString(path+"/?.lua;"+path+"/?/init.lua;"+pkg.RawGetString("path").String()))
+	path := ""
+	if file != "" {
+		dir := filepath.Dir(file)
+		path = filepath.Join(dir, "?.lua") + ";" + filepath.Join(dir, "?", "init.lua")
+	}
+	pkg.RawSetString("path", lua.LString(path))
+	// Leave Lua's preload, file loader and module cache intact. The last
+	// loader contributes a hint to require's diagnostic on a miss.
+	pkg.RawGetString("loaders").(*lua.LTable).Append(L.NewFunction(func(L *lua.LState) int {
+		if pkg.RawGetString("path") == lua.LString("") {
+			L.Push(lua.LString("package.path is empty. Run a Lua file or set package.path explicitly to load modules from disk."))
+		} else {
+			L.Push(lua.LString("Only package.path is searched. Add other module directories there explicitly."))
+		}
+		return 1
+	}))
 	return r
 }
 func (d *Server) reload() error {
-	r := newRuntime(d)
-	file := configPath()
-	var err error
+	file, err := filepath.Abs(configPath())
+	if err != nil {
+		return err
+	}
+	r := newRuntimeAt(d, file)
 	if _, e := os.Stat(file); !os.IsNotExist(e) {
 		err = r.loadFile(file)
 		r.finishWork()
