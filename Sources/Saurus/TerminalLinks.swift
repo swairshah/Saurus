@@ -116,9 +116,11 @@ extension AccessibleTerminal {
     let p = convert(event?.locationInWindow ?? window.mouseLocationOutsideOfEventStream, from: nil)
     guard bounds.contains(p) else { return nil }
     let scale = window.backingScaleFactor
-    let x = Int(p.x * scale / CGFloat(grid.cellWidthPixels))
-    let y = Int((bounds.height - p.y) * scale / CGFloat(grid.cellHeightPixels))
-    guard x >= 0, y >= 0, x < Int(grid.columns), y < Int(grid.rows) else { return nil }
+    let frame = grid.centeredFrame(scale: scale)
+    let point = CGPoint(x: p.x, y: bounds.height - p.y)
+    guard frame.contains(point) else { return nil }
+    let x = Int((point.x - frame.minX) * scale / CGFloat(grid.cellWidthPixels))
+    let y = Int((point.y - frame.minY) * scale / CGFloat(grid.cellHeightPixels))
     return TerminalViewportCell(column: x, row: y)
   }
 

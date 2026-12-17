@@ -170,17 +170,10 @@ struct Pane: View {
   @State var hover = false
   @State var programColor: Color?
   @State var paneSize = CGSize.zero
-  @State var slack: CGFloat = 0
+  @State var metrics: TerminalGridMetrics?
   @Environment(\.displayScale) var displayScale
   var paddingBackground: Color {
-    let mode = ws.option("interface.pane_padding.color")
-    if mode == "always"
-      || (mode == "automatic"
-        && !["zsh", "bash", "fish", "sh", "nu"].contains(block.program.lowercased()))
-    {
-      return programColor ?? ws.background
-    }
-    return ws.background
+    programColor ?? ws.background
   }
   func activate() {
     if !focused, let tab = ws.tab {
@@ -193,8 +186,9 @@ struct Pane: View {
     VStack(spacing: 0) {
       if ws.headers || layer.floating || ws.revealHeaders {
         header.background(
-          ws.enabled("interface.pane_padding.program_background")
-            ? paddingBackground : ws.background.opacity(ws.surfaceOpacity))
+          (ws.enabled("interface.pane_padding.program_background")
+            && ws.option("interface.pane_padding.color") != "off"
+            ? paddingBackground : ws.background).opacity(ws.surfaceOpacity))
       }
       if block.plugin {
         PluginPane(ws: ws, block: block)
@@ -206,18 +200,19 @@ struct Pane: View {
             paneSize = $0
           }
       } else if let surface {
+        let grid = ws.panePadding.layout(
+          metrics, scale: displayScale,
+          bottomAnchor: ws.option("developer.experimental.terminal_anchor") == "bottom")
         TerminalSurfaceView(context: surface.state)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .offset(y: ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0)
-          .clipped()
+          .padding(grid.insets)
+          .clipShape(grid)
+          .contentShape(Rectangle())
           .onReceive(surface.state.$backgroundColor) { color in
             programColor = Color(
               ws.wideGamut ? .displayP3 : .sRGB, red: Double(color.red) / 255,
               green: Double(color.green) / 255, blue: Double(color.blue) / 255)
           }
-          .padding(.horizontal, ws.metric("interface.pane_padding.horizontal")).padding(
-            .bottom, ws.metric("interface.pane_padding.vertical")
-          ).padding(.top, ws.headers ? 4 : ws.metric("interface.pane_padding.vertical"))
           .opacity(focused ? 1 : ws.metric("interface.inactive_panes.content_opacity") / 100)
           .onReceive(surface.state.$lastDesktopNotificationAt.dropFirst().compactMap { $0 }) { _ in
             // Older helpers have no live event stream. Never resubmit the
@@ -230,8 +225,7 @@ struct Pane: View {
           }
           .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
             if size.columns > 1 && size.rows > 1 {
-              let extra = Int(size.heightPixels) - Int(size.rows) * Int(size.cellHeightPixels)
-              slack = CGFloat(max(0, min(extra, Int(size.cellHeightPixels)))) / displayScale
+              if metrics != size { metrics = size }
               if focused, var copy = ws.copyBuffer,
                 copy.page != Int(size.rows) || copy.columns != Int(size.columns)
               {
@@ -246,7 +240,7 @@ struct Pane: View {
           .accessibilityLabel("Terminal")
           .overlay {
             if focused, let buffer = ws.copyBuffer {
-              CopyOverlay(ws: ws, buffer: buffer, slack: slack)
+              CopyOverlay(ws: ws, buffer: buffer, slack: grid.slack)
             }
           }
           .background {
@@ -425,7 +419,7 @@ struct Pane: View {
     .foregroundStyle(ws.ink).padding(.horizontal, 7)
     .padding(.leading, topLeading && ws.usesPaneTitleBar && ws.sidebarOnRight ? 80 : 0)
     .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
-    .frame(height: ws.compactPanes ? 28 : 34)
+    .frame(height: ws.compactPanes ? 28 : 36)
     .padding(.top, topLeading && ws.usesPaneTitleBar && ws.compactPanes ? 6 : 0)
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }

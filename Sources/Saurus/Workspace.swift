@@ -269,9 +269,12 @@ final class Workspace: ObservableObject {
     // system changes. Keep the renderer and set_theme on the same palette.
     let palette = current.toTerminalConfiguration()
     _ = controller.setTheme(TerminalTheme(light: palette, dark: palette))
+    let padding = panePadding
     var config = TerminalConfiguration().fontFamily(font).fontSize(Float(size))
       .cursorStyle(TerminalCursorStyle(rawValue: style) ?? .block).cursorStyleBlink(false)
-      .windowPaddingX(0).windowPaddingY(0).custom("window-padding-balance", "false")
+      .windowPaddingX(padding.nativeX).windowPaddingY(padding.nativeY)
+      .custom("window-padding-balance", "equal")
+      .custom("window-padding-color", padding.color)
     applyWindowOpacity()
     // The enclosing pane draws the translucent program background. Keeping
     // the default Ghostty background clear avoids doubling its opacity.

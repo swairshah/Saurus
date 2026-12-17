@@ -99,7 +99,7 @@ let preferences = [
   Preference(
     "interface.pane_padding.color", "Fill with program colors", "automatic",
     ["off", "automatic", "always"]),
-  Preference("interface.pane_padding.program_background", "Include pane header", "false"),
+  Preference("interface.pane_padding.program_background", "Include pane header", "true"),
   Preference("developer.experimental.new_quick_switcher", "New quick switcher", "false"),
   Preference(
     "developer.experimental.terminal_anchor", "Terminal anchoring", "top", ["top", "bottom"]),
@@ -200,8 +200,8 @@ let preferences = [
     "interface.panes.headers", "Pane header behavior", "always_show",
     ["always_show", "on_hover", "hidden"]),
   Preference(SidebarGrid.key, "Sidebar text size", "13", [], SidebarGrid.limits),
-  Preference("interface.pane_padding.horizontal", "Horizontal padding", "10", [], 0...60),
-  Preference("interface.pane_padding.vertical", "Vertical padding", "9", [], 0...60),
+  Preference("interface.pane_padding.horizontal", "Horizontal padding", "10", [], PanePadding.range),
+  Preference("interface.pane_padding.vertical", "Vertical padding", "9", [], PanePadding.range),
   Preference("interface.active_panes.active_border", "Highlight active border", "false"),
   Preference(
     "interface.active_panes.active_border_color", "Highlight color", "accent",
@@ -291,6 +291,11 @@ extension Workspace {
   func option(_ key: String) -> String {
     // A saved value from an older build can otherwise abort Rex's initial subscription.
     if key == "general.client.label" { return Self.clientLabelText(prefs[key] ?? "") }
+    if (key == "interface.pane_padding.horizontal" || key == "interface.pane_padding.vertical"),
+      let saved = prefs[key]
+    {
+      return String(PanePadding.clamped(saved))
+    }
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
     if key == CursorStroke.key { return CursorStroke.text(cursorThickness) }
     if key == CursorTiming.key {
@@ -346,6 +351,7 @@ extension Workspace {
   }
   static func affectsSurface(_ key: String) -> Bool {
     if key.hasPrefix("themes.") || affectsBackdrop(key) { return true }
+    if key == "interface.panes.headers" || key.hasPrefix("interface.pane_padding.") { return true }
     guard key.hasPrefix("terminal.") else { return false }
     switch key {
     case "terminal.shell.command", "terminal.new_sessions.default_folder",
@@ -411,7 +417,7 @@ extension Workspace {
     }
     AppPresence.shared.sync(self, key: key)
     if key == "terminal.titles.prefer_generated" { updateTitle() }
-    if Self.affectsSurface(key) || key == "interface.panes.headers" {
+    if Self.affectsSurface(key) {
       updateAppearance()
     }
   }

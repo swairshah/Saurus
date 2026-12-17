@@ -111,12 +111,13 @@ private struct ScrollTestTabs: View {
     }
     let view = try #require(surface.state.attachedPlatformView as? AccessibleTerminal)
     let grid = try #require(surface.state.surfaceSize)
+    let origin = grid.centeredFrame(scale: window.backingScaleFactor).origin
     let wheel = PaneWheel()
     wheel.precise = index == 1
     wheel.point = view.convert(
       CGPoint(
-        x: CGFloat(grid.cellWidthPixels) * 14.5 / window.backingScaleFactor,
-        y: view.bounds.height - CGFloat(grid.cellHeightPixels) * 6.5 / window.backingScaleFactor),
+        x: origin.x + CGFloat(grid.cellWidthPixels) * 14.5 / window.backingScaleFactor,
+        y: view.bounds.height - origin.y - CGFloat(grid.cellHeightPixels) * 6.5 / window.backingScaleFactor),
       to: nil)
     #expect(window.firstResponder === view)
     #expect(!ws.handleSidebarGesture(wheel))
@@ -230,8 +231,9 @@ private struct ScrollTestTabs: View {
   h.terminal("write", ["data": "start\r"])
   try await wait("output") { bar.rows.count > 180 && bar.rows.top == bar.rows.last }
   #expect(bar.alphaValue == 0 && bar.isEnabled)
-  #expect(bar.bounds.height >= view.bounds.height)
-  let point = view.convert(CGPoint(x: view.bounds.maxX - 2, y: view.bounds.midY), to: root)
+  // The scroller covers the visible pane, excluding Ghostty's cropped edges.
+  #expect(abs(bar.bounds.height - (view.bounds.height - ws.panePadding.overhang.height)) <= 1)
+  let point = bar.convert(CGPoint(x: bar.bounds.maxX - 2, y: bar.bounds.midY), to: root)
   func checkRightEdge() {
     let hit = root.hitTest(point)
     let reachesTerminal = hit === view

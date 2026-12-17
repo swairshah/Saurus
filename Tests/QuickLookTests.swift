@@ -150,10 +150,11 @@ import Testing
   }
   let text = try #require(surface.session.readViewportText())
   let grid = try #require(surface.state.surfaceSize)
+  let origin = grid.centeredFrame(scale: window.backingScaleFactor).origin
   let point = terminal.convert(
     NSPoint(
-      x: CGFloat(grid.cellWidthPixels) * 4.5 / window.backingScaleFactor,
-      y: terminal.bounds.height - CGFloat(grid.cellHeightPixels) * 1.5 / window.backingScaleFactor),
+      x: origin.x + CGFloat(grid.cellWidthPixels) * 4.5 / window.backingScaleFactor,
+      y: terminal.bounds.height - origin.y - CGFloat(grid.cellHeightPixels) * 1.5 / window.backingScaleFactor),
     to: nil)
   let event = try #require(
     NSEvent.mouseEvent(

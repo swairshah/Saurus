@@ -448,9 +448,10 @@ extension Surface {
       let rect = view.firstRect(
         forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
       let cell = view.convert(window.convertFromScreen(rect), from: nil)
-      let x = cell.minX * window.backingScaleFactor / CGFloat(grid.cellWidthPixels)
+      let frame = grid.centeredFrame(scale: window.backingScaleFactor)
+      let x = (cell.minX - frame.minX) * window.backingScaleFactor / CGFloat(grid.cellWidthPixels)
       let y =
-        (view.bounds.height - cell.maxY) * window.backingScaleFactor
+        (view.bounds.height - cell.maxY - frame.minY) * window.backingScaleFactor
         / CGFloat(grid.cellHeightPixels)
       if x >= 0 && y >= 0 && y < CGFloat(grid.rows) {
         let row = min(buf.lines.count - 1, buf.top + Int(y.rounded()))
@@ -641,8 +642,8 @@ struct CopyOverlay: View {
       ?? ceil(font.ascender - font.descender + font.leading)
     let smoothing = ws.enabled("terminal.advanced_fonts.smoothing")
     let ligatures = ws.enabled("terminal.advanced_fonts.ligatures")
-    let vertical = ws.metric("interface.pane_padding.vertical")
-    let horizontal = ws.metric("interface.pane_padding.horizontal")
+    let padding = ws.panePadding
+    let horizontal = CGFloat(padding.horizontal)
     let anchor = ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0
     let solid = active && !ws.search
     return VStack(alignment: .leading, spacing: 0) {
@@ -672,7 +673,7 @@ struct CopyOverlay: View {
       }
       Spacer(minLength: 0)
     }
-    .padding(.top, (ws.headers ? 4 : vertical) + anchor).padding(.bottom, vertical)
+    .padding(.top, CGFloat(padding.top) + anchor).padding(.bottom, CGFloat(padding.bottom))
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
     .foregroundStyle(colors.foreground).background(colors.background)
     .task(id: buffer.viewport) {

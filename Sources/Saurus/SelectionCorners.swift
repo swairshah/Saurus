@@ -55,6 +55,7 @@ extension HighlightGeometry {
   private let overlay = CAShapeLayer()
   private var previous: TerminalSelectionRegion?
   private var previousCell = CGSize.zero
+  private var previousOrigin = CGPoint.zero
   private var scheduled = false
   var background: CGColor? {
     didSet {
@@ -88,19 +89,24 @@ extension HighlightGeometry {
     let cell = CGSize(
       width: CGFloat(metrics.cellWidthPixels) / scale,
       height: CGFloat(metrics.cellHeightPixels) / scale)
+    let origin = metrics.centeredFrame(scale: scale).origin
     if previous != region || cell != previousCell || overlay.frame != layer.bounds
+      || previousOrigin != origin
       || overlay.superlayer !== layer
     {
       previous = region
       previousCell = cell
+      previousOrigin = origin
       let path = HighlightGeometry.cutouts(region, cell: cell)
-      var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: layer.bounds.height)
+      var transform = layer.isGeometryFlipped
+        ? CGAffineTransform(translationX: origin.x, y: origin.y)
+        : CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: origin.x, ty: layer.bounds.height - origin.y)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       overlay.fillColor = background
       overlay.contentsScale = scale
       overlay.frame = layer.bounds
-      overlay.path = layer.isGeometryFlipped ? path : path.copy(using: &flip)
+      overlay.path = path.copy(using: &transform)
       if overlay.superlayer !== layer { layer.addSublayer(overlay) }
       CATransaction.commit()
     }

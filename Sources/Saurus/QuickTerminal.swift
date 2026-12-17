@@ -111,11 +111,11 @@ extension Workspace {
       return
     }
     if key == "terminal.titles.prefer_generated" { model.updateTitle() }
+    if key.hasPrefix("interface.quick_terminal.") { configure(panel, model) }
     if Workspace.affectsSurface(key) || key.hasPrefix("interface.quick_terminal.") {
       model.updateAppearance()
     }
     if key.hasPrefix("interface.quick_terminal.") {
-      configure(panel, model)
       if let frame = (key.hasSuffix(".open_on") ? display(source) : panel.screen)?.visibleFrame {
         panel.setFrame(model.quickPosition.frame(in: frame), display: true)
       }

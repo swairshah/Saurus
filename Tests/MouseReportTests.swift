@@ -54,14 +54,15 @@ import Testing
     surface.session.readViewportText()?.contains("click here") == true
   }
   let grid = try #require(surface.state.surfaceSize)
+  let origin = grid.centeredFrame(scale: window.backingScaleFactor).origin
   func send(
     _ type: NSEvent.EventType, _ column: Int, _ row: Int, _ flags: NSEvent.ModifierFlags = []
   ) throws {
     let point = view.convert(
       NSPoint(
-        x: (CGFloat(column) + (type == .leftMouseDown ? 0.25 : 0.75))
+        x: origin.x + (CGFloat(column) + (type == .leftMouseDown ? 0.25 : 0.75))
           * CGFloat(grid.cellWidthPixels) / window.backingScaleFactor,
-        y: view.bounds.height - (CGFloat(row) + 0.5) * CGFloat(grid.cellHeightPixels)
+        y: view.bounds.height - origin.y - (CGFloat(row) + 0.5) * CGFloat(grid.cellHeightPixels)
           / window.backingScaleFactor
       ), to: nil)
     let event = try #require(

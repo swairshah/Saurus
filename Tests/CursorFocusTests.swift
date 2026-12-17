@@ -61,7 +61,8 @@ private final class CursorTestWindow: NSWindow {
   try await wait("active") { filled() && surface.state.isFocused }
   let grid = try #require(surface.state.surfaceSize)
   let cellWidth = CGFloat(grid.cellWidthPixels) / window.backingScaleFactor
-  try await wait("prompt column") { cursor.frame.minX == 7 * cellWidth }
+  let left = grid.centeredFrame(scale: window.backingScaleFactor).minX
+  try await wait("prompt column") { cursor.frame.minX == left + 7 * cellWidth }
   let frozen = try #require(surface.copySnapshot())
   #expect(frozen.column(frozen.cursor) == 7)
   let bar = cursor.frame
@@ -70,7 +71,7 @@ private final class CursorTestWindow: NSWindow {
   #expect(cursor.frame.width > bar.width)
   display.receive(Data("more output".utf8), replay: false)
   try await wait("inactive output") { outline() && cursor.frame.minX > bar.minX }
-  #expect(cursor.frame.minX == 18 * cellWidth)
+  #expect(cursor.frame.minX == left + 18 * cellWidth)
   try #require(window.makeFirstResponder(view))
   try await wait("return to pane") { filled() }
   #expect(cursor.animation(forKey: "cursorGlide") == nil)

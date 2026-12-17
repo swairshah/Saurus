@@ -128,7 +128,9 @@ extension AccessibleTerminal {
     let cell = CGSize(
       width: CGFloat(metrics.cellWidthPixels) / scale,
       height: CGFloat(metrics.cellHeightPixels) / scale)
-    for rect in HighlightGeometry.rects(region, cell: cell) {
+    let origin = metrics.centeredFrame(scale: scale).origin
+    for area in HighlightGeometry.rects(region, cell: cell) {
+      let rect = area.offsetBy(dx: origin.x, dy: origin.y)
       let glow = CAGradientLayer()
       let fg = NSColor.white
       glow.colors = [
