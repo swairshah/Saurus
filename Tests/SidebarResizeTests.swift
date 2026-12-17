@@ -374,20 +374,43 @@ extension WorkspaceInteractionTests {
     probe, selector: #selector(SidebarMenuProbe.opened(_:)),
     name: NSMenu.didBeginTrackingNotification, object: nil)
   defer { NotificationCenter.default.removeObserver(probe) }
-  ws.width = 167
-  try await Task.sleep(for: .milliseconds(250))
-  root.layoutSubtreeIfNeeded()
-  try await click(ws.sidebarExtent - 24, fromOtherWindow: true)
-  let menu = try #require(probe.menu)
-  try #require(menu.items.map(\.title) == ["Activity", "Command Palette", "New Tab"])
-  menu.performActionForItem(at: 0)
-  #expect(ws.showsActivity)
-  menu.performActionForItem(at: 0)
-  menu.performActionForItem(at: 1)
+  func resizeSidebar(_ width: CGFloat) async throws {
+    ws.width = width
+    try await Task.sleep(for: .milliseconds(250))
+    root.layoutSubtreeIfNeeded()
+  }
+  func choose(_ index: Int, compact: Bool = true) async throws {
+    probe.menu = nil
+    try await click(ws.sidebarExtent - (compact ? 24 : 54), fromOtherWindow: true)
+    let menu = try #require(probe.menu)
+    let titles = ["Activity", "Command Palette"] + (compact ? ["New Tab"] : [])
+    try #require(menu.items.map(\.title) == titles)
+    menu.performActionForItem(at: index)
+  }
+  try await resizeSidebar(167)
+  try await choose(1)
   try await waitFor("menu palette") { ws.palette?.card.view?.window === window }
   ws.dismiss()
-  menu.performActionForItem(at: 2)
+  try await choose(2)
   try await waitFor("menu tab") { ws.local.session?.tabs.count == 3 }
+  try await choose(0)
+  try #require(ws.showsActivity)
+
+  // Growing the sidebar replaces the overflow button in two stages.
+  // Check the controls still act on the same window and live session.
+  try await resizeSidebar(222)
+  try await choose(0, compact: false)
+  try #require(!ws.showsActivity)
+  try await click(ws.sidebarExtent - 24)
+  try await waitFor("restored plus") { ws.local.session?.tabs.count == 4 }
+  try await resizeSidebar(355)
+  try await click(ws.sidebarExtent - 84)
+  try #require(ws.showsActivity)
+  try await click(ws.sidebarExtent - 84)
+  try #require(!ws.showsActivity)
+  try await click(ws.sidebarExtent - 54)
+  try await waitFor("restored palette") { ws.palette?.card.view?.window === window }
+  ws.dismiss()
 
   ws.prefs["interface.toolbar.layout"] = "above"
   ws.prefs["interface.toolbar.auto_hide_toolbar"] = "always_show"

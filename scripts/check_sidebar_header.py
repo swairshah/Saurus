@@ -17,8 +17,8 @@ def check(server):
         )
         assert run.returncode == 0 and "desktopSidebarHeader() passed" in run.stdout, run.stdout[-2400:]
         state = json.loads(lab("session", "inspect", "toolbar", "--json"))
-        assert len(state["windows"]) == 3
-        print(f"{Path(server).name}: Activity, Command Palette and New Tab worked before and after shrinking.")
+        assert len(state["windows"]) == 4
+        print(f"{Path(server).name}: Activity, Command Palette and New Tab worked while shrinking and expanding.")
 
 
 if __name__ == "__main__":
