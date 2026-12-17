@@ -537,17 +537,22 @@ struct CopyOverlay: View {
   let buffer: CopyBuffer
   var slack: CGFloat = 0
   @Environment(\.displayScale) private var scale
+  @Environment(\.appearsActive) private var active
 
-  private var modeTitle: String {
-    guard buffer.anchor != nil else { return "Copy Mode" }
+  var modeTitle: String {
+    guard buffer.anchor != nil else { return "COPY" }
     switch buffer.mode {
-    case "line": return "Visual Line"
-    case "block": return "Visual Block"
-    default: return "Visual"
+    case "line": return "V-LINE"
+    case "block": return "V-BLOCK"
+    default: return "VISUAL"
     }
   }
 
-  func row(_ index: Int, _ colors: TerminalSelectionColors) -> AttributedString {
+  var position: String {
+    "\(buffer.cursor.row + 1):\(buffer.column(buffer.cursor) + 1)"
+  }
+
+  func row(_ index: Int, _ colors: TerminalSelectionColors, solidCursor: Bool = true) -> AttributedString {
     var result = AttributedString(buffer.lines[index] + " ")
     let start = result.startIndex
     let selection = buffer.selection(index)
@@ -560,7 +565,13 @@ struct CopyOverlay: View {
     for span in buffer.spans(index) {
       colors.apply(span, selection: selection, to: &result)
     }
-    if index == buffer.cursor.row {
+    for hit in buffer.searchRanges(index) {
+      let a = result.characters.index(start, offsetBy: hit.lowerBound)
+      let b = result.characters.index(a, offsetBy: hit.count)
+      result[a..<b].backgroundColor = colors.cursor.mix(with: colors.background, by: 0.55)
+      result[a..<b].foregroundColor = colors.foreground
+    }
+    if solidCursor && index == buffer.cursor.row {
       let i = result.characters.index(start, offsetBy: buffer.cursor.col)
       let range = i..<result.characters.index(after: i)
       result[range].backgroundColor = colors.cursor
@@ -578,15 +589,30 @@ struct CopyOverlay: View {
       grid.map { CGFloat($0.cellWidthPixels) / scale - advance } ?? ws.previewCharacterSpacing
     let height = grid.map { CGFloat($0.cellHeightPixels) / scale }
     let vertical = ws.metric("interface.pane_padding.vertical")
+    let horizontal = ws.metric("interface.pane_padding.horizontal")
     let anchor = ws.option("developer.experimental.terminal_anchor") == "bottom" ? slack : 0
+    let solid = active && !ws.search
     return VStack(alignment: .leading, spacing: 0) {
       ForEach(buffer.top..<min(buffer.lines.count, buffer.top + buffer.page), id: \.self) { i in
-        Text(row(i, colors)).font(Font(font)).tracking(tracking).lineLimit(1).fixedSize()
+        Text(row(i, colors, solidCursor: solid)).font(Font(font)).tracking(tracking).lineLimit(1).fixedSize()
           .frame(height: height)
+          .overlay(alignment: .leading) {
+            if !solid && i == buffer.cursor.row {
+              let cell = advance + tracking
+              let width = buffer.lines[i].dropFirst(buffer.cursor.col).first.map(TerminalCells.width) ?? 1
+              Rectangle().strokeBorder(colors.cursor, lineWidth: 1)
+                .frame(width: cell * CGFloat(width))
+                .offset(x: cell * CGFloat(buffer.column(buffer.cursor)))
+            }
+          }
+          .padding(.horizontal, horizontal)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background {
+            if buffer.mode == "line" && buffer.selection(i) != nil { colors.fill }
+          }
       }
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, ws.metric("interface.pane_padding.horizontal"))
     .padding(.top, (ws.headers ? 4 : vertical) + anchor).padding(.bottom, vertical)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()
     .foregroundStyle(colors.foreground).background(colors.background)
@@ -594,21 +620,21 @@ struct CopyOverlay: View {
       guard ws.copyBuffer?.viewport == buffer.viewport else { return }
       ws.sampleCopyStyles()
     }
-    .overlay(
-      alignment: buffer.cursor.row - buffer.top < 2 && buffer.page > 4
-        ? .bottomTrailing : .topTrailing
-    ) {
-      HStack(spacing: 8) {
-        Image(systemName: "doc.on.doc")
-        Text(modeTitle)
-        Text("Ln \(buffer.cursor.row + 1), Col \(buffer.column(buffer.cursor) + 1)")
-          .monospacedDigit().opacity(0.75)
-        if buffer.count > 0 { Text("\(buffer.count)") }
-        if !buffer.pending.isEmpty { Text(pretty(buffer.pending)) }
-        IconButton("xmark", "Exit Copy Mode") { ws.copyCommand("exit") }
-      }.font(.caption.bold()).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 2).background(
-        .regularMaterial, in: Capsule()
-      ).padding(8)
+    .overlay(alignment: .bottomTrailing) {
+      Button { ws.copyCommand("exit") } label: {
+        HStack(spacing: 8) {
+          Text(modeTitle)
+          if buffer.count > 0 { Text("\(buffer.count)") }
+          if !buffer.pending.isEmpty { Text(pretty(buffer.pending)) }
+          Text(position).monospacedDigit().opacity(0.65)
+        }
+        .font(.system(size: 11, weight: .bold)).lineLimit(1)
+        .foregroundStyle(ws.ink).padding(.horizontal, 10).frame(height: 26)
+        .background(ws.raisedSurface, in: Capsule())
+      }
+      .buttonStyle(.plain).help("Exit Copy Mode")
+      .accessibilityLabel("Exit Copy Mode").accessibilityValue("\(modeTitle) \(position)")
+      .padding(8)
     }
   }
 }

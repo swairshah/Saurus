@@ -236,3 +236,35 @@ import Testing
   #expect(!buf.needsStyles(buf.sample.coverage))
   #expect(buf.spans(0).map(\.range) == [0..<2, 2..<4, 4..<6, 6..<8, 8..<10, 10..<12])
 }
+
+@Test @MainActor func copyBadgeAndSearchHighlights() throws {
+  let ws = Workspace()
+  ws.dark = true
+  ws.nightTheme = "Charcoal Atelier"
+  let colors = TerminalSelectionColors(ws)
+  var b = CopyBuffer("界a needle and NEEDLE\nlast", columns: 30)
+  b.move("history_top")
+  b.move("right")
+  var overlay = CopyOverlay(ws: ws, buffer: b)
+  #expect(overlay.modeTitle == "COPY" && overlay.position == "1:3")
+  b.toggle("char")
+  #expect(CopyOverlay(ws: ws, buffer: b).modeTitle == "VISUAL")
+  b.toggle("line")
+  #expect(CopyOverlay(ws: ws, buffer: b).modeTitle == "V-LINE")
+  b.toggle("block")
+  #expect(CopyOverlay(ws: ws, buffer: b).modeTitle == "V-BLOCK")
+  b.toggle("block")
+  b.beginSearch(backward: false)
+  b.previewSearch(CopyMatches("needle", in: b.source))
+  overlay = CopyOverlay(ws: ws, buffer: b)
+  #expect(overlay.position == "1:5")
+  let row = overlay.row(0, colors, solidCursor: false)
+  let highlights = row.runs.compactMap { run in
+    run.backgroundColor == nil ? nil : String(row[run.range].characters)
+  }
+  #expect(highlights == ["needle", "NEEDLE"])
+  b.finishSearch(accept: true)
+  overlay = CopyOverlay(ws: ws, buffer: b)
+  let accepted = overlay.row(0, colors, solidCursor: false)
+  #expect(accepted.runs.allSatisfy { $0.backgroundColor == nil })
+}
