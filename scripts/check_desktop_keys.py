@@ -8,6 +8,7 @@ import sys
 import time
 
 from check_input import COLLECT
+from check_local_server import bind_home
 
 from compare import ROOT, REX, SAURUS, endpoint
 
@@ -241,13 +242,14 @@ rex.bind("ctrl+w","com.superlogical.terminal.write",{data="hello"})
         print(f"Shortcuts, terminal edits, palette actions and a session job across tab switches passed with {Path(server).name}.")
 
 
-def callback_input(server, mode="kitty"):
-    """A Lua callback always runs locally, including on tabs owned by a second server."""
-    with endpoint(SAURUS) as local, endpoint(server) as remote:
+def callback_input(server, mode="kitty", *, primary=SAURUS):
+    """Check both native callbacks and Rex's public client.key.forward bindings."""
+    with endpoint(primary) as local, endpoint(server) as remote:
         for lab in (local, remote):
-            config = """
+            config = f'local public = {str(primary == REX).lower()}\n' + """
 local function pass(ctx,e)
-  assert(ctx.origin=="key" and ctx.block_id==e.block_id and rex.servers()[1]=="Studio")
+  assert(ctx.origin=="key" and ctx.block_id==e.block_id)
+  if not public then assert(rex.servers()[1]=="Studio") end
   local out=assert(io.open(os.getenv("HOME").."/callbacks","a"))
   local details=""
   if e.keybinding=="alt+b" then
@@ -279,12 +281,21 @@ rex.bind("ctrl+b",function(ctx,ev)
   end
   return true
 end)
-""" if lab is local else """
+""" if lab is local or primary == REX else """
 local function intercept() error("the other host must not see the binding") end
 rex.bind("b",intercept)
 rex.bind("alt+b",intercept)
 rex.bind("cmd+.",intercept)
 rex.bind("cmd+/",intercept)
+"""
+            if primary == REX and lab is local:
+                config += """
+rex.action{name="toggle_for_studio",title="Toggle sidebar on Studio",run=function(ctx)
+  assert(ctx.origin=="key" and ctx.server=="Studio" and rex.servers()[1]=="Studio")
+  assert(rex.session.view().session_id==ctx.session_id)
+  rex.client.perform{action="client.sidebar.toggle"}
+end}
+rex.bind("ctrl+j","toggle_for_studio")
 """
             (lab.home / "init.lua").write_text(config)
             lab("config", "reload")
@@ -299,33 +310,42 @@ rex.bind("cmd+/",intercept)
               json.dumps({"host": {"label": "Studio", "endpoints": [remote.address]}}))
         env = dict(local.env, SAURUS_KEY_FALLBACK=str(remote.home),
                    SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        if primary == REX:
+            bind_home(local.home, remote, local)
+            env.update(SAURUS_KEYS_REX_LOCAL="1", CFFIXED_USER_HOME=str(local.home),
+                       SAURUS_TEST_PEER=remote.address)
         run = subprocess.run(
             ["swift", "test", "--skip-build", "--filter", "desktopLuaPassThrough"],
             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
         assert run.returncode == 0 and "desktopLuaPassThrough() passed" in run.stdout, run.stdout[-1650:]
-        assert (local.home / "callbacks").read_text().splitlines() == [
-            f"{host} {key}" for host in ["Local", "Studio"]
-            for key in ["cmd+/ press", "b press", "b repeat", "cmd+. press",
-                        "alt+b press b []", "alt+b repeat b []", "alt+b press ∫ [alt]"]
-        ]
+        keys = ["cmd+/ press", "b press", "b repeat", "cmd+. press",
+                "alt+b press b []", "alt+b repeat b []", "alt+b press ∫ [alt]"]
+        if primary == REX:
+            # Rex advertises functions as client.key.forward. Each server
+            # runs its own binding. Only the named action gets the route.
+            for lab in (local, remote):
+                assert (lab.home / "callbacks").read_text().splitlines() == ["Local " + k for k in keys]
+        else:
+            assert (local.home / "callbacks").read_text().splitlines() == [
+                f"{host} {key}" for host in ["Local", "Studio"] for key in keys]
         for lab in (local, remote):
             actual = (lab.home / "keys.raw").read_bytes()
             if mode == "kitty":
                 expected = ("\x1b[47;9u\x1b[47;9:3uπ"
                             "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
                             "\x1b[46;9u\x1b[46;9:3usent").encode()
-                if lab is local:
+                if lab is local or primary == REX:
                     expected += b"\x1b[98;5u\x1b[98;5:2u\x1b[98;5:3u"
                 expected += (b"\x1b[98;3u\x1b[98;3:2u\x1b[98;3:3u"
                              b"\x1b[98;;8747u\x1b[98;1:3u"
                              b"\x1b[49:33;4u\x1b[49;4:3u")
             else:
                 expected = "πbb界sent".encode()
-                if lab is local:
+                if lab is local or primary == REX:
                     expected += b"\x02\x02"
                 expected += "\x1bb\x1bb∫\x1b!".encode()
             assert actual == expected + b"done", (lab is local, actual)
-        print(f"Lua pass-through preserved Option, repeats and ordering on local "
+        print(f"Lua pass-through preserved Option, repeats and ordering on {Path(primary).name} "
               f"and remote {Path(server).name} panes ({mode}).")
 
 
@@ -339,10 +359,9 @@ if __name__ == "__main__":
         list_keys(REX)
         check(REX)
     check()
-    callback_input(SAURUS)
-    callback_input(SAURUS, "plain")
-    host_shortcuts(SAURUS)
-    if os.access(REX, os.X_OK):
-        callback_input(REX)
-        callback_input(REX, "plain")
-        host_shortcuts(REX)
+    servers = (SAURUS, REX) if os.access(REX, os.X_OK) else (SAURUS,)
+    for server in servers:
+        host_shortcuts(server)
+        for primary in servers:
+            for mode in ("plain", "kitty"):
+                callback_input(server, mode, primary=primary)

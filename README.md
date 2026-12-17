@@ -470,7 +470,7 @@ A function binding receives `ctx, ev`. Read the current pane, session and client
 
 **Settings → Terminal → Keyboard → Option key** also applies when a Lua callback passes a key through or a binding uses `client.key.forward`. On a US keyboard, **Left Option sends Alt** lets you use left ⌥B to move back a word in many shells and right ⌥B to type `∫`. Both match `alt+b` in Lua. Check `ev.text` for the character and `ev.payload.consumed_mods` to see which modifiers produced it.
 
-Callbacks run in the local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. For example, this binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
+With **Saurus Server** selected for **This Mac**, function bindings run in your local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. This binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
 
 ```lua
 rex.bind("ctrl+b", function(ctx, ev)
@@ -480,6 +480,20 @@ rex.bind("ctrl+b", function(ctx, ev)
   end
   return true
 end)
+```
+
+With **Rex Server** selected for **This Mac**, Rex advertises function bindings as `client.key.forward`. The server that owns the pane checks its own Lua functions before sending the key to the terminal. To keep an action on this Mac with either server, give it a name and bind that name. This example toggles the sidebar when the selected pane belongs to a host named Studio. The shortcut consumes Control-J on every host.
+
+```lua
+rex.action{
+  name = "toggle_for_studio", title = "Toggle sidebar on Studio",
+  run = function(ctx)
+    if ctx.server == "Studio" then
+      rex.client.perform{action="client.sidebar.toggle"}
+    end
+  end
+}
+rex.bind("ctrl+j", "toggle_for_studio")
 ```
 
 Declare actions, modes, event handlers and named shortcuts when the file loads. After loading, you can change the functions bound to an existing shortcut using `rex.bind` and `rex.unbind`. The current keypress finishes with its original list of functions. Changes apply to subsequent presses. Use `rex.client.perform` inside a key callback. Only named actions can queue client actions for their caller.

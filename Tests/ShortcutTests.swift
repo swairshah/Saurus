@@ -862,7 +862,20 @@ extension WorkspaceInteractionTests {
 @MainActor func desktopLuaPassThrough() async throws {
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
-  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let suite = "local.saurus.key-fallback." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let rex = env["SAURUS_KEYS_REX_LOCAL"] == "1"
+  if rex {
+    let root = URL(fileURLWithPath: try #require(env["HOME"]))
+    try #require(root.lastPathComponent.hasPrefix("saurus-compare."))
+    try #require(root.appendingPathComponent("Library/Application Support/rex/server.sock")
+      .resolvingSymlinksInPath().path == URL(fileURLWithPath: HostEndpoint.localRexPath)
+      .resolvingSymlinksInPath().path)
+  }
+  let prefs = HostPreferences(defaults, localServer: rex ? .rex : .saurus)
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(hostPreferences: prefs, helperURL: helper)
   ws.shortcutOverrides = [:]
   ws.horizontal = false
   ws.sidebar = true
@@ -896,6 +909,13 @@ extension WorkspaceInteractionTests {
     let up = try event(.keyUp)
     #expect(ws.releaseForwardedKey(up) == (code != 40))
   }
+  if rex {
+    try await waitFor("Rex address book") { ws.hosts.count == 2 }
+    let imported = ws.hosts[1]
+    try #require(imported.endpoints == [env["SAURUS_TEST_PEER"] ?? ""])
+    prefs.approve(imported.approvalToken)
+    ws.reconnectHost(imported)
+  }
   try await waitFor("two servers") {
     ws.hosts.count == 2 && ws.hosts.allSatisfy { $0.connected && $0.block != nil }
   }
@@ -922,8 +942,8 @@ extension WorkspaceInteractionTests {
       (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("sent") == true
     }
     #expect(ws.sidebar && !ws.activity)
-    // Control-B is a terminal key locally. On a remote pane the same
-    // callback performs a Mac action once, suppressing repeats and release.
+    // Native callbacks can consume Control-B on behalf of a remote host.
+    // The public keymap forwards it to the owning server on both panes.
     ws.select(host, try #require(host.tab))
     try stroke("b", 11, .control, held: true)
     // The terminal on each host must see the same Option translation as the
@@ -943,6 +963,12 @@ extension WorkspaceInteractionTests {
     type("done")
     try await waitFor("conditional key on \(dir)") {
       (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("done") == true
+    }
+    if rex && host === remote {
+      #expect(ws.sidebar)
+      let namedAction = try activityKey("j", 38, .control)
+      try #require(ws.handle(namedAction))
+      try await waitFor("routed action from Rex") { !ws.sidebar }
     }
     #expect(ws.sidebar == (host === ws.local))
   }
