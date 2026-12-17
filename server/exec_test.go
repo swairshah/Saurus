@@ -206,7 +206,19 @@ func TestLuaProcessSuspension(t *testing.T) {
   local argv={"/bin/sh","-c",'touch "$1"; while [ ! -f "$2" ]; do sleep .02; done; printf complete',"gate",a.ready,a.finish}
   local result
   rex.client.queue("first",{name=a.kind})
-  if a.kind=="stream" then
+  if a.kind=="nested" then
+    local text=""
+    local outer=assert(rex.exec.start({"/bin/echo","go"},{stdout=function()
+      local inner=assert(rex.exec.start(argv,{timeout=5,stdout=function(s)
+        check()
+        text=text..s
+      end}))
+      assert(inner:wait().ok)
+      check()
+    end}))
+    result=assert(outer:wait())
+    assert(text=="complete")
+  elseif a.kind=="stream" then
     local text=""
     local h=assert(rex.exec.start(argv,{timeout=5,stdout=function(s)
      check()
@@ -230,7 +242,7 @@ func TestLuaProcessSuspension(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call("server.config_reload", M{})
-	for _, kind := range []string{"sync", "stream", "session", "reload", "session-reload"} {
+	for _, kind := range []string{"sync", "stream", "nested", "session", "reload", "session-reload"} {
 		reload := kind == "reload" || kind == "session-reload"
 		dir := t.TempDir()
 		ready, finish := dir+"/ready", dir+"/finish"

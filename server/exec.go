@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,10 @@ type processScope struct {
 	finished chan struct{}
 	cliReady chan struct{}
 	nextJob  int
+	// The outer stack owns the VM lock and the action context.
+	caller   *lua.LState
+	callback *lua.LState
+	cancel   context.CancelFunc
 }
 
 // Long-running listeners can launch a command on every event. Once all
@@ -79,6 +84,10 @@ func (r *Runtime) finishWork() {
 		return
 	}
 	close(r.work.finished)
+	if r.work.cancel != nil {
+		r.work.cancel()
+		r.work.callback, r.work.cancel = nil, nil
+	}
 	for _, job := range r.work.jobs {
 		if !job.detach {
 			job.stop()
@@ -93,12 +102,36 @@ func (r *Runtime) callback(out outputChunk) {
 	}
 	// Report the first callback error through this handle's wait. Keep
 	// draining both pipes so the command can exit and other jobs can run.
-	if err := r.L.CallByParam(lua.P{Fn: s.callback, Protect: true}, lua.LString(out.text)); err != nil {
+	if err := r.callOutput(s.callback, out.text); err != nil {
 		if r.scriptExit {
 			r.L.RaiseError("script stopped")
 		}
 		s.job.callbackErr = fmt.Errorf("rex.exec: %s callback: %w", s.name, err)
 	}
+}
+
+// GopherLua closes open upvalues on the entire failing stack. Give the
+// callback its own stack so an error cannot detach the caller's closures
+// from their locals. Reuse it across chunks, including long live streams.
+func (r *Runtime) callOutput(fn *lua.LFunction, text string) error {
+	work := r.scope()
+	parent, current := r.L, r.L.G.CurrentThread
+	if work.callback == nil {
+		work.callback, work.cancel = parent.NewThread()
+	}
+	thread := work.callback
+	if work.caller == nil {
+		work.caller = parent
+		defer func() { work.caller = nil }()
+	} else {
+		// A callback can wait on another command and run its callback.
+		nested, cancel := parent.NewThread()
+		defer cancel()
+		thread = nested
+	}
+	r.L, parent.G.CurrentThread = thread, thread
+	defer func() { r.L, parent.G.CurrentThread = parent, current }()
+	return thread.CallByParam(lua.P{Fn: fn, Protect: true}, lua.LString(text))
 }
 
 type captureStream struct {

@@ -65,25 +65,46 @@ assert(other:wait(2).ok)
 assert(seen==(cli and "B" or "AB"),seen)
 assert(first:wait(2).ok)
 assert(seen==(cli and "BA" or "AB"),seen)
+local bad = assert(rex.exec.start({"/bin/echo","ignored"}, {
+  stdout=function() error("sibling failed") end
+}))
+local good = assert(rex.exec.start({"/bin/echo","wanted"}, {
+  stdout=function(s)
+    if not cli then
+      local answer,reason=rex.ui.input{title="Invalid from callback",timeout=.2}
+      assert(answer==nil and reason=="failed")
+    end
+    seen=s
+  end
+}))
+assert(good:wait(2).ok and seen=="wanted\n")
+local value,reason=bad:wait(2)
+assert(value==nil and reason:find("sibling failed",1,true))
+assert(seen=="wanted\n")
+-- After a failed callback, closures must still share the caller's locals.
+seen="same "
+record("variable")
+assert(seen=="same variable",seen)
 '''
 
 SCRIPT = r'''
+seen=""
 local h = assert(rex.exec.start({"/usr/bin/printf","X"}, {stdout=record}))
 local nested = assert(rex.exec.start({"/usr/bin/printf","Y"}, {
   stdout=function(s) record(s); assert(h:wait(2).ok) end
 }))
-assert(nested:wait(2).ok and seen=="BAYX",seen)
+assert(nested:wait(2).ok and seen=="YX",seen)
 local echo = assert(rex.exec.start({"/bin/cat"}, {stdin=true,stdout=record,timeout=3}))
 assert(echo:write("Z"))
 rex.sleep(.06)
 assert(echo:write("z"))
 echo:close_stdin()
-assert(seen=="BAYX",seen)
+assert(seen=="YX",seen)
 local count=0
 rex.every(.02,function()
   count=count+1
   assert(count<100,seen)
-  if seen=="BAYXZz" then
+  if seen=="YXZz" then
     assert(echo:wait(2).ok)
     print(42)
     rex.stop()

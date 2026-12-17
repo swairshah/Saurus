@@ -342,7 +342,9 @@ func (r *Runtime) beginAction(name string, caller *Peer) func() {
 
 // Only the dedicated action and event stacks can hand the VM back. The
 // root stack also runs configuration loading and standalone CLI scripts.
-func (r *Runtime) canPark(L *lua.LState) bool { return L == r.L && L != r.root }
+func (r *Runtime) canPark(L *lua.LState) bool {
+	return L == r.L && L != r.root && (r.work == nil || r.work.caller != r.root)
+}
 
 func (r *Runtime) park(L *lua.LState) func() {
 	frame, peer, work := r.frame, r.peer, r.work
@@ -374,7 +376,8 @@ func (r *Runtime) promptLua(L *lua.LState) int {
 		L.RaiseError("rex.ui.%s: %s", kind, e)
 	}
 	frame := r.frame
-	denied := frame == nil || strings.HasPrefix(frame.name, "__key_") || r.L != L
+	denied := frame == nil || strings.HasPrefix(frame.name, "__key_") || r.L != L ||
+		r.work != nil && r.work.caller != nil
 	if !denied {
 		for n := 1; n < 256; n++ {
 			at, ok := L.GetStack(n)
