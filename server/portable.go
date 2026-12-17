@@ -12,6 +12,8 @@ type ghostScreen struct {
 	modes, saved               map[ansi.Mode]bool
 	mouseTracking, mouseFormat int
 	mouse                      portableMouse
+	mainKeys, altKeys          keyboardStack
+	alternate                  bool
 	cursorStyle                int
 	cursorColor                string
 	viewportRow                int // one-based, zero follows output

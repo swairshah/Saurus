@@ -142,6 +142,9 @@ func (b *Block) captureRequest(a M) (M, error) {
 		if opts.trim {
 			text = strings.TrimRight(text, " \t\r\n")
 		}
+		if opts.mode == 1 && flag(a, "extra_kitty_keyboard", false) {
+			text += b.ghost.fallbackKeyboard()
+		}
 	}
 	// Ghostty distinguishes printed spaces from untouched cells. A second
 	// trim here would drop rows and change the byte offsets for blob_read.

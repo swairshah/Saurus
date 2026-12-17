@@ -207,10 +207,7 @@ func (b *Block) snapshot(size terminalSizeRequest) []byte {
 		return append([]byte("\x1bc"), data...)
 	}
 	pos := b.vt.CursorPosition()
-	mode := "\x1bc"
-	if alternate {
-		mode += "\x1b[?1049h"
-	}
+	mode := "\x1bc" + b.ghost.fallbackScreen(alternate)
 	// The portable snapshot rebuilds the screen from cells. A client
 	// joining later still needs the program's focus-reporting opt-in.
 	if enabled, _ := b.ghost.mode(1004); enabled {

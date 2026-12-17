@@ -11,6 +11,7 @@ import (
 )
 
 func (g *ghostScreen) resetModes() {
+	g.mainKeys, g.altKeys, g.alternate = keyboardStack{}, keyboardStack{}, false
 	g.cursorStyle, g.cursorColor = 0, ""
 	g.modes = make(map[ansi.Mode]bool, len(terminalModes))
 	g.afterCSI = nil
@@ -33,6 +34,8 @@ func (g *ghostScreen) setMode(id ansi.Mode, set bool) {
 	// Setting one mouse mode doesn't clear the other flags. Reports
 	// use the most recent command, including a reset of an older flag.
 	switch id {
+	case ansi.DECMode(47), ansi.DECMode(1047), ansi.DECMode(1049):
+		g.alternate = set
 	case ansi.DECMode(3):
 		set = set && g.modes[ansi.DECMode(40)]
 	case ansi.DECMode(9), ansi.DECMode(1000), ansi.DECMode(1002), ansi.DECMode(1003):
@@ -88,6 +91,7 @@ func (g *ghostScreen) restoreMode(id ansi.Mode, set bool) {
 // the emulator apply its normal screen and cursor effects.
 func (b *Block) trackModes() {
 	g := b.ghost
+	b.trackKeyboard()
 	for _, code := range []int{10, 11, 12} {
 		b.vt.RegisterOscHandler(code, func(data []byte) bool {
 			// Keep the original precision for the viewer's color parser.

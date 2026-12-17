@@ -352,6 +352,15 @@ func (b *Block) trackModes() {
 func (g *ghostScreen) needsCursorReplay() bool { return g.savedCursor }
 func (g *ghostScreen) fallbackCursor() string  { return g.replayCursorShape() }
 
+// Native captures and replays already include the keyboard mode.
+func (g *ghostScreen) fallbackKeyboard() string { return "" }
+func (g *ghostScreen) fallbackScreen(alternate bool) string {
+	if alternate {
+		return "\x1b[?1049h"
+	}
+	return ""
+}
+
 func (g *ghostScreen) handlesReplies() bool { return g.replies != nil }
 
 func (b *Block) writeEmulator(data []byte) {
