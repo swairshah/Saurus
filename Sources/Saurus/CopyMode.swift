@@ -3,14 +3,14 @@ import SwiftUI
 // The live surface remains attached while copy mode works on an immutable
 // snapshot. Program output cannot move the user's selection under the cursor.
 struct CopyBuffer {
-  struct Point: Comparable, Equatable {
+  struct Point: Comparable, Sendable {
     var row: Int
     var col: Int
     static func < (a: Point, b: Point) -> Bool { (a.row, a.col) < (b.row, b.col) }
   }
   // Keep the source and the start of each visual row in logical coordinates.
   // A pane can resize while its live PTY has already moved on to newer output.
-  private let source: [String]
+  let source: [String]
   private(set) var lines = [String]()
   private(set) var columns: Int
   private var starts = [Point]()
@@ -321,30 +321,58 @@ struct CopyBuffer {
       }
     }
   }
-  mutating func search(opposite: Bool = false) -> Bool {
-    guard !query.isEmpty else { return false }
-    let reverse = backward != opposite
-    let startPoint = logical(cursor)
-    let n = source.count
-    for i in 0...n {
-      let row = (startPoint.row + (reverse ? -i : i) + n) % n
-      let line = source[row]
-      let lo = i == 0 && !reverse ? min(line.count, startPoint.col + 1) : 0
-      let hi = i == 0 && reverse ? startPoint.col : line.count
-      let start = line.index(line.startIndex, offsetBy: lo)
-      let end = line.index(line.startIndex, offsetBy: hi)
-      if let hit = line.range(
-        of: query, options: reverse ? [.caseInsensitive, .backwards] : [.caseInsensitive],
-        range: start..<end)
-      {
-        cursor = visual(
-          Point(row: row, col: line.distance(from: line.startIndex, to: hit.lowerBound)))
-        desiredColumn = nil
-        clamp()
-        return true
-      }
+  private struct SearchPreview {
+    let origin, firstRow: Point
+    let desiredColumn: Int?
+    let backward: Bool
+    var matches: CopyMatches?
+  }
+  private var preview: SearchPreview?
+  var previewMatches: CopyMatches? { preview?.matches }
+  private var acceptedMatches: CopyMatches?
+
+  mutating func beginSearch(backward: Bool) {
+    preview = SearchPreview(
+      origin: logical(cursor), firstRow: starts[top], desiredColumn: desiredColumn,
+      backward: backward)
+  }
+
+  mutating func previewSearch(_ matches: CopyMatches?, at offset: Int = 0) {
+    guard let search = preview else { return }
+    preview?.matches = matches
+    let hit = matches?.destination(from: search.origin, backward: search.backward, offset: offset)
+    cursor = visual(hit ?? search.origin)
+    desiredColumn = hit == nil ? search.desiredColumn : nil
+    top = min(visual(search.firstRow).row, max(0, lines.count - page))
+    clamp()
+  }
+
+  func searchRanges(_ row: Int) -> [Range<Int>] {
+    preview?.matches?.ranges(from: starts[row], length: lines[row].count) ?? []
+  }
+
+  mutating func finishSearch(accept: Bool) {
+    guard let search = preview else { return }
+    if accept, let matches = search.matches, matches.count > 0 {
+      acceptedMatches = matches
+      query = matches.query
+      backward = search.backward
+    } else {
+      previewSearch(nil)
     }
-    return false
+    preview = nil
+  }
+
+  mutating func search(opposite: Bool = false, count: Int = 1) -> Bool {
+    guard !query.isEmpty else { return false }
+    if acceptedMatches?.query != query { acceptedMatches = CopyMatches(query, in: source) }
+    guard let hit = acceptedMatches?.destination(
+      from: logical(cursor), backward: backward != opposite, offset: max(1, count) - 1)
+    else { return false }
+    cursor = visual(hit)
+    desiredColumn = nil
+    clamp()
+    return true
   }
 
   mutating func swapEnds() {
