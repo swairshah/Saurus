@@ -234,6 +234,20 @@ extension WorkspaceInteractionTests {
     try await checkHeader(167)
     try await checkHeader(222)
     try await checkHeader(480)
+    // A title-bar press in a background window must reach the command
+    // itself, including the unread badge over the Activity button.
+    for point in [
+      NSPoint(x: 396 + 8, y: 492 - WorkspaceChrome.centerY + 4.5),
+      NSPoint(x: 426, y: 492 - WorkspaceChrome.centerY),
+      NSPoint(x: 456, y: 492 - WorkspaceChrome.centerY),
+    ] {
+      let target = try #require(view.superview?.hitTest(point))
+      let event = try #require(NSEvent.mouseEvent(
+        with: .leftMouseDown, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      #expect(target.acceptsFirstMouse(for: event), "First click at \(point) hits \(type(of: target))")
+    }
     try await click(396 + 8, up: 4.5)
     #expect(ws.showsActivity)
     try await click(397)
