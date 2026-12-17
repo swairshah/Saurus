@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 import time
@@ -57,7 +58,7 @@ def native(server):
               "Immediate keys, cancellation, two pending undos, a host switch and a split passed.")
 
 
-def packaged(reference, primary=True, *, server=REX):
+def packaged(reference, primary=True, *, server=REX, trials=1):
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(server))
         revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
@@ -86,36 +87,45 @@ def packaged(reference, primary=True, *, server=REX):
         time.sleep(.8)
         act("pane.send_key", key="s")
         wait_for("initial target", lambda: last.read_bytes())
-        act("client.tab.close")
-        wait_for("tab closed", lambda: count() == 1)
-        time.sleep(.65)
-        act("pane.send_key", key="a")
-        wait_for("neighbor", lambda: first.read_bytes())
-        start = time.monotonic()
-        act("session.undo_close")
-        act("pane.send_key", key="b")
-        wait_for("tab restored", lambda: count() == 2)
-        wait_for("first key", lambda: len(last.read_bytes().splitlines()) > 1 or
-                 len(first.read_bytes().splitlines()) > 1)
-        check_log(first, "a")
-        _, arrived = check_log(last, "sb")
-        act("pane.send_key", key="c")
-        wait_for("next key", lambda: len(last.read_bytes().splitlines()) >= 3)
-        check_log(last, "sbc")
-        check_log(first, "a")
-        assert pid(lab, target) == original
+        samples = []
+        for i in range(trials):
+            if i:
+                # Let the previous restore finish its display handshake.
+                time.sleep(.8)
+            act("client.tab.close")
+            wait_for("tab closed", lambda: count() == 1)
+            time.sleep(.65)
+            act("pane.send_key", key="a")
+            wait_for("neighbor", lambda: len(first.read_bytes().splitlines()) > i)
+            start = time.monotonic()
+            act("session.undo_close")
+            act("pane.send_key", key="b")
+            wait_for("tab restored", lambda: count() == 2)
+            wait_for("first key", lambda: len(last.read_bytes().splitlines()) > 1 + 2 * i or
+                     len(first.read_bytes().splitlines()) > i + 1)
+            check_log(first, "a" * (i + 1))
+            arrived = check_log(last, "s" + "bc" * i + "b")[-1]
+            samples.append(round(1000 * (arrived - start)))
+            act("pane.send_key", key="c")
+            wait_for("next key", lambda: len(last.read_bytes().splitlines()) >= 3 + 2 * i)
+            check_log(last, "s" + "bc" * (i + 1))
+            check_log(first, "a" * (i + 1))
+            assert pid(lab, target) == original
         print("Rex" if reference else "Saurus", "primary" if primary else "saved host", f"API {revision}",
-              round(1000 * (arrived - start)), "ms from undo to first key at the restored PTY.")
+              median(samples), "ms median from undo to first key at the restored PTY.", samples, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="include a hidden, private Rex Mac profile")
     parser.add_argument("--rex-server", default=REX, help="launch this Rex server binary while keeping the current CLI")
+    parser.add_argument("--trials", type=int, default=1, help="repeated closes per packaged app and connection")
     args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("--trials must be positive")
     if args.reference:
-        packaged(True, server=args.rex_server)
-    packaged(False, server=args.rex_server)
-    packaged(False, False, server=args.rex_server)
+        packaged(True, server=args.rex_server, trials=args.trials)
+    packaged(False, server=args.rex_server, trials=args.trials)
+    packaged(False, False, server=args.rex_server, trials=args.trials)
     for binary in (args.rex_server, SAURUS):
         native(binary)
