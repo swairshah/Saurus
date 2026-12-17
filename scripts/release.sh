@@ -79,6 +79,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   python3 scripts/check_port_events.py
   python3 scripts/check_lua_plugins.py
   python3 scripts/check_do.py
+  python3 scripts/check_action_queue.py
   python3 scripts/check_resume.py
   python3 scripts/check_config_reload.py
   python3 scripts/check_jobs.py

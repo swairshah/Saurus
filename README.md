@@ -330,6 +330,22 @@ Shortcuts keep the arguments you passed to `rex.bind`, even if you reuse that Lu
 
 List server actions with `./dist/saurus actions`. Use `./dist/saurus actions -C CLIENT` for the commands a connected app offers. The final column lists argument names. A trailing `?` marks an optional argument. Add `--json` to see the full schemas.
 
+Use `rex.client.queue` inside a configured action to run desktop commands in order. This shortcut selects the first tab and briefly shows its pane header.
+
+```lua
+rex.action {
+    name = "show_first_tab",
+    title = "Show First Tab and Pane Header",
+    run = function()
+        rex.client.queue("client.tab.goto", { index = 1 })
+        rex.client.queue("client.pane_header.reveal")
+    end
+}
+rex.bind("ctrl+cmd+1", "show_first_tab")
+```
+
+A shortcut runs in the window that invoked it, even with **Remote Control** off. For a CLI invocation, enable **Remote Control** on the receiving desktop and use `saurus do -C Desk show_first_tab`, replacing `Desk` with its client label. If that desktop refuses a command, the CLI stops there.
+
 Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane. Use `pane:process()` to inspect its program or `pane:event{type="paste", text="hello"}` to paste text. The handle stays with that pane when focus changes. If the pane closes or moves to another session, the old handle returns an error. In a CLI script, select a pane with `-b` or look one up by label within the selected session.
 
 ```sh
@@ -866,6 +882,7 @@ python3 scripts/compare.py
 python3 scripts/check_lua.py
 python3 scripts/check_lua_modules.py
 python3 scripts/check_do.py
+python3 scripts/check_action_queue.py
 python3 scripts/check_events.py
 python3 scripts/check_shared_grid.py
 python3 scripts/check_lua_events.py
