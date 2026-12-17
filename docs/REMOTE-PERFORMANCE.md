@@ -358,14 +358,27 @@ The earlier Saurus build accepted `b` while the first tab still had focus. Sauru
 
 Before the fix, the same test against API 31 timed out waiting for the original process. API 31 accepts a request containing `undoable_for_secs` but ignores the timer. Saurus now sends `undoable` through API 32 and uses seconds from API 33 onward. Rex for Mac build 2446 made this switch when an isolated test server advertised revision 33.
 
-The table shows one run per combination with a 120 ms simulated round trip, measured from requesting Undo Close to the first byte received by the restored process. The neighboring tab received only `a` and the original process received `sbc` in every run.
+The bridge previously waited for the restored layout before requesting the terminal title, process and status. It then requested a display ticket twice when the preview and foreground paths raced. After the server confirms Undo, Saurus now requests those details, the layout and the ticket together. The latest layout determines which panes can use the results. The bridge discards tickets for panes that moved or disappeared and keeps the original stream recovery path when Undo arrives before the close appears in the layout.
 
-| Rex Server API | Rex 2446, primary | Saurus, primary | Saurus, saved host |
-| --- | ---: | ---: | ---: |
-| 31 | 533 ms | 592 ms | 515 ms |
-| 41 | 533 ms | 599 ms | 525 ms |
+The table shows medians in milliseconds from requesting Undo Close to the restored process reading the next key. Each client closed and restored the same tab five times with a simulated 120 ms round trip. The neighboring terminal received only the five `a` keys. The restored process kept its ID and received `s` followed by five `bc` pairs.
 
-Saurus took 59–66 ms longer on the primary connection in these two samples. The saved host uses a local server for action dispatch. That changes how much of the simulated delay the test driver encounters. More runs are needed to estimate typical latency.
+| Rex Server API | Rex 2446, primary | Saurus `3cf0ceb`, primary | Saurus `dc2d9fa`, primary | Saurus `3cf0ceb`, saved host | Saurus `dc2d9fa`, saved host |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 31 | 539 | 587 | 457 | 533 | 392 |
+| 41 | 536 | 579 | 456 | 530 | 396 |
+
+The primary connection carries the test driver's action requests over the delayed socket. Saved hosts use a local server for those requests. Compare each connection with the same column for the earlier build. These timings include scripted control traffic, so they cannot predict physical keyboard latency.
+
+The [AppKit check](../Tests/ReopenInputTests.swift) also reads the Ghostty viewport after sending keys during Undo. It waits for the final echoed character and for both displays on a split tab. The same Swift test ran once per helper and server. The numbers below include the wait for view attachment, polled at 12 ms intervals. They measure text in the viewport before screen compositing.
+
+| Rex Server API | Helper | Tab | Session across hosts | Single pane | Two-pane tab |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 31 | `3cf0ceb` | 858 | 1252 | 969 | 1228 |
+| 31 | `dc2d9fa` | 600 | 999 | 557 | 975 |
+| 41 | `3cf0ceb` | 846 | 1368 | 852 | 1100 |
+| 41 | `dc2d9fa` | 590 | 1015 | 568 | 874 |
+
+Session changes and split tabs still have more variable timing. A second client kept the original terminal dimensions, ownership and echo through an immediate close and restore. Run `python3 scripts/check_remote_undo.py` for that check. The reopen test accepts `--baseline /path/to/earlier/saurus` for a native helper comparison and `--rex-server /path/to/rex` to run an older server with the current CLI.
 
 ## Moving a selected group of tabs
 
@@ -405,7 +418,7 @@ python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_remote_tab_close.py --reference
 python3 scripts/check_last_tab.py --reference
 python3 scripts/check_session_traffic.py --large --reference
-python3 scripts/check_reopen_input.py --reference
+python3 scripts/check_reopen_input.py --reference --trials 5
 python3 scripts/check_remote_tab_moves.py
 python3 scripts/check_remote_tab_moves.py --large
 python3 scripts/check_floating.py
