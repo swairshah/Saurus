@@ -354,6 +354,8 @@ rex.bind("ctrl+cmd+1", "show_first_tab")
 
 A shortcut runs in the window that invoked it, even with **Remote Control** off. For a CLI invocation, enable **Remote Control** on the receiving desktop and use `saurus do -C Desk show_first_tab`, replacing `Desk` with its client label. If that desktop refuses a command, the CLI stops there.
 
+When a [Lua action](https://www.superlogical.com/rex/docs/reference/lua) queues a tab switch followed by `pane.send_key`, Saurus delivers the key to that tab before advancing to the next one. Manually selecting another tab while the terminal opens cancels its pending input and the rest of that queue. A Lua error discards the queue before it runs.
+
 Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane. Use `pane:process()` to inspect its program or `pane:event{type="paste", text="hello"}` to paste text. The handle stays with that pane when focus changes. If the pane closes or moves to another session, the old handle returns an error. In a CLI script, select a pane with `-b` or look one up by label within the selected session.
 
 ```sh
@@ -533,9 +535,9 @@ Copy the [plugins folder](examples/plugins) beside the server’s `init.lua`. Ad
 | --- | --- | --- |
 | ⌃⌥G | [git_title](examples/plugins/git_title.lua) | Names the current tab after the focused pane’s Git checkout and branch. A detached checkout shows the short commit ID. Run again after switching branches. |
 | ⌃⌥S | [scratch_shell](examples/plugins/scratch_shell.lua) | Opens a floating shell in the current directory. Run again to hide it or return to it. The shell and its history stay alive. Reserve the label `Scratch shell` for this pane. |
-| ⌃⌥I | [agent_inbox](examples/plugins/agent_inbox.lua) | Lists placed terminals in the current session reporting a blocked or error state. Pick one to focus it. With no reports the action leaves focus alone. |
+| ⌃⌥I | [agent_inbox](examples/plugins/agent_inbox.lua) | Lists terminals reporting a blocked or error state in the current session. Pick an agent to open its tab and focus its split, even if the agent moved while the list was open. |
 
-For a disposable test with no changes to your configuration, run `python3 scripts/check_lua_plugins.py` after building the Mac app with Rex installed.
+For a disposable test with no changes to your configuration, run `python3 scripts/check_lua_plugins.py` after building the Mac app with Rex installed. After `swift test`, add `--mac` to exercise the picker across local and remote tabs in hidden windows.
 
 ### rexd and rex-stack
 
