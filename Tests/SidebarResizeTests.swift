@@ -93,14 +93,21 @@ extension WorkspaceInteractionTests {
 
 @MainActor private final class SidebarMenuProbe: NSObject {
   var menu: NSMenu?
+  var menuFrame = NSRect.zero
+
+  @objc func measureAndClose() {
+    guard let menu else { return }
+    menuFrame = menu.accessibilityFrame()
+    menu.cancelTrackingWithoutAnimation()
+  }
 
   @objc func opened(_ note: Notification) {
     guard let menu = note.object as? NSMenu,
       menu.items.first?.target is SidebarMoreButton else { return }
     self.menu = menu
     // AppKit posts the notification just before it enters its tracking loop.
-    menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil,
-                 afterDelay: 0, inModes: [.eventTracking, .default])
+    perform(#selector(measureAndClose), with: nil, afterDelay: 0,
+            inModes: [.eventTracking, .default])
   }
 }
 
@@ -169,6 +176,12 @@ extension WorkspaceInteractionTests {
           defer { NotificationCenter.default.removeObserver(probe) }
           try await click(center.x)
           menu = try #require(probe.menu)
+          if #available(macOS 26, *) {
+            let frame = win.convertToScreen(button.convert(button.bounds, to: nil))
+            #expect(!probe.menuFrame.isEmpty)
+            #expect(abs(probe.menuFrame.minX - frame.minX) <= 1)
+            #expect(abs(probe.menuFrame.maxY - frame.minY) <= 1)
+          }
         } else {
           menu = button.overflowMenu()
         }

@@ -86,7 +86,11 @@ final class SidebarMoreButton: NSButton {
   }
 
   @objc func showMenu() {
-    let anchor = NSPoint(x: bounds.minX, y: isFlipped ? bounds.maxY : bounds.minY)
+    // popUp anchors the content. The rounded system menu extends five
+    // points above its first row, which would cover the bottom of More.
+    var edge = isFlipped ? bounds.maxY : bounds.minY
+    if #available(macOS 26, *) { edge += isFlipped ? 5 : -5 }
+    let anchor = NSPoint(x: bounds.minX, y: edge)
     overflowMenu().popUp(positioning: nil, at: anchor, in: self)
   }
 }
