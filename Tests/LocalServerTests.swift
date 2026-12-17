@@ -3,11 +3,34 @@ import Testing
 
 @testable import Saurus
 
+@Test func relaunchRequiresAnInstalledExecutable() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let missing = try #require(Bundle(url: folder))
+  #expect(throws: CocoaError.self) { try AppRelaunch.schedule(bundle: missing) }
+}
+
+// The test process stands in for the quitting application. The parent probe
+// verifies the resulting client on the selected server after this test exits.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RELAUNCH_LAB"] != nil))
+@MainActor func scheduleLocalServerRelaunch() throws {
+  let root = try #require(ProcessInfo.processInfo.environment["SAURUS_RELAUNCH_LAB"])
+  let url = URL(fileURLWithPath: root).appendingPathComponent("Saurus Lab.app")
+  let bundle = try #require(Bundle(url: url))
+  let identifier = try #require(bundle.bundleIdentifier)
+  let env = try #require(bundle.infoDictionary?["LSEnvironment"] as? [String: String])
+  try #require(identifier.hasPrefix("local.saurus.lab.") && env["CFFIXED_USER_HOME"] == root)
+  try #require(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty)
+  try AppRelaunch.schedule(bundle: bundle, environment: env, activate: false)
+  Thread.sleep(forTimeInterval: 0.35)
+  #expect(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty)
+}
+
 @Test func localServerNoticeDescribesOnlyAnActualSwitch() throws {
   for (choice, current) in [(LocalServerChoice.rex, LocalServer.saurus), (.saurus, .rex)] {
     let message = try #require(choice.switchMessage(from: current))
-    #expect(message.contains("⌘Q"))
-    #expect(message.contains("reopen it to use \(choice.title)"))
+    #expect(message.contains("Relaunch to use \(choice.title)"))
     #expect(message.contains("stay on \(current.title)"))
     #expect(LocalServerChoice.automatic.switchMessage(from: current) == nil)
   }

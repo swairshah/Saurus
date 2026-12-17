@@ -240,7 +240,7 @@ struct Preferences: View {
       "App Version Software Update Check for Updates Update Channel Automatic Updates Download Install Stable Preview Snapshot"
     )
     let showServer = matches(
-      "Local server at launch This Mac Current connection Rex Server Saurus Server Automatic startup")
+      "Local server at launch This Mac Current connection Rex Server Saurus Server Automatic startup Relaunch Saurus")
     let showNetwork = !ws.usesRex && matches(
       "Built-in Tailscale Device name Sign in Pairing QR code Allow tailnet members")
     let showOutbound = matches(TailnetPolicy.title + " outbound remote host magicdns ts.net")

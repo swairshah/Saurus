@@ -29,7 +29,7 @@ enum LocalServerChoice: String, CaseIterable {
   func switchMessage(from current: LocalServer) -> String? {
     switch (self, current) {
     case (.rex, .saurus), (.saurus, .rex):
-      "Quit Saurus (⌘Q) and reopen it to use \(title). Existing sessions stay on \(current.title)."
+      "Relaunch to use \(title). Existing sessions stay on \(current.title)."
     case (.automatic, _), (.rex, .rex), (.saurus, .saurus):
       nil
     }
@@ -109,8 +109,53 @@ struct LocalServerLaunch: Sendable {
   }
 }
 
+enum AppRelaunch {
+  // Wait for normal termination to release global shortcuts, disconnect the
+  // windows and save preferences. Opening too early can just raise this process.
+  static func schedule(
+    bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment,
+    activate: Bool = true
+  ) throws {
+    guard bundle.bundleURL.pathExtension == "app", let executable = bundle.executableURL,
+      FileManager.default.isExecutableFile(atPath: executable.path)
+    else { throw CocoaError(.fileNoSuchFile) }
+
+    // Launch Services can supply a different HOME than the calling process.
+    // The CLI resolves its socket from HOME, while AppKit uses the CF home.
+    var options = [activate ? "-n" : "-ngj"]
+    for name in ["HOME", "CFFIXED_USER_HOME", "XDG_CONFIG_HOME", "SAURUS_CONFIG"] {
+      if let value = environment[name]?.nonempty {
+        options += ["--env", "\(name)=\(value)"]
+      }
+    }
+    let waiter = Process()
+    waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
+    // Pass the bundle path as an argument, including for copies with spaces
+    // in their names. A cancelled quit must not open another copy later.
+    waiter.arguments = [
+      "-c", """
+      parent=$1
+      shift
+      remaining=150
+      while kill -0 "$parent" 2>/dev/null; do
+        [ "$remaining" -gt 0 ] || exit 1
+        remaining=$((remaining - 1))
+        /bin/sleep 0.1
+      done
+      exec /usr/bin/open "$@"
+      """, "saurus-relaunch", String(getpid()),
+    ] + options + [bundle.bundleURL.path]
+    waiter.standardInput = FileHandle.nullDevice
+    waiter.standardOutput = FileHandle.nullDevice
+    waiter.standardError = FileHandle.nullDevice
+    try waiter.run()
+  }
+}
+
 struct LocalServerPicker: View {
   @AppStorage(LocalServerChoice.key) private var choice = LocalServerChoice.saurus
+  @State private var confirming = false
+  @State private var relaunchFailed = false
   let current: LocalServer
   var body: some View {
     if LocalServerLaunch.current.overridden {
@@ -120,8 +165,29 @@ struct LocalServerPicker: View {
         ForEach(LocalServerChoice.allCases, id: \.self) { Text($0.title).tag($0) }
       }
       if let message = choice.switchMessage(from: current) {
-        Label(message, systemImage: "arrow.clockwise.circle")
-          .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 8) {
+          Text(message).fixedSize(horizontal: false, vertical: true)
+          Button("Relaunch Saurus…") { confirming = true }
+            .alert("Relaunch Saurus to use \(choice.title)?", isPresented: $confirming) {
+              Button("Cancel", role: .cancel) {}
+              Button("Relaunch Saurus") {
+                do {
+                  try AppRelaunch.schedule()
+                  NSApp.terminate(nil)
+                } catch {
+                  relaunchFailed = true
+                }
+              }
+            } message: {
+              Text(
+                "Saurus will close all its windows and reopen. Your sessions will keep running on their current servers."
+              )
+            }
+          if relaunchFailed {
+            Text("Couldn’t relaunch Saurus. Check that the app is still installed before quitting.")
+              .foregroundStyle(.red)
+          }
+        }
       } else {
         Text(choice.detail).foregroundStyle(.secondary)
       }
