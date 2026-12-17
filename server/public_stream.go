@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
-	"io"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -337,12 +335,8 @@ func (s *terminalStream) canReopen(err error) bool {
 		return false
 	}
 	var closed *websocket.CloseError
-	if errors.As(err, &closed) {
-		return closed.Code == websocket.CloseAbnormalClosure ||
-			closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal
-	}
-	var op *net.OpError
-	return errors.Is(err, errLaunchGrid) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op)
+	return errors.Is(err, errLaunchGrid) || displayInterrupted(err) ||
+		errors.As(err, &closed) && closed.Code == websocket.CloseTryAgainLater && closed.Text == reconnectTerminal
 }
 
 func (s *terminalStream) read(emit func(bool, []byte) error) error {

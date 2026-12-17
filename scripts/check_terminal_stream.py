@@ -33,24 +33,34 @@ def attach(lab, a, pane):
     return open_stream(lab, protocol, ticket)
 
 
-def open_stream(lab, protocol, ticket, *, reject=None, unavailable=False):
+def greeting(lab, protocol, hello, *, reject=None):
     sock = socket.socket(socket.AF_UNIX)
     sock.connect(str(lab.home / "server.sock"))
     ws = websocket.create_connection("ws://localhost/api/data", socket=sock, timeout=4,
                                      suppress_origin=True, subprotocols=[protocol])
-    ws.send_binary(b"\x01" + urlsafe_b64decode(ticket + "=="))
+    ws.settimeout(4)
+    ws.send_binary(hello)
     greeting = ws.recv()
     if reject is not None:
         with closing(ws):
             assert greeting == bytes([0x82, reject]), greeting
-            expect_close(ws, 1008, b"data handshake rejected")
+            expect_close(ws, 1002 if reject == 5 else 1008, b"data handshake rejected")
         return
     assert len(greeting) == 32 and greeting[0] == 0x81
+    assert any(greeting[1:17]) and int.from_bytes(greeting[20:24], "little") == 60000
+    return ws, greeting
+
+
+def open_stream(lab, protocol, ticket, *, reject=None, unavailable=False):
+    result = greeting(lab, protocol, b"\x01" + urlsafe_b64decode(ticket + "=="), reject=reject)
+    if reject is not None:
+        return
+    ws, welcome = result
     if unavailable:
         with closing(ws):
             expect_close(ws, 1008, b"data provider unavailable")
         return
-    nonce = int.from_bytes(greeting[24:], "little")
+    nonce = int.from_bytes(welcome[24:], "little")
     assert nonce
     prefix = f"\033_rex1;{nonce};".encode()
     snapshot = ws.recv()
@@ -335,6 +345,55 @@ def display_tickets(server):
     print(f"{Path(server).name} matched named streams, duplicate and stale tickets, detach and Undo.")
 
 
+def resume_display(server):
+    protocol = "rex.data.terminal.v1"
+    with watched(server) as (lab, pane, _, viewers):
+        (a, original, _), (_, sibling, _) = viewers
+        original.close()
+        ticket = a("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)["ticket"]
+        ws, welcome = greeting(lab, protocol, b"\x01" + urlsafe_b64decode(ticket + "=="))
+        nonce = int.from_bytes(welcome[24:], "little")
+        prefix = f"\033_rex1;{nonce};".encode()
+        initial = ws.recv()
+        assert initial.startswith(b"GHOSTSNP")
+        while prefix not in initial:
+            initial += ws.recv()
+        offset = len(initial)
+
+        def echo(text):
+            a("block.method", **pane, method="write", args={"data": text})
+            assert sibling.recv() == text.encode()
+
+        for missed in ("first", "second"):
+            echo("visible")
+            assert ws.recv() == b"visible"
+            offset += len("visible")
+            ws.shutdown()  # No WebSocket close frame.
+            time.sleep(.08)
+            echo(missed)
+            hello = b"\x02" + welcome[1:17] + offset.to_bytes(8, "little")
+            ws, next_welcome = greeting(lab, protocol, hello)
+            assert welcome[1:17] != next_welcome[1:17] and welcome[24:] == next_welcome[24:]
+            welcome = next_welcome
+            # The ping confirming resume can arrive either side of the backlog.
+            frames = [ws.recv_data_frame(control_frame=True) for _ in range(2)]
+            assert sorted(op for op, _ in frames) == [websocket.ABNF.OPCODE_BINARY, websocket.ABNF.OPCODE_PING]
+            assert dict(frames)[websocket.ABNF.OPCODE_BINARY].data == missed.encode()
+            offset += len(missed)
+            echo("ok")
+            assert ws.recv() == b"ok"
+            offset += 2
+            greeting(lab, protocol, hello, reject=1)
+        ws.shutdown()
+        time.sleep(.08)
+        greeting(lab, protocol, b"\x02" + welcome[1:17] + (offset + 1).to_bytes(8, "little"), reject=5)
+        fresh, _, _ = attach(lab, a, pane)
+        with closing(fresh):
+            echo("final")
+            assert fresh.recv() == b"final"
+    print(f"{Path(server).name} resumed twice at the exact byte, rotated keys and rejected a future offset.")
+
+
 if __name__ == "__main__":
     for exe in REX, SAURUS:
         check(exe)
@@ -342,3 +401,4 @@ if __name__ == "__main__":
         transfer(exe)
         child_exit(exe)
         display_tickets(exe)
+        resume_display(exe)

@@ -362,22 +362,23 @@ type State struct {
 	HostID   string     `json:"host_id"`
 }
 type Server struct {
-	agents        agentDirectory
-	rexdTempLink  string
-	deviceBackend audioBackend
-	audioDevices  map[bool]*audioPipe
-	pluginMu      sync.Mutex
-	plugins       map[string]*hostedPlugin
-	opts          serverOptions
-	book          hostBook
-	web           webOrigins
-	pair          pairingState
-	tail          tailService
-	instance      string
-	started       time.Time
-	scripts       map[*Runtime]bool
-	receipts      []receipt
-	tickets       map[string]ticket
+	agents         agentDirectory
+	rexdTempLink   string
+	deviceBackend  audioBackend
+	audioDevices   map[bool]*audioPipe
+	pluginMu       sync.Mutex
+	plugins        map[string]*hostedPlugin
+	opts           serverOptions
+	book           hostBook
+	web            webOrigins
+	pair           pairingState
+	tail           tailService
+	instance       string
+	started        time.Time
+	scripts        map[*Runtime]bool
+	receipts       []receipt
+	tickets        map[string]ticket
+	pausedDisplays map[[32]byte]*pausedDisplay
 	sync.Mutex
 	State
 	blocks       map[string]*Block

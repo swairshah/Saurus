@@ -167,6 +167,7 @@ func (d *Server) scanForeground(now time.Time) {
 	d.Lock()
 	defer d.Unlock()
 	d.expireClients(now)
+	d.expireDisplays(now)
 	observed := len(d.peers) > 0 || d.config != nil && flag(d.config.meta, "process_events", false)
 	for _, b := range d.blocks {
 		// A status can outlive the client that launched its program. Expire it

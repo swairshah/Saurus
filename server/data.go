@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/binary"
 	"fmt"
 	"net/http"
 	"strings"
@@ -138,7 +137,11 @@ func (d *Server) storeTicket(t ticket) M {
 	return M{"ticket": base64.RawURLEncoding.EncodeToString(key), "expires_in_ms": lifetime.Milliseconds()}
 }
 
+const displayQueue = 256
+
 type dataChannel struct {
+	paused        *pausedDisplay
+	overflow      bool
 	conn          *websocket.Conn
 	clientID      string
 	nonce         uint64
@@ -158,6 +161,10 @@ const reconnectTerminal = "data reconnect required"
 func (b *Block) finishStreams(clientID string) {
 	for ch := range b.channels {
 		if clientID != "" && ch.clientID != clientID {
+			continue
+		}
+		if ch.paused != nil {
+			ch.paused.discard()
 			continue
 		}
 		delete(b.channels, ch)
@@ -235,8 +242,8 @@ func (b *Block) publishMetadata(payload []byte, resize bool) {
 			i := ch.resizeSlot - 1
 			ch.pending = append(ch.pending[:i], ch.pending[i+1:]...)
 		}
-		if len(ch.pending) >= cap(ch.out) {
-			ch.conn.Close()
+		if len(ch.pending) >= displayQueue {
+			ch.drop()
 			continue
 		}
 		ch.pending = append(ch.pending, payload)
@@ -271,11 +278,24 @@ func (b *Block) writeVT(data []byte) {
 	}
 }
 
+func (ch *dataChannel) drop() {
+	if ch.paused != nil {
+		ch.paused.discard()
+		return
+	}
+	ch.overflow = true
+	ch.conn.Close()
+}
+
 func (ch *dataChannel) push(buf []byte) {
+	if ch.paused != nil {
+		ch.paused.append(buf)
+		return
+	}
 	select {
 	case ch.out <- buf:
 	default:
-		ch.conn.Close()
+		ch.drop()
 	}
 }
 func (b *Block) stream(buf []byte) {
@@ -310,21 +330,16 @@ func (d *Server) takeTicket(key, principal, protocol string) (ticket, byte) {
 		if protocol != dataProtocol || target.protocol != "" && target.protocol != protocol {
 			return ticket{}, 7
 		}
-		attached := false
-		if p := d.peers[target.clientID]; p != nil {
-			attached = p.attached[target.sessionID]
-		} else if lost := d.lost[target.clientID]; lost != nil && time.Now().Before(lost.until) {
-			attached = lost.attached[target.sessionID]
-		}
-		if !attached {
-			return ticket{}, 1
-		}
-		b := d.blocks[target.blockID]
-		if b == nil || b.closed || b.held || b.Session != target.sessionID || b.Creator != terminal {
-			return ticket{}, 3
+		b, reason := d.attachedTerminal(target)
+		if reason != 0 {
+			return ticket{}, reason
 		}
 		for ch := range b.channels {
 			if target.name == "terminal" && ch.clientID == target.clientID {
+				if ch.paused != nil {
+					ch.paused.discard()
+					continue
+				}
 				return ticket{}, 2
 			}
 		}
@@ -341,13 +356,30 @@ func (d *Server) takeTicket(key, principal, protocol string) (ticket, byte) {
 	return t, 0
 }
 
-func rejectData(conn *websocket.Conn, response []byte, reason string) {
+func (d *Server) attachedTerminal(target *terminalTicket) (*Block, byte) {
+	attached := false
+	if p := d.peers[target.clientID]; p != nil {
+		attached = p.attached[target.sessionID]
+	} else if lost := d.lost[target.clientID]; lost != nil && time.Now().Before(lost.until) {
+		attached = lost.attached[target.sessionID]
+	}
+	if !attached {
+		return nil, 1
+	}
+	b := d.blocks[target.blockID]
+	if b == nil || b.closed || b.held || b.Session != target.sessionID || b.Creator != terminal {
+		return nil, 3
+	}
+	return b, 0
+}
+
+func rejectData(conn *websocket.Conn, response []byte, code int, reason string) {
 	deadline := time.Now().Add(time.Second)
 	conn.SetWriteDeadline(deadline)
 	if conn.WriteMessage(websocket.BinaryMessage, response) != nil {
 		return
 	}
-	if conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason), deadline) == nil {
+	if conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), deadline) == nil {
 		conn.SetReadDeadline(deadline)
 		_, _, _ = conn.ReadMessage()
 	}
@@ -367,7 +399,9 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(1024)
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	typ, hello, err := conn.ReadMessage()
-	if err != nil || conn.Subprotocol() == "" || typ != websocket.BinaryMessage || len(hello) != 17 || hello[0] != 1 {
+	fresh := len(hello) == 17 && hello[0] == 1
+	resume := len(hello) == 25 && hello[0] == 2
+	if err != nil || conn.Subprotocol() == "" || typ != websocket.BinaryMessage || !fresh && !resume {
 		return
 	}
 	conn.SetReadDeadline(time.Time{})
@@ -376,10 +410,21 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		principal = source.principal
 	}
 	d.Lock()
-	t, reason := d.takeTicket(string(hello[1:]), principal, conn.Subprotocol())
+	var t ticket
+	var reason byte
+	var paused *pausedDisplay
+	if resume {
+		t, paused, reason = d.resumeDisplay(hello, principal, conn.Subprotocol(), time.Now())
+	} else {
+		t, reason = d.takeTicket(string(hello[1:]), principal, conn.Subprotocol())
+	}
 	if reason != 0 {
 		d.Unlock()
-		rejectData(conn, []byte{0x82, reason}, "data handshake rejected")
+		code := websocket.ClosePolicyViolation
+		if reason == 5 {
+			code = websocket.CloseProtocolError
+		}
+		rejectData(conn, []byte{0x82, reason}, code, "data handshake rejected")
 		return
 	}
 	if t.block.Creator == audio {
@@ -397,90 +442,13 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		d.bytes(conn, t)
 		return
 	}
-	welcome := make([]byte, 32)
-	welcome[0] = 0x81
-	rand.Read(welcome[24:])
-	welcome[24] |= 1
 	// A valid ticket can still name a provider the terminal doesn't
 	// implement. Complete the greeting but never send it screen content.
 	if t.terminal.name != "terminal" {
 		d.Unlock()
-		rejectData(conn, welcome, "data provider unavailable")
+		welcome, _ := displayWelcome(0)
+		rejectData(conn, welcome, websocket.ClosePolicyViolation, "data provider unavailable")
 		return
 	}
-	b := t.block
-	snapshot := b.ghost.render(3)
-	if len(snapshot) == 0 {
-		d.Unlock()
-		rejectData(conn, []byte{0x82, 2}, "data handshake rejected")
-		return
-	}
-	ch := &dataChannel{
-		conn: conn, clientID: t.terminal.clientID,
-		out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:]),
-	}
-	// Capture the state under the same lock as the snapshot, before any
-	// later PTY data or owner changes can reach this connection.
-	snapshot = append(snapshot, ch.metadata(b.resizeMetadata())...)
-	if b.theme != nil {
-		snapshot = append(snapshot, ch.metadata(b.theme.metadata)...)
-	}
-	if b.Exited {
-		snapshot = append(snapshot, ch.metadata(b.exitMetadata())...)
-	}
-	if b.channels == nil {
-		b.channels = make(map[*dataChannel]bool)
-	}
-	b.channels[ch] = true
-	d.Unlock()
-	defer func() {
-		d.Lock()
-		ch.stopBoundaryTimer()
-		delete(b.channels, ch)
-		d.Unlock()
-	}()
-	disconnected := make(chan struct{})
-	go func() {
-		defer close(disconnected)
-		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
-				return
-			}
-		}
-	}()
-	send := func(data []byte) error {
-		conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		return conn.WriteMessage(websocket.BinaryMessage, data)
-	}
-	if send(welcome) != nil {
-		return
-	}
-	for len(snapshot) > 0 {
-		n := min(len(snapshot), 65536)
-		if send(snapshot[:n]) != nil {
-			return
-		}
-		snapshot = snapshot[n:]
-	}
-	for {
-		select {
-		case <-disconnected:
-			return
-		case buf, ok := <-ch.out:
-			if !ok {
-				// Keep the reader alive for the peer's close acknowledgement.
-				// Closing a Unix socket first can give the peer EPIPE instead.
-				if conn.WriteControl(websocket.CloseMessage, ch.closeFrame, time.Now().Add(time.Second)) == nil {
-					select {
-					case <-disconnected:
-					case <-time.After(time.Second):
-					}
-				}
-				return
-			}
-			if send(buf) != nil {
-				return
-			}
-		}
-	}
+	d.serveDisplay(conn, t, paused)
 }
