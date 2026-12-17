@@ -273,14 +273,21 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
     guard file == "recorder" else { return }
     // Select Record sequence in the rendered sheet. Keep the profile
     // untouched by checking the accessible value before saving.
+    let previous = window.firstResponder
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       window.sendEvent(try #require(NSEvent.mouseEvent(
         with: type, location: CGPoint(x: 28, y: view.bounds.height - 186), modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
     }
-    try await Task.sleep(for: .milliseconds(150))
+    // Toggling the mode replaces the NSView. SwiftUI can leave the window
+    // itself as first responder until it mounts and focuses the new view.
+    for _ in 0..<100 {
+      if let field = window.firstResponder as? NSView, field !== previous { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
     let receiver = try #require(window.firstResponder as? NSView)
+    try #require(receiver !== previous)
     func key(_ text: String, _ code: UInt16, cmd: Bool = false, repeatKey: Bool = false) throws -> NSEvent {
       try #require(NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: cmd ? [.command] : [],
@@ -292,7 +299,10 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
     try #require(receiver.performKeyEquivalent(with: leader))
     receiver.keyDown(with: try key("c", 8))
     receiver.keyDown(with: try key("c", 8, repeatKey: true))
-    try await Task.sleep(for: .milliseconds(150))
+    for _ in 0..<100 {
+      if receiver.accessibilityValue() as? String == "Command P, then C" { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
     #expect(receiver.accessibilityValue() as? String == "Command P, then C")
     view.cacheDisplay(in: view.bounds, to: rep)
     let sequence = path.deletingLastPathComponent().appendingPathComponent(
