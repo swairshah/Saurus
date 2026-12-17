@@ -15,13 +15,14 @@ func TestUndoPreparationRequiresMatchingTerminal(t *testing.T) {
 		watched        bool
 	}{
 		{"session changed", "other", "target", false},
-		{"another pane", "s", "different", false},
 		{"plugin", "s", "plugin", false},
 		{"empty session", "s", "", false},
 		{"still watched", "s", "target", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := &publicDesktop{publicClient: &publicClient{}, watched: map[string]bool{"target": tc.watched}}
+			layer := M{"blocks": []any{M{"block_id": "target"}}}
+			view := M{"windows": []any{M{"layers": []any{layer}}}}
+			d := &publicDesktop{publicClient: &publicClient{views: map[string]M{"s": view}}, watched: map[string]bool{"target": tc.watched}}
 			defer d.cancelUpgrade()
 			hints := M{"restore_session": "s", "restore_terminals": []any{"target"}}
 			d.prepareUndo(hints, M{"session_id": tc.sid, "block_id": tc.bid})
@@ -39,6 +40,9 @@ func TestUndoSplitRoundTrips(t *testing.T) {
 	conn, peer := testSocketPair(t, controlProtocol)
 	d := &publicDesktop{publicClient: publicConnection(conn, ""), sessions: []string{"s"}, details: map[string]M{}}
 	d.attached["s"] = true
+	// The stale watch outlives the layout until AppKit sizes the neighbor.
+	d.watched = map[string]bool{"left": true, "right": true}
+	d.orderedWrites, d.orderedResizes = true, true
 	hints := M{"restore_session": "s", "restore_terminals": []any{"left", "right"}}
 	done := make(chan error, 1)
 	go func() {
@@ -61,7 +65,7 @@ func TestUndoSplitRoundTrips(t *testing.T) {
 	}
 	layer := M{"blocks": []M{{"block_id": "right", "creator_name": terminal}}}
 	view := M{"session_id": "s", "windows": []M{{"window_id": "w", "layers": []M{layer}}}}
-	expected := map[string]M{"session.view": view, "right:data.connect": {"ticket": "restored"}}
+	expected := map[string]M{"session.view": view, "right:data.connect": {"ticket": "restored"}, "left:data.connect": {"ticket": "moved"}}
 	for _, bid := range []string{"left", "right"} {
 		expected[bid+":process"] = M{"child": M{"name": "zsh"}}
 		expected[bid+":title"] = M{"title": bid}
@@ -104,5 +108,12 @@ func TestUndoSplitRoundTrips(t *testing.T) {
 	if d.launchTicket == nil || str(d.launchTicket.result, "ticket") != "restored" || d.prepared != "right" ||
 		str(d.details["right"], "title") != "right" || d.details["left"] != nil {
 		t.Fatal("incorrect restored pane or obsolete metadata", d.details, d.prepared)
+	}
+	d.primeRestoredSplit()
+	if d.previews["left"] != nil {
+		t.Fatal("used a ticket for a pane missing from the restored window")
+	}
+	for _, p := range d.previews {
+		p.close()
 	}
 }

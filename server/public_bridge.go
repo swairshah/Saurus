@@ -34,6 +34,7 @@ type publicDesktop struct {
 	upgrade        *terminalDial
 	selected       *selectedDisplay
 	launchTicket   *controlQuery
+	splitOpens     map[string]*terminalOpen
 	legacyBoot     bool
 	sessions       []string
 	emptied        map[string]float64
@@ -434,11 +435,14 @@ func (d *publicDesktop) readSnapshot(force bool, initial M, layoutFirst bool) (M
 		// A restored tab can contain several splits. Leave room for
 		// the directory request and validate each reply against the view.
 		for _, other := range launch.siblings {
-			if len(views)+3 >= maxControlBatch {
+			if len(views)+4 >= maxControlBatch {
 				break
 			}
 			if early[other].process == nil {
 				early[other] = views.inspect(sid, M{"block_id": other, "creator_name": terminal})
+				if o := d.splitOpens[other]; o != nil && !fresh && d.preparing(bid) {
+					o.ticket = views.terminalTicket(sid, other)
+				}
 			}
 		}
 	}
@@ -506,6 +510,9 @@ func (d *publicDesktop) readSnapshot(force bool, initial M, layoutFirst bool) (M
 					queries[sid] = &controlQuery{method: "session.attach",
 						result: M{"client_id": bootstrap.result["client_id"], "view": view}}
 					d.launchTicket = bootstrapTicket(bootstrap.result, sid, d.prepared)
+					for _, o := range d.splitOpens {
+						o.ticket = bootstrapTicket(bootstrap.result, sid, o.bid)
+					}
 				}
 			} else if directory.err != nil {
 				return nil, directory.err
@@ -814,10 +821,7 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 				dial = d.startTerminalDial()
 			}
 			firstDial = nil
-			p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), dial: dial, startup: q}
-			d.keepPreview(p)
-			time.AfterFunc(startupLifetime, p.expireStartup)
-			go d.readAhead(p, str(q.result, "ticket"))
+			d.primeDisplay(sid, bid, q, dial)
 		}
 	}
 	if window != nil {
@@ -826,6 +830,13 @@ func (d *publicDesktop) prepareStartup(reply M, preferred string, firstDial *ter
 	if firstDial != nil {
 		firstDial.cancel()
 	}
+}
+
+func (d *publicDesktop) primeDisplay(sid, bid string, q *controlQuery, dial *terminalDial) {
+	p := &prefetchedPane{sid: sid, bid: bid, stop: make(chan struct{}), dial: dial, startup: q}
+	d.keepPreview(p)
+	time.AfterFunc(startupLifetime, p.expireStartup)
+	go d.readAhead(p, str(q.result, "ticket"))
 }
 
 func (d *publicDesktop) subscribe(p M) (M, error) {
@@ -1054,6 +1065,7 @@ func (d *publicDesktop) cancelUpgrade() {
 	}
 	d.prepared = ""
 	d.launchTicket = nil
+	d.cancelSplitOpens()
 	if d.upgrade != nil {
 		d.upgrade.cancel()
 		d.upgrade = nil
@@ -1695,12 +1707,14 @@ func (r *publicClient) desktopBridge(input io.Reader, output io.Writer, desktopR
 		if refreshErr != nil {
 			return refreshErr
 		}
+		hasTicket := d.launchTicket != nil
+		d.primeRestoredSplit()
 		if err := d.restoreStreams(); err != nil {
 			return err
 		}
 		err := sendState(state)
 		state = nil
-		if err == nil && d.launchTicket != nil {
+		if err == nil && hasTicket {
 			// Give AppKit one layout pass to deliver the measured watch.
 			// A startup title change should not impose another round trip.
 			awaitingMount = time.After(100 * time.Millisecond)
