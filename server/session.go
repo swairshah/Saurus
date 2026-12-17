@@ -255,6 +255,9 @@ func (d *Server) releasePeer(p *Peer) {
 	d.releaseTransientBlocks(p)
 	changes := ownershipChanges{}
 	for _, b := range d.blocks {
+		if reason == "disconnect" {
+			b.finishStreams(p.ID)
+		}
 		d.releaseOwnership(p, b, reason, changes)
 	}
 	changes.publish(d)
@@ -352,6 +355,7 @@ func (d *Server) detachClient(peer *Peer, s *Session) {
 	}
 	changes := ownershipChanges{}
 	for _, b := range s.allBlocks() {
+		b.finishStreams(peer.ID)
 		if b.sessionOwnable() {
 			d.releaseOwnership(peer, b, "disconnect", changes)
 		}

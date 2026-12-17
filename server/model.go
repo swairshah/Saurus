@@ -447,6 +447,11 @@ func (d *Server) tidy() {
 					if b.plugin != nil && b.Session != s.ID {
 						b.notifyPlugin("session_attached", M{"session_id": s.ID, "block_id": b.ID})
 					}
+					if b.Session != s.ID {
+						// The PTY moves with its tab. A viewer on the old
+						// session must open a stream in the destination.
+						b.finishStreams("")
+					}
 					if b.agentPath != "" && b.Session != s.ID {
 						if err := d.agents.terminal(b, s.ID); err != nil {
 							// Never retain the previous session's agent after a move.

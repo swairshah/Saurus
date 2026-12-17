@@ -109,9 +109,7 @@ func (b *Block) kill() {
 		return
 	}
 	b.ghost.free()
-	for ch := range b.channels {
-		ch.conn.Close()
-	}
+	b.finishStreams("")
 	if !b.Exited {
 		syscall.Kill(-b.PID, syscall.SIGHUP)
 	}

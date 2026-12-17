@@ -71,9 +71,7 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 				delete(d.tickets, key)
 			}
 		}
-		for ch := range b.channels {
-			ch.conn.Close()
-		}
+		b.finishStreams("")
 	}
 	token := id("undo")
 	item.token = token

@@ -13,8 +13,8 @@ import (
 const reconnectWindow = time.Minute
 const maxLostClients = 256
 
-// Keep only a resumable identity. Sockets, pending calls, streams, tickets,
-// uploads and action validators all belong to a single live connection.
+// Keep only a resumable identity. An independent terminal data socket
+// remains on its block under this client ID until detach or expiry.
 type lostClient struct {
 	key       [32]byte
 	principal string
@@ -170,6 +170,7 @@ func (d *Server) forgetClient(id string) {
 	delete(d.lost, id)
 	d.clearUndo(func(u undoItem) bool { return u.owner == id })
 	for _, b := range d.blocks {
+		b.finishStreams(id)
 		b.clearClaim(id)
 		delete(b.desired, id)
 		delete(b.themes, id)

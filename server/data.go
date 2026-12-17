@@ -91,14 +91,36 @@ func (d *Server) newTicket(peer *Peer, b *Block, x *transfer, refs ...string) M 
 
 type dataChannel struct {
 	conn          *websocket.Conn
+	clientID      string
 	nonce         uint64
 	out           chan []byte
+	closeFrame    []byte
 	pending       [][]byte
 	resizeSlot    int
 	boundaryTimer *time.Timer
 }
 
 const reconnectTerminal = "data reconnect required"
+
+// The stream belongs to an attached client, independently of who sizes
+// the grid. An empty client ID retires the pane for every viewer. Remove
+// each channel under the server lock, then let its sole writer drain PTY
+// bytes and send the close frame without holding up another pane.
+func (b *Block) finishStreams(clientID string) {
+	for ch := range b.channels {
+		if clientID != "" && ch.clientID != clientID {
+			continue
+		}
+		delete(b.channels, ch)
+		ch.stopBoundaryTimer()
+		if clientID == "" {
+			ch.closeFrame = websocket.FormatCloseMessage(4000, "block closed")
+		} else {
+			ch.closeFrame = websocket.FormatCloseMessage(websocket.CloseGoingAway, "data provider canceled")
+		}
+		close(ch.out)
+	}
+}
 
 func (ch *dataChannel) stopBoundaryTimer() {
 	if ch.boundaryTimer != nil {
@@ -277,7 +299,7 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	welcome[0] = 0x81
 	rand.Read(welcome[24:])
 	welcome[24] |= 1
-	ch := &dataChannel{conn: conn, out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:])}
+	ch := &dataChannel{conn: conn, clientID: t.owner.ID, out: make(chan []byte, 256), nonce: binary.LittleEndian.Uint64(welcome[24:])}
 	// Capture the state under the same lock as the snapshot, before any
 	// later PTY data or owner changes can reach this connection.
 	snapshot = append(snapshot, ch.metadata(b.resizeMetadata())...)
@@ -322,9 +344,18 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-disconnected:
 			return
-		case <-t.owner.done:
-			return
-		case buf := <-ch.out:
+		case buf, ok := <-ch.out:
+			if !ok {
+				// Keep the reader alive for the peer's close acknowledgement.
+				// Closing a Unix socket first can give the peer EPIPE instead.
+				if conn.WriteControl(websocket.CloseMessage, ch.closeFrame, time.Now().Add(time.Second)) == nil {
+					select {
+					case <-disconnected:
+					case <-time.After(time.Second):
+					}
+				}
+				return
+			}
 			if send(buf) != nil {
 				return
 			}

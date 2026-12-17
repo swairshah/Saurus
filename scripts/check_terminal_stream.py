@@ -5,7 +5,7 @@ Requires websocket-client. No personal server or interactive shell is used.
 """
 
 from base64 import urlsafe_b64decode
-from contextlib import closing
+from contextlib import closing, contextmanager, ExitStack
 import json
 from pathlib import Path
 import socket
@@ -27,6 +27,30 @@ def messages(data, prefix):
     return events
 
 
+def attach(lab, a, pane):
+    protocol = "rex.data.terminal.v1"
+    ticket = a("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)["ticket"]
+    return open_stream(lab, protocol, ticket)
+
+
+def open_stream(lab, protocol, ticket):
+    sock = socket.socket(socket.AF_UNIX)
+    sock.connect(str(lab.home / "server.sock"))
+    ws = websocket.create_connection("ws://localhost/api/data", socket=sock, timeout=4,
+                                     suppress_origin=True, subprotocols=[protocol])
+    ws.send_binary(b"\x01" + urlsafe_b64decode(ticket + "=="))
+    greeting = ws.recv()
+    assert len(greeting) == 32 and greeting[0] == 0x81
+    nonce = int.from_bytes(greeting[24:], "little")
+    assert nonce
+    prefix = f"\033_rex1;{nonce};".encode()
+    snapshot = ws.recv()
+    assert snapshot.startswith(b"GHOSTSNP")
+    while prefix not in snapshot:
+        snapshot += ws.recv()
+    return ws, prefix, snapshot[snapshot.index(prefix):]
+
+
 def check(server):
     with endpoint(server) as lab:
         lab("new", "grid", "--shell=none", "--", "/bin/sh", "-c",
@@ -45,25 +69,6 @@ def check(server):
             first = a("session.attach", session_id=sid)["client_id"]
             second = b("session.attach", session_id=sid)["client_id"]
             assert first and second and first != second
-
-            def attach():
-                protocol = "rex.data.terminal.v1"
-                ticket = a("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)["ticket"]
-                sock = socket.socket(socket.AF_UNIX)
-                sock.connect(str(lab.home / "server.sock"))
-                ws = websocket.create_connection("ws://localhost/api/data", socket=sock, timeout=4,
-                                                 suppress_origin=True, subprotocols=[protocol])
-                ws.send_binary(b"\x01" + urlsafe_b64decode(ticket + "=="))
-                greeting = ws.recv()
-                assert len(greeting) == 32 and greeting[0] == 0x81
-                nonce = int.from_bytes(greeting[24:], "little")
-                assert nonce
-                prefix = f"\033_rex1;{nonce};".encode()
-                snapshot = ws.recv()
-                assert snapshot.startswith(b"GHOSTSNP")
-                while prefix not in snapshot:
-                    snapshot += ws.recv()
-                return ws, prefix, snapshot[snapshot.index(prefix):]
 
             def resize(send, cols, width):
                 send("block.method", **pane, method="resize",
@@ -91,7 +96,7 @@ def check(server):
             theme = dict(foreground="A1CEE2", background="3221BE", cursor="AACCEE",
                          scheme="light", palette=["1=888899", "2=feac00"])
             alternate = dict(foreground="#0011aa")
-            ws, prefix, initial = attach()
+            ws, prefix, initial = attach(lab, a, pane)
             with closing(ws):
                 expect(dict(type="resize", cols=80, rows=24, cell_width_px=8, cell_height_px=16,
                             owner=None), initial=initial)
@@ -107,7 +112,7 @@ def check(server):
                 b("block.method", **pane, method="set_theme", args=alternate)
                 expect()
             previous = prefix
-            ws, prefix, initial = attach()
+            ws, prefix, initial = attach(lab, a, pane)
             with closing(ws):
                 assert prefix != previous
                 expect(grid(85, 18, first), dict(type="theme", **theme), initial=initial)
@@ -145,7 +150,7 @@ def check(server):
                 assert frame.data[2:] == b"data reconnect required"
                 assert .18 <= time.monotonic() - start < 2
                 assert a("block.method", **pane, method="size", args={})["columns"] == 100
-            ws, prefix, initial = attach()
+            ws, prefix, initial = attach(lab, a, pane)
             with closing(ws):
                 assert first == a("session.attach", session_id=sid)["client_id"]
                 assert messages(initial, prefix) == [grid(100, 18, first), dict(type="theme", **theme)]
@@ -153,6 +158,91 @@ def check(server):
         print(f"{Path(server).name} matched snapshot, cell sizes, themes, two-owner order and VT boundaries.")
 
 
+@contextmanager
+def watched(server, script="exec /bin/cat", flags=()):
+    with endpoint(server) as lab, ExitStack() as stack:
+        row = json.loads(lab("new", "watch", "--json", "--shell=none", *flags,
+                             "--", "/bin/sh", "-c", "stty raw -echo; printf ready; " + script))
+        sid = row["session_id"]
+        window = row["initial_windows"][0]
+        bid = window["block_ids"][0]
+        pane = dict(session_id=sid, block_id=bid)
+        for _ in range(100):
+            if "ready" in lab("capture", "-b", bid, "--trim"):
+                break
+            time.sleep(.02)
+        else:
+            raise TimeoutError("waiting for the shell")
+        viewers = []
+        for _ in range(2):
+            cmd = [SAURUS, "-S", lab.address, "--autostart=false"]
+            send, _ = stack.enter_context(bridge(cmd, lab.env, raw=True))
+            send("session.attach", session_id=sid)
+            ws, prefix, _ = attach(lab, send, pane)
+            stack.callback(ws.close)
+            viewers.append((send, ws, prefix))
+        yield lab, pane, window["window_id"], viewers
+
+
+def expect_close(ws, code, reason):
+    opcode, frame = ws.recv_data_frame()
+    assert opcode == websocket.ABNF.OPCODE_CLOSE, frame.data[:120]
+    assert frame.data == code.to_bytes(2, "big") + reason, frame.data
+
+
+def closures(server):
+    for method in ("block.close", "session.close_window", "session.destroy"):
+        for undo in (False, True):
+            with watched(server) as (lab, pane, wid, viewers):
+                a, _, _ = viewers[0]
+                sid = pane["session_id"]
+                target = dict(session_id=sid)
+                if method == "block.close":
+                    target.update(pane)
+                elif method == "session.close_window":
+                    target["window_id"] = wid
+                if undo:
+                    target["undoable_for_secs"] = 15
+                a(method, **target)
+                for _, ws, _ in viewers:
+                    if undo and method == "session.destroy":
+                        expect_close(ws, 1001, b"data provider canceled")
+                    else:
+                        expect_close(ws, 4000, b"block closed")
+                if undo:
+                    assert a("client.undo_close")["session_id"] == sid
+                    a("session.attach", session_id=sid)
+                    stream, _, _ = attach(lab, a, pane)
+                    with closing(stream):
+                        a("block.method", **pane, method="write", args={"data": "Q"})
+                        assert stream.recv() == b"Q"
+    with watched(server) as (_, pane, _, viewers):
+        (a, first, _), (b, second, _) = viewers
+        a("session.detach", session_id=pane["session_id"])
+        expect_close(first, 1001, b"data provider canceled")
+        b("block.method", **pane, method="write", args={"data": "Q"})
+        assert second.recv() == b"Q"
+    print(f"{Path(server).name} closed two watchers, restored each undo and detached one viewer independently.")
+
+
+def transfer(server):
+    with watched(server) as (lab, pane, wid, viewers):
+        (a, first, _), (b, second, _) = viewers
+        other = json.loads(lab("new", "other", "--shell=none", "--json", "--", "/bin/cat"))["session_id"]
+        b("session.attach", session_id=other)
+        a("session.transfer_window", session_id=pane["session_id"], window_id=wid, to_session_id=other)
+        for ws in (first, second):
+            expect_close(ws, 4000, b"block closed")
+        moved = dict(session_id=other, block_id=pane["block_id"])
+        stream, _, _ = attach(lab, b, moved)
+        with closing(stream):
+            b("block.method", **moved, method="write", args={"data": "Q"})
+            assert stream.recv() == b"Q"
+    print(f"{Path(server).name} retired the original streams and accepted input on the moved tab.")
+
+
 if __name__ == "__main__":
     for exe in REX, SAURUS:
         check(exe)
+        closures(exe)
+        transfer(exe)

@@ -112,6 +112,8 @@ func TestRecoveryScopeAndExpiry(t *testing.T) {
 	now := time.Now()
 	token := f.p.issueReconnectToken()
 	f.p.origin = "https://app.example"
+	stream := &dataChannel{clientID: f.p.ID, out: make(chan []byte, 4)}
+	d.blocks[bid].channels = map[*dataChannel]bool{stream: true}
 	d.disconnect(f.p, true, now)
 	for _, bad := range []*Peer{{origin: f.p.origin, remote: &transportPeer{principal: "ts:other"}}, {origin: "https://other.example"}} {
 		if d.resume(bad, token, now) != nil {
@@ -125,6 +127,9 @@ func TestRecoveryScopeAndExpiry(t *testing.T) {
 	}
 	d.peers[next.ID] = next
 	d.restorePeer(next, old)
+	if !d.blocks[bid].channels[stream] {
+		t.Fatal("an independent data stream ended during control recovery")
+	}
 	rotated := next.issueReconnectToken()
 	d.disconnect(next, true, now)
 	if d.resume(&Peer{origin: f.p.origin}, token, now) != nil {
@@ -132,6 +137,9 @@ func TestRecoveryScopeAndExpiry(t *testing.T) {
 	}
 	if d.resume(&Peer{origin: f.p.origin}, rotated, now.Add(time.Minute)) != nil || len(d.lost) != 0 {
 		t.Fatal("did not expire at 60 seconds")
+	}
+	if d.blocks[bid].channels[stream] || !bytes.Equal(stream.closeFrame, websocket.FormatCloseMessage(1001, "data provider canceled")) {
+		t.Fatal("expired client retained a terminal stream")
 	}
 }
 
