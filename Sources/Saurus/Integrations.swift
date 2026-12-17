@@ -10,17 +10,22 @@ struct AgentSkill: Identifiable, Decodable {
   let detected: Bool
   let items: [Item]
   var name: String {
-    ["claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "Pi"][id] ?? id
+    [
+      "claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "Pi",
+      "agy": "Antigravity CLI",
+    ][id] ?? id
   }
   var installed: Bool {
-    items.contains { $0.state == "current" }
+    items.contains { $0.state == "current" || $0.state == "outdated" }
   }
   var complete: Bool {
     installed && items.allSatisfy { ["current", "unsupported"].contains($0.state) }
   }
   var editable: Bool { !items.contains { $0.state == "foreign" } }
   var names: Bool { items.contains { $0.sessionNaming == true } }
+  var needsUpdate: Bool { items.contains { $0.state == "outdated" } }
   var summary: String {
+    if needsUpdate { return "Skill update available" }
     if !editable { return "User managed" }
     if complete {
       return items.contains { $0.kind == "hook" && $0.state == "current" }
@@ -155,12 +160,18 @@ struct BackgroundPlugins: Decodable {
         }
         var lines = paths.sorted().map(\.shortPath)
         if paths.contains(where: { $0.contains("/.agents/skills/") }) {
-          lines.append("\nCodex, OpenCode and Pi share one skill.")
+          lines.append("\nCodex, OpenCode, Pi and Antigravity CLI share this skill. Changes apply to all four.")
         }
         if install && paths.contains(where: { $0.hasSuffix(".json") }) {
-          lines.append(
-            "\nHooks add terminal context and ignore prompt text. SessionStart shares the conversation ID with Saurus Server so it can resume trusted programs."
-          )
+          if ids.contains("agy") {
+            lines.append("\nAntigravity CLI reads the current pane from the shell so resumed chats can move between panes.")
+          }
+          if ids.contains("claude") || ids.contains("codex") {
+            lines.append("\nClaude Code and Codex receive the pane, tab and session IDs. Their startup hooks share the conversation ID with the local server for recovery.")
+          }
+          if ids.contains("codex") {
+            lines.append("\nApprove new Codex hooks with /hooks in Codex.")
+          }
         }
         pending = Preview(arguments: args, summary: lines.joined(separator: "\n"))
       } catch { notice = error.localizedDescription }
@@ -198,7 +209,7 @@ extension Preferences {
         )
         .disabled(!setup.enabled && setup.detected.isEmpty)
         Text(
-          "Teach Claude Code, Codex, OpenCode and Pi to use Saurus. Install the Claude Code hook to resume conversations after a server restart. Review the files before applying changes."
+          "Teach Claude Code, Codex, OpenCode, Pi and Antigravity CLI to use Saurus. Install the Claude Code hook to resume conversations after a server restart. Review the files before applying changes."
         )
         .font(.caption).foregroundStyle(.secondary)
         ForEach(setup.agents) { agent in
@@ -209,7 +220,7 @@ extension Preferences {
             }
             Spacer()
             if agent.editable {
-              Button(agent.complete ? "Remove…" : "Install…") {
+              Button(agent.complete ? "Remove…" : agent.needsUpdate ? "Update…" : "Install…") {
                 setup.preview(!agent.complete, ids: [agent.id], naming: setup.names)
               }
             }

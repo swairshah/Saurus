@@ -131,7 +131,7 @@ struct SetupMigration {
       + [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".claude/local"].map {
         home.appendingPathComponent($0).path
       }
-    agents = ["claude", "codex", "opencode", "pi"].filter { agent in
+    agents = ["claude", "codex", "opencode", "pi", "agy"].filter { agent in
       dirs.contains { manager.isExecutableFile(atPath: $0 + "/" + agent) }
     }
   }

@@ -173,3 +173,53 @@ import Testing
   ws.local.sessions[1].tabs.removeFirst()
   #expect(!target.showPane(in: ws))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_AGY_SETUP"] != nil))
+@MainActor func desktopAntigravitySetup() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let helper = try #require(env["SAURUS_AGY_SETUP"])
+  let home = URL(fileURLWithPath: try #require(env["SAURUS_AGY_HOME"]))
+  let hook = home.appendingPathComponent(".gemini/config/hooks.json")
+  let guide = home.appendingPathComponent(".agents/skills/saurus/SKILL.md")
+  let before = try Data(contentsOf: hook)
+  let setup = AgentSetup(executable: URL(fileURLWithPath: helper))
+  func waitForSetup() async throws {
+    for _ in 0..<160 {
+      if !setup.busy { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "Agent setup timed out", code: 1)
+  }
+  func agent() throws -> AgentSkill {
+    try #require(setup.agents.first { $0.id == "agy" }, "\(setup.notice)")
+  }
+  // This test executable is a wrapper bound to a disposable home.
+  try #require(URL(fileURLWithPath: helper).deletingLastPathComponent().path == home.path)
+  try #require(SetupMigration(home: home, path: "").agents.contains("agy"))
+  await setup.refresh()
+  let previous = try agent()
+  #expect(previous.name == "Antigravity CLI" && previous.detected && !previous.installed)
+  setup.preview(true, ids: ["agy"], naming: true)
+  try await waitForSetup()
+  let preview = try #require(setup.pending, "\(setup.notice)")
+  #expect(!preview.removing && preview.summary.contains("Antigravity CLI"))
+  #expect(preview.summary.contains("hooks.json") && !preview.summary.contains("conversation ID"))
+  #expect(try Data(contentsOf: hook) == before)
+  #expect(!FileManager.default.fileExists(atPath: guide.path))
+  setup.apply(preview)
+  try await waitForSetup()
+  let current = try agent()
+  #expect(current.complete && current.names && current.summary == "Skill and hooks installed")
+  #expect(FileManager.default.fileExists(atPath: guide.path))
+  setup.preview(false, ids: ["agy"], naming: true)
+  try await waitForSetup()
+  let removal = try #require(setup.pending, "\(setup.notice)")
+  #expect(removal.removing && removal.summary.contains("share this skill"))
+  setup.apply(removal)
+  try await waitForSetup()
+  let removed = try agent()
+  #expect(!removed.installed)
+  #expect(!FileManager.default.fileExists(atPath: guide.path))
+  let document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: hook)) as? NSDictionary)
+  #expect(document == (try JSONSerialization.jsonObject(with: before) as? NSDictionary))
+}
