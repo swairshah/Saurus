@@ -92,7 +92,9 @@ Use `./dist/saurus attach -s demo` to attach from a terminal. Press **Ctrl+]** t
 | ⌘F · ⇧⌘C | Find · copy mode |
 | ⌃⌘I · ⇧⌘G | Insert path · go to directory |
 | ⌘Y | Quick Look for visible files and links |
-| ⌘/ · ⌘. · ⇧⌘O | Sidebar · activity · canvas |
+| ⇧⌘S · ⌘/ | Switch tab style · hide or show the sidebar in side layouts |
+| ⌘. · ⇧⌘O | Activity · canvas |
+| ⌘= · ⌘− · ⌘0 | Enlarge text · shrink text · reset the focused pane |
 | ⌘, · ⇧⌘, | Settings · diagnostics |
 
 Pane shortcuts include floating windows and skip minimized ones. Directional shortcuts wrap at the edge of the layout. You can type immediately after switching panes, even when the shortcut reveals a split that was hidden by zoom.
@@ -142,6 +144,8 @@ Choose **Open Onboarding Session…** from the command palette to set a light an
 Saurus uses the original vector glyphs and silhouette layers from Rex.app when it is installed. Saurus draws the tile colors, highlights and stack. Switching to dark mode removes the light rim and retains the same glyph size. Run `scripts/import-rex-icons.sh` from the checkout to keep a local copy of the image catalog in `~/Library/Application Support/Saurus/Program Icons` after removing Rex. Reopen Saurus after importing.
 
 Without Rex, you can install the [156 tiles and glyphs shared by Rex Rune](https://github.com/shuv1337/rex-rune/tree/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons). Install Git and librsvg, run `scripts/install-program-icons.sh` and reopen Saurus. Superlogical owns the artwork. See the [upstream notice](https://github.com/shuv1337/rex-rune/blob/e2b970be51cc9e67fd16f2bfe064223f6a5c695a/resources/program-icons/NOTICE.md). Saurus ships its own fallback icons. Its packages omit both collections and the app never downloads icons on launch.
+
+New profiles start with tabs above the terminal. Click the stack beside the window buttons or press **⌘K** to switch sessions. **⇧⌘S** switches between the top tab bar and the last sidebar you used. Press **⌘/** in either side layout to hide or show the sidebar.
 
 Use **Settings → Interface** to place the toolbar above, below, left or right. **Customize tabs** previews the icon stack and **Customize panes** changes padding, focus and borders. **Settings → Shortcuts** records application shortcuts. Recorded shortcuts override normal Lua bindings. Use the configuration menu in the Shortcuts toolbar to export them as Lua or reset them. Toggle Visibility and Toggle Quick Terminal support global shortcuts while Saurus is running. The Mac app stores these changes separately from `init.lua`. **Settings → General** controls startup, the Dock and menu bar icons, the client label and whether other clients can send actions.
 
@@ -804,6 +808,8 @@ python3 scripts/reverse.py
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 
 With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to compare all 41 built-in themes across both Mac apps and both servers. This launches temporary copies with separate preferences. A program inside each terminal queries all 256 palette entries plus the foreground, background and cursor colors.
+
+Run `python3 scripts/check_toolbar_layout.py --cross` to compare fresh windows, toolbar placement, sidebar toggles and split grids on both servers.
 
 Run `python3 scripts/check_terminal_settings.py --cross` to compare cursor and typography actions in temporary Rex and Saurus profiles. It checks saved values and the cell dimensions each Mac app reports to both servers.
 
