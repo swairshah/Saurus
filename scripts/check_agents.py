@@ -2,7 +2,6 @@
 """Agent configuration checks in empty, disposable accounts only."""
 from compare import REX, SAURUS
 import json
-import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory

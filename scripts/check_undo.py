@@ -63,7 +63,7 @@ def check(exe):
             a.finish(a.start("session.set_layer_state",session_id=sid,layer_id=lid,state="minimized",focus=True),"bad_request")
             state("minimized")
             live=view()["windows"][0]
-            assert live["focused_block_id"]==second and any(l.get("state")=="minimized" for l in live["layers"])
+            assert live["focused_block_id"]==second and any(layer.get("state")=="minimized" for layer in live["layers"])
             state("normal")
             assert view()["windows"][0]["focused_block_id"]==second
             state("normal",True)

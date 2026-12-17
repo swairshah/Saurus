@@ -256,7 +256,7 @@ def session_mutations(executable, schemas):
         change("resize_layer", layer_id=key, bounds=size)
         assert layers(front)[-1]["bounds"] == list(size.values())
         change("lower_layer", layer_id=key, relative_layer_id=floated)
-        assert [l["layer_id"] for l in layers(front)[1:]] == [key, floated]
+        assert [layer["layer_id"] for layer in layers(front)[1:]] == [key, floated]
         change("raise_layer", layer_id=key)
         assert layers(front)[-1]["layer_id"] == key
         change("set_layer_state", layer_id=key, state="minimized")

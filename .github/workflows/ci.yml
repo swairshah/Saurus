@@ -1,0 +1,133 @@
+# Continuous integration for Saurus.
+#
+# STATUS: this workflow was written without a runner to try it on. Nothing in
+# it has run on GitHub. The steps mirror commands that pass on a developer
+# Mac; the notes marked UNPROVEN say what may need adjusting on the first run.
+#
+# What it deliberately leaves out:
+#   - The rex, desktop and capture tiers of scripts/verify.py. They need the
+#     proprietary Rex app, a desktop session with app launches, or Screen
+#     Recording permission. Run them locally: scripts/verify.py --tier rex.
+#   - scripts/release.sh, scripts/linux.sh, signing identities, notarization
+#     and publishing. There are no secrets here and none are needed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS build, unit tests and fast checks
+    # UNPROVEN: Package.swift declares swift-tools-version 6.2 and macOS 15 as
+    # the minimum. Development uses Swift 6.4 on macOS 27. Whether the Xcode
+    # on this image compiles the sources is untested; pin a newer image label
+    # or select an Xcode with xcode-select if `swift build` rejects them.
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # UNPROVEN: server/go.mod says `go 1.27.4`. setup-go must be able to
+      # resolve that exact release. A developer machine with an older Go
+      # relies on Go's automatic toolchain download instead.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Toolchain versions
+        run: |
+          sw_vers
+          swift --version
+          go version
+          python3 --version
+
+      - name: Lint Python (ruff, configured in scripts/pyproject.toml)
+        # pipx ships on GitHub's macOS images. The version matches the one the
+        # baseline in scripts/pyproject.toml was recorded with.
+        run: pipx run ruff==0.14.2 check scripts
+
+      - name: Shell syntax
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Check manifest covers every check script
+        run: python3 scripts/verify.py --list
+
+      - name: Tools the checks call
+        run: command -v jq >/dev/null || brew install jq
+
+      # scripts/test.sh downloads the pinned libghostty-vt xcframework
+      # (checksum in scripts/lib.sh) on a clean checkout, builds and tests the
+      # audio driver, runs `swift test`, then `go test -race`, `go vet` and a
+      # second `go test` without the ghostty tag.
+      # UNPROVEN: `swift test` includes AppKit view tests that have only run
+      # in a logged-in desktop session, and SwiftPM resolves its package
+      # dependencies from the network here.
+      - name: Unit tests (scripts/test.sh)
+        run: scripts/test.sh
+
+      # An ad-hoc signed dist/Saurus.app and dist/saurus. No signing identity
+      # is involved; `--distribution` is never used here.
+      - name: Build (scripts/build.sh)
+        run: scripts/build.sh
+
+      # The fast tier needs only dist/saurus. It must pass without Rex: a check
+      # that needs the Rex CLI belongs in the rex tier of scripts/checks.toml.
+      # REX_CLI points nowhere so that a preinstalled Rex could not hide such a
+      # mistake. The tier was run this way locally (12 of 12 passed).
+      - name: Fast end-to-end checks
+        env:
+          REX_CLI: /nonexistent/rex
+        run: python3 scripts/verify.py --tier fast --keep-going
+
+      - name: Keep check logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-logs
+          path: .build/verify/
+          if-no-files-found: ignore
+
+  linux:
+    name: Linux server vet and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: server
+    env:
+      # The portable server: no cgo, so no libghostty-vt and no downloads
+      # beyond Go modules. The static, ghostty-linked Linux binaries are built
+      # and tested by scripts/linux.sh on a Mac and are not covered here.
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      # UNPROVEN: see the note on `go 1.27.4` in the macOS job.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - run: go version
+
+      - name: go vet
+        run: go vet ./...
+
+      # UNPROVEN: these tests pass on macOS (scripts/test.sh) and inside the
+      # Alpine guest of scripts/check_linux.sh. They have not been run on a
+      # hosted Ubuntu runner, where PTY, user and socket behaviour can differ.
+      - name: go test
+        run: go test -count=1 ./...

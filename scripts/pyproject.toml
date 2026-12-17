@@ -1,0 +1,155 @@
+# Python tooling for the scripts in this directory: the end-to-end checks,
+# scripts/lab and the build helpers. It lives here, not at the repository
+# root, so the root stays a plain SwiftPM package and server/ a plain Go
+# module. ruff finds it for any file under scripts/:
+#
+#     ruff check scripts
+#
+# This is not an installable package. The checks run as
+# `python3 scripts/check_x.py` with only the standard library, except for the
+# groups below.
+
+[project]
+name = "saurus-scripts"
+version = "0"
+description = "End-to-end checks and build helpers for Saurus"
+requires-python = ">=3.10"
+dependencies = []
+
+# Third-party modules, by the checks that import them. Install one with
+# `uv sync --group desktop` or `pip install --group desktop` from scripts/.
+[dependency-groups]
+# `import AppKit` and `import Quartz`: lab/desktop.py and the window checks.
+desktop = ["pyobjc-framework-Cocoa", "pyobjc-framework-Quartz"]
+# `from PIL import ...`: check_tab_geometry.py and the checks that use its capture.
+capture = [{ include-group = "desktop" }, "pillow"]
+# `import websocket`: check_terminal_stream.py, check_service_data.py and
+# check_byte_resume.py. The first two pin the same version inline for uv run --script.
+stream = ["websocket-client==1.8.0"]
+# `import asyncssh`: check_ssh.py, which pins it inline for uv run --script.
+ssh = ["asyncssh==2.24.2"]
+lint = ["ruff==0.14.2"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py310"
+# Lint only. The scripts were written without a formatter; do not run
+# `ruff format` over them.
+
+[tool.ruff.lint]
+# ruff's defaults, plus bugbear and "subprocess.run without an explicit check".
+select = ["E4", "E7", "E9", "F", "B", "PLW1510"]
+
+[tool.ruff.lint.per-file-ignores]
+# Flow-insensitive false positive: `sid` is assigned on the first pass of a
+# two-pass loop and read on the second.
+"check_session_selection.py" = ["F821"]
+
+# Baseline, recorded when B and PLW1510 were switched on. Each entry lists
+# what that file already violated, so `ruff check scripts` passes without a
+# mass edit while new files, scripts/lab and verify.py get every rule. Remove
+# an entry when its file is cleaned up; do not add files to this list.
+#   B023     closure over a loop variable (most are called within the iteration)
+#   B905     zip() without strict=
+#   B007     unused loop variable
+#   B904     raise in except without from
+#   PLW1510  subprocess.run without check=
+"check_action_context.py" = ["B023"]
+"check_action_queue.py" = ["PLW1510"]
+"check_activity.py" = ["PLW1510"]
+"check_agent_forward.py" = ["PLW1510"]
+"check_antigravity.py" = ["B023", "PLW1510"]
+"check_audio.py" = ["PLW1510"]
+"check_automation.py" = ["B905"]
+"check_byte_resume.py" = ["B023"]
+"check_canvas.py" = ["B023", "PLW1510"]
+"check_claude_review.py" = ["PLW1510"]
+"check_client_cli.py" = ["PLW1510"]
+"check_cold_input.py" = ["B023", "B905", "PLW1510"]
+"check_config_reload.py" = ["PLW1510"]
+"check_control_notice.py" = ["B905"]
+"check_copy.py" = ["B905", "PLW1510"]
+"check_desktop_hosts.py" = ["B905", "PLW1510"]
+"check_desktop_keys.py" = ["PLW1510"]
+"check_desktop_send_key.py" = ["B023"]
+"check_do.py" = ["B023", "PLW1510"]
+"check_editor_replay.py" = ["B023", "B905"]
+"check_events.py" = ["B023"]
+"check_floating.py" = ["PLW1510"]
+"check_font_settings.py" = ["B905"]
+"check_forward_recovery.py" = ["PLW1510"]
+"check_forward_targets.py" = ["PLW1510"]
+"check_forwards.py" = ["B007"]
+"check_home.py" = ["PLW1510"]
+"check_host_ports.py" = ["PLW1510"]
+"check_hosts.py" = ["PLW1510"]
+"check_image_paste.py" = ["PLW1510"]
+"check_inactive_panes.py" = ["B905"]
+"check_input.py" = ["B023", "B905", "PLW1510"]
+"check_job_callbacks.py" = ["PLW1510"]
+"check_jobs.py" = ["PLW1510"]
+"check_keymap.py" = ["PLW1510"]
+"check_keymap_cli.py" = ["PLW1510"]
+"check_last_tab.py" = ["B023"]
+"check_local_server.py" = ["PLW1510"]
+"check_lua.py" = ["PLW1510"]
+"check_lua_blocks.py" = ["B023", "PLW1510"]
+"check_lua_config.py" = ["B905", "PLW1510"]
+"check_lua_methods.py" = ["PLW1510"]
+"check_lua_modules.py" = ["B023"]
+"check_lua_plugins.py" = ["PLW1510"]
+"check_mac_actions.py" = ["B023", "PLW1510"]
+"check_mouse_desktop.py" = ["PLW1510"]
+"check_new_window.py" = ["PLW1510"]
+"check_open.py" = ["PLW1510"]
+"check_palette_shortcuts.py" = ["B905"]
+"check_pane_geometry.py" = ["B023"]
+"check_pane_navigation.py" = ["B905", "PLW1510"]
+"check_pane_padding.py" = ["B905"]
+"check_paths.py" = ["B905", "PLW1510"]
+"check_plugins.py" = ["B023", "PLW1510"]
+"check_port_events.py" = ["PLW1510"]
+"check_previews.py" = ["PLW1510"]
+"check_program_icons.py" = ["PLW1510"]
+"check_prompt_navigation.py" = ["PLW1510"]
+"check_redraw_echo.py" = ["B023", "B905", "PLW1510"]
+"check_remote_directory.py" = ["B023", "B905"]
+"check_remote_history.py" = ["B023", "B905", "PLW1510"]
+"check_remote_latency.py" = ["B023", "B905", "PLW1510"]
+"check_remote_launch.py" = ["B023", "B905", "PLW1510"]
+"check_remote_stack.py" = ["PLW1510"]
+"check_remote_tab_close.py" = ["B023"]
+"check_remote_tab_moves.py" = ["PLW1510"]
+"check_reopen_input.py" = ["B023", "PLW1510"]
+"check_reorder.py" = ["PLW1510"]
+"check_reports.py" = ["PLW1510"]
+"check_resources.py" = ["PLW1510"]
+"check_resume.py" = ["B023", "B905", "PLW1510"]
+"check_rex_desktop.py" = ["B023", "B905", "PLW1510"]
+"check_rexd.py" = ["B023", "PLW1510"]
+"check_rexd_background.py" = ["PLW1510"]
+"check_rexd_upstream.py" = ["PLW1510"]
+"check_rexstack_events.py" = ["B023"]
+"check_scrollbars.py" = ["PLW1510"]
+"check_send_key.py" = ["PLW1510"]
+"check_server.py" = ["PLW1510"]
+"check_service_blocks.py" = ["PLW1510"]
+"check_service_data.py" = ["PLW1510"]
+"check_session_links.py" = ["B023"]
+"check_session_traffic.py" = ["B023"]
+"check_shell_drops.py" = ["PLW1510"]
+"check_sidebar_header.py" = ["PLW1510"]
+"check_ssh.py" = ["PLW1510"]
+"check_tab_geometry.py" = ["B905"]
+"check_tabs.py" = ["PLW1510"]
+"check_tailscale.py" = ["B023", "PLW1510"]
+"check_targets.py" = ["B023", "PLW1510"]
+"check_terminal_launch.py" = ["PLW1510"]
+"check_terminal_modes.py" = ["B905"]
+"check_terminal_settings.py" = ["B905"]
+"check_theme_palette.py" = ["B023"]
+"check_title_geometry.py" = ["B905"]
+"check_titles.py" = ["B023", "PLW1510"]
+"reverse.py" = ["PLW1510"]

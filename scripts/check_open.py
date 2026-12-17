@@ -31,7 +31,8 @@ def verify(server, binary):
                         out,err=p.communicate(timeout=5)
                         assert p.returncode==0 and not out,err[:350]
                     finally:
-                        if p.poll() is None:p.terminate()
+                        if p.poll() is None:
+                            p.terminate()
             check([binary,*flags,"open",*urls,sample.name],urls+[sample.resolve().as_uri()])
             with bridge(client,s.env) as (second,until):
                 second("saurus.subscribe",label="Other")

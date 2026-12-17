@@ -6,7 +6,6 @@ The checkpoint listener and the binary it runs come from the supplied install.
 import argparse
 import base64
 import json
-import os
 from pathlib import Path
 import select
 import shlex

@@ -48,7 +48,9 @@ def check(binary):
         # Send from a shell builtin so process exit tracking cannot clear
         # the status for us. The next OSC 133 prompt must retire it.
         send(r"builtin printf '\033]7501;state=working:app=codex\007'; read -r input")
-        records = lambda: call("program_status")["records"]
+        def records():
+            return call("program_status")["records"]
+
         eventually(records, lambda rows: any(row["state"] == "working" for row in rows), "working")
         send("finish")
         eventually(records, lambda rows: not rows, "status after prompt")

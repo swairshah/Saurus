@@ -1,6 +1,5 @@
 """Exercise a remote open, simulated browser and loopback callback on one Mac."""
 import json
-import os
 from pathlib import Path
 import socket
 import subprocess
