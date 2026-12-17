@@ -521,6 +521,7 @@ final class Host: Identifiable {
   private var deferredRelease: DispatchWorkItem?
   private var splitMountDeadline: DispatchWorkItem?
   var placement = [String: PanePlacement]()
+  var fontOverrides = [String: Double]()
   var closingBlocks = Set<String>()
   var uploads = [String: PaneUploads]()
   var surfaces = [String: Surface]() {
@@ -653,7 +654,7 @@ final class Host: Identifiable {
     watching = ids
     placement = next
     for id in ids where surfaces[id] == nil {
-      surfaces[id] = Surface(id, bridge: bridge, controller: controller)
+      surfaces[id] = Surface(id, bridge: bridge, controller: controller, fontSize: fontOverrides[id])
       surfaces[id]?.output.enabled = !closingBlocks.contains(id)
       surfaces[id]?.linkSource = { [weak self, weak workspace] in
         guard let self, let workspace, let b = self.tab?.blocks.first(where: { $0.id == id }) else {
@@ -1061,7 +1062,7 @@ final class Surface {
     (parkedView as? AccessibleTerminal)?.pointerGesture = nil
     hoveredLink = nil
   }
-  init(_ id: String, bridge: Bridge, controller: TerminalController) {
+  init(_ id: String, bridge: Bridge, controller: TerminalController, fontSize: Double? = nil) {
     let gate = output
     session = InMemoryTerminalSession(
       write: { [weak bridge] bytes in
@@ -1092,6 +1093,6 @@ final class Surface {
       return view
     }
     state.configuration = TerminalSurfaceOptions(
-      backend: .inMemory(session), resizeThrottleMilliseconds: 32)
+      backend: .inMemory(session), fontSize: fontSize.map(Float.init), resizeThrottleMilliseconds: 32)
   }
 }

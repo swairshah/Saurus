@@ -553,9 +553,10 @@ final class Workspace: ObservableObject {
         queue.stop()
         h.uploads[block] = nil
       }
-      if !h.closingBlocks.isEmpty {
-        let live = h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id)
+      if !h.closingBlocks.isEmpty || !h.fontOverrides.isEmpty {
+        let live = Set(h.sessions.flatMap(\.tabs).flatMap(\.blocks).map(\.id))
         h.closingBlocks.formIntersection(live)
+        h.fontOverrides = h.fontOverrides.filter { live.contains($0.key) }
       }
       let lostLastTab = h.reconcileSelection(
         previous: previous, defaultSession: s.text("active_session_id"), quick: isQuick)

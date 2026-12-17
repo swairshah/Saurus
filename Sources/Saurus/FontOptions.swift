@@ -19,7 +19,53 @@ enum TerminalTypography {
   }
 }
 
+// Settings supplies the default. View > Increase/Decrease Font Size changes
+// only the focused pane, in whole points, even for a fractional default.
+struct PaneFontZoom: Equatable {
+  enum Command: String {
+    case increase = "client.font.increase"
+    case decrease = "client.font.decrease"
+    case reset = "client.font.reset"
+  }
+
+  let base: Double
+  let adjusted: Double?
+  var points: Double { adjusted ?? base }
+
+  func target(_ command: Command) -> Double? {
+    let bounds = TerminalTypography.sizes
+    switch command {
+    case .increase: return points < bounds.upperBound ? min(bounds.upperBound, points + 1) : nil
+    case .decrease: return points > bounds.lowerBound ? max(bounds.lowerBound, points - 1) : nil
+    case .reset: return adjusted == nil ? nil : base
+    }
+  }
+}
+
 extension Workspace {
+  var paneFontZoom: PaneFontZoom? {
+    guard host.connected, let block, !block.plugin, !block.onboarding,
+      !host.closingBlocks.contains(block.id), host.surfaces[block.id] != nil else { return nil }
+    return PaneFontZoom(base: size, adjusted: host.fontOverrides[block.id])
+  }
+
+  func performFontZoom(_ name: String, requireKeyWindow: Bool = false) -> Bool? {
+    guard let command = PaneFontZoom.Command(rawValue: name) else { return nil }
+    guard !requireKeyWindow || window?.isKeyWindow == true,
+      let id = block?.id, let zoom = paneFontZoom, let target = zoom.target(command),
+      let state = host.surfaces[id]?.state else { return false }
+    // Stepping back to the default must also release Ghostty's manual
+    // adjustment, so the next Settings change applies to this pane again.
+    let reset = target == zoom.base
+    let action = reset ? "reset_font_size" : "set_font_size:\(target)"
+    guard state.performBindingAction(action) else { return false }
+    // Ghostty publishes fontSize asynchronously. Keep repeats in the same
+    // event turn cumulative and remember the override across view eviction.
+    objectWillChange.send()
+    host.fontOverrides[id] = reset ? nil : target
+    return true
+  }
+
   static let preferredTerminalFont = "Menlo"
   var typeface: TerminalTypeface {
     TerminalTypeface(family: font, style: option("terminal.typography.style"), size: size, prefs: prefs)

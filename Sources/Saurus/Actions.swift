@@ -551,7 +551,9 @@ extension Workspace {
           "invalid_value",
           "\"\(value)\" isn't a value \(action) accepts. It takes the name of a \(mode) theme.")
       }
-    } else if let performed = performPaneLayout(action, args) {
+    } else if let performed = performPaneLayout(action, args)
+      ?? performFontZoom(action, requireKeyWindow: true)
+    {
       guard performed else {
         let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
         return decline("not_supported", "\"\(title)\" isn't available here right now.")
@@ -595,7 +597,9 @@ extension Workspace {
       if copyScroll(name, a) { return }
       host.surfaces[block?.id ?? ""]?.scroller?.reveal()
     }
-    if performPaneLayout(name, a) != nil || extraCommand(name, a) { return }
+    if performPaneLayout(name, a) != nil || performFontZoom(name) != nil || extraCommand(name, a) {
+      return
+    }
     if name.hasPrefix("pane.copy_mode.") {
       copyCommand(String(name.dropFirst("pane.copy_mode.".count)), a)
       return
@@ -796,10 +800,6 @@ extension Workspace {
     case "client.scroll.top", "client.scroll.bottom": binding("scroll_to_" + dir)
     case "client.scroll.page_up", "client.scroll.page_down": binding("scroll_" + dir)
     case "client.scroll.lines": binding("scroll_page_lines:" + String(a["count"] as? Int ?? 1))
-    case "client.font.increase", "client.font.decrease", "client.font.reset":
-      size = dir == "reset" ? TerminalTypography.defaultSize
-        : TerminalTypography.size(size + (dir == "increase" ? 1 : -1))
-      commitAppearance()
     case "client.sidebar.toggle": showSidebar(!sidebar)
     case "client.list.next", "client.list.previous":
       let delta = name == "client.list.next" ? 1 : -1

@@ -9,6 +9,7 @@ struct MenuSnapshot: Equatable {
   var searching = false
   var offersHosts = false
   var horizontal = false
+  var fontZoom: PaneFontZoom?
   var canFloat = false
   var floatingWindow: FloatingToggle?
   var allFloatingWindows: FloatingToggle?
@@ -18,6 +19,7 @@ struct MenuSnapshot: Equatable {
     activity = ws.showsActivity
     offersHosts = ws.hosts.count > 1
     horizontal = ws.horizontal
+    fontZoom = ws.paneFontZoom
     if let tab = ws.tab, ws.host.connected {
       canFloat = tab.canToggleFloat
       floatingWindow = tab.floatingToggle(all: false)
@@ -265,8 +267,11 @@ struct DesktopCommands: Commands {
       customize
       Divider()
       action("Reset Font Size", "client.font.reset")
+        .disabled(menu.fontZoom?.target(.reset) == nil)
       action("Increase Font Size", "client.font.increase")
+        .disabled(menu.fontZoom?.target(.increase) == nil)
       action("Decrease Font Size", "client.font.decrease")
+        .disabled(menu.fontZoom?.target(.decrease) == nil)
       Divider()
       action("Toggle Sidebar", "client.sidebar.toggle")
       action(menu.activity ? "Hide Activity" : "Show Activity", "client.sidebar.activity.toggle")
