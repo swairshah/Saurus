@@ -130,16 +130,27 @@ func (b *Block) write(data []byte) error {
 		return fmt.Errorf("terminal input queue full")
 	}
 }
+
+// TIOCGWINSZ reports total pixel dimensions, each in an unsigned short.
+// Applications can read these before a client has attached to the shell.
+func ptyGrid(cols, rows, width, height int) *pty.Winsize {
+	return &pty.Winsize{
+		Cols: uint16(cols), Rows: uint16(rows),
+		X: uint16(min(cols*width, 65535)), Y: uint16(min(rows*height, 65535)),
+	}
+}
+
 func (b *Block) resize(cols, rows, width, height int) error {
 	if cols < 1 || rows < 1 || cols > 1024 || rows > 512 {
 		return fmt.Errorf("invalid terminal size")
 	}
-	if b.Cols != cols || b.Rows != rows {
-		if !b.Exited {
-			if err := pty.Setsize(b.pty, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}); err != nil {
-				return err
-			}
+	resized := b.Cols != cols || b.Rows != rows
+	if !b.Exited && (resized || b.cellWidth != width || b.cellHeight != height) {
+		if err := pty.Setsize(b.pty, ptyGrid(cols, rows, width, height)); err != nil {
+			return err
 		}
+	}
+	if resized {
 		b.Cols = cols
 		b.Rows = rows
 		b.gridVersion++
@@ -582,8 +593,12 @@ func (d *Server) spawn(b *Block, o M) error {
 		}
 	}
 	command.Env = env
+	dims := measuredGrid(obj(o, "size"), b.Cols, b.Rows)
+	if dims.width == 0 {
+		dims.width, dims.height = 8, 16
+	}
 	started := time.Now()
-	f, err := pty.StartWithSize(command, &pty.Winsize{Cols: uint16(b.Cols), Rows: uint16(b.Rows)})
+	f, err := pty.StartWithSize(command, ptyGrid(b.Cols, b.Rows, dims.width, dims.height))
 	if err != nil {
 		b.removeAgentLink()
 		return err
@@ -595,7 +610,7 @@ func (d *Server) spawn(b *Block, o M) error {
 	b.TitleProgram, b.pwdProgram = nil, nil
 	b.themes = map[string]*terminalTheme{}
 	b.desired = map[string]terminalSizeRequest{}
-	b.cellWidth, b.cellHeight = 8, 16
+	b.cellWidth, b.cellHeight = dims.width, dims.height
 	b.pty = f
 	b.ports = portWatch{}
 	b.ghost = newScreen(b.Cols, b.Rows)

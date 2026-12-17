@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/creack/pty"
 )
 
 func TestPublicLayoutPreflight(t *testing.T) {
@@ -71,4 +73,38 @@ func TestPublicLaunchMeasurement(t *testing.T) {
 	if size["owner"] != nil || len(desired) != 1 || desired[0].(M)["client_id"] != f.p.ID {
 		t.Fatalf("launch size should be remembered without claiming ownership: %v", size)
 	}
+}
+
+func TestProgramSeesPixelDimensionsAtLaunchAndAfterZoom(t *testing.T) {
+	f := setup(t)
+	f.p.revision = 41
+	node := leaf("/bin/cat")
+	obj(obj(node, "block"), "options")["size"] = M{
+		"columns": 96, "rows": 25, "cell_width_px": 14, "cell_height_px": 28,
+	}
+	created := f.call("session.create", M{"initial_windows": []any{M{"layout": node}}})
+	sid := str(created, "session_id")
+	bid := firstBlock(list(created, "initial_windows")[0].(M))
+	check := func(cols, rows, width, height uint16) {
+		t.Helper()
+		f.d.Lock()
+		defer f.d.Unlock()
+		size, err := pty.GetsizeFull(f.d.blocks[bid].pty)
+		if err != nil || size.Cols != cols || size.Rows != rows || size.X != width || size.Y != height {
+			t.Fatalf("unexpected PTY dimensions: %+v (%v)", size, err)
+		}
+	}
+	check(96, 25, 1344, 700)
+	f.call("session.attach", M{"session_id": sid})
+	resize := func(cols, rows, width, height int) {
+		f.call(terminal+".resize", M{"session_id": sid, "block_id": bid, "args": M{
+			"columns": cols, "rows": rows, "cell_width_px": width, "cell_height_px": height,
+		}})
+	}
+	resize(96, 25, 12, 24)
+	check(96, 25, 1152, 600)
+	resize(96, 25, 800, 3000)
+	check(96, 25, 65535, 65535)
+	resize(95, 24, 8, 16)
+	check(95, 24, 760, 384)
 }
