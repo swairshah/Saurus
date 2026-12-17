@@ -327,12 +327,15 @@ extension Workspace {
       return defaultKey(key, event)
     case .prefix(let path):
       nonRepeatingPresses.insert(event.keyCode)
-      performSequence(path)
+      // A prefix stays armed while the user reads the panel. Descending
+      // into another prefix also keeps an explicit request for hints.
+      sequence = path
       return true
     case .run(let binding, let path):
       let action = binding.action
-      if action == "client.key_hints.show" && !sequence.isEmpty {
-        performSequence(sequence, hints: true)
+      if action == "client.key_hints.show" {
+        nonRepeatingPresses.insert(event.keyCode)
+        if !sequence.isEmpty { explicitHints = true }
         return true
       }
       endSequence()

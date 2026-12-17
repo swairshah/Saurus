@@ -130,7 +130,7 @@
   {"name": "client.mode.exit_all", "keywords": "mode exit leave quit all key table escape"},
   {"name": "client.list.next", "keywords": "list row item next down move highlight select switcher palette vim j", "help": "Highlight the following item in the current list."},
   {"name": "client.list.previous", "keywords": "list row item previous up move highlight select switcher palette vim k", "help": "Highlight the preceding item in the current list."},
-  {"name": "client.key_hints.show", "keywords": "keys hints which key sequence prefix shortcuts bindings help cheat sheet", "help": "Display commands and their assigned key combinations."},
+  {"name": "client.key_hints.show", "keywords": "keys hints which key sequence prefix shortcuts bindings help cheat sheet", "help": "Show the next keys for the current sequence and wait for a choice."},
   {"name": "client.find.open", "keywords": "find search text scrollback highlight"},
   {"name": "client.find.next", "keywords": "find search next forward match"},
   {"name": "client.find.previous", "keywords": "find search previous back match"},

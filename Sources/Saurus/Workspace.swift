@@ -150,6 +150,7 @@ final class Workspace: ObservableObject {
     }
   }
   let activityCard = ListCardBounds()
+  let keyHintsCard = ListCardBounds()
   let sidebarPaletteButton = ListCardBounds()
   let toolbarPaletteButton = ListCardBounds()
   let toolbarActivityButton = ListCardBounds()
@@ -193,6 +194,9 @@ final class Workspace: ObservableObject {
   @Published var modes: [(String, Bool)] = []
   @Published var sequence = ShortcutSequence()
   @Published var explicitHints = false
+  var showsKeyHints: Bool {
+    !sequence.isEmpty && (explicitHints || enabled("terminal.keyboard.sequence_hints"))
+  }
   @Published var canvas = false {
     didSet { if canvas { endFind(restoreFocus: false) } }
   }
@@ -214,7 +218,6 @@ final class Workspace: ObservableObject {
   private var initial = true
   private var offerOnboarding = false
   private var monitor: Any?
-  private var pendingSequence: DispatchWorkItem?
   var forwardedPresses = [UInt16: ForwardedPress]()
   var nonRepeatingPresses = Set<UInt16>()
   private var retries = [String: Int]()
@@ -372,7 +375,15 @@ final class Workspace: ObservableObject {
       guard event.window == self.window else { return event }
       self.tabTooltip.dismiss()
       if self.pendingClose != nil && event.type != .keyDown && event.type != .keyUp { return event }
+      if event.type != .keyDown && event.type != .keyUp && self.showsKeyHints
+        && self.keyHintsCard.contains(event)
+      {
+        // Scrolling a long list of hints must not swipe the sidebar or
+        // dismiss an underlying palette when a scroll bar is clicked.
+        return event
+      }
       if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+        self.endSequence()
         self.dismissListIfOutside(event)
         return self.handleTitlebarClick(event) ? nil : event
       }
@@ -1027,18 +1038,8 @@ final class Workspace: ObservableObject {
     }
   }
   func endSequence() {
-    pendingSequence?.cancel()
-    pendingSequence = nil
     if !sequence.isEmpty { sequence = ShortcutSequence() }
     if explicitHints { explicitHints = false }
-  }
-  func performSequence(_ keys: ShortcutSequence, hints: Bool = false) {
-    pendingSequence?.cancel()
-    sequence = keys
-    explicitHints = hints
-    let end = DispatchWorkItem { [weak self] in self?.endSequence() }
-    pendingSequence = end
-    DispatchQueue.main.asyncAfter(deadline: .now() + (hints ? 8 : 1.5), execute: end)
   }
 }
 extension Host {

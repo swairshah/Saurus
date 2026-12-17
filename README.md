@@ -427,7 +427,9 @@ rex.bind("resize/right", "pane.resize", {direction="right", amount=3})
 rex.bind("resize/left", "pane.resize", {direction="left", amount=3})
 ```
 
-Press Control-K, then H to see the choices, or R to resize with the arrow keys. Escape cancels a sequence or exits the current mode. A mode can bind Escape explicitly. Use `once=true` in the enter action to leave after one shortcut. Nonexclusive modes check the next mode down before using the normal shortcuts. To block one key inside a mode, use `rex.unbind("resize/left")`.
+Press Control-K, then H to see the choices. The panel waits while you read or scroll. Press N for the next tab or R to resize with the arrow keys. You can turn off automatic hints under **Settings → Terminal → Keyboard** and still request them with H. To add the same help key to a ⌘P sequence, use `rex.bind("cmd+p>h", "client.key_hints.show")` if H is free.
+
+Escape cancels a sequence or exits the current mode. Clicking outside the hints or changing panes or windows also cancels a pending sequence. A mode can bind Escape explicitly. Use `once=true` in the enter action to leave after one shortcut. Nonexclusive modes check the next mode down before using the normal shortcuts. To block one key inside a mode, use `rex.unbind("resize/left")`.
 
 To use **J** and **K** to move the highlight in a list, add these bindings to your local Lua config. Each mode is active only while its list is open. You can still type both letters in the terminal, rename fields and other prompts.
 

@@ -4,7 +4,9 @@ struct ShortcutOverlay: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     Group {
-      if let message = ws.notice.nonempty ?? ws.local.configError.nonempty {
+      if ws.showsKeyHints {
+        hints
+      } else if let message = ws.notice.nonempty ?? ws.local.configError.nonempty {
         if let link = ws.noticeLink {
           HStack(spacing: 12) {
             Text(message).lineLimit(1).truncationMode(.middle)
@@ -20,59 +22,76 @@ struct ShortcutOverlay: View {
         } else {
           badge(message)
         }
-      } else if !ws.sequence.isEmpty
-        && (ws.explicitHints || ws.enabled("terminal.keyboard.sequence_hints"))
-      {
-        let options = ws.shortcuts.hints(
-          in: ws.sequence,
-          actions: ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
-            local, _ in local
-          })
-        VStack(alignment: .leading, spacing: 8) {
-          HStack(spacing: 5) {
-            if !ws.sequence.mode.isEmpty { Text(ws.sequence.mode).foregroundStyle(.secondary) }
-            ForEach(ws.sequence.keys.indices, id: \.self) { i in keycap(ws.sequence.keys[i]) }
-            Spacer(minLength: 18)
-            Text("Esc to cancel").foregroundStyle(.secondary).font(.system(size: 11))
-          }
-          if !options.isEmpty {
-            Divider()
-            let limit = min(
-              options.count,
-              max(4, Int(((ws.window?.contentView?.bounds.height ?? 440) - 128) / 28)))
-            ForEach(0..<limit, id: \.self) { index in
-              let (key, title) = options[index]
-              HStack(spacing: 16) {
-                Text(title).lineLimit(1)
-                Spacer(minLength: 0)
-                keycap(key)
-              }
-            }
-            if options.count > limit {
-              Text("+\(options.count-limit) more").foregroundStyle(.secondary)
-            }
-          }
-        }
-        .font(.system(size: 12, weight: .medium))
-        .padding(12)
-        .frame(width: 260)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
-            .primary.opacity(0.12))
-        )
-        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
       } else if let mode = ws.modes.last?.0 {
         badge(mode)
       }
     }.padding(16)
   }
+  var choices: [(String, String)] {
+    ws.shortcuts.hints(
+      in: ws.sequence,
+      actions: ws.local.config.object("actions").merging(ws.host.config.object("block_actions")) {
+        local, _ in local
+      })
+  }
+
+  private var hints: some View {
+    let options = choices
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 5) {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 5) {
+            if !ws.sequence.mode.isEmpty { Text(ws.sequence.mode).foregroundStyle(.secondary) }
+            ForEach(ws.sequence.keys.indices, id: \.self) { i in keycap(ws.sequence.keys[i]) }
+          }.fixedSize()
+          Text(pretty(ws.sequence.chord)).lineLimit(1).truncationMode(.head)
+        }
+        Spacer(minLength: 4)
+        Text("Esc to cancel").foregroundStyle(.secondary).font(.system(size: 11)).fixedSize()
+      }
+      if !options.isEmpty {
+        Divider()
+        // Use the space offered by the actual window, including small
+        // Quick Terminals. Keep the prefix visible as the list scrolls.
+        ViewThatFits(in: .vertical) {
+          rows(options).fixedSize(horizontal: false, vertical: true)
+          ScrollView(.vertical) { rows(options).padding(.trailing, 10) }
+            .scrollIndicatorsFlash(onAppear: true)
+            .focusable(false)
+            .id(ws.sequence)
+        }
+      }
+    }
+    .font(.system(size: 12, weight: .medium))
+    .padding(12)
+    .frame(width: 260)
+    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.12))
+    )
+    .background(ListCardAnchor(card: ws.keyHintsCard).allowsHitTesting(false))
+    .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+  }
+
+  private func rows(_ options: [(String, String)]) -> some View {
+    VStack(spacing: 8) {
+      ForEach(options.indices, id: \.self) { index in
+        let (key, title) = options[index]
+        HStack(spacing: 12) {
+          Text(title).lineLimit(1).help(title)
+          Spacer(minLength: 0)
+          keycap(key).layoutPriority(1)
+        }
+      }
+    }
+  }
+
   func badge(_ message: String) -> some View {
     Text(message).font(.system(size: 12, weight: .medium)).padding(10)
       .background(.regularMaterial, in: Capsule())
   }
   func keycap(_ key: String) -> some View {
-    Text(pretty(key)).font(.system(size: 12, weight: .medium, design: .rounded))
+    Text(pretty(key)).font(.system(size: 12, weight: .medium, design: .rounded)).lineLimit(1)
       .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 19)
       .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
   }

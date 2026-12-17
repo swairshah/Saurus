@@ -162,7 +162,7 @@ extension Workspace {
         if lines != 0 { _ = surface?.performBindingAction("scroll_page_lines:\(lines)") }
       }
     case "client.key_hints.show":
-      if !sequence.isEmpty { performSequence(sequence, hints: true) }
+      if !sequence.isEmpty { explicitHints = true }
     case "client.sidebar.activity.by_session", "client.sidebar.activity.by_priority":
       showActivity(priority: name.hasSuffix("priority"))
     case "client.toolbar.reveal", "client.pane_header.reveal":

@@ -168,10 +168,18 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(ws.copyBuffer == nil)
   try press("k", 40, .control)
   #expect(ws.sequence.keys == ["ctrl+[KeyK]"])
+  // Allow enough time to read the available choices, then explicitly
+  // request help with automatic hints off. Neither pause can consume a key.
+  try await Task.sleep(for: .milliseconds(1750))
+  #expect(ws.sequence.keys == ["ctrl+[KeyK]"])
   let hints = ws.shortcuts.hints(in: ws.sequence, actions: [:])
   #expect(hints.map { $0.0 } == ["b", "g", "n", "p"])
+  ws.prefs["terminal.keyboard.sequence_hints"] = "false"
+  #expect(!ws.showsKeyHints)
   try press("h", 4)
-  #expect(ws.explicitHints && ws.palette == nil)
+  #expect(ws.showsKeyHints && ws.explicitHints && ws.palette == nil)
+  try await Task.sleep(for: .milliseconds(8250))
+  try #require(ws.showsKeyHints && ws.sequence.keys == ["ctrl+[KeyK]"])
   try press("b", 11)
   #expect(ws.sequence.isEmpty && !ws.explicitHints)
   try await waitFor("callback") { ws.block?.label == "Sequence received" }
@@ -256,6 +264,122 @@ private func bind(_ keys: [String], _ action: String, mode: String = "", remove:
   #expect(ws.sequence.keys == ["cmd+p"])
   try press("e", 14)
   #expect(ws.sidebar && ws.sequence.isEmpty)
+}
+
+@Test @MainActor func keyHintNavigation() throws {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = ["terminal.keyboard.sequence_hints": "false"]
+  ws.horizontal = false
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  ws.local.config = [
+    "key_steps": [
+      bind(["b", "h"], "client.key_hints.show", mode: "tools"),
+      bind(["b", "g", "g"], "client.sidebar.toggle", mode: "tools"),
+    ]
+  ]
+  ws.modes = [("tools", true)]
+  func press(_ text: String, _ code: UInt16, repeatKey: Bool = false) throws {
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 2, windowNumber: 0,
+      context: nil, characters: text, charactersIgnoringModifiers: text,
+      isARepeat: repeatKey, keyCode: code))
+    #expect(ws.handle(event))
+  }
+  let original = ws.sidebar
+  try press("b", 11)
+  #expect(!ws.showsKeyHints && ws.sequence.qualified == "tools/b")
+  try press("h", 4)
+  try press("h", 4, repeatKey: true)
+  #expect(ws.showsKeyHints && ws.sequence.qualified == "tools/b")
+  try press("g", 5)
+  #expect(ws.showsKeyHints && ws.sequence.qualified == "tools/b>g")
+  try press("\u{1b}", 53)
+  #expect(!ws.showsKeyHints && ws.sequence.isEmpty && ws.modes.count == 1)
+  try press("b", 11)
+  #expect(!ws.showsKeyHints)
+  ws.perform("client.key_hints.show")
+  #expect(ws.showsKeyHints)
+  try press("g", 5)
+  try press("g", 5)
+  #expect(ws.modes.isEmpty && ws.sequence.isEmpty && !ws.explicitHints)
+  #expect(ws.sidebar != original)
+}
+
+extension WorkspaceInteractionTests {
+  @Test @MainActor func scrollThroughKeyHints() async throws {
+    _ = NSApplication.shared
+    let ws = Workspace()
+    ws.shortcutOverrides = [:]
+    ws.shortcutEdits = []
+    ws.prefs = ["terminal.keyboard.sequence_hints": "true"]
+    let keys = Array("abcdefghijklmnopqrstuvwxyz").map(String.init)
+    let actions = Dictionary(uniqueKeysWithValues: keys.map { ("tool." + $0, ["title": "Open " + $0.uppercased()]) })
+    ws.local.config = [
+      "key_steps": keys.map { bind(["cmd+p", $0], "tool." + $0) },
+      "actions": actions,
+    ]
+    ws.notice = "Previous command"
+    ws.sequence = ShortcutSequence(keys: ["cmd+p"])
+    let frame = CGRect(x: 0, y: 0, width: 300, height: 155)
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    let view = NSHostingView(rootView: ShortcutOverlay(ws: ws)
+      .frame(width: frame.width, height: frame.height)
+      .background(Color(nsColor: .windowBackgroundColor)))
+    ws.window = window
+    ws.installEventMonitor()
+    window.contentView = view
+    window.alphaValue = 0
+    window.isExcludedFromWindowsMenu = true
+    window.orderBack(nil)
+    defer {
+      ws.stop()
+      window.orderOut(nil)
+    }
+    func scroller(_ view: NSView) -> NSScrollView? {
+      if let scroll = view as? NSScrollView { return scroll }
+      return view.subviews.compactMap(scroller).first
+    }
+    try await Task.sleep(for: .milliseconds(180))
+    view.layoutSubtreeIfNeeded()
+    let card = try #require(ws.keyHintsCard.view)
+    #expect(card.convert(card.bounds, to: nil).minX == 20)
+    #expect(card.bounds.height <= frame.height - 32)
+    let scroll = try #require(scroller(view))
+    let document = try #require(scroll.documentView)
+    #expect(document.bounds.height >= CGFloat(keys.count * 19))
+    #expect(scroll.documentVisibleRect.minY == 0)
+    scroll.contentView.scroll(to: CGPoint(
+      x: 0, y: document.bounds.height - scroll.documentVisibleRect.height))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(abs(scroll.documentVisibleRect.maxY - document.bounds.maxY) < 1)
+    #expect(ws.showsKeyHints)
+    if let file = ProcessInfo.processInfo.environment["SAURUS_SHORTCUT_RENDER"] {
+      let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: image)
+      try image.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: file + ".last.png"))
+    }
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: x, y: 64), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+    #expect(ws.keyHintsCard.contains(try mouse(.leftMouseDown, 140)))
+    for x: CGFloat in [110, 12] {
+      let click = try mouse(.leftMouseDown, x)
+      #expect(ws.keyHintsCard.contains(click) == (x == 110))
+      #expect(click.window === window && ws.window === window)
+      NSApp.sendEvent(click)
+      NSApp.sendEvent(try mouse(.leftMouseUp, x))
+      try await Task.sleep(for: .milliseconds(70))
+      #expect(ws.showsKeyHints == (x == 110))
+    }
+    #expect(ws.sequence.isEmpty && !ws.showsKeyHints)
+  }
 }
 
 @Test @MainActor func keyHintAppearance() throws {

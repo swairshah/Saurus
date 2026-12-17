@@ -340,7 +340,8 @@ struct RootView: View {
       {
         ShortcutOverlay(ws: ws)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ws.noticeAlignment)
-          .allowsHitTesting(ws.noticeLink != nil)
+          .allowsHitTesting(ws.showsKeyHints || ws.noticeLink != nil)
+          .zIndex(ws.showsKeyHints ? 6 : 0)
       }
     }
     .frame(minWidth: ws.isQuick ? 300 : 650, minHeight: ws.isQuick ? 155 : 390)
@@ -360,6 +361,11 @@ struct RootView: View {
       if let center { WorkspaceChrome.alignTabControls(in: window, center: center) }
     }
     .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
+    .onChange(of: ws.block?.id) { _, _ in ws.endSequence() }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
+      notification in
+      if let window = notification.object as? NSWindow, window === ws.window { ws.endSequence() }
+    }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
       notification in
       guard let window = notification.object as? NSWindow, window === ws.window else { return }
