@@ -1,0 +1,986 @@
+# Every end-to-end check in scripts/, and how to run it. Read by scripts/verify.py:
+#
+#     python3 scripts/verify.py --list
+#     python3 scripts/verify.py --tier fast
+#     python3 scripts/verify.py --only check_keymap
+#
+# verify.py refuses to run when a scripts/check_* file is missing from this file,
+# or when this file names a script that does not exist.
+#
+# Tiers, by what the check needs beyond the built dist/saurus:
+#
+#   fast      nothing else. Must pass on a machine without Rex.
+#   rex       the Rex CLI (REX_CLI, default inside /Applications/Rex.app).
+#   desktop   a logged-in GUI session: launches disposable app copies or runs
+#             `swift test --skip-build --filter ...`, so scripts/build.sh and
+#             scripts/test.sh must have run first. Most also need Rex.
+#   capture   desktop, plus Screen Recording permission for the terminal.
+#   linux-vm  boots a Linux guest with Virtualization.framework.
+#
+# A check was placed by reading what it imports and launches. Where that was
+# unclear it has the more demanding tier.
+#
+# Keys:
+#
+#   script       file in scripts/. Other scenario scripts may be listed too.
+#   name         defaults to the script name without its extension. Give one
+#                when a script appears twice with different arguments.
+#   tier         see above.
+#   timeout      seconds. The whole process group is killed on expiry.
+#   runner       "python" (default), "bash", "exec" (run the file itself) or
+#                "uv" (uv run --script, for inline dependencies).
+#   args, env    how to invoke it. env entries are "NAME=value". "{root}"
+#                expands to the repository root.
+#   setup        named [setup.*] steps to run once beforehand.
+#   requires     programs on PATH, or absolute paths, without which it is skipped.
+#   modules      Python modules it imports. Missing ones skip it, unless
+#                uv_fallback = true, which reruns it through uv run --script.
+#   needs_rex    false for a desktop or capture check that runs without Rex.
+#   release      true if scripts/release.sh runs it (verify.py --release).
+#   manual       reason it is never selected by --tier; run it with --only.
+#   also         other documented arguments. Informational: not run.
+#   note         free text.
+#
+# Values use the subset of TOML that is also JSON (strings, integers, booleans
+# and single-line arrays of strings), so verify.py can read this file on
+# Python 3.10, which has no tomllib.
+#
+# Timeouts: fast and rex checks use about six times a measured run on an
+# Apple Silicon laptop, rounded up to a minute. Desktop, capture and manual
+# timeouts are estimates. They were not measured.
+
+[setup.portable-cli]
+# A CGO-free CLI, which three input checks and one mouse check compare with dist/saurus.
+command = ["go", "build", "-o", "../.build/portable-cli", "."]
+cwd = "server"
+env = ["CGO_ENABLED=0"]
+
+# ---------------------------------------------------------------------------
+# The release suite, in the order scripts/release.sh has always run it.
+# ---------------------------------------------------------------------------
+
+[[check]]
+script = "check_cli.sh"
+tier = "fast"
+timeout = 120
+runner = "exec"
+requires = ["jq"]
+release = true
+
+[[check]]
+script = "check_completion.sh"
+tier = "fast"
+timeout = 60
+runner = "bash"
+release = true
+
+[[check]]
+script = "check_server.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_plugins.py"
+tier = "desktop"
+timeout = 900
+env = ["SAURUS_TEST_DESKTOP_PLUGINS=1"]
+requires = ["go"]
+needs_rex = false
+release = true
+note = "Rex is an optional second client. The variable adds a swift test --filter pass."
+
+[[check]]
+script = "check_prompts.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_keymap.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_terminal_actions.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_bootstrap.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_routes.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_diagnostics.py"
+tier = "fast"
+timeout = 60
+release = true
+
+[[check]]
+script = "check_ssh.py"
+tier = "desktop"
+timeout = 1200
+runner = "uv"
+env = ["SAURUS_TEST_DESKTOP_PASTE=1"]
+needs_rex = false
+release = true
+note = "uv installs asyncssh on first use. Without the variable it needs no desktop: uv run --script scripts/check_ssh.py"
+
+[[check]]
+script = "interop.sh"
+tier = "rex"
+timeout = 120
+runner = "exec"
+requires = ["jq"]
+release = true
+
+[[check]]
+script = "check_catalog.py"
+tier = "rex"
+timeout = 120
+release = true
+note = "release.sh used to reach this through scripts/coverage.sh, which only execs it."
+
+[[check]]
+script = "compare.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_keymap_cli.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_split_cli.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_canvas.py"
+tier = "rex"
+timeout = 120
+release = true
+also = ["--native"]
+note = "--native adds a swift test --filter pass (desktop tier)."
+
+[[check]]
+script = "check_onboarding.py"
+tier = "desktop"
+timeout = 900
+release = true
+also = ["--reference"]
+
+[[check]]
+script = "check_undo.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_concurrent.py"
+tier = "fast"
+timeout = 60
+release = true
+note = "Runs the Rex half only when Rex is installed."
+
+[[check]]
+script = "check_capture.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_history.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_audio.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_tabs.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_last_tab.py"
+tier = "desktop"
+timeout = 900
+release = true
+also = ["--reference", "--rex-server OLD_REX"]
+
+[[check]]
+script = "check_reopen_input.py"
+tier = "desktop"
+timeout = 900
+release = true
+also = ["--reference", "--reference --rex-server OLD_REX", "--reference --trials 5"]
+
+[[check]]
+script = "check_reconnect.py"
+tier = "desktop"
+timeout = 900
+release = true
+note = "release.sh used to run this twice with identical arguments."
+
+[[check]]
+script = "check_terminal_launch.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_terminal_stream.py"
+tier = "rex"
+timeout = 120
+modules = ["websocket"]
+uv_fallback = true
+release = true
+
+[[check]]
+script = "check_activity.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_titles.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_floating.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_program_icons.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_reorder.py"
+tier = "desktop"
+timeout = 1200
+release = true
+
+[[check]]
+script = "check_swift_run.py"
+tier = "desktop"
+timeout = 900
+needs_rex = false
+release = true
+
+[[check]]
+script = "check_desktop_keys.py"
+tier = "desktop"
+timeout = 1200
+release = true
+
+[[check]]
+script = "check_shortcut_export.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_copy.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_mac_actions.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_rex_desktop.py"
+tier = "desktop"
+timeout = 1200
+release = true
+also = ["--reference"]
+
+[[check]]
+script = "check_theme_palette.py"
+tier = "desktop"
+timeout = 900
+args = ["--cross"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+release = true
+note = "release.sh ran this only when Rex.app itself is installed."
+
+[[check]]
+script = "check_image_paste.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_paths.py"
+tier = "rex"
+timeout = 120
+release = true
+also = ["--desktop"]
+note = "--desktop adds a swift test --filter pass (desktop tier)."
+
+[[check]]
+script = "check_shell_drops.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_previews.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_identity.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_client_cli.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_tailscale.py"
+tier = "rex"
+timeout = 120
+requires = ["go"]
+release = true
+
+[[check]]
+script = "check_hosts.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_home.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_desktop_hosts.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_forward_recovery.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_agent_forward.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_forward_targets.py"
+tier = "desktop"
+timeout = 900
+env = ["SAURUS_TEST_DESKTOP_FORWARD=1"]
+release = true
+
+[[check]]
+script = "check_responses.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_agents.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_terminfo.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_open.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_lua.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_lua_config.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_lua_blocks.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_lua_methods.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_events.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_reports.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_mouse_reports.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_port_events.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_lua_plugins.py"
+tier = "rex"
+timeout = 120
+release = true
+also = ["--mac"]
+note = "--mac adds a swift test --filter pass (desktop tier)."
+
+[[check]]
+script = "check_do.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_action_queue.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_resume.py"
+tier = "rex"
+timeout = 180
+release = true
+
+[[check]]
+script = "check_config_reload.py"
+tier = "desktop"
+timeout = 900
+release = true
+
+[[check]]
+script = "check_jobs.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_job_callbacks.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_resources.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_terminal_modes.py"
+tier = "rex"
+timeout = 120
+env = ["SAURUS_PORTABLE={root}/.build/portable-cli"]
+setup = ["portable-cli"]
+release = true
+
+[[check]]
+script = "check_input.py"
+tier = "rex"
+timeout = 240
+env = ["SAURUS_PORTABLE={root}/.build/portable-cli"]
+setup = ["portable-cli"]
+release = true
+also = ["SAURUS_LEGACY_REX=OLD_REX"]
+
+[[check]]
+script = "check_send_key.py"
+tier = "rex"
+timeout = 120
+env = ["SAURUS_PORTABLE={root}/.build/portable-cli"]
+setup = ["portable-cli"]
+release = true
+
+[[check]]
+script = "check_mouse_desktop.py"
+tier = "desktop"
+timeout = 900
+env = ["SAURUS_PORTABLE={root}/.build/portable-cli"]
+setup = ["portable-cli"]
+release = true
+
+[[check]]
+script = "reverse.py"
+tier = "rex"
+timeout = 120
+release = true
+
+[[check]]
+script = "check_remote_latency.py"
+tier = "desktop"
+timeout = 2400
+release = true
+
+[[check]]
+script = "check_cold_input.py"
+tier = "desktop"
+timeout = 1800
+args = ["--packaged", "--native"]
+release = true
+also = ["--packaged --reference --native", "--redraw --reference"]
+
+[[check]]
+script = "check_editor_replay.py"
+tier = "rex"
+timeout = 120
+requires = ["vim"]
+release = true
+
+[[check]]
+script = "check_session_traffic.py"
+tier = "desktop"
+timeout = 1800
+args = ["--large"]
+release = true
+also = ["--large --reference", "--reference"]
+
+# ---------------------------------------------------------------------------
+# Checks that no script ran before this file existed. Arguments come from
+# docs/ where a command is documented there, otherwise the script runs bare.
+# ---------------------------------------------------------------------------
+
+[[check]]
+script = "check_plugins.py"
+name = "check_plugins:hermetic"
+tier = "fast"
+timeout = 60
+requires = ["go"]
+note = "The documented plain run: no swift test pass."
+
+[[check]]
+script = "check_shell_hooks.py"
+tier = "fast"
+timeout = 60
+
+[[check]]
+script = "check_byte_resume.py"
+tier = "rex"
+timeout = 120
+modules = ["websocket"]
+
+[[check]]
+script = "check_desktop_presence.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_desktop_updates.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_host_ports.py"
+tier = "rex"
+timeout = 120
+requires = ["go"]
+
+[[check]]
+script = "check_layout_requests.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_lua_events.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_lua_invoke.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_lua_layout.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_lua_modules.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_remote_directory.py"
+tier = "rex"
+timeout = 120
+also = ["--baseline"]
+
+[[check]]
+script = "check_remote_undo.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_service_blocks.py"
+tier = "rex"
+timeout = 120
+requires = ["go"]
+note = "SAURUS_TEST_DESKTOP_SERVICES=1 adds a swift test --filter pass (desktop tier)."
+
+[[check]]
+script = "check_service_data.py"
+tier = "rex"
+timeout = 120
+requires = ["go"]
+modules = ["websocket"]
+uv_fallback = true
+
+[[check]]
+script = "check_shared_grid.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_targets.py"
+tier = "rex"
+timeout = 120
+
+[[check]]
+script = "check_action_context.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_antigravity.py"
+tier = "desktop"
+timeout = 900
+args = ["--desktop"]
+needs_rex = false
+
+[[check]]
+script = "check_automation.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_bash_reflow.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_desktop_send_key.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_font_settings.py"
+tier = "desktop"
+timeout = 900
+args = ["--cross"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_local_server.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_new_window.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_pane_geometry.py"
+tier = "desktop"
+timeout = 900
+args = ["--reference"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_pane_navigation.py"
+tier = "desktop"
+timeout = 900
+args = ["--mac"]
+
+[[check]]
+script = "check_prompt_navigation.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_redraw_echo.py"
+tier = "desktop"
+timeout = 900
+args = ["--packaged"]
+also = ["-c debug"]
+
+[[check]]
+script = "check_remote_history.py"
+tier = "desktop"
+timeout = 1800
+also = ["--desktop", "--desktop --rtt-ms 120", "--local-view --repeat 3"]
+
+[[check]]
+script = "check_remote_launch.py"
+tier = "desktop"
+timeout = 1800
+args = ["--packaged"]
+also = ["--packaged --native"]
+
+[[check]]
+script = "check_remote_startup.py"
+tier = "desktop"
+timeout = 1800
+also = ["--large --packaged"]
+
+[[check]]
+script = "check_remote_tab_close.py"
+tier = "desktop"
+timeout = 900
+args = ["--reference"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_remote_tab_moves.py"
+tier = "desktop"
+timeout = 900
+also = ["--large"]
+
+[[check]]
+script = "check_rexd_background.py"
+tier = "desktop"
+timeout = 900
+args = ["--desktop"]
+needs_rex = false
+
+[[check]]
+script = "check_scrollbars.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_session_links.py"
+tier = "desktop"
+timeout = 900
+also = ["--reference"]
+
+[[check]]
+script = "check_session_selection.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_shared_handoff.py"
+tier = "desktop"
+timeout = 900
+args = ["--desktop"]
+
+[[check]]
+script = "check_sidebar_header.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_signin.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_split_balance.py"
+tier = "desktop"
+timeout = 900
+args = ["--reference"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_tab_handoff.py"
+tier = "desktop"
+timeout = 900
+
+[[check]]
+script = "check_terminal_settings.py"
+tier = "desktop"
+timeout = 900
+args = ["--cross"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_control_notice.py"
+tier = "capture"
+timeout = 900
+
+[[check]]
+script = "check_inactive_panes.py"
+tier = "capture"
+timeout = 900
+
+[[check]]
+script = "check_palette_shortcuts.py"
+tier = "capture"
+timeout = 900
+
+[[check]]
+script = "check_pane_padding.py"
+tier = "capture"
+timeout = 900
+
+[[check]]
+script = "check_sidebar_reflow.py"
+tier = "capture"
+timeout = 900
+args = ["--cross"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+note = "Reads window frames only; placed here because it was not run to confirm it needs no capture."
+
+[[check]]
+script = "check_tab_geometry.py"
+tier = "capture"
+timeout = 900
+
+[[check]]
+script = "check_title_geometry.py"
+tier = "capture"
+timeout = 900
+also = ["--mode dark"]
+
+[[check]]
+script = "check_toolbar_layout.py"
+tier = "capture"
+timeout = 900
+args = ["--cross"]
+requires = ["/Applications/Rex.app/Contents/MacOS/Rex"]
+
+[[check]]
+script = "check_agent_context.py"
+tier = "rex"
+timeout = 300
+manual = "drives installed third-party agent CLIs (claude, codex); run it deliberately with --only"
+also = ["--agent claude", "--agent codex"]
+
+[[check]]
+script = "check_agent_resume.py"
+tier = "rex"
+timeout = 1200
+manual = "drives installed third-party agent CLIs (claude, codex, pi); run it deliberately with --only"
+also = ["--compare", "--agent NAME"]
+
+[[check]]
+script = "check_live_pi.py"
+tier = "rex"
+timeout = 300
+manual = "drives installed third-party agent CLIs (pi, node); run it deliberately with --only"
+
+[[check]]
+script = "check_shared_skill.py"
+tier = "rex"
+timeout = 300
+manual = "drives installed third-party agent CLIs (pi, opencode); run it deliberately with --only"
+
+[[check]]
+script = "check_claude_review.py"
+tier = "desktop"
+timeout = 900
+manual = "needs the path of a trusted rex-stack checkout as its argument; also drives Claude Code"
+also = ["/path/to/rex-stack", "/path/to/rex-stack --desktop"]
+
+[[check]]
+script = "check_remote_stack.py"
+tier = "desktop"
+timeout = 900
+manual = "needs the path of a trusted rex-stack checkout as its argument"
+also = ["/path/to/rex-stack"]
+
+[[check]]
+script = "check_rexd.py"
+tier = "desktop"
+timeout = 900
+manual = "needs the path of a trusted rex-stack checkout as its argument"
+also = ["/path/to/rex-stack"]
+
+[[check]]
+script = "check_rexd_upstream.py"
+tier = "rex"
+timeout = 300
+manual = "needs the path of a trusted rexd checkout as its argument"
+also = ["/path/to/rexd"]
+
+[[check]]
+script = "check_rexstack_events.py"
+tier = "rex"
+timeout = 300
+manual = "needs the path of a trusted built rex-stack checkout as its argument"
+also = ["/path/to/built/rex-stack"]
+
+[[check]]
+script = "check_forwards.py"
+tier = "rex"
+timeout = 300
+manual = "a step of interop.sh, reverse.py and check_ssh.py; needs their running lab server in SAURUS_SOCKET"
+
+[[check]]
+script = "check_linux.sh"
+tier = "linux-vm"
+timeout = 3600
+runner = "exec"
+manual = "run by SAURUS_TEST_LINUX=1 scripts/linux.sh, which builds the binaries it boots"
