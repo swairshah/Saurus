@@ -207,7 +207,11 @@ Under **Titles**, enable **Prefer generated titles** to replace shell titles wit
 
 In **Settings → Terminal → Typography**, click **Choose…** to search monospaced fonts or all installed families. If the selected face has a variable weight axis, type a weight or use the stepper. Right-click the weight control to restore the face’s default. Saurus remembers the weight separately for each face. Fixed faces show their weight as a read-only value. Changing families from the picker or through Lua selects the new family’s default style.
 
-In **Settings → Terminal** choose a cursor style, blink speed, thickness, rounded corners, smooth movement and cursor trail. Click after the prompt to move the preview cursor. Turn on **Cursor shaders** to choose a trail and try it in the second preview. Switching effects off keeps your selection.
+New profiles use Menlo at 12 pt with a block cursor and smooth terminal resizing. Saurus keeps your saved font, size, cursor style and resizing preference. The font stepper moves by 0.5 pt. You can enter fractional sizes from 8 to 64 pt and adjust line height from −25% to 100%.
+
+Under **Cursor**, click after the prompt to move the preview cursor. **Adjust thickness** moves in 0.25 px steps from 0.5 to 3 px. Choose **Custom** under **Blink speed** to enter an interval from 0 to 2,000 ms. The stepper moves by 50 ms. Zero keeps the cursor steady.
+
+Choose a trail under **Cursor shader**, then click either line in the editor preview. **Off** hides the trail and remembers your selection. For shortcuts and Lua, `client.setting.terminal.cursor.shader` selects an effect and `client.setting.terminal.cursor.shaders` turns it on or off.
 
 Programs can request a steady cursor or change its color. **Force style** locks the shape while letting the program control blinking and color. Set **Blink speed** to **Off** for a steady cursor everywhere. An exited process leaves its final output visible with no cursor.
 
@@ -798,6 +802,8 @@ python3 scripts/reverse.py
 Run `python3 scripts/check_rex_desktop.py` to check the packaged Saurus app against both servers. Add `--reference` to also launch separate hidden instances of the installed Rex app. The test uses disposable local sockets and checks which terminal receives each key after switches, renames, splits and a close from another client.
 
 With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to compare all 41 built-in themes across both Mac apps and both servers. This launches temporary copies with separate preferences. A program inside each terminal queries all 256 palette entries plus the foreground, background and cursor colors.
+
+Run `python3 scripts/check_terminal_settings.py --cross` to compare cursor and typography actions in temporary Rex and Saurus profiles. It checks saved values and the cell dimensions each Mac app reports to both servers.
 
 The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. By default, local builds use ad hoc signing and are unnotarized.
 
