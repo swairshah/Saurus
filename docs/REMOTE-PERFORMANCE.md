@@ -2,6 +2,23 @@
 
 We ran Saurus on a Mac against Rex Server from Rex build 2435. Unless noted otherwise, a local relay added 60 ms of delay in each direction. The comparison measures changes in Saurus. Actual display time, bandwidth limits, loss, tailnet routing and the Rex Mac app are outside these measurements.
 
+## Updating a busy sidebar
+
+[The update comparison](../scripts/check_desktop_updates.py) opens 24 sessions, subscribes two readers to the same server and renames one pane at a time in different sessions. The first reader receives complete snapshots. The second receives changed rows and references to the remaining sessions. After each of 20 changes, the test compares session order, layout, pane metadata and Lua configuration. A third reader joins at the end with no cached state.
+
+| Server | Full JSON bytes | Incremental JSON bytes | Reduction |
+| --- | ---: | ---: | ---: |
+| Saurus Server | 572,360 | 52,132 | 91% |
+| Rex Server, Mac build 2440 | 526,190 | 48,317 | 91% |
+
+These counts use compact JSON after a warm-up edit on local sockets. On Saurus Server the smaller messages travel from the server to the Mac. On Rex Server, Saurus assembles the smaller messages in the helper on the Mac. The Rex network protocol stays the same. The counts exclude initial snapshots, framing, unrelated events and screen drawing.
+
+Every connection starts with complete data. A client can reference a session only from the previous update on the same subscription. Reordering keeps the new order, closing drops the old reference and Undo supplies a fresh row. Refresh Sessions requests a separate full view. It leaves the live subscription in place. An out-of-order change triggers a reconnect.
+
+### Output from another session
+
+During a [paced 512 KiB job](../scripts/check_session_traffic.py), Saurus Server sent 10,185 bytes to a Mac viewing another session before the change and 93 bytes afterward. Both active runs transferred more than 512 KiB. The 93-byte message tells the desktop that the hidden pane has unread output. The server keeps less than 8 KiB of changes per hidden pane and viewer. Larger bursts and intervening grid changes use a fresh screen on return. Sending input directly to a hidden pane re-enables short echoes for that viewer.
+
 ## Reopening a saved remote host
 
 The [packaged app test](../scripts/check_remote_startup.py) launched each build six times with its own Mac profile and 24 sessions on Rex Server build 2440. Each launch restored a different saved tab. The timer started when the relay accepted the remote control connection and stopped when an independent client observed an owner and nonzero cell dimensions on that tab. The test then sent one key, checked the shell's output, compared the attached session IDs with the server's list and counted one control connection and one display connection.
