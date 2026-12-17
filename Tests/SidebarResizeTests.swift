@@ -17,6 +17,25 @@ import Testing
   }
 }
 
+@Test func resizingWindowKeepsSidebarEdgeAndFitsAvailableScreen() {
+  let screen = CGRect(x: -1512, y: 65, width: 1512, height: 884)
+  let original = CGRect(x: -1305, y: 153, width: 1098, height: 707)
+  for right in [false, true] {
+    func resize(_ frame: CGRect, by change: CGFloat) -> CGRect {
+      SidebarWindowFrame(frame: frame, bounds: screen, minimumWidth: 650, right: right)
+        .resized(by: change)
+    }
+    let hidden = resize(original, by: -232)
+    #expect(hidden.width == 866)
+    #expect(hidden.minX == original.minX + (right ? 232 : 0))
+    #expect(resize(hidden, by: 232) == original)
+    #expect(resize(original, by: -480).width == 650)
+    let full = resize(original, by: 480)
+    #expect(full.minX == screen.minX && full.maxX == screen.maxX)
+    #expect(full.minY == original.minY && full.height == original.height)
+  }
+}
+
 extension WorkspaceInteractionTests {
   @Test @MainActor func resizeSidebarFromEitherSide() async throws {
     let ws = activityFixture()

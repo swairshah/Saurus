@@ -18,6 +18,34 @@ enum SidebarWidth {
   }
 }
 
+struct SidebarWindowFrame {
+  let frame: CGRect
+  let bounds: CGRect
+  let minimumWidth: CGFloat
+  let right: Bool
+
+  func resized(by change: CGFloat) -> CGRect {
+    let target = min(bounds.width, max(minimumWidth, frame.width + change))
+    // Hold the edge beside the sidebar fixed, moving the other edge.
+    let x = right ? frame.maxX - target : frame.minX
+    return CGRect(x: min(bounds.maxX - target, max(bounds.minX, x)), y: frame.minY,
+                  width: target, height: frame.height)
+  }
+}
+
+extension Workspace {
+  var paneMargin: CGFloat { compactPanes ? 0 : 8 }
+  var sidebarLayoutWidth: CGFloat { sidebar ? width : 0 }
+
+  var sidebarWindowFrame: SidebarWindowFrame? {
+    guard !enabled("interface.window.window_width"), let window,
+      !window.styleMask.contains(.fullScreen), let screen = window.screen
+    else { return nil }
+    return SidebarWindowFrame(frame: window.frame, bounds: screen.visibleFrame,
+                              minimumWidth: max(650, window.minSize.width), right: sidebarOnRight)
+  }
+}
+
 struct SlidingSidebar: View {
   @ObservedObject var ws: Workspace
   var save: (CGFloat) -> Void = SidebarWidth.save
@@ -27,8 +55,17 @@ struct SlidingSidebar: View {
     // actual width, letting the terminal reflow while the pointer moves.
     Sidebar(ws: ws)
       .frame(width: ws.width)
+      .background {
+        // When closing or peeking, the terminal already occupies this space.
+        // Keep tab labels legible until the reveal is fully clipped.
+        if !ws.sidebar { ws.compactPanes ? ws.background : ws.tabStrip }
+      }
       .frame(width: ws.sidebarExtent, alignment: ws.sidebarOnRight ? .trailing : .leading)
       .clipped()
+      // Animate the reveal inside a fixed slot. A terminal must receive only
+      // the final grid, even when the swipe pauses or reverses direction.
+      .animation(ws.layoutAnimation, value: ws.sidebar)
+      .frame(width: ws.sidebarLayoutWidth, alignment: ws.sidebarOnRight ? .trailing : .leading)
       .contentShape(Rectangle())
       .overlay(alignment: ws.sidebarOnRight ? .leading : .trailing) {
         if ws.sidebar && ws.sidebarPreview == nil {

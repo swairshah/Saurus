@@ -56,6 +56,11 @@ def desktop_copy(home, env, reference, reuse=False):
 
 
 def lab_window(home, name):
+    number, bounds = lab_window_frame(home, name)
+    return number, bounds[2:]
+
+
+def lab_window_frame(home, name):
     """Identify only the workspace in a fresh, hidden desktop copy."""
     import AppKit
     import Quartz
@@ -85,7 +90,7 @@ def lab_window(home, name):
     if number <= 0:
         raise RuntimeError("Missing lab window")
     bounds = window["kCGWindowBounds"]
-    return number, (int(bounds["Width"]), int(bounds["Height"]))
+    return number, tuple(int(bounds[k]) for k in ("X", "Y", "Width", "Height"))
 
 
 @contextmanager

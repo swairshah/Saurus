@@ -238,6 +238,7 @@ private final class SidebarScroll: NSEvent {
   event.delta = -21
   #expect(ws.handleSidebarGesture(event))
   if ws.layoutAnimation != nil { #expect(abs(ws.sidebarExtent - (ws.width - 21)) < 0.001) }
+  #expect(ws.sidebarLayoutWidth == ws.width)
   event.phases = .cancelled
   #expect(ws.handleSidebarGesture(event))
   #expect(ws.sidebar && ws.sidebarExtent == ws.width)
@@ -249,6 +250,7 @@ private final class SidebarScroll: NSEvent {
   event.delta = 17
   #expect(ws.handleSidebarGesture(event))
   if ws.layoutAnimation != nil { #expect(ws.sidebarExtent == 17) }
+  #expect(ws.sidebarLayoutWidth == 0)
   event.phases = .changed
   event.delta = 55
   #expect(ws.handleSidebarGesture(event))

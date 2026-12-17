@@ -270,7 +270,7 @@ struct RootView: View {
   }
   var body: some View {
     let menus = MenuSnapshot(ws)
-    let inset: CGFloat = ws.compactPanes ? 0 : 8
+    let inset = ws.paneMargin
     ZStack {
       ws.workspaceBackdrop
       HStack(spacing: 0) {
@@ -305,8 +305,8 @@ struct RootView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           if topBar && ws.bottomToolbar { TopBar(ws: ws) }
-        }.padding(.leading, ws.sidebarOnRight ? inset : max(0, inset - ws.sidebarExtent)).padding(
-          .trailing, ws.sidebarOnRight ? max(0, inset - ws.sidebarExtent) : inset
+        }.padding(.leading, ws.sidebarOnRight ? inset : max(0, inset - ws.sidebarLayoutWidth)).padding(
+          .trailing, ws.sidebarOnRight ? max(0, inset - ws.sidebarLayoutWidth) : inset
         ).padding(.bottom, topBar && ws.bottomToolbar ? 0 : inset).padding(
           .top, topBar && !ws.bottomToolbar ? 0 : ws.bottomToolbar ? 34 : inset
         )

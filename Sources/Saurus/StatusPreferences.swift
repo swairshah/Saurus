@@ -29,22 +29,14 @@ extension Workspace {
       resetSidebarPreview()
       return
     }
-    if !enabled("interface.window.window_width"), let window,
-      let bounds = window.screen?.visibleFrame, !window.styleMask.contains(.fullScreen)
-    {
-      var frame = window.frame
-      let delta =
-        max(
-          window.minSize.width, max(650, min(bounds.width, frame.width + (show ? width : -width))))
-        - frame.width
-      frame.size.width += delta
-      frame.origin.x = min(
-        bounds.maxX - frame.width, max(bounds.minX, frame.minX - (sidebarOnRight ? 0 : delta)))
-      window.setFrame(frame, display: true, animate: layoutAnimation != nil)
-    }
-    withAnimation(layoutAnimation) {
-      sidebarPreview = nil
-      sidebar = show
+    // A hidden sidebar gives up its slot but restores the outer pane margin.
+    // Update both in one layout pass to avoid reflowing a live terminal.
+    let resize = sidebarWindowFrame
+    sidebarPreview = nil
+    sidebar = show
+    if let resize {
+      let delta = (width - paneMargin) * (show ? 1 : -1)
+      window?.setFrame(resize.resized(by: delta), display: true)
     }
   }
   func statusOption(_ state: String, _ key: String) -> String {
