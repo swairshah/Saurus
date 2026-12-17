@@ -84,7 +84,8 @@ sys.stdout.flush()
 sys.stdin.readline()
 ' "$2"
 """, "fixture", sys.executable, "dense" if dense else "plain")
-        env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+        frame = lab.home / "copy.png"
+        env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()), SAURUS_COPY_FRAME=str(frame),
                    SAURUS_COPY_ADDRESS=address, SAURUS_COPY_DENSE="1" if dense else "0")
         result = subprocess.run(
             ["swift", "test", "--disable-xctest", "--skip-build", "--filter", "desktopCopyViewport"],
@@ -99,6 +100,7 @@ sys.stdin.readline()
             # Re-reading history from scratch at each jump would exceed
             # this even if all selected rows ultimately looked correct.
             assert control < (3072 if dense else 1280) * 1024, control
+        return frame.read_bytes()
 
 
 if __name__ == "__main__":
@@ -106,6 +108,11 @@ if __name__ == "__main__":
     parser.add_argument("--rex-server", default=REX)
     args = parser.parse_args()
     input_during_copy()
-    for server in (SAURUS, args.rex_server):
-        check(server)
-        check(server, dense=True)
+    previous = None
+    for dense in (False, True):
+        local = check(SAURUS, dense=dense)
+        remote = check(args.rex_server, dense=dense)
+        assert local == remote, "The rendered Copy Mode frames differ between servers."
+        assert local != previous, "Changing the colors had no effect on the rendered frame."
+        previous = local
+        print("Matching Copy Mode frames for", "dense" if dense else "normal", "history.")

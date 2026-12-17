@@ -394,6 +394,14 @@ private struct ScrollTestTabs: View {
   let ws = Workspace(helperURL: helper)
   ws.prefs = [:]
   ws.shortcutOverrides = [:]
+  // Give each disposable server the same grid. The header contains the
+  // temporary working directory and overlay scrollbars fade on a timer.
+  ws.headers = false
+  ws.scrollerStyle = .legacy
+  ws.size = 12
+  ws.font = "Menlo"
+  ws.dark = false
+  ws.dayTheme = "Buttercream Diner"
   ws.updateAppearance()
   let h = Host("copy", "Lab", try #require(env["SAURUS_COPY_ADDRESS"]))
   ws.hosts.append(h)
@@ -659,6 +667,17 @@ private struct ScrollTestTabs: View {
   print("Middle page in \(Int(elapsed * 1000)) ms")
   #expect(ws.copyBuffer?.selected == selected)
   #expect(ws.copyBuffer?.spans(middle + 1).first?.style.ink == .index(1))
+  if let path = env["SAURUS_COPY_FRAME"] {
+    // The style request publishes before SwiftUI redraws the overlay.
+    // Capture the mounted pane on the same Retina grid as the live text.
+    try await Task.sleep(for: .milliseconds(80))
+    content.layoutSubtreeIfNeeded()
+    content.displayIfNeeded()
+    let image = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+    content.cacheDisplay(in: content.bounds, to: image)
+    let data = try #require(image.representation(using: .png, properties: [:]))
+    try data.write(to: URL(fileURLWithPath: path))
+  }
   // Neither jump hits a decoded style page. The older server already
   // supplied both regions in the same snapshot as the previous reads.
   for row in [first + 7500, first + 15_750] {
