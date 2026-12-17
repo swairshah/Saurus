@@ -136,6 +136,15 @@ extension Workspace {
     } else {
       nonRepeatingPresses.remove(event.keyCode)
     }
+    // A candidate list owns its navigation, Return and Escape until the
+    // input method commits or cancels. A replacement character must also
+    // reach the terminal before any binding for its physical key can run.
+    if let client = (event.window ?? window)?.firstResponder as? NSTextInputClient,
+      client.hasMarkedText()
+        || (client is TerminalInputView && TerminalInputView.substitutedText(event) != nil)
+    {
+      return false
+    }
     let key = keyName(event)
     if key == "escape", let cancel = cancelSidebarDrag {
       cancel()

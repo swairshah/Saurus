@@ -366,9 +366,7 @@ final class Workspace: ObservableObject {
       guard let self else { return event }
       if let panel = self.findPanel, event.window === panel {
         if event.type == .keyUp { return self.releaseForwardedKey(event) ? nil : event }
-        guard event.type == .keyDown,
-          (panel.field.currentEditor() as? NSTextView)?.hasMarkedText() != true
-        else { return event }
+        guard event.type == .keyDown else { return event }
         return self.handle(event) ? nil : event
       }
       guard event.window == self.window else { return event }

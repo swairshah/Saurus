@@ -93,3 +93,44 @@ private final class InputBytes: @unchecked Sendable {
     #expect(sent == expected, "flags \(mode) sent \(sent.debugDescription)")
   }
 }
+
+@Test @MainActor func compositionOwnsShortcutKeys() throws {
+  let ws = activityFixture()
+  ws.shortcutEdits = []
+  ws.local.config = [
+    "bindings": [
+      "[KeyA]": ["action": "client.sidebar.toggle"],
+      "i": ["action": "client.sidebar.toggle"],
+      "palette/j": ["action": "client.list.next"],
+    ]
+  ]
+  let view = CompositionView(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
+  let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
+  ws.window = window
+  window.contentView = view
+  defer { window.contentView = nil }
+  try #require(window.makeFirstResponder(view))
+  view.mark("に")
+  #expect(!ws.handle(try activityKey("i", 34)))
+  view.unmarkText()
+  #expect(!ws.handle(try activityKey("ệ", 0)))
+  #expect(ws.sidebar)
+  #expect(ws.handle(try activityKey("a", 0)))
+  #expect(!ws.sidebar)
+
+  let editor = NSTextView(frame: view.bounds)
+  window.contentView = editor
+  ws.perform("client.palette.toggle")
+  try #require(window.makeFirstResponder(editor))
+  editor.setMarkedText(
+    "に", selectedRange: NSRange(location: 1, length: 0),
+    replacementRange: NSRange(location: NSNotFound, length: 0))
+  try #require(editor.hasMarkedText())
+  #expect(!ws.handle(try activityKey("j", 38)))
+  #expect(!ws.handle(try activityKey("\u{1b}", 53)))
+  #expect(ws.listMode == .palette)
+  editor.unmarkText()
+  #expect(ws.handle(try activityKey("j", 38)))
+  #expect(ws.handle(try activityKey("\u{1b}", 53)))
+  #expect(ws.listMode == nil)
+}
