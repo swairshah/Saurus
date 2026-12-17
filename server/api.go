@@ -136,6 +136,14 @@ func (d *Server) call(peer *Peer, method string, p M) (any, error) {
 	}
 	d.Lock()
 	defer d.Unlock()
+	// Once a stream has subscribed, it uses the public session API. The
+	// native CLI still has one-shot commands using labels before attaching.
+	if peer != nil && peer.revision > 0 && !peer.gui &&
+		(peer.attached != nil || peer.scope != "" || blockOperation(method)) {
+		if err := validateControlTarget(method, p); err != nil {
+			return nil, err
+		}
+	}
 	// Check the stream before consulting idempotency receipts. The native CLI
 	// also has shorthand commands with no session or with an unresolved label.
 	if sid := str(p, "session_id"); peer != nil && !peer.gui && peer.revision > 0 && strings.HasPrefix(sid, "session:") {
@@ -408,7 +416,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		return d.config.meta, nil
 	case "client.list", "session.list_clients":
 		participants := method == "session.list_clients"
-		sid, err := directorySessionID(method, p)
+		sid, err := requestSessionID(method, p)
 		if err != nil {
 			return nil, err
 		}

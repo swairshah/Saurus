@@ -60,7 +60,8 @@ func TestPublicLaunchMeasurement(t *testing.T) {
 	created := f.call("session.create", M{"initial_windows": []any{M{"layout": node}}})
 	sid := str(created, "session_id")
 	f.call("session.attach", M{"session_id": sid})
-	size := f.call(terminal+".size", M{"session_id": sid, "block_id": created["block_id"]})
+	window := list(created, "initial_windows")[0].(M)
+	size := f.call(terminal+".size", M{"session_id": sid, "block_id": list(window, "block_ids")[0]})
 	for key, n := range grid {
 		if num(size, key, 0) != float64(n.(int)) {
 			t.Fatalf("expected launch grid %v, got %v", grid, size)

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import time
 
 from compare import endpoint, REX, SAURUS
 
@@ -36,6 +37,21 @@ end
 local function disconnected(value,err)
   assert(not value and err:find("stream is not attached to session "..other_sid,1,true),err)
 end
+-- Raw calls never fill in IDs, even when a handle points to the
+-- current pane. A rejected write must leave both terminals alone.
+local function rejected(value,err)
+  assert(value==nil and type(err)=="string",tostring(value))
+end
+local raw={block_id=pane}
+rejected(rex.call("session.describe_block",raw))
+assert(raw.session_id==nil)
+rejected(rex.call("session.view",{}))
+rejected(rex.session.describe_block{})
+rejected(rex.session.describe_block{block_id="main"})
+rejected(rex.session.describe_block{block_id=pane,session_id=false})
+rejected(rex.session.describe_block{block_id=pane,session_id=""})
+rejected(rex.call("block.method",{block_id=pane,method="write",args={data="bad-target\r"}}))
+rejected(rex.call(term..".write",{session_id=pane.session_id,args={data="bad-target\r"}}))
 local request={block_id=other}
 disconnected(rex.session.describe_block(request))
 assert(request.session_id==other_sid and request.block_id==other)
@@ -74,6 +90,7 @@ assert(not pcall(pane.close,pane,"bad"))
 assert(pane:event{type="focus",payload={action="in"}}==true)
 assert(pane:event{type="paste",text="from-handle"}==true)
 assert(pane:write{data="test"}.bytes_written==4)
+assert(rex.block.call(term,"write",{block_id=other,data="explicit-target\r"}))
 return "ok"
 """
 
@@ -135,6 +152,16 @@ def verify(server):
 
             check(sid, bid, "inspect")
             check(sid, bid, "-e", "local ctx=rex\n" + code)
+            for _ in range(100):
+                first = lab("capture", "-b", bid, "--trim")
+                second = lab("capture", "-b", other_id, "--trim")
+                if "explicit-target" in second and "from-handle" in first:
+                    break
+                time.sleep(.02)
+            else:
+                raise AssertionError((first, second))
+            assert "bad-target" not in first + second and "explicit-target" not in first
+            assert "from-handle" not in second and "wrong-session" not in first + second
             check(*create(f"close-{i}", "temporary"), "-e", CLOSE)
             window = json.loads(lab("window", "new", "-s", sid, "extra", "--json",
                                     "--shell=none", "--", "/bin/cat"))

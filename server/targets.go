@@ -256,7 +256,7 @@ func (m targetMatch) result(q string) M {
 // must not select another client just because its label looks like an ID.
 func canonicalTargetID(method, kind, id string) (string, error) {
 	invalid := func(message string) error {
-		if method == "session.list_clients" {
+		if kind == "session" && strings.HasPrefix(method, "session.") {
 			message = "session_id: " + message
 		}
 		return badRequest(fmt.Sprintf("netapi: decoding args for %q: %s", method, message))
@@ -272,9 +272,9 @@ func canonicalTargetID(method, kind, id string) (string, error) {
 	return kind + ":" + parsed.String(), nil
 }
 
-// The directory takes an optional filter. A session participant query must
-// always name one session, including when the caller attached to all of them.
-func directorySessionID(method string, p M) (string, error) {
+// The client directory takes an optional filter. Session methods always
+// name one session, even when the caller attached to all of them.
+func requestSessionID(method string, p M) (string, error) {
 	if raw := p["session_id"]; raw != nil {
 		value, ok := raw.(string)
 		if !ok {
@@ -285,7 +285,7 @@ func directorySessionID(method string, p M) (string, error) {
 			return sid, err
 		}
 	}
-	if method == "session.list_clients" {
+	if method != "client.list" {
 		return "", badRequest(fmt.Sprintf("netapi: decoding args for %q: session_id is required", method))
 	}
 	return "", nil

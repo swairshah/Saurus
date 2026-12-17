@@ -75,3 +75,46 @@ func TestPaneCallsRespectStreamAttachments(t *testing.T) {
 		expectConflict("data.connect")
 	}
 }
+
+func TestAttachedCallsDoNotFallBackToTheActivePane(t *testing.T) {
+	f := setup(t)
+	current := f.call("session.create", M{"layout": leaf("/bin/cat")})
+	sid, bid := str(current, "session_id"), str(current, "block_id")
+	f.d.Lock()
+	f.p.revision = 41
+	f.d.Unlock()
+	f.call("session.attach", M{"session_id": sid})
+
+	for _, test := range []struct {
+		method string
+		args   M
+		code   string
+	}{
+		{"session.view", M{}, "bad_request"},
+		{"session.describe_block", M{"block_id": bid}, "bad_request"},
+		{"session.describe_block", M{"session_id": sid}, "bad_request"},
+		{"session.focus_block", M{"session_id": sid}, "bad_request"},
+		{"session.detach_block", M{"session_id": sid}, "bad_request"},
+		{"session.set_block_label", M{"session_id": sid, "label": "wrong"}, "bad_request"},
+		{"block.method", M{"block_id": bid, "method": "process"}, "session_not_found"},
+		{terminal + ".process", M{"session_id": sid}, "bad_request"},
+		{"block.event", M{"session_id": sid, "event": M{"type": "focus"}}, "bad_request"},
+		{"block.close", M{"block_id": bid}, "session_not_found"},
+	} {
+		_, err := f.d.call(f.p, test.method, test.args)
+		var failure *requestError
+		if !errors.As(err, &failure) || failure.code != test.code {
+			t.Fatalf("%s %v: expected %s, got %v", test.method, test.args, test.code, err)
+		}
+	}
+
+	upper := func(id string) string {
+		kind, value, _ := strings.Cut(id, ":")
+		return kind + ":" + strings.ToUpper(value)
+	}
+	args := M{"session_id": upper(sid), "block_id": upper(bid)}
+	block := obj(f.call("session.describe_block", args), "block")
+	if block["block_id"] != bid || block["placement"] != "placed" || block["label"] == "wrong" {
+		t.Fatal(block)
+	}
+}

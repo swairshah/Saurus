@@ -34,6 +34,11 @@ func (r *Runtime) luaRPC(L *lua.LState, server, method string, args M) (any, err
 	case "client.action", "client.key", "client.set_script", "lua.run", "server.config_reload":
 		return nil, fmt.Errorf("recursive %s", method)
 	}
+	// Configured actions can run on a native desktop connection and scripts
+	// can start without a session. Neither uses CLI shorthand.
+	if err := validateControlTarget(method, args); err != nil {
+		return nil, err
+	}
 	if r.public != nil {
 		return r.public.call(method, args)
 	}

@@ -259,6 +259,9 @@ func TestLuaBindingsEventsAndReload(t *testing.T) {
 func TestRapidInput(t *testing.T) {
 	f := setup(t)
 	k := f.create()
+	f.d.Lock()
+	sid := f.d.blocks[k].Session
+	f.d.Unlock()
 	srv := httptest.NewServer(f.d.mux())
 	defer srv.Close()
 	dialer := websocket.Dialer{Subprotocols: []string{"rex.control.v1"}}
@@ -268,11 +271,14 @@ func TestRapidInput(t *testing.T) {
 	}
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+	if _, err := rpc(conn, "session.attach", M{"session_id": sid}); err != nil {
+		t.Fatal(err)
+	}
 	line := "0123456789 • Saurus • history check 界 abcdefghijklmnopqrstuvwxyz"
 	data := []byte(strings.Repeat(line+"\r", 5))
 	for i, v := range data {
 		encodedByte := base64.StdEncoding.EncodeToString([]byte{v})
-		if e := conn.WriteJSON(M{"id": i + 1, "type": "request", "method": "block.method", "payload": M{"block_id": k, "method": "write", "args": M{"base64": encodedByte}}}); e != nil {
+		if e := conn.WriteJSON(M{"id": i + 1, "type": "request", "method": "block.method", "payload": M{"session_id": sid, "block_id": k, "method": "write", "args": M{"base64": encodedByte}}}); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -352,7 +358,7 @@ func TestBinaryChannel(t *testing.T) {
 	if read(replay)[0] != 0x82 {
 		t.Fatal("ticket reused")
 	}
-	if _, e = rpc(ctrl, terminal+".write", M{"block_id": k, "args": M{"data": "live-output\r"}}); e != nil {
+	if _, e = rpc(ctrl, terminal+".write", M{"session_id": sid, "block_id": k, "args": M{"data": "live-output\r"}}); e != nil {
 		t.Fatal(e)
 	}
 	all := ""

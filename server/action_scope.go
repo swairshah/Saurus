@@ -23,6 +23,53 @@ func blockOperation(method string) bool {
 	return strings.Count(method, ".") >= 2 && !strings.HasPrefix(method, "server.") && !strings.HasPrefix(method, "saurus.")
 }
 
+// Derive the set of scoped methods from the public catalog once. A block_id
+// in a nested argument (such as a layout) never targets the outer call.
+var sessionTargets = func() map[string]bool {
+	methods := make(map[string]bool)
+	for line := range strings.Lines(interfaceSpec) {
+		if strings.HasPrefix(line, "session.") && strings.Contains(line, " +session_id") {
+			name, _, _ := strings.Cut(line, " ")
+			methods[name] = strings.Contains(line, " +block_id:")
+		}
+	}
+	return methods
+}()
+
+// Lua calls and attached control streams take canonical IDs. Missing targets
+// must never select the server's active session or its focused terminal.
+func validateControlTarget(method string, p M) error {
+	blockRequired, session := sessionTargets[method]
+	if !session && !blockOperation(method) {
+		return nil
+	}
+	if !session && p["session_id"] == nil {
+		return &requestError{"session_not_found", "session session:00000000-0000-0000-0000-000000000000 not found", 404}
+	}
+	sid, err := requestSessionID(method, p)
+	if err != nil {
+		return err
+	}
+	p["session_id"] = sid
+	if p["block_id"] == nil {
+		switch {
+		case blockRequired:
+			return badRequest(`validating input: validating root: required: missing properties: ["block_id"]`)
+		case method == "session.set_block_label":
+			return badRequest("input: validating: block_id is required")
+		case !session && method != "block.close":
+			return badRequest("block_id is required")
+		}
+		return nil
+	}
+	bid, err := canonicalTargetID(method, "block", str(p, "block_id"))
+	if err != nil {
+		return err
+	}
+	p["block_id"] = bid
+	return nil
+}
+
 // Resolve the target once, while holding the server lock. User code is free to
 // move focus without changing where an unconsumed key goes.
 func (d *Server) actionScope(peer *Peer, p M, required bool) (*Block, error) {
