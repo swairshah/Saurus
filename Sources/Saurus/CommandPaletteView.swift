@@ -12,6 +12,7 @@ struct CommandPaletteView: View {
   }
   @State private var selected: CommandResults.Row.ID?
   @State private var editing: Choice?
+  @Environment(\.controlActiveState) private var activeState
 
   private var highlight: Color {
     ws.dark ? ws.themeAccent.mix(with: .black, by: 0.19) : ws.themeAccent
@@ -61,11 +62,11 @@ struct CommandPaletteView: View {
           }
         }
         if let create = results.pinned {
-          Divider()
+          separator
           result(create, selected: current?.id == create.id, shortcut: pretty(keys.displayKey(for: "session.new") ?? ""))
             .padding(5)
         } else if model.editsShortcuts {
-          Divider()
+          separator
           HStack(spacing: 16) {
             Spacer(minLength: 0)
             Button { editing = current?.choice } label: {
@@ -82,10 +83,9 @@ struct CommandPaletteView: View {
       .frame(width: max(1, min(330, geometry.size.width - 20)))
       .background {
         RoundedRectangle(cornerRadius: 15).fill(ws.raisedSurface)
-          .shadow(color: .black.opacity(0.36), radius: 12, y: 5)
+          .shadow(color: .black.opacity(activeState == .inactive ? 0 : 0.18), radius: 12, y: 5)
       }
       .background(ListCardAnchor(card: model.card))
-      .overlay(RoundedRectangle(cornerRadius: 15).stroke(ws.ink.opacity(0.13), lineWidth: 0.8))
       .padding(.top, top).frame(maxWidth: .infinity)
     }
     .onAppear { selected = model.commandSelection }
@@ -101,6 +101,10 @@ struct CommandPaletteView: View {
     }
   }
 
+  private var separator: some View {
+    Rectangle().fill(textColor.opacity(0.07)).frame(height: 1)
+  }
+
   private func searchField(_ current: CommandResults.Row?, index: Int, rows: [CommandResults.Row]) -> some View {
     HStack(spacing: 6) {
       if let prefix = model.sessionPicker?.prefix ?? model.hostPicker?.prefix ?? model.settingPicker?.item.title {
@@ -109,7 +113,7 @@ struct CommandPaletteView: View {
           .frame(maxWidth: 185, alignment: .leading).fixedSize(horizontal: true, vertical: false)
           .background(ws.ink.opacity(0.17), in: RoundedRectangle(cornerRadius: 7))
       } else {
-        Image(systemName: "magnifyingglass").foregroundStyle(ws.ink.opacity(0.7)).padding(.leading, 5)
+        Image(systemName: "magnifyingglass").foregroundStyle(textColor.opacity(0.6)).padding(.leading, 5)
       }
       SearchInput(
         text: searchText, placeholder: model.title, submit: { choose(current) },
@@ -125,7 +129,7 @@ struct CommandPaletteView: View {
       }
     }
     .padding(.leading, 5).padding(.trailing, 10).frame(height: 30)
-    .background(ws.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    .background(textColor.opacity(ws.dark ? 0.11 : 0.07), in: RoundedRectangle(cornerRadius: 12))
     .padding(5)
   }
 
@@ -187,7 +191,8 @@ struct CommandPaletteView: View {
             .font(.system(size: 12)).lineLimit(1).opacity(0.58).frame(maxWidth: 98, alignment: .trailing)
         }
         if !shortcut.isEmpty {
-          Text(shortcut).font(.system(size: 12, weight: .medium)).lineLimit(1).opacity(0.72)
+          Text(shortcut).font(.system(size: 12)).lineLimit(1)
+            .opacity(selected ? 0.72 : 0.48)
         }
         if row.current || disclosure {
           Image(systemName: row.current ? "checkmark" : "chevron.right")
