@@ -140,11 +140,10 @@ extension Workspace {
     // A candidate list owns its navigation, Return and Escape until the
     // input method commits or cancels. A replacement character must also
     // reach the terminal before any binding for its physical key can run.
-    if let client = (event.window ?? window)?.firstResponder as? NSTextInputClient,
-      client.hasMarkedText()
-        || (client is TerminalInputView && TerminalInputView.substitutedText(event) != nil)
-    {
-      return false
+    let client = (event.window ?? window)?.firstResponder as? NSTextInputClient
+    if client?.hasMarkedText() == true { return false }
+    if (client != nil || host.terminalLaunch != nil), TerminalInputView.substitutedText(event) != nil {
+      return holdForNewTerminal(event)
     }
     let key = keyName(event)
     if key == "escape", let cancel = cancelSidebarDrag {
@@ -292,8 +291,15 @@ extension Workspace {
       key, physical: physical, modes: copyBuffer != nil && !search ? modes + [("copy", false)] : modes,
       sequence: sequence, searching: search)
     if handleShortcut(resolved, key: key, event: event, inList: false) { return true }
+    return holdForNewTerminal(event)
+  }
+
+  // The old pane may still be first responder during the first round trip.
+  // Replacement text must wait for the same destination as ordinary keys.
+  private func holdForNewTerminal(_ event: NSEvent) -> Bool {
     guard let launch = host.terminalLaunch, !canvas, !filtering, !search, copyBuffer == nil,
-      !(window?.firstResponder is NSTextView) else { return false }
+      palette == nil, activityPopup == nil, !((event.window ?? window)?.firstResponder is NSTextView)
+    else { return false }
     return launch.press(event)
   }
 

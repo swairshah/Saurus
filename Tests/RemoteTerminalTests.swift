@@ -611,10 +611,10 @@ private struct RemoteTabsView: View {
     }
     throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
   }
-  func key(_ type: NSEvent.EventType, repeatKey: Bool = false) throws -> NSEvent {
+  func key(_ type: NSEvent.EventType, text: String = "a", repeatKey: Bool = false) throws -> NSEvent {
     try #require(NSEvent.keyEvent(
       with: type, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
-      context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: repeatKey, keyCode: 0))
+      context: nil, characters: text, charactersIgnoringModifiers: "a", isARepeat: repeatKey, keyCode: 0))
   }
   func screen() -> String {
     h.surfaces[ws.block?.id ?? ""]?.session.readViewportText() ?? ""
@@ -625,17 +625,23 @@ private struct RemoteTabsView: View {
   print("Connecting to initial prompt \(connection.duration(to: .now))")
   for action in ["client.tab.new", "pane.split.right", "session.new"] {
     let old = try #require(ws.block?.id)
+    let previous = try #require(h.surfaces[old]?.state.attachedPlatformView)
+    try #require(window.makeFirstResponder(previous))
     let start = ContinuousClock.now
     ws.perform(action)
     let launch = try #require(h.terminalLaunch)
     #expect(try ws.handle(key(.keyDown)))
     #expect(try ws.handle(key(.keyDown, repeatKey: true)))
     #expect(try launch.release(key(.keyUp)))
+    // A replacement letter from an input utility must follow the same
+    // destination as ordinary keys while the original pane still has focus.
+    try #require(ws.handle(try key(.keyDown, text: "ệ")))
+    #expect(try launch.release(key(.keyUp, text: "ệ")))
     try await waitFor(action + " prompt") {
       ws.block?.id != old && screen().contains("lab>")
     }
     let prompt = start.duration(to: .now)
-    try await waitFor(action) { h.terminalLaunch == nil && screen().contains("lab>aa") }
+    try await waitFor(action) { h.terminalLaunch == nil && screen().contains("lab>aaệ") }
     print("New terminal \(action) to viewport \(prompt), to echo \(start.duration(to: .now))")
     #expect(launch.pane == ws.block?.id)
   }
