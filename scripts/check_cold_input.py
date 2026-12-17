@@ -1,7 +1,7 @@
 """Type while opening and revisiting Rex sessions over a simulated 120 ms round trip."""
 import argparse
 from base64 import b64decode
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import subprocess
@@ -19,14 +19,20 @@ from reverse import bridge
 # The PTY and driver share a monotonic clock on this Mac. Record dimensions at
 # the read itself. Checking the final grid alone misses an early key on 80x24.
 RECORDER = r"""
-import os, sys, time, tty
+import os, select, sys, time, tty
 tty.setraw(0)
 with open(sys.argv[1], "ab", buffering=0) as log:
-    if sys.argv[2] == "alternate":
+    redraw = sys.argv[2] == "redraw"
+    if redraw or sys.argv[2] == "alternate":
         os.write(1, b"\x1b[?1049h\x1b[H")
     if sys.argv[2] != "quiet":
         os.write(1, b"ready>")
+    frame = 0
     while True:
+        if redraw and not select.select([0], [], [], .04)[0]:
+            frame += 1
+            os.write(1, b"\x1b7\x1b[2;1H\x1b[2Kframe %d\x1b8" % frame)
+            continue
         key = os.read(0, 1)
         if not key:
             break
@@ -328,14 +334,15 @@ def native(helper):
                 print(Path(helper).name, line, flush=True)
 
 
-def packaged_rapid(reference):
+@contextmanager
+def metered_app(reference, rtt, screen, count):
     """Route both apps' automation and terminal traffic through the same delayed primary."""
     with ExitStack() as stack:
         lab = stack.enter_context(endpoint(REX))
         meter = Meter()
-        address = stack.enter_context(delayed(lab, .120, meter=meter))
+        address = stack.enter_context(delayed(lab, rtt, meter=meter))
         local = metered_profile(stack, lab, primary=True, address=address)
-        tabs = [job(lab, f"Tab{i}", screen="alternate") for i in range(4)]
+        tabs = [job(lab, f"Tab{i}", screen=screen) for i in range(count)]
         client = stack.enter_context(desktop(local, reference, relay_pids=meter,
                                              fresh=reference, test_actions=reference))
         send, _ = stack.enter_context(bridge([SAURUS, "-S", lab.address, "--autostart=false"],
@@ -351,6 +358,49 @@ def packaged_rapid(reference):
             if any(row["client_id"] == size.get("owner") for row in size.get("desired") or []):
                 return size["columns"], size["rows"]
 
+        yield lab, tabs, send, action, measured
+
+
+def packaged_redraw(reference, rtt):
+    """Type during the very first visit, then return to each redrawing program."""
+    with metered_app(reference, rtt, "redraw", 5) as (lab, tabs, send, action, measured):
+        initial = wait_for("first measured grid", lambda: next((t for t in tabs if measured(t[1])), None))
+        tabs.remove(initial)
+        time.sleep(.8)
+        assert not any(measured(bid) for _, bid, _ in tabs)
+        timings, provisional = [], []
+        typed = {path: "" for _, _, path in tabs}
+        for letter, (sid, bid, path) in zip("abcdefgh", tabs * 2, strict=True):
+            start = time.monotonic()
+            selection = action("session.select", session_id=sid)
+            time.sleep(.020)
+            key = action("pane.send_key", key=letter)
+            send.finish(selection)
+            send.finish(key)
+            typed[path] += letter
+            wait_for("key during redraw", lambda: path.read_bytes().count(b"\n") >= len(typed[path]))
+            grid = wait_for("measured grid", lambda: measured(bid))
+            times = check_log(path, typed[path])
+            timings.append(round((times[-1] - start) * 1000, 1))
+            # Rex can deliver a first key on the placeholder grid. Record
+            # those separately and require the measured size for Saurus.
+            actual = tuple(map(int, path.read_text().splitlines()[-1].split()[1:3]))
+            if actual != grid:
+                assert reference and actual == (80, 24) and len(typed[path]) == 1, (actual, grid)
+                provisional.append(letter)
+            # Allow the selected display to settle before the next switch.
+            time.sleep(.35)
+            lines = lab("capture", "-b", bid, "--trim").splitlines()
+            assert lines[0] == "ready>" + typed[path] and lines[1].startswith("frame "), lines[:3]
+        assert not initial[-1].read_bytes()
+        for _, _, path in tabs:
+            check_log(path, typed[path])
+        print("Rex" if reference else "Saurus", round(rtt * 1000), "ms RTT, selection to PTY",
+              "first", timings[:4], "return", timings[4:], "ms, provisional", provisional, flush=True)
+
+
+def packaged_rapid(reference):
+    with metered_app(reference, .120, "alternate", 4) as (_, tabs, send, action, measured):
         for sid, bid, _ in tabs:
             send.finish(action("session.select", session_id=sid))
             wait_for("measured grid", lambda: measured(bid))
@@ -444,8 +494,15 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", help="alternate timing runs with an older Saurus helper")
     parser.add_argument("--packaged", action="store_true", help="also run an isolated Saurus.app")
     parser.add_argument("--reference", action="store_true", help="also check delivery with an isolated Rex.app")
+    parser.add_argument("--redraw", action="store_true", help="measure first keys during live full-screen redraws")
     parser.add_argument("--native", action="store_true", help="also read the rendered Ghostty view after swift test")
     args = parser.parse_args()
+    if args.redraw:
+        for rtt in (0, .120):
+            packaged_redraw(False, rtt)
+            if args.reference:
+                packaged_redraw(True, rtt)
+        sys.exit(0)
     for split in (False, True):
         trial(SAURUS, split=split, hold=True)
         if args.baseline:
