@@ -606,18 +606,23 @@ def forwarded_input(server):
             print(f"{Path(server).name} {len(messages)*copies} consecutive input requests arrived in order.", flush=True)
 
 
-def desktop(server, rtt=.04, *, bash=None, redraw=False):
+def desktop(server, rtt=.04, *, bash=None, redraw=False, take=False):
     with endpoint(server) as lab, delayed(lab, rtt) as address:
+        measured = lab.home / "typing-grid"
         if bash:
             bash.start(lab)
         else:
-            # A shell can request a prompt redraw on SIGWINCH. The second
-            # viewer changes font size while the first keeps the PTY at 80x24.
+            # The redraw fixture expects a viewer-local font change. It
+            # advertises redraw but has no shell to handle a real SIGWINCH.
+            assert not (take and redraw)
             prompt = r"\033]133;A;redraw=1\007user@server:~/play$ \033]133;B\007" if redraw else "user@server:~/play$ "
             after = r"\033]133;C\007\r\nnext$ " if redraw else r"\nnext$ "
             lab("new", "reflow", "--shell=none", "--", "/bin/sh", "-c",
-                r"""read -r line; stty raw -echo; printf '\033c'; for i in 1 2 3 4 5 6 7; do printf '%100s\r\n' x; done; printf "$1"; dd bs=1 count=3 2>/dev/null; printf "$2"; exec /bin/cat""",
-                "reflow", prompt, after)
+                r"""read -r line; stty raw -echo; printf '\033c'
+                for i in 1 2 3 4 5 6 7; do printf '%100s\r\n' x; done
+                printf "$1"; dd bs=1 count=1 2>/dev/null; stty size > "$3"
+                dd bs=1 count=2 2>/dev/null; printf "$2"; exec /bin/cat""",
+                "reflow", prompt, after, str(measured))
         bid = json.loads(lab("block", "ls", "--json"))["blocks"][0]["block_id"]
         cli = [SAURUS, "-S", lab.address, "--autostart=false"]
         with bridge(cli, lab.env) as (send, until):
@@ -632,15 +637,25 @@ def desktop(server, rtt=.04, *, bash=None, redraw=False):
             env = dict(lab.env, SAURUS_REFLOW_ADDRESS=address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
             if bash:
                 env["SAURUS_BASH_REFLOW"] = "1"
+            if take:
+                env["SAURUS_TAKE_SHELL"] = "1"
             proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remotePromptAfterReflow"],
                                   cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, timeout=45)
             assert proc.returncode == 0 and "remotePromptAfterReflow() passed" in proc.stdout, proc.stdout[-1500:]
             if bash:
                 bash.check(lab, until, proc.stdout)
-            assert send("block.method", block_id=bid, method="size", args={})["columns"] == 80
+            else:
+                rows, cols = map(int, measured.read_text().split())
+                if take:
+                    assert cols > 100 and rows > 15, (cols, rows)
+                else:
+                    assert (cols, rows) == (80, 24)
+            if not take:
+                assert send("block.method", block_id=bid, method="size", args={})["columns"] == 80
             kind = "redraw-enabled" if redraw else "plain"
-            print(f"Native Mac Ghostty displayed consecutive commands and {kind} prompts across a resize on {Path(server).name}.")
+            visit = "selection" if take else "restore"
+            print(f"Native Mac Ghostty displayed consecutive commands and {kind} prompts across a resize on {Path(server).name} ({visit}).")
 
 
 def first_wheel(server):
@@ -1355,6 +1370,7 @@ if __name__ == "__main__":
         replay_boundaries(server)
         desktop(server)
         desktop(server, redraw=True)
+        desktop(server, take=True)
         first_wheel(server)
         handoff(server)
         fullscreen(server)

@@ -135,7 +135,7 @@ import Testing
   print("Split reconnect in \(reconnect.duration(to: .now))")
 }
 
-// scripts/check_remote_latency.py keeps a narrower owner attached to this PTY.
+// Compare restoring a second viewer with selecting the tab explicitly.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_REFLOW_ADDRESS"] != nil))
 @MainActor func remotePromptAfterReflow() async throws {
   try await checkRemoteScreen(address: "SAURUS_REFLOW_ADDRESS", fullScreen: false)
@@ -155,6 +155,12 @@ import Testing
   ws.size = 16
   ws.updateAppearance()
   ws.hosts.append(h)
+  let split = env["SAURUS_SPLIT_TUI"]
+  // Restoring this host is passive. Switching to it after connect would
+  // take every visible grid, including the background pane under test.
+  if split != nil || (!fullScreen && env["SAURUS_TAKE_SHELL"] == nil) {
+    ws.host = h
+  }
   ws.connect(h)
   defer { ws.stop() }
 
@@ -168,7 +174,6 @@ import Testing
   try await waitFor("connect") { h.connected && h.session?.tab != nil }
   let start = ContinuousClock.now
   let tab = try #require(h.session?.tab)
-  let split = env["SAURUS_SPLIT_TUI"]
   let block: Block
   if let split {
     let other = try #require(tab.blocks.first { $0.id != split })
@@ -244,8 +249,7 @@ import Testing
   try await waitFor("echo") { screen().contains("ls") }
   let rows = screen().components(separatedBy: "\n")
   #expect(rows.firstIndex { $0.contains("user@server:~/play$ ls") } == 7)
-  // Resize the local grid while a different client retains control of the
-  // PTY. Keys and the next prompt must land on consecutive rendered rows.
+  // Check prompt placement across a font change with either PTY owner.
   ws.size = 18
   ws.updateAppearance()
   try await waitFor("grid resize") {
