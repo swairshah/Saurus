@@ -876,7 +876,10 @@ extension WorkspaceInteractionTests {
     }
     throw NSError(domain: "\(stage) \(ws.notice) \(ws.local.configError)", code: 1)
   }
-  func stroke(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, held: Bool = false) throws {
+  func stroke(
+    _ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags,
+    held: Bool = false, afterPress: () -> Void = {}
+  ) throws {
     func event(_ type: NSEvent.EventType, repeating: Bool = false) throws -> NSEvent {
       try #require(NSEvent.keyEvent(
         with: type, location: .zero, modifierFlags: flags, timestamp: 2, windowNumber: 0,
@@ -885,6 +888,7 @@ extension WorkspaceInteractionTests {
     }
     let down = try event(.keyDown)
     #expect(ws.handle(down))
+    afterPress()
     if held {
       let repeated = try event(.keyDown, repeating: true)
       #expect(ws.handle(repeated))
@@ -909,18 +913,33 @@ extension WorkspaceInteractionTests {
     try stroke("b", 11, [], held: true)
     type("界")
     try stroke(".", 47, .command)
+    type("sent")
     // Switch before the replies arrive. Fallback input belongs to the original pane.
     let other = host === remote ? ws.local : remote
     ws.select(other, try #require(other.tab))
     let raw = URL(fileURLWithPath: try #require(env[dir])).appendingPathComponent("keys.raw")
     try await waitFor("release on \(dir)") {
-      (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("[46;9:3u") == true
+      (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("sent") == true
     }
     #expect(ws.sidebar && !ws.activity)
     // Control-B is a terminal key locally. On a remote pane the same
     // callback performs a Mac action once, suppressing repeats and release.
     ws.select(host, try #require(host.tab))
     try stroke("b", 11, .control, held: true)
+    // The terminal on each host must see the same Option translation as the
+    // current Mac, including when a local callback declines a repeated key.
+    let left = NSEvent.ModifierFlags.option.union(.init(rawValue: UInt(NX_DEVICELALTKEYMASK)))
+    let right = NSEvent.ModifierFlags.option.union(.init(rawValue: UInt(NX_DEVICERALTKEYMASK)))
+    ws.prefs["terminal.keyboard.option"] = "left_sends_alt"
+    try stroke("∫", 11, left, held: true) {
+      // Changes apply to the next key, not to this repeat or release.
+      ws.prefs["terminal.keyboard.option"] = "composes_characters"
+    }
+    ws.prefs["terminal.keyboard.option"] = "left_sends_alt"
+    try stroke("∫", 11, right)
+    ws.prefs["terminal.keyboard.option"] = "right_sends_alt"
+    try stroke("k", 40, .control)
+    try stroke("⁄", 18, right.union(.shift))
     type("done")
     try await waitFor("conditional key on \(dir)") {
       (try? String(contentsOf: raw, encoding: .utf8))?.hasSuffix("done") == true

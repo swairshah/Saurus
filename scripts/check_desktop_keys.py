@@ -241,7 +241,7 @@ rex.bind("ctrl+w","com.superlogical.terminal.write",{data="hello"})
         print(f"Shortcuts, terminal edits, palette actions and a session job across tab switches passed with {Path(server).name}.")
 
 
-def callback_input(server):
+def callback_input(server, mode="kitty"):
     """A Lua callback always runs locally, including on tabs owned by a second server."""
     with endpoint(SAURUS) as local, endpoint(server) as remote:
         for lab in (local, remote):
@@ -249,7 +249,12 @@ def callback_input(server):
 local function pass(ctx,e)
   assert(ctx.origin=="key" and ctx.block_id==e.block_id and rex.servers()[1]=="Studio")
   local out=assert(io.open(os.getenv("HOME").."/callbacks","a"))
-  out:write((ctx.server or "Local").." "..e.keybinding.." "..e.action.."\\n")
+  local details=""
+  if e.keybinding=="alt+b" then
+    assert(e.mods=="alt" and e.physical_keybinding=="alt+[KeyB]")
+    details=" "..e.text.." ["..e.payload.consumed_mods.."]"
+  end
+  out:write((ctx.server or "Local").." "..e.keybinding.." "..e.action..details.."\\n")
   out:close()
   if e.keybinding=="cmd+/" and ctx.server then
     -- This call must finish while later keyboard input is held for this pane.
@@ -265,6 +270,8 @@ end
 rex.bind("cmd+/",pass)
 rex.bind("ctrl+[KeyK]>b",pass)
 rex.bind("cmd+.",pass)
+rex.bind("alt+b",pass)
+rex.bind("ctrl+[KeyK]>alt+shift+[Digit1]","client.key.forward")
 rex.bind("ctrl+b",function(ctx,ev)
   if not ctx.server then return false end
   if ev.action=="press" then
@@ -275,13 +282,14 @@ end)
 """ if lab is local else """
 local function intercept() error("the other host must not see the binding") end
 rex.bind("b",intercept)
+rex.bind("alt+b",intercept)
 rex.bind("cmd+.",intercept)
 rex.bind("cmd+/",intercept)
 """
             (lab.home / "init.lua").write_text(config)
             lab("config", "reload")
             out = lab.home / "keys.raw"
-            lab("new", "keys", "--shell=none", "--", sys.executable, "-c", COLLECT, str(out), "kitty")
+            lab("new", "keys", "--shell=none", "--", sys.executable, "-c", COLLECT, str(out), mode)
             for _ in range(200):
                 if out.exists():
                     break
@@ -297,17 +305,28 @@ rex.bind("cmd+/",intercept)
         assert run.returncode == 0 and "desktopLuaPassThrough() passed" in run.stdout, run.stdout[-1650:]
         assert (local.home / "callbacks").read_text().splitlines() == [
             f"{host} {key}" for host in ["Local", "Studio"]
-            for key in ["cmd+/ press", "b press", "b repeat", "cmd+. press"]
+            for key in ["cmd+/ press", "b press", "b repeat", "cmd+. press",
+                        "alt+b press b []", "alt+b repeat b []", "alt+b press ∫ [alt]"]
         ]
         for lab in (local, remote):
             actual = (lab.home / "keys.raw").read_bytes()
-            expected = ("\x1b[47;9u\x1b[47;9:3uπ"
-                        "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
-                        "\x1b[46;9u\x1b[46;9:3u").encode()
-            if lab is local:
-                expected += b"\x1b[98;5u\x1b[98;5:2u\x1b[98;5:3u"
+            if mode == "kitty":
+                expected = ("\x1b[47;9u\x1b[47;9:3uπ"
+                            "\x1b[98;;98u\x1b[98;1:2;98u\x1b[98;1:3u界"
+                            "\x1b[46;9u\x1b[46;9:3usent").encode()
+                if lab is local:
+                    expected += b"\x1b[98;5u\x1b[98;5:2u\x1b[98;5:3u"
+                expected += (b"\x1b[98;3u\x1b[98;3:2u\x1b[98;3:3u"
+                             b"\x1b[98;;8747u\x1b[98;1:3u"
+                             b"\x1b[49:33;4u\x1b[49;4:3u")
+            else:
+                expected = "πbb界sent".encode()
+                if lab is local:
+                    expected += b"\x02\x02"
+                expected += "\x1bb\x1bb∫\x1b!".encode()
             assert actual == expected + b"done", (lab is local, actual)
-        print(f"Declined Lua shortcuts kept key order, repeats and releases on local and {Path(server).name} panes.")
+        print(f"Lua pass-through preserved Option, repeats and ordering on local "
+              f"and remote {Path(server).name} panes ({mode}).")
 
 
 if __name__ == "__main__":
@@ -321,7 +340,9 @@ if __name__ == "__main__":
         check(REX)
     check()
     callback_input(SAURUS)
+    callback_input(SAURUS, "plain")
     host_shortcuts(SAURUS)
     if os.access(REX, os.X_OK):
         callback_input(REX)
+        callback_input(REX, "plain")
         host_shortcuts(REX)

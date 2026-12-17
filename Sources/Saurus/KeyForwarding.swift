@@ -1,4 +1,49 @@
 import AppKit
+import Carbon.HIToolbox
+
+// Lua bindings bypass the Ghostty view's keyDown handler. Use the same
+// Option setting for both paths, including Ghostty's layout-based default.
+enum TerminalOptionKey: String, CaseIterable {
+  case automatic
+  case compose = "composes_characters"
+  case alt = "sends_alt"
+  case left = "left_sends_alt"
+  case right = "right_sends_alt"
+
+  static let key = "terminal.keyboard.option"
+  var ghosttyValue: String? {
+    switch self {
+    case .automatic: nil
+    case .compose: "false"
+    case .alt: "true"
+    case .left: "left"
+    case .right: "right"
+    }
+  }
+
+  @MainActor static var layoutID: String? {
+    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+      let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)
+    else { return nil }
+    return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+  }
+
+  func sendsAlt(_ flags: NSEvent.ModifierFlags, layout: @autoclosure () -> String?) -> Bool {
+    guard flags.contains(.option) else { return false }
+    let right = flags.contains(.init(rawValue: UInt(NX_DEVICERALTKEYMASK)))
+    switch self {
+    case .automatic:
+      // Match libghostty's input/keyboard.zig. Other layouts may need
+      // Option to type regular punctuation such as brackets or @.
+      let id = layout()
+      return id == "com.apple.keylayout.US" || id == "com.apple.keylayout.USInternational"
+    case .compose: return false
+    case .alt: return true
+    case .left: return !right
+    case .right: return right
+    }
+  }
+}
 
 // client.key carries both a hardware position (independent of the selected
 // keyboard layout) and the unshifted character used by logical Lua bindings.
@@ -66,14 +111,26 @@ enum ForwardedKey {
   static func base(_ event: NSEvent) -> String {
     event.characters(byApplyingModifiers: [])?.nonempty ?? event.charactersIgnoringModifiers ?? ""
   }
-  static func payload(_ event: NSEvent) -> Object {
-    payload(
-      code: event.keyCode, flags: event.modifierFlags, text: event.characters ?? "",
-      base: base(event), repeats: event.isARepeat)
+  static func payload(_ event: NSEvent, optionAsAlt: Bool) -> Object {
+    let flags = event.modifierFlags
+    // Re-translate with Shift and Caps Lock intact. Keep the physical
+    // modifiers on the wire so Lua still matches the original chord.
+    let text = optionAsAlt && flags.contains(.option)
+      ? event.characters(byApplyingModifiers: flags.subtracting(.option)) : event.characters
+    var key = payload(
+      code: event.keyCode, flags: flags, text: text ?? "",
+      base: base(event), repeats: event.isARepeat, optionAsAlt: optionAsAlt)
+    if event.type == .keyUp {
+      key["action"] = "release"
+      // A Kitty release identifies the key without a shifted character.
+      // Both servers need the composed text to recognize consumed Option.
+      if optionAsAlt || !flags.contains(.option) { key["text"] = "" }
+    }
+    return key
   }
   static func payload(
     code: UInt16, flags: NSEvent.ModifierFlags, text: String,
-    base: String, repeats: Bool
+    base: String, repeats: Bool, optionAsAlt: Bool = false
   ) -> Object {
     let modifiers: [(NSEvent.ModifierFlags, String)] = [
       (.shift, "shift"), (.control, "ctrl"), (.option, "alt"), (.command, "super"),
@@ -87,7 +144,9 @@ enum ForwardedKey {
         }
     }
     let typed = flags.intersection([.command, .control]).isEmpty && printable(text) ? text : ""
-    let used = active.filter { ($0 == "shift" || $0 == "alt") && !typed.isEmpty && text != base }
+    let used = active.filter {
+      !typed.isEmpty && (($0 == "shift" && text != base) || ($0 == "alt" && !optionAsAlt))
+    }
     let point = printable(base) ? base.unicodeScalars.first?.value ?? 0 : 0
     return [
       "key": names[code] ?? "unidentified", "action": repeats ? "repeat" : "press",
@@ -106,10 +165,11 @@ enum ForwardedKey {
   let session, block: String
   let prefix: [String]
   let callback: String?
+  let optionAsAlt: Bool
   let context: Object
   var delivered = false
 
-  init(_ ws: Workspace, _ pane: Block, _ prefix: [String], _ callback: String?) {
+  init(_ ws: Workspace, _ pane: Block, _ prefix: [String], _ callback: String?, optionAsAlt: Bool) {
     host = ws.host
     bridge = ws.host.bridge
     localBridge = ws.local.bridge
@@ -117,6 +177,7 @@ enum ForwardedKey {
     block = pane.id
     self.prefix = prefix
     self.callback = callback
+    self.optionAsAlt = optionAsAlt
     var params: Object = [:]
     if callback != nil { ws.actionContext(&params, session: session, block: block) }
     context = params
@@ -147,13 +208,18 @@ enum ForwardedKey {
 }
 
 extension Workspace {
+  var terminalOptionKey: TerminalOptionKey {
+    prefs[TerminalOptionKey.key].flatMap(TerminalOptionKey.init(rawValue:)) ?? .automatic
+  }
+
   func forwardKey(_ event: NSEvent, prefix: [String], callback: String? = nil) {
+    let optionAsAlt = terminalOptionKey.sendsAlt(event.modifierFlags, layout: TerminalOptionKey.layoutID)
     guard let b = block else {
       // A shortcut can create the first session. It has no terminal fallback.
       if let callback {
         var params: Object = [
           "origin": "key", "action": callback,
-          "args": ["payload": ForwardedKey.payload(event), "prefix": prefix,
+          "args": ["payload": ForwardedKey.payload(event, optionAsAlt: optionAsAlt), "prefix": prefix,
                    "keybinding": keyName(event)] as Object,
         ]
         actionContext(&params, session: host.session?.id, block: nil)
@@ -161,14 +227,13 @@ extension Workspace {
       }
       return
     }
-    let press = ForwardedPress(self, b, prefix, callback)
+    let press = ForwardedPress(self, b, prefix, callback, optionAsAlt: optionAsAlt)
     forwardedPresses[event.keyCode] = press
     sendForwardedKey(event, press)
   }
   private func sendForwardedKey(_ event: NSEvent, _ press: ForwardedPress) {
     guard let target = press.destination else { return }
-    var key = ForwardedKey.payload(event)
-    if event.type == .keyUp { key["action"] = "release" }
+    let key = ForwardedKey.payload(event, optionAsAlt: press.optionAsAlt)
     guard let callback = press.callback, target !== local else {
       // client.key performs callbacks and writes unhandled input atomically
       // on the owning server, including repeats and Kitty key releases.

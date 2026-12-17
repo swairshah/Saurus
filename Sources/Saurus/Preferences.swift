@@ -285,8 +285,8 @@ let preferences = [
   Preference("terminal.advanced_fonts.synthesize", "Synthesize missing styles", "true"),
   Preference("terminal.colors.contrast", "Minimum contrast", "3", [], 1...21),
   Preference(
-    "terminal.keyboard.option", "Option key", "automatic",
-    ["automatic", "composes_characters", "sends_alt", "left_sends_alt", "right_sends_alt"]),
+    TerminalOptionKey.key, "Option key", TerminalOptionKey.automatic.rawValue,
+    TerminalOptionKey.allCases.map(\.rawValue)),
   Preference("terminal.keyboard.sequence_hints", "Show key sequence hints", "true"),
   Preference("terminal.selection.corners", "Rounded corners", "true"),
   Preference("terminal.selection.copy_on_select", "Copy on selection", "false"),

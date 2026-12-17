@@ -131,6 +131,44 @@ import Testing
   #expect(arrow["unshifted_codepoint"] as? Int == 0)
 }
 
+@Test func optionKeyFollowsLayoutAndPhysicalSide() {
+  let left = NSEvent.ModifierFlags.option.union(.init(rawValue: UInt(NX_DEVICELALTKEYMASK)))
+  let right = NSEvent.ModifierFlags.option.union(.init(rawValue: UInt(NX_DEVICERALTKEYMASK)))
+  let cases: [(TerminalOptionKey, String?, Bool, Bool)] = [
+    (.alt, "true", true, true), (.compose, "false", false, false),
+    (.left, "left", true, false), (.right, "right", false, true),
+  ]
+  for (setting, value, sendsLeft, sendsRight) in cases {
+    #expect(setting.ghosttyValue == value)
+    #expect(setting.sendsAlt(left, layout: nil) == sendsLeft)
+    #expect(setting.sendsAlt(right.union(.shift), layout: nil) == sendsRight)
+    #expect(setting.sendsAlt(.option, layout: nil) == sendsLeft)
+    #expect(!setting.sendsAlt(.shift, layout: nil))
+  }
+  let auto = TerminalOptionKey.automatic
+  #expect(auto.ghosttyValue == nil)
+  #expect(auto.sendsAlt(left, layout: "com.apple.keylayout.US"))
+  #expect(auto.sendsAlt(right, layout: "com.apple.keylayout.USInternational"))
+  #expect(!auto.sendsAlt(.option, layout: "com.apple.keylayout.German"))
+  #expect(!auto.sendsAlt(.option, layout: nil))
+}
+
+@Test @MainActor func optionKeyKeepsTheChordWhenTranslatingText() throws {
+  let key = try activityKey("⁄", 18, [.option, .shift])
+  let alt = ForwardedKey.payload(key, optionAsAlt: true)
+  let composed = ForwardedKey.payload(key, optionAsAlt: false)
+  #expect(alt.text("key") == "digit_1")
+  #expect(alt.text("mods") == "shift+alt")
+  #expect(alt.text("text") == key.characters(byApplyingModifiers: .shift))
+  #expect(alt.text("consumed_mods") == "shift")
+  #expect(composed.text("text") == "⁄")
+  #expect(composed.text("consumed_mods") == "shift+alt")
+  let ctrl = try activityKey("∫", 11, [.option, .control])
+  #expect(ForwardedKey.payload(ctrl, optionAsAlt: true).text("text").isEmpty)
+  let same = ForwardedKey.payload(code: 6, flags: .option, text: "z", base: "z", repeats: false)
+  #expect(same.text("consumed_mods") == "alt")
+}
+
 @Test func goToAnythingFindsReportingProcesses() {
   var selected = false
   let rows = Palette.programs(

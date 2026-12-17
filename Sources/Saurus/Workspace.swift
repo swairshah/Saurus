@@ -302,10 +302,7 @@ final class Workspace: ObservableObject {
     if !enabled("terminal.advanced_fonts.ligatures") {
       config = config.custom("font-feature", "-liga").custom("font-feature", "-calt")
     }
-    if let alt = [
-      "composes_characters": "false", "sends_alt": "true", "left_sends_alt": "left",
-      "right_sends_alt": "right",
-    ][option("terminal.keyboard.option")] {
+    if let alt = terminalOptionKey.ghosttyValue {
       config = config.custom("macos-option-as-alt", alt)
     }
     let selectedFace = typeface

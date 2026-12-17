@@ -468,6 +468,8 @@ Open the session switcher with ⌘K, the command palette with ⇧⌘P, or Activi
 
 A function binding receives `ctx, ev`. Read the current pane, session and client from `ctx.block_id`, `ctx.session_id` and `ctx.client_id`. The corresponding `rex` globals are unset during a key callback. The event includes `keybinding`, `physical_keybinding`, `payload` and, for sequences, `prefix`. The newest matching function runs first. Return true to consume the event. If all callbacks return false or nil, the terminal receives the key, even when it would normally be a Mac app shortcut. For a sequence, only the last key goes through. Holding it preserves the prefix on repeats.
 
+**Settings → Terminal → Keyboard → Option key** also applies when a Lua callback passes a key through or a binding uses `client.key.forward`. On a US keyboard, **Left Option sends Alt** lets you use left ⌥B to move back a word in many shells and right ⌥B to type `∫`. Both match `alt+b` in Lua. Check `ev.text` for the character and `ev.payload.consumed_mods` to see which modifiers produced it.
+
 Callbacks run in the local configuration even when the selected pane is remote. Use `ctx.server` to identify the remote host and `rex.session` to query that session. A tab switch during a callback leaves the input with the original pane. For example, this binding uses Control-B for the sidebar on a remote host and passes it to the shell locally.
 
 ```lua
