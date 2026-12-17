@@ -305,11 +305,18 @@ rex.action {
     name = "work",
     title = "Open Work Tab",
     run = function()
-        return rex.session.new_window { window_label = "Work", focus = true }
+        local window = assert(rex.session.new_window {
+            window_label = "Work",
+            layout = rex.layout.block { flavor = "com.superlogical.terminal.shell" },
+            focus = true
+        })
+        return window.window_id
     end
 }
 rex.bind("ctrl+cmd+w", "work")
 ```
+
+To open two shells in the same tab, use `rex.layout.horizontal(0.65, left, right)` for the layout. Create each side with `rex.layout.block` and specify its `flavor`, as in [the split example](examples/init.lua). Saurus checks the entire layout before it starts commands. If a pane is missing its flavor, the error identifies which side of the split to fix.
 
 Check a trusted configuration with `./dist/saurus config check [PATH] --json`. It runs Lua in a separate local runtime, including top-level code and required modules. It reports key bindings, removals, actions, settings, resume rules and diagnostics. It does not reload the server or verify which actions a particular Mac client offers.
 
@@ -333,6 +340,8 @@ Inside a shortcut, `local pane = assert(rex.block())` captures the focused pane.
 Pass a configured action name after `do`, or use `do file.lua -a NAME` to call an action declared in a script. For a declaration such as `args={word="string",flag="boolean?"}`, `word=123 flag=yes` passes a string and a boolean to `run(ctx,args)`. Explicit JSON preserves the supplied types. Use `--args @input.json` for a file or `--args -` for stdin. A script can also come from stdin via `do -`. Only one source can read stdin per invocation.
 
 On Unix sockets and HTTPS connections, the CLI runs inline and file scripts in its own process. Configured actions run on the server. A script receives `rex.args` and any selected session, block or client IDs. It prints the return value before its timers and event handlers run. Use `--for` to limit the listener phase or `--fail-fast` to stop on a callback error. Press Control-C to stop a listener.
+
+In a configured action, use `run(ctx, args)` to read the target pane from `ctx.block_id` and the arguments from `args`. To call the action above, use `local window_id, err = rex.invoke("work")`. The nested action gets its own context with `origin = "script"`. It returns its first result and `nil` on success, or `nil` and an error message if the action raises an error.
 
 In a `saurus do` script, callbacks run one at a time. Events that arrive during `rex.exec` or `rex.sleep` wait their turn. If you use `rex.wait` inside a callback, registered handlers still receive the matching event and any events the wait skipped, in order. A script can queue up to 32,768 events or 16 MiB of event data. At either limit Saurus drops incoming events and reports how many it dropped.
 
