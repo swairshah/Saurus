@@ -91,6 +91,24 @@ extension WorkspaceInteractionTests {
   #expect(SidebarHeaderLayout(width: 480) == .full)
 }
 
+// AppKit posts a run-loop stop when a native menu closes. The Swift
+// Testing executable runs its main loop only once and can exit successfully
+// before reporting a test result. Keep a nested loop alive while testing
+// menu tracking, as NSApplication does in the real app.
+@MainActor private final class MenuTestLoop: NSObject {
+  var finished = false
+
+  func start() {
+    perform(#selector(run), with: nil, afterDelay: 0)
+  }
+
+  @objc private func run() {
+    while !finished {
+      CFRunLoopRunInMode(.defaultMode, 0.1, true)
+    }
+  }
+}
+
 @MainActor private final class SidebarMenuProbe: NSObject {
   var menu: NSMenu?
   var menuFrame = NSRect.zero
@@ -113,6 +131,9 @@ extension WorkspaceInteractionTests {
 
 extension WorkspaceInteractionTests {
   @Test @MainActor func sidebarHeaderRespondsToResize() async throws {
+    let loop = MenuTestLoop()
+    if ProcessInfo.processInfo.environment["SAURUS_TRACK_MENUS"] == "1" { loop.start() }
+    defer { loop.finished = true }
     let ws = activityFixture()
     ws.sidebar = true
     ws.width = 167
@@ -291,6 +312,9 @@ extension WorkspaceInteractionTests {
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_HEADER_LAB"] != nil))
 @MainActor func desktopSidebarHeader() async throws {
   _ = NSApplication.shared
+  let loop = MenuTestLoop()
+  loop.start()
+  defer { loop.finished = true }
   let env = ProcessInfo.processInfo.environment
   let address = try #require(env["SAURUS_HEADER_LAB"])
   try #require(address.hasPrefix("unix:///tmp/saurus-compare."))
