@@ -1,5 +1,4 @@
 import SwiftUI
-import TerminalStream
 
 // Styles use logical character offsets, so a reply never needs to replace the
 // user's snapshot, selection, or subsequent reflow with server-side text.
@@ -130,29 +129,12 @@ extension Workspace {
   }
 }
 
-extension TerminalSelectionColors {
-  private func color(_ ink: CanvasScreen.Style.Ink, isText: Bool, isBold: Bool) -> Color {
-    var slot: Int?
-    if case .index(let n) = ink { slot = n }
-    let rgb = ink.value
-    if isText, let forcedPalette, (slot ?? 16) >= 16 {
-      slot = forcedPalette.closestIndex(red: rgb >> 16, green: (rgb >> 8) & 255, blue: rgb & 255)
-    }
-    if var slot {
-      if bright, isText, isBold, slot < 8 { slot += 8 }
-      if let hex = palette[slot] { return Color(terminalHex: hex, wide: wide) }
-    }
-    return Color(terminalHex: String(rgb, radix: 16), wide: wide)
-  }
-
+extension TerminalSnapshotStyle {
   func apply(
     _ span: CopyStyles.Span, selection: Range<Int>?, to row: inout AttributedString
   ) {
     let style = span.style
-    var ink = style.ink.map { color($0, isText: true, isBold: style.bold) } ?? foreground
-    var paper = style.paper.map { color($0, isText: false, isBold: false) } ?? background
-    if style.inverse { swap(&ink, &paper) }
-    if style.dim { ink = ink.mix(with: paper, by: 0.5) }
+    let (ink, paper) = cell(style)
 
     func role(_ name: String, fallback: Color) -> Color {
       switch name {

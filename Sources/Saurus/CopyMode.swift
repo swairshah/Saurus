@@ -602,7 +602,7 @@ struct CopyOverlay: View {
     "\(buffer.cursor.row + 1):\(buffer.column(buffer.cursor) + 1)"
   }
 
-  func row(_ index: Int, _ colors: TerminalSelectionColors, solidCursor: Bool = true) -> AttributedString {
+  func row(_ index: Int, _ colors: TerminalSnapshotStyle, solidCursor: Bool = true) -> AttributedString {
     let line = buffer.lines[index]
     let padding = index == buffer.cursor.row ? max(1, buffer.cursor.col - line.count + 1) : 1
     var result = AttributedString(line + String(repeating: " ", count: padding))
@@ -632,7 +632,7 @@ struct CopyOverlay: View {
     return result
   }
   var body: some View {
-    let colors = TerminalSelectionColors(ws)
+    let colors = TerminalSnapshotStyle(ws)
     let grid = ws.surface?.surfaceSize
     let size = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
     let font = ws.typeface.preview(size: size)

@@ -141,7 +141,7 @@ private func saveTypographyDefaults() -> () -> Void {
       let entries = config.filter { $0.hasPrefix(key) }.map(String.init)
       #expect(entries == [key + face], "Wrong \(suffix) in \(mode)")
     }
-    let colors = TerminalSelectionColors(ws)
+    let colors = TerminalSnapshotStyle(ws)
     #expect(colors.styles.customName(bold: true, italic: true) == expected)
     var buffer = CopyBuffer("xyz", columns: 20)
     buffer.remember(try #require(buffer.sample.decode("\u{1b}[1;3mxyz\u{1b}[0m")))

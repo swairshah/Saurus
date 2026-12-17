@@ -1,6 +1,5 @@
 import GhosttyTheme
 import SwiftUI
-import TerminalStream
 
 extension Preferences {
   var terminalSettings: some View {
@@ -306,49 +305,10 @@ private struct StartFolder: View {
   }
 }
 
-struct TerminalSelectionColors {
-  let foreground, background, text, fill, cursor, cursorText: Color
-  let palette: [Int: String]
-  let forcedPalette: TextPalette?
-  let wide, bright: Bool
-  let styles: TerminalFontStyles
-  let pointSize: CGFloat
-  let selectionText, selectionFill: String
-
-  @MainActor init(_ ws: Workspace) {
-    let item = ws.definition(dark: ws.dark)
-    let wide = ws.wideGamut
-    self.wide = wide
-    palette = item.palette
-    forcedPalette = ws.enabled("terminal.colors.palette") ? TextPalette(item.palette) : nil
-    let brightness = ws.option("terminal.colors.bold_bright")
-    bright = brightness == "always" || brightness == (ws.dark ? "dark_themes" : "light_themes")
-    styles = TerminalFontStyles(ws, typeface: ws.typeface)
-    pointSize = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
-    selectionText = ws.option("terminal.selection.foreground")
-    selectionFill = ws.option("terminal.selection.background")
-    let fg = Color(terminalHex: item.foreground, wide: wide)
-    let bg = Color(terminalHex: item.background, wide: wide)
-    func role(_ key: String, themeColor: String?, fallback: Color) -> Color {
-      switch ws.option("terminal.selection." + key) {
-      case "cell_foreground": return fg
-      case "cell_background": return bg
-      default: return themeColor.map { Color(terminalHex: $0, wide: wide) } ?? fallback
-      }
-    }
-    foreground = fg
-    background = bg
-    text = role("foreground", themeColor: item.selectionForeground, fallback: fg)
-    fill = role("background", themeColor: item.selectionBackground, fallback: .accentColor)
-    cursor = item.cursorColor.map { Color(terminalHex: $0, wide: wide) } ?? fg
-    cursorText = item.cursorText.map { Color(terminalHex: $0, wide: wide) } ?? bg
-  }
-}
-
 private struct SelectionSample: View {
   @ObservedObject var ws: Workspace
   var body: some View {
-    let colors = TerminalSelectionColors(ws)
+    let colors = TerminalSnapshotStyle(ws)
     return HStack(spacing: 0) {
       Text("$ git log ")
       Text("--oneline").foregroundStyle(colors.text)

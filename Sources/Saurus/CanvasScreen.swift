@@ -172,7 +172,7 @@ struct CanvasScreen: Equatable {
 
 struct CanvasPreview: View {
   let screen: CanvasScreen
-  var family = ""
+  let appearance: TerminalSnapshotStyle
   var fallbacks = ""
   private static func installed(_ name: String) -> String? {
     guard !name.isEmpty else { return nil }
@@ -187,33 +187,25 @@ struct CanvasPreview: View {
     "SymbolsNerdFontMono-Regular", "IosevkaTermNFM", "JetBrainsMonoNFM-Regular",
     "MesloLGS-NF-Regular",
   ].lazy.compactMap(installed).first
-  static func color(_ rgb: Int) -> Color {
-    Color(
-      .sRGB, red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255,
-      blue: Double(rgb & 255) / 255)
-  }
   var body: some View {
-    let primary = Self.installed(family)
     let fallback =
       fallbacks.split(separator: ",").lazy.compactMap {
         Self.installed($0.trimmingCharacters(in: .whitespaces))
       }.first ?? Self.symbols
     return Canvas(opaque: true, rendersAsynchronously: true) { ctx, size in
-      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Self.color(0x1c1c1c)))
+      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(appearance.background))
       let cw = size.width / CGFloat(screen.columns)
       let ch = size.height / CGFloat(screen.rows)
       for run in screen.runs {
         let x = CGFloat(run.x) * cw
         let y = CGFloat(run.y) * ch
         let style = run.style
-        let ink = style.foreground ?? 0xd4d9d9
-        let paper = style.background ?? 0x1c1c1c
-        if style.inverse || style.background != nil {
+        let (color, paper) = appearance.cell(style)
+        if style.inverse || style.paper != nil {
           ctx.fill(
             Path(CGRect(x: x, y: y, width: CGFloat(run.width) * cw, height: ch)),
-            with: .color(Self.color(style.inverse ? ink : paper)))
+            with: .color(paper))
         }
-        let color = Self.color(style.inverse ? paper : ink).opacity(style.dim ? 0.57 : 1)
         if ch < 6 {
           var left: CGFloat?
           for (idx, char) in run.text.enumerated() {
@@ -241,13 +233,17 @@ struct CanvasPreview: View {
           let privateGlyph = run.text.unicodeScalars.contains {
             (0xe000...0xf8ff).contains($0.value) || $0.value >= 0xf0000
           }
-          let name = privateGlyph ? fallback ?? primary : primary
-          let points = ch * 0.82
-          var font =
-            name.map { Font.custom($0, fixedSize: points) }
-            ?? Font.system(size: points, design: .monospaced)
-          if style.bold { font = font.bold() }
-          let text = ctx.resolve(Text(verbatim: run.text).font(font).foregroundColor(color))
+          let styles = appearance.styles
+          let custom = styles.customName(bold: style.bold, italic: style.italic)
+          let name = (privateGlyph ? fallback : nil) ?? custom ?? appearance.face
+          var font = Font.custom(name, fixedSize: ch * 0.82)
+          if custom == nil {
+            if style.bold && styles.bold { font = font.bold() }
+            if style.italic && styles.italic { font = font.italic() }
+          }
+          let text = ctx.resolve(
+            Text(verbatim: run.text).font(font).foregroundColor(color)
+              .underline(style.underline).strikethrough(style.strike))
           let length = text.measure(in: CGSize(width: 1_000_000, height: ch * 2)).width
           guard length > 0 else { continue }
           var pen = ctx

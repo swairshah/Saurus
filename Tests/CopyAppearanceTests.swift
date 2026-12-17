@@ -41,7 +41,7 @@ import Testing
   buffer.move("line_end")
   #expect(buffer.selected == "Sources/Saurus/Sidebar.swift")
   for ws in [light, dark] {
-    let colors = TerminalSelectionColors(ws)
+    let colors = TerminalSnapshotStyle(ws)
     let theme = ws.definition(dark: ws.dark)
     #expect(
       colors.fill == Color(terminalHex: try #require(theme.selectionBackground), wide: ws.wideGamut)
@@ -72,7 +72,7 @@ import Testing
   }
   dark.prefs["terminal.selection.foreground"] = "cell_background"
   dark.prefs["terminal.selection.background"] = "cell_foreground"
-  let inverted = TerminalSelectionColors(dark)
+  let inverted = TerminalSnapshotStyle(dark)
   #expect(inverted.fill == inverted.foreground)
   #expect(inverted.text == inverted.background)
 }
@@ -136,7 +136,7 @@ import Testing
   buffer.move("right")
   for dark in [false, true] {
     ws.dark = dark
-    let colors = TerminalSelectionColors(ws)
+    let colors = TerminalSnapshotStyle(ws)
     let palette = ws.definition(dark: dark).palette
     let ink = Color(terminalHex: try #require(palette[dark ? 9 : 1]), wide: ws.wideGamut)
     let paper = Color(terminalHex: try #require(palette[4]), wide: ws.wideGamut)
@@ -243,7 +243,7 @@ import Testing
   let ws = Workspace()
   ws.dark = true
   ws.nightTheme = "Charcoal Atelier"
-  let colors = TerminalSelectionColors(ws)
+  let colors = TerminalSnapshotStyle(ws)
   var b = CopyBuffer("界a needle and NEEDLE\nlast", columns: 30)
   b.move("history_top")
   b.move("right")

@@ -326,10 +326,7 @@ final class Workspace: ObservableObject {
     ] {
       if let face { config = config.custom("font-style-" + suffix, face) }
     }
-    let bright = option("terminal.colors.bold_bright")
-    config = config.custom(
-      "bold-color",
-      bright == "always" || bright == (dark ? "dark_themes" : "light_themes") ? "bright" : "")
+    config = config.custom("bold-color", boldUsesBrightColors ? "bright" : "")
     config = config.custom(
       "window-colorspace", enabled("terminal.colors.display_p3") ? "display-p3" : "srgb")
     for part in ["foreground", "background"] {

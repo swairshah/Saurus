@@ -56,6 +56,9 @@ extension Color {
   init(terminalHex: String, wide: Bool = false) {
     let value =
       Int(terminalHex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
+    self.init(terminalRGB: value, wide: wide)
+  }
+  init(terminalRGB value: Int, wide: Bool) {
     self.init(
       wide ? .displayP3 : .sRGB, red: Double((value >> 16) & 255) / 255,
       green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
@@ -64,6 +67,10 @@ extension Color {
 
 extension Workspace {
   var wideGamut: Bool { enabled("terminal.colors.display_p3") }
+  var boldUsesBrightColors: Bool {
+    let setting = option("terminal.colors.bold_bright")
+    return setting == "always" || setting == (dark ? "dark_themes" : "light_themes")
+  }
   var tinted: Bool { enabled("interface.appearance.tint") }
   var background: Color { Color(terminalHex: colors(theme).background, wide: wideGamut) }
   var chrome: Color {

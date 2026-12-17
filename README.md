@@ -656,6 +656,8 @@ New shells start with `TERM=xterm-256color` by default. Use `saurus terminfo sta
 
 Press ⇧⌘O for an overview of the current host. Drag on the background to select a group, then drag any selected pane to move it. Hold ⌘ while dragging to bypass alignment guides. Scroll or Option-drag to pan. Pinch or ⌘-scroll to zoom around the pointer. Space toggles a close-up of the selection. ⌘0 fits all panes. Tab and ⇧Tab step through panes. Return or a double-click opens a pane. Move to the upper right for controls, or press Escape to close the overview. Positions are stored locally by host. Previews sample the active terminal grid and leave ownership with the existing client.
 
+The canvas follows the interface tint. Each preview uses your terminal theme and recolors its cached grid when you switch themes. Zoom in to see your chosen typeface, bold and italic styles, underlines and strikethroughs. At thumbnail size, colored strokes show the shape of the text.
+
 ### Local state and remote access
 
 Use `saurus api describe session.new_split --json` to inspect a method. For an offline API guide, use `curl --unix-socket "$HOME/.local/state/saurus/server.sock" http://localhost/llms.txt`. The same socket offers `/llms.html` and `/api/help`. Discovery includes top-level parameter types and required fields.

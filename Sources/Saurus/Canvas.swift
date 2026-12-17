@@ -86,6 +86,7 @@ struct TerminalCanvas: View {
 
   var body: some View {
     GeometryReader { g in
+      let appearance = TerminalSnapshotStyle(ws)
       let items = entries
       let map = layout(items, g.size)
       ZStack(alignment: .topLeading) {
@@ -102,7 +103,7 @@ struct TerminalCanvas: View {
           if frame.intersects(CGRect(origin: .zero, size: g.size).insetBy(dx: -40, dy: -40))
             || selected.contains(e.id)
           {
-            preview(e, frame)
+            preview(e, frame, appearance)
               .position(x: frame.midX, y: frame.midY - 10)
               .gesture(move(e, map))
               .onTapGesture(count: 2) { ws.select(ws.host, e.tab, block: e.id) }
@@ -128,9 +129,11 @@ struct TerminalCanvas: View {
           }
         }
         if let box {
-          Rectangle().fill(.blue.opacity(0.14)).overlay(Rectangle().stroke(.blue, lineWidth: 1))
-            .frame(width: box.width, height: box.height).position(x: box.midX, y: box.midY)
-            .allowsHitTesting(false).zIndex(2)
+          Rectangle().fill(ws.themeAccent.opacity(0.14)).overlay(
+            Rectangle().stroke(ws.themeAccent, lineWidth: 1)
+          )
+          .frame(width: box.width, height: box.height).position(x: box.midX, y: box.midY)
+          .allowsHitTesting(false).zIndex(2)
         }
         controls(map, g.size).zIndex(3)
       }
@@ -147,7 +150,7 @@ struct TerminalCanvas: View {
           }
         }
       }
-      .clipped().environment(\.colorScheme, .dark)
+      .clipped().environment(\.colorScheme, ws.dark ? .dark : .light)
       .simultaneousGesture(
         MagnifyGesture().onChanged { value in
           let start = pinch ?? camera
@@ -230,8 +233,10 @@ struct TerminalCanvas: View {
   }
 
   private var backdrop: some View {
-    Canvas { ctx, size in
-      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.111)))
+    let background = ws.chrome
+    let ink = ws.ink
+    return Canvas { ctx, size in
+      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(background))
       var step = camera.scale * 110
       while step < 14 { step *= 2 }
       while step > 36 { step /= 2 }
@@ -245,21 +250,23 @@ struct TerminalCanvas: View {
           dots.addEllipse(in: CGRect(x: x, y: y, width: 1.7, height: 1.7))
         }
       }
-      ctx.fill(dots, with: .color(.white.opacity(0.17)))
+      ctx.fill(dots, with: .color(ink.opacity(0.17)))
       if let x = guides[0] {
         ctx.fill(
           Path(CGRect(x: x, y: 0, width: 0.6, height: size.height)),
-          with: .color(.white.opacity(0.28)))
+          with: .color(ink.opacity(0.28)))
       }
       if let y = guides[1] {
         ctx.fill(
           Path(CGRect(x: 0, y: y, width: size.width, height: 0.6)),
-          with: .color(.white.opacity(0.28)))
+          with: .color(ink.opacity(0.28)))
       }
     }
   }
 
-  private func preview(_ entry: Entry, _ frame: CGRect) -> some View {
+  private func preview(_ entry: Entry, _ frame: CGRect, _ appearance: TerminalSnapshotStyle)
+    -> some View
+  {
     let b = entry.block
     let isSelected = selected.contains(b.id)
     let bright = hovered == b.id || (hovered == nil && b.id == ws.host.block?.id)
@@ -270,25 +277,25 @@ struct TerminalCanvas: View {
         Spacer(minLength: 0)
         if !label.isEmpty && label != b.cwd.shortPath && label != b.program { Text(label) }
       }.font(.system(size: 12)).lineLimit(1).frame(width: frame.width, height: 20)
-        .foregroundStyle(bright ? Color.white : Color(white: 0.59))
+        .foregroundStyle(ws.ink.opacity(bright ? 1 : 0.68))
       Group {
         if let screen = sampler.screens[b.id] {
           CanvasPreview(
-            screen: screen, family: ws.font,
+            screen: screen, appearance: appearance,
             fallbacks: ws.option("terminal.advanced_fonts.fallback_fonts"))
         } else {
-          Color(white: 0.11).overlay {
+          appearance.background.overlay {
             if b.onboarding { Text(SetupPage.current(b.step).title).font(.caption).lineLimit(1) }
             if b.plugin {
               Label(b.name, systemImage: b.methodSymbol).font(.caption).lineLimit(1)
             }
-          }
+          }.foregroundStyle(appearance.foreground)
         }
       }.frame(width: frame.width, height: frame.height)
         .overlay(
           Rectangle().strokeBorder(
             isSelected
-              ? Color(red: 0.45, green: 0.64, blue: 1) : Color.white.opacity(bright ? 0.24 : 0.07),
+              ? ws.themeAccent : ws.ink.opacity(bright ? 0.28 : 0.13),
             lineWidth: isSelected ? 1 : 0.65))
     }.frame(width: frame.width, height: frame.height + 20).contentShape(Rectangle())
       .accessibilityElement(children: .combine).accessibilityLabel("\(b.name), \(b.cwd.shortPath)")
