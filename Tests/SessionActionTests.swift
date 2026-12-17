@@ -2,6 +2,49 @@ import Testing
 
 @testable import Saurus
 
+@MainActor @Test func sessionActionMatchesPaneFocusToItsRevision() throws {
+  let ws = activityFixture()
+  let h = ws.local
+  h.bridge = Bridge("")
+  defer { h.detach("Done") }
+  var replies = [String]()
+  func start() throws -> String {
+    let sent = ws.performClientSelection("pane.focus.right", [:], id: "move") { failure in
+      replies.append(failure?.text("code") ?? "ok")
+    }
+    try #require(sent)
+    return try #require(h.routes.keys.first)
+  }
+  func layout(_ revision: Int) {
+    let session: Object = [
+      "session_id": "work", "revision": revision, "active_window_id": "main",
+      "windows": [["window_id": "main"]],
+    ]
+    ws.receive(["type": "state", "state": ["sessions": [session]]], h)
+  }
+  func reply(_ id: String, _ revision: Int) {
+    ws.receive(["type": "response", "id": id, "payload": ["revision": revision]], h)
+  }
+  let first = try start()
+  reply(first, 4)
+  layout(3)
+  #expect(replies.isEmpty)
+  layout(5) // The subscription coalesced two changes.
+  #expect(replies == ["ok"])
+  let second = try start()
+  layout(6)
+  #expect(replies == ["ok"])
+  reply(second, 6)
+  reply(try start(), 6) // An edge without wrapping needs no new layout.
+  #expect(replies == ["ok", "ok", "ok"])
+  let expired = try start()
+  ws.receive(["type": "saurus.perform_expired", "call_id": "move"], h)
+  reply(expired, 6)
+  let failed = try start()
+  ws.receive(["type": "response", "id": failed, "error": ["code": "not_found"]], h)
+  #expect(replies == ["ok", "ok", "ok", "not_found"] && ws.sessionAction == nil)
+}
+
 @MainActor @Test func sessionActionWaitsForRequestedRemoteTab() {
   let ws = activityFixture()
   let remote = Host("remote", "Lab", "")

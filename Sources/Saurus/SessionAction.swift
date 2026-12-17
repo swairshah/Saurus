@@ -1,5 +1,23 @@
 import Foundation
 
+struct PaneFocusRequest {
+  let method: String
+  var params: Object
+
+  init?(_ name: String, _ args: Object) {
+    guard name.hasPrefix("pane.focus") else { return nil }
+    params = ["wrap": args["wrap"] ?? true]
+    switch name {
+    case "pane.focus_next": method = "session.focus_next_pane"
+    case "pane.focus_previous": method = "session.focus_previous_pane"
+    case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down":
+      method = "session.focus_direction"
+      params["direction"] = args.text("direction").nonempty ?? String(name.dropFirst("pane.focus.".count))
+    default: return nil
+    }
+  }
+}
+
 // The client action and the remote host's layout can travel over different
 // connections. Keep the caller's place in the server's FIFO until selection
 // succeeds, without delaying keystrokes for an already known session.
@@ -13,6 +31,12 @@ import Foundation
   private let connections: [(Host, UInt64)]
   var checkingWindow = false
   var mounting: String?
+  struct Focus {
+    let host: Host
+    let tab: String
+    var revision: Int?
+  }
+  var focus: Focus?
 
   init(id: String, args: Object, hosts: [Host], activate: Bool, completion: @escaping (Object?) -> Void) {
     self.id = id
@@ -30,14 +54,75 @@ import Foundation
 }
 
 extension Workspace {
+  // A relative client action uses the server's active tab. That tab may
+  // differ from this window's selection. Keep the next action queued until
+  // the server's resulting focus is visible in the local session snapshot.
+  func performClientSelection(
+    _ name: String, _ args: Object, id: String = "", completion: @escaping (Object?) -> Void
+  ) -> Bool {
+    if name == "session.select" {
+      selectSession(args, id: id, activate: true, completion: completion)
+      return true
+    }
+    guard var request = PaneFocusRequest(name, args) else { return false }
+    let h = host
+    let pane = args.text("block_id").nonempty
+    let session: String?
+    if let pane {
+      session = h.sessions.first { $0.tabs.contains { $0.blocks.contains { $0.id == pane } } }?.id
+    } else {
+      session = args.text("session_id").nonempty ?? h.session?.id
+    }
+    guard let bridge = h.bridge, h.connected, let session, let tab = h.tab?.id else {
+      completion(["code": "not_supported", "message": "No connected pane to focus."])
+      return true
+    }
+    if let pane { request.params["block_id"] = pane } else { request.params["session_id"] = session }
+    let action = SessionAction(
+      id: id, args: ["session_id": session], hosts: [h], activate: false, completion: completion)
+    action.focus = .init(host: h, tab: tab)
+    beginSessionAction(action)
+    let token = UUID().uuidString
+    h.routes[token] = { [weak self, weak action] reply in
+      guard let self, let action, sessionAction === action else { return }
+      guard let revision = reply.object("payload")["revision"] as? Int else {
+        sessionAction = nil
+        let error = reply.object("error")
+        action.completion(error.isEmpty ? ["code": "internal", "message": "Cannot confirm pane focus."] : error)
+        return
+      }
+      action.focus?.revision = revision
+      resolvePaneFocus(action)
+    }
+    bridge.send(request.method, request.params, id: token)
+    return true
+  }
+
+  private func resolvePaneFocus(_ action: SessionAction) {
+    guard let focus = action.focus else { return }
+    guard action.includes(host), host === focus.host, host.tab?.id == focus.tab else {
+      cancelSessionAction()
+      return
+    }
+    guard let revision = focus.revision,
+      let current = host.sessions.first(where: { $0.id == action.session }),
+      current.revision >= revision else { return }
+    sessionAction = nil
+    action.completion(nil)
+  }
+
   func selectSession(
     _ args: Object, id: String = "", activate: Bool, completion: @escaping (Object?) -> Void
   ) {
-    cancelSessionAction()
     let action = SessionAction(
       id: id, args: args, hosts: hosts, activate: activate, completion: completion)
+    beginSessionAction(action)
+  }
+
+  private func beginSessionAction(_ action: SessionAction) {
+    cancelSessionAction()
     sessionAction = action
-    resolveSessionAction()
+    if action.focus == nil { resolveSessionAction() }
     guard sessionAction === action else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak action] in
       guard let self, let action, self.sessionAction === action else { return }
@@ -48,8 +133,14 @@ extension Workspace {
   func expireSessionAction() {
     guard let action = sessionAction else { return }
     sessionAction = nil
-    let message = action.mounting == nil
-      ? "Session is unavailable on connected hosts." : "The selected pane took too long to open."
+    let message: String
+    if action.focus != nil {
+      message = "Pane focus took too long to update."
+    } else if action.mounting != nil {
+      message = "The selected pane took too long to open."
+    } else {
+      message = "Session is unavailable on connected hosts."
+    }
     action.completion(["code": "internal", "message": message])
   }
 
@@ -70,6 +161,10 @@ extension Workspace {
   @discardableResult
   func resolveSessionAction(fallbackOn confirmed: Host? = nil, liveWindows: Set<String> = []) -> Bool {
     guard let action = sessionAction, action.mounting == nil else { return false }
+    if action.focus != nil {
+      resolvePaneFocus(action)
+      return false // The normal refresh still needs to display the new focus.
+    }
     for h in hosts where action.includes(h) {
       guard let session = h.sessions.first(where: { $0.id == action.session }) else { continue }
       if session.tabs.isEmpty, action.window == nil, action.block == nil, !isQuick,

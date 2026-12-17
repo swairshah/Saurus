@@ -567,15 +567,12 @@ extension Workspace {
         show("Cannot run queued action “\(action)”.")
         return
       }
-      if action == "session.select" {
-        let generation = local.connectionGeneration
-        selectSession(args, activate: true) { [weak self] failure in
-          guard let self, local.connectionGeneration == generation else { return }
-          if let failure { show(failure.text("message")); return }
-          resumeQueuedActions(items.dropFirst(index + 1), generation: generation)
-        }
-        return
-      }
+      let generation = local.connectionGeneration
+      if performClientSelection(action, args, completion: { [weak self] failure in
+        guard let self, local.connectionGeneration == generation else { return }
+        if let failure { show(failure.text("message")); return }
+        resumeQueuedActions(items.dropFirst(index + 1), generation: generation)
+      }) { return }
       if let applied = performClientCommand(action, args, requireKeyWindow: false)
         ?? performThemeAction(action, args)
       {
@@ -625,18 +622,15 @@ extension Workspace {
       return decline("not_supported", "\"\(title)\" isn't available here right now.")
     }
     guard commandAvailable(action, args: args) else { return unavailable() }
-    if action == "session.select" {
-      let generation = source.connectionGeneration
-      selectSession(args, id: id, activate: true) { [weak source] failure in
-        guard let source, source.connectionGeneration == generation else { return }
-        if let failure {
-          source.call("client.reply", ["call_id": id, "error": failure])
-        } else {
-          source.call("client.reply", ["call_id": id, "result": NSNull()])
-        }
+    let generation = source.connectionGeneration
+    if performClientSelection(action, args, id: id, completion: { [weak source] failure in
+      guard let source, source.connectionGeneration == generation else { return }
+      if let failure {
+        source.call("client.reply", ["call_id": id, "error": failure])
+      } else {
+        source.call("client.reply", ["call_id": id, "result": NSNull()])
       }
-      return
-    }
+    }) { return }
     if action == "client.url.open" {
       let network = payload.object("requester").object("principal").text("transport") == "https"
       let generation = source.connectionGeneration
@@ -733,6 +727,39 @@ extension Workspace {
     let label = a.text("label").nonempty ?? a.text("name").nonempty
     func binding(_ action: String) { _ = surface?.performBindingAction(action) }
     let renameLabel = a["label"] as? String ?? a["name"] as? String
+    if var request = PaneFocusRequest(name, a) {
+      // Rex's relative client actions are scoped to the session. Local
+      // shortcuts and explicitly addressed actions start at the selected pane.
+      if !fromAPI, let w, key == w.focus, h.connected,
+        let target = w.paneTarget(
+          from: key, action: name, direction: dir, wrap: a["wrap"] as? Bool ?? true,
+          pending: h.requestedRatios, pendingBounds: h.pendingLayerBounds.mapValues(\.bounds)),
+        h.hasPane(target)
+      {
+        guard target != key else { return }
+        let previous = surface?.attachedPlatformView
+        select(h, w, block: target)
+        // Leaving a zoom can reveal a split with no native view yet.
+        if h.block?.id == target, h.surfaces[target]?.ready == false {
+          h.holdTerminalInput(for: target)
+        }
+        // The next event can already be in AppKit's queue. Move the first
+        // responder now if both terminals are mounted in this same window.
+        if let window, let previous, window.firstResponder === previous,
+          let view = surface?.attachedPlatformView, view.window === window
+        {
+          window.makeFirstResponder(view)
+        }
+        return
+      }
+      if fromAPI && a.text("block_id").isEmpty {
+        request.params["session_id"] = sid
+      } else {
+        request.params["block_id"] = key
+      }
+      h.call(request.method, request.params)
+      return
+    }
     switch name {
     case "plugin.open": openPlugin()
     case "client.palette.toggle":
@@ -803,44 +830,6 @@ extension Workspace {
           "layout": layout,
         ]
       )
-    case "pane.focus", "pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
-      "pane.focus_next", "pane.focus_previous":
-      // Rex's relative client actions are scoped to the session. Local
-      // shortcuts and explicitly addressed actions start at the selected pane.
-      if !fromAPI, let w, key == w.focus, h.connected,
-        let target = w.paneTarget(
-          from: key, action: name, direction: dir, wrap: a["wrap"] as? Bool ?? true,
-          pending: h.requestedRatios, pendingBounds: h.pendingLayerBounds.mapValues(\.bounds)),
-        h.hasPane(target)
-      {
-        guard target != key else { return }
-        let previous = surface?.attachedPlatformView
-        select(h, w, block: target)
-        // Leaving a zoom can reveal a split with no native view yet.
-        if h.block?.id == target, h.surfaces[target]?.ready == false {
-          h.holdTerminalInput(for: target)
-        }
-        // The next event can already be in AppKit's queue. Move the first
-        // responder now if both terminals are mounted in this same window.
-        if let window, let previous, window.firstResponder === previous,
-          let view = surface?.attachedPlatformView, view.window === window
-        {
-          window.makeFirstResponder(view)
-        }
-        return
-      }
-      var args: Object = ["wrap": a["wrap"] ?? true]
-      if fromAPI && a.text("block_id").isEmpty {
-        args["session_id"] = sid
-      } else {
-        args["block_id"] = key
-      }
-      if name == "pane.focus_next" || name == "pane.focus_previous" {
-        h.call(name == "pane.focus_next" ? "session.focus_next_pane" : "session.focus_previous_pane", args)
-      } else {
-        args["direction"] = dir
-        h.call("session.focus_direction", args)
-      }
     case "pane.balance":
       for layer in w?.layers ?? [] {
         h.applySplitBalance(SplitBalance(layer.layout).changes(pending: h.requestedRatios).moves)

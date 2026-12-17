@@ -474,6 +474,25 @@ import Testing
   try await waitFor { h.terminalLaunch == nil && ws.surface?.attachedPlatformView?.window === window }
   try #require(ws.sendPaneKey(["key": "a"]))
   try await waitFor { recorded() == ["a", "bb", "cc"] && h.tab?.id == tabs[0].id }
+  let left = try #require(ws.block?.id)
+  try await MacAutomation(ws: ws).perform(MacAutomation.ID(value: "queue_panes"))
+  try await waitFor {
+    recorded() == ["alaz", "bb", "cc"] && ws.block?.id == left
+      && (try? String(contentsOf: dir.appendingPathComponent("right"), encoding: .utf8)) == "rp"
+  }
+  // A focus change may still arrive after the user has switched tabs.
+  // It must never continue the old queue on the newly selected tab.
+  let interruptedFocus: [Object] = [
+    ["action": "pane.focus.right"], ["action": "pane.send_key", "args": ["key": "x"]],
+  ]
+  ws.performQueuedActions(interruptedFocus[...])
+  try #require(ws.sessionAction?.focus != nil)
+  ws.select(h, tabs[1])
+  #expect(ws.sessionAction == nil)
+  try await waitFor {
+    h.session?.tabs.first?.focus != left && h.tab?.id == tabs[1].id && h.terminalLaunch == nil
+  }
+  #expect(recorded() == ["alaz", "bb", "cc"])
   #expect(ws.host === h && !ws.enabled("general.client.remote_control"))
   #expect(ws.notice.isEmpty)
 }

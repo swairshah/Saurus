@@ -58,6 +58,22 @@ COMMANDS = [
     ("pane.send_key", {"key": "c"}),
 ]
 
+PANES = """
+rex.action{name="queue_panes", title="Send to both panes", run=function()
+    rex.client.queue("pane.focus.right")
+    rex.client.queue("pane.send_key",{key="r"})
+    rex.client.queue("pane.focus_next")
+    rex.client.queue("pane.send_key",{key="l"})
+    rex.client.queue("pane.focus_previous")
+    rex.client.queue("pane.send_key",{key="p"})
+    rex.client.queue("pane.focus",{direction="left",wrap=false})
+    rex.client.queue("pane.send_key",{key="a"})
+    -- Already at the edge. No new snapshot is needed for this move.
+    rex.client.queue("pane.focus",{direction="left",wrap=false})
+    rex.client.queue("pane.send_key",{key="z"})
+end}
+"""
+
 
 def clients(server):
     with endpoint(server) as lab:
@@ -153,12 +169,17 @@ def mac(server, destination=None):
             target = stack.enter_context(endpoint(destination))
             env["SAURUS_QUEUE_REMOTE"] = stack.enter_context(delayed(target, .120))
             lab("new", "Local", "--shell=none", "--", sys.executable, "-c", COLLECT, str(lab.home / "local"), "plain")
-        (lab.home / "init.lua").write_text(PICKER if destination else CONFIG)
+        (lab.home / "init.lua").write_text((PICKER if destination else CONFIG) + PANES)
         lab("config", "reload")
         outputs = [target.home / name for name in ("first", "second", "third")]
         for i, path in enumerate(outputs):
             args = ["window", "new", path.name, "-s", "lab"] if i else ["new", "lab"]
             target(*args, "--shell=none", "--", sys.executable, "-c", COLLECT, str(path), "plain")
+        left = json.loads(target("session", "inspect", "lab", "--json"))["windows"][0]["focused_block_id"]
+        outputs.append(target.home / "right")
+        target("split", "-b", left, "--split", "right", "--shell=none", "--",
+               sys.executable, "-c", COLLECT, str(outputs[-1]), "plain")
+        target("focus", left)
         for _ in range(150):
             if all(path.exists() for path in outputs):
                 break
@@ -170,7 +191,7 @@ def mac(server, destination=None):
                              env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              timeout=45)
         assert run.returncode == 0 and "desktopLuaActionQueue() passed" in run.stdout, run.stdout[-1500:]
-        assert [path.read_bytes() for path in outputs] == [b"a", b"bb", b"cc"]
+        assert [path.read_bytes() for path in outputs] == [b"alaz", b"bb", b"cc", b"rp"]
         if destination:
             assert (lab.home / "local").read_bytes() == b""
             print(f"{Path(server).name} → {Path(destination).name} picker, cancel, error and ordered keys at 120 ms RTT.")
