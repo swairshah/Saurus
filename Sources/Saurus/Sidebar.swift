@@ -162,7 +162,7 @@ struct ProgramIcon: View {
     if block.onboarding {
       Image(systemName: "hand.wave").frame(width: 19)
     } else if block.plugin {
-      Image(systemName: "puzzlepiece.extension").frame(width: 19)
+      Image(systemName: block.methodSymbol).frame(width: 19)
     } else {
       if header, let glyph = ProgramArtwork.image(slug, glyph: true) {
         Image(nsImage: glyph).renderingMode(.template).resizable().interpolation(.high)

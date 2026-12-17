@@ -280,7 +280,7 @@ struct TerminalCanvas: View {
           Color(white: 0.11).overlay {
             if b.onboarding { Text(SetupPage.current(b.step).title).font(.caption).lineLimit(1) }
             if b.plugin {
-              Label(b.name, systemImage: "puzzlepiece.extension").font(.caption).lineLimit(1)
+              Label(b.name, systemImage: b.methodSymbol).font(.caption).lineLimit(1)
             }
           }
         }

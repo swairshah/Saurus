@@ -107,7 +107,7 @@ struct PluginPane: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 13) {
-        Label(block.flavor, systemImage: "puzzlepiece.extension")
+        Label(block.flavor, systemImage: block.methodSymbol)
           .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
           .textSelection(.enabled)
         if block.state == "error" {

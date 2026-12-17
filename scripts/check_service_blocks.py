@@ -1,11 +1,14 @@
 """Compare service panes on two disposable servers using only local sockets."""
+import json
+import os
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 
 from check_events import LEAF, Trace, owner
 from check_plugins import running
-from compare import REX, SAURUS, endpoint
+from compare import REX, ROOT, SAURUS, endpoint
 from reverse import bridge
 
 SERVICES = {
@@ -139,8 +142,33 @@ def restart(server):
         print(f"{Path(server).name} restored audio, forwarding and the remaining split with the original IDs.")
 
 
+def desktop(server):
+    with endpoint(server) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True
+    ) as (send, _):
+        seed = json.loads(lab("new", "services", "--shell=none", "--json", "--", "/bin/cat"))
+        sid = seed["session_id"]
+        send("session.attach", session_id=sid)
+        anchors = list(seed["initial_windows"][0]["block_ids"])
+        for i, kind in enumerate(SERVICES):
+            anchor = anchors.pop(0)
+            created, = send("session.new_split", session_id=sid, anchor_id=anchor,
+                            direction="vertical" if i in (1, 2) else "horizontal", side="after",
+                            layout=dict(block=spec(lab.home, kind)), focus=True)["block_ids"]
+            anchors.extend([anchor, created])
+        env = dict(lab.env, SAURUS_SERVICE_LAB=lab.address,
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        run = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopServicePanes"],
+                             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=35)
+        assert run.returncode == 0 and "desktopServicePanes() passed" in run.stdout, run.stdout[-1800:]
+        print(f"Mac on {Path(server).name} switched through five services with one live Ghostty surface.")
+
+
 if __name__ == "__main__":
     for binary in (REX, SAURUS):
         exercise(binary)
         block_order(binary)
         restart(binary)
+        if os.getenv("SAURUS_TEST_DESKTOP_SERVICES") == "1":
+            desktop(binary)

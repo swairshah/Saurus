@@ -30,6 +30,15 @@ struct Block: Identifiable {
   let step: String
   let exited: Bool
   let exitCode: Int
+  var methodSymbol: String {
+    switch flavor {
+    case "com.superlogical.fs.fs": "folder"
+    case "com.superlogical.audio.microphone": "mic"
+    case "com.superlogical.audio.speaker": "speaker.wave.2"
+    case "com.superlogical.tunnel.listen", "com.superlogical.tunnel.dial": "arrow.left.arrow.right"
+    default: "puzzlepiece.extension"
+    }
+  }
   var name: String {
     if let label = label.nonempty { return label }
     if programTitle { return title }
@@ -43,7 +52,9 @@ struct Block: Identifiable {
     id = o.text("block_id")
     creator = o.text("creator_name")
     onboarding = creator == "com.superlogical.onboarding"
-    plugin = !creator.isEmpty && !creator.hasPrefix("com.superlogical.")
+    // Only a shell has a terminal data channel. Built-in services also
+    // expose a method schema and can occupy a split or a floating pane.
+    plugin = !creator.isEmpty && !onboarding && creator != "com.superlogical.terminal"
     flavor = o.text("flavor")
     methods = o["plugin_methods"] as? [String] ?? []
     step = o.text("step")
