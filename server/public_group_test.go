@@ -103,6 +103,36 @@ func TestTerminalGroupIndependentGreetings(t *testing.T) {
 	}
 }
 
+func TestPendingSplitGreetingCleanup(t *testing.T) {
+	var r publicClient
+	var batch controlBatch
+	var group []*terminalOpen
+	var displays []*terminalStream
+	for _, bid := range []string{"first", "removed"} {
+		stream := &terminalStream{}
+		displays = append(displays, stream)
+		opening := make(chan *terminalStream, 1)
+		opening <- stream
+		group = append(group, &terminalOpen{
+			sid: "main", bid: bid, mode: "request", opening: opening,
+			dial: &terminalDial{cancel: func() {}}, ticket: &controlQuery{},
+		})
+	}
+	r.queueGroup(&batch, group)
+	if len(batch) != 2 || batch[0].method != "session.own_block" || batch[1].method != "session.own_block" {
+		t.Fatalf("requested another ticket during mount: %v", batch)
+	}
+	// The second pane disappeared before the server could grant ownership.
+	group[1].err = websocket.ErrCloseSent
+	r.greetGroup(group)
+	if group[0].stream != displays[0] || !displays[0].measuring || displays[0].closed {
+		t.Fatal("lost the pending display for the visible pane")
+	}
+	if group[1].stream != nil || !displays[1].closed || group[0].opening != nil || group[1].opening != nil {
+		t.Fatal("retained a late greeting after mount")
+	}
+}
+
 // Hold every reply until the full first mount arrives. A shared shell
 // keeps its owner. Only a shared full-screen app needs a second claim.
 func TestFirstInteractiveMount(t *testing.T) {

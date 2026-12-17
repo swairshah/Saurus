@@ -1228,6 +1228,10 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	// and enables ordinary prefetch for this session.
 	d.noticeSession = selected
 	var opens, promoted []*terminalOpen
+	// Layout can now beat the first display greetings. A split may have a
+	// mix of complete previews, pending greetings and ordinary fresh opens.
+	groupStartup := len(planned) > 1 && handoff == nil && d.launchTicket == nil && early == nil &&
+		d.canTypeDuringOpen(planned, selected, len(changes))
 	for _, o := range planned {
 		preview := d.previews[o.bid]
 		if preview != nil {
@@ -1259,9 +1263,14 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 				}
 				// Transfer an in-flight startup greeting rather than opening
 				// another connection when the Mac wins the race to layout.
-				if preview.startup != nil && len(planned) == 1 && len(changes) == 0 && handoff == nil {
+				if preview.startup != nil && (groupStartup || len(planned) == 1 && len(changes) == 0 && handoff == nil) {
 					if opening := preview.takeOpening(o); opening != nil {
 						o.ticket, o.dial = preview.startup, preview.dial
+						if groupStartup {
+							o.opening = opening
+							opens = append(opens, o)
+							continue
+						}
 						o.queueGrid(&changes)
 						pending, err := d.sendMountBatch(changes)
 						if err != nil {

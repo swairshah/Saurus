@@ -225,6 +225,7 @@ type terminalOpen struct {
 	sid, bid, mode, clientID    string
 	resize                      M
 	dial                        *terminalDial
+	opening                     <-chan *terminalStream
 	selection                   *selectedDisplay
 	ticket, grid, screen, claim *controlQuery
 	stream                      *terminalStream
@@ -262,7 +263,9 @@ func (r *publicClient) queueGroup(batch *controlBatch, group []*terminalOpen) {
 		if o.dial == nil {
 			o.dial = r.startTerminalDial()
 		}
-		o.ticket = batch.terminalTicket(o.sid, o.bid)
+		if o.opening == nil {
+			o.ticket = batch.terminalTicket(o.sid, o.bid)
+		}
 		o.queueGrid(batch)
 	}
 }
@@ -311,6 +314,12 @@ func (o *terminalOpen) cancel() {
 		o.selection.cancel()
 	} else if o.dial != nil {
 		o.dial.cancel()
+	}
+	if o.opening != nil {
+		if stream := <-o.opening; stream != nil {
+			stream.close()
+		}
+		o.opening = nil
 	}
 }
 
@@ -364,13 +373,27 @@ func (r *publicClient) greetGroup(group []*terminalOpen) {
 	defer cancelGroup(group)
 	var greetings sync.WaitGroup
 	for _, o := range group {
-		if o.err == nil {
+		if o.err == nil && o.opening == nil {
 			greetings.Go(func() {
 				o.stream, o.err = r.greetTerminal(o.sid, o.dial, str(o.ticket.result, "ticket"))
 			})
 		}
 	}
 	greetings.Wait()
+	// A speculative greeting can expire. Only the control reader may
+	// redeem replacement tickets. Never repeat a resize, claim or key.
+	for _, o := range group {
+		if o.opening == nil || o.err != nil {
+			continue
+		}
+		o.stream = <-o.opening
+		o.opening = nil
+		if o.stream != nil {
+			o.stream.measuring = true
+		} else {
+			o.stream, o.err = r.openTerminal(o.sid, o.bid)
+		}
+	}
 }
 
 func (o *terminalOpen) own(batch *controlBatch, mode string) *controlQuery {
