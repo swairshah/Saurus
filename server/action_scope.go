@@ -67,7 +67,7 @@ func (d *Server) actionScope(peer *Peer, p M, required bool) (*Block, error) {
 func (d *Server) validateAction(peer *Peer, r *Runtime, p M) (any, bool, error) {
 	name := str(p, "action")
 	if name == "" {
-		return nil, true, badRequest("action is required")
+		return nil, true, badRequest("client action request: action is required")
 	}
 	if _, ok := p["args"].(M); p["args"] != nil && !ok {
 		return nil, true, badRequest("args must be an object")
@@ -100,7 +100,18 @@ func (d *Server) validateAction(peer *Peer, r *Runtime, p M) (any, bool, error) 
 			}
 			return M{"result": v, "client_actions": []M{}}, true, nil
 		}
-		return nil, true, &requestError{"not_found", fmt.Sprintf("unknown action %q", name), 404}
+		msg := fmt.Sprintf("the configuration file defines no action %q", name)
+		if i := strings.LastIndexByte(name, '.'); i >= 0 {
+			creator, method := name[:i], name[i+1:]
+			msg = fmt.Sprintf("the server cannot perform %q because no block type is named %q (client actions are performed by the client)", name, creator)
+			for _, item := range d.creators() {
+				if str(item, "name") == creator {
+					msg = fmt.Sprintf("block type %q has no action or method named %q", creator, method)
+					break
+				}
+			}
+		}
+		return nil, true, &requestError{"not_found", msg, 404}
 	}
 	if str(p, "server") == "" {
 		if _, err := d.actionScope(peer, p, false); err != nil {

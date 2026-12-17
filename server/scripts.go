@@ -95,6 +95,9 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 	set("_invoke_config", func(L *lua.LState) int {
 		if r.public != nil {
 			result, e := r.public.namedAction(M{"action": L.CheckString(1), "args": table(L, 2), "session_id": ctx["session_id"], "block_id": ctx["block_id"]})
+			if failure, ok := e.(*requestError); ok {
+				e = fmt.Errorf("%s", strings.TrimPrefix(failure.message, "client.action: "))
+			}
 			return push(L, result, e)
 		}
 		if sid := str(ctx, "session_id"); sid != "" {

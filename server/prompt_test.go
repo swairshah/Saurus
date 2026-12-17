@@ -43,12 +43,14 @@ func TestConcurrentPromptContexts(t *testing.T) {
 	if err := os.WriteFile(configPath(), []byte(`
  local counter=0
  rex.action{name="other",title="Increment",run=function() counter=counter+1;return counter end}
+ rex.action{name="owner",title="Owner",run=function(ctx) return ctx.client_id end}
  rex.action{name="ask",title="Ask",run=function(ctx,args)
    rex.client.queue("first",{name=args.name})
    local x=rex.ui.input{title=args.name}
-   assert(rex.client_id==ctx.client_id and rex.args.name==args.name)
+   assert(rex.client_id==nil and rex.args==nil)
+   assert(rex.invoke("owner")==ctx.client_id and args.name==ctx.client_id)
    rex.client.queue("last",{name=x})
-   return {name=rex.args.name,answer=x,seq=counter}
+   return {name=args.name,answer=x,seq=counter}
  end}
  `), 0600); err != nil {
 		t.Fatal(err)

@@ -160,7 +160,12 @@ func TestLuaProcessSuspension(t *testing.T) {
 	code := `
  local marker = 0
  rex.action{name="bump",title="Bump",run=function() marker=marker+1;return marker end}
+ rex.action{name="owner",title="Owner",run=function(c) return c.client_id end}
  rex.action{name="run",title="Sleep",run=function(ctx,a)
+  local function check()
+    assert(rex.client_id==nil and rex.args==nil)
+    assert(rex.invoke("owner")==ctx.client_id and rex.block().id==ctx.block_id)
+  end
   local before=marker
   local argv={"/bin/sh","-c",'touch "$1"; while [ ! -f "$2" ]; do sleep .02; done; printf complete',"gate",a.ready,a.finish}
   local result
@@ -168,7 +173,7 @@ func TestLuaProcessSuspension(t *testing.T) {
   if a.kind=="stream" then
     local text=""
     local h=assert(rex.exec.start(argv,{timeout=5,stdout=function(s)
-     assert(rex.client_id==ctx.client_id and rex.args.kind==a.kind)
+     check()
      text=text..s
     end}))
     result=assert(h:wait())
@@ -180,7 +185,8 @@ func TestLuaProcessSuspension(t *testing.T) {
     result=assert(rex.exec(argv,{timeout=5}))
     assert(result.stdout=="complete")
   end
-  assert(result.ok and rex.client_id==ctx.client_id and rex.args.kind==a.kind)
+  assert(result.ok)
+  check()
   rex.client.queue("last",{name=a.kind})
   return marker-before
  end}`

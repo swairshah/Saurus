@@ -21,6 +21,23 @@ func luaLayoutBlock(L *lua.LState) int {
 	return 1
 }
 
+// Keep tables inside the VM for local calls. Converting through JSON here
+// would lose handle identity and any changes made to the argument table.
+func (r *Runtime) invokeAction(L *lua.LState) int {
+	name := L.CheckString(1)
+	args := L.Get(2)
+	if args == lua.LNil {
+		args = L.NewTable()
+	} else if args.Type() != lua.LTTable {
+		return push(L, nil, fmt.Errorf("args must be a table, got %s", args.Type()))
+	}
+	L.Push(r.api.RawGetString("_nested_action"))
+	L.Push(lua.LString(name))
+	L.Push(args)
+	L.Call(2, 2)
+	return 2
+}
+
 func luaLayoutSplit(direction string) lua.LGFunction {
 	return func(L *lua.LState) int {
 		ratio := L.CheckNumber(1)

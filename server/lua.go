@@ -314,6 +314,7 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 		panic(e)
 	}
 	api := r.api.RawGetString("rex").(*lua.LTable)
+	api.RawSetString("invoke", L.NewFunction(r.invokeAction))
 	layout := api.RawGetString("layout").(*lua.LTable)
 	layout.RawSetString("block", L.NewFunction(luaLayoutBlock))
 	for _, direction := range []string{"horizontal", "vertical"} {
@@ -540,7 +541,7 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 		r.frame.release = release
 		r.frame.routes = routes
 	}
-	r.invoke("_context", ctx, args, method == "client.action" && str(peer.Info, "kind") == "cli")
+	r.invoke("_context", ctx, args, method == "client.action")
 	var result any
 	var err error
 	if method == "lua.run" {
@@ -554,6 +555,15 @@ func (d *Server) actionWithYield(peer *Peer, method string, p M, release func())
 	}
 	if r.L.Context().Err() != nil {
 		return nil, &requestError{"timeout", "action exceeded 30 seconds", 408}
+	}
+	if failure, ok := err.(*lua.ApiError); ok {
+		// Report the plugin location to the caller without exposing the
+		// server's private configuration path or internal dispatch frames.
+		message := failure.Object.String()
+		if path, rest, ok := strings.Cut(message, ":"); ok && filepath.IsAbs(path) {
+			message = filepath.Base(path) + ":" + rest
+		}
+		return nil, &requestError{"internal", message, 500}
 	}
 	if err != nil {
 		return nil, err

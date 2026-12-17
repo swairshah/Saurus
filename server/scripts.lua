@@ -109,13 +109,6 @@ function rex.client.queue(name,args)
   assert(rex.client_id,"no client")
   assert(rex.client.perform{action=name,args=args or {}})
 end
-local invoke=rex.invoke
-function rex.invoke(name,args)
-  if _has_action(name) then return invoke(name,args) end
-  local v,e=_invoke_config(name,args or {})
-  if not v then return nil,e end
-  return v.result
-end
 rex.log=function(...)
   local n=select("#",...)
   local level=n>1 and (...) or "info"

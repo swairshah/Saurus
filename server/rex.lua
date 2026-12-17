@@ -26,13 +26,24 @@ if os then
 end
 function _context(c, args, contextOnly)
   ctx, queue = c, {}
-  -- Key handlers and configured actions called from the CLI receive their
-  -- inputs through callback arguments. Script globals belong to the caller.
+  -- Configured actions and key handlers receive their inputs through
+  -- callback arguments. Script globals belong to the caller.
   if contextOnly then
     rex.session_id, rex.block_id, rex.client_id, rex.args = nil,nil,nil,nil
     return
   end
   rex.session_id, rex.block_id, rex.client_id, rex.args = c.session_id, c.block_id, c.client_id, args or {}
+end
+-- A callback may freely annotate its context. The selected server and
+-- IDs used by helpers and subsequent callbacks belong to the invocation.
+local function callbackContext(origin)
+  local c={}
+  for k,v in pairs(ctx) do c[k]=v end
+  if origin then
+    c.origin=origin
+    if _key_handler() then c.client_id=nil end
+  end
+  return c
 end
 local source = _source
 local plugins = {}
@@ -349,7 +360,7 @@ function _dispatch_key(name,ev)
     end
   end
   for _,fn in ipairs(callbacks) do
-    if fn(ctx,ev) then return {handled=true,queue=queue} end
+    if fn(callbackContext(),ev) then return {handled=true,queue=queue} end
   end
   return {handled=false,queue=queue}
 end
@@ -412,28 +423,29 @@ function _save_context()
     queue,depth=q,n
   end
 end
-function _has_action(name) return actions[name]~=nil end
-local function invoke(name,args,outer)
-  if not actions[name] then return nil,"unknown action "..name end
-  if depth>=16 then return nil,"action nesting limit" end
-  args=args or {}
+function _nested_action(name,args)
+  if not actions[name] then
+    if not _invoke_config then return nil,("unknown action %q"):format(name) end
+    local reply,err=_invoke_config(name,args)
+    if not reply then return nil,err end
+    return reply.result,nil
+  end
+  if depth>=16 then
+    error(("rex.invoke: recursion limit 16 exceeded invoking %q"):format(name),3)
+  end
   depth=depth+1
-  local ok,value,err=true,nil,nil
-  if outer then value,err=actions[name](ctx,args)
-  else ok,value,err=pcall(actions[name],ctx,args) end
+  local ok,value=pcall(actions[name],callbackContext("script"),args)
   depth=depth-1
   if not ok then return nil,value end
-  return value,err
+  return value,nil
 end
-function rex.invoke(name,args) return invoke(name,args,false) end
 function _perform(name,args)
   depth=0
-  local result,err=invoke(name,args,true)
-  if result==nil and err and rex.args~=nil then error(err,0) end
+  local result=actions[name](callbackContext(),args or {})
   return {result=result,queue=queue}
 end
 function _script_action(name,args)
-  return (invoke(name,args,true))
+  return (actions[name](callbackContext(),args or {}))
 end
 function _metadata() return meta end
 function rex.call(method,args) return _rpc(method,args or {},ctx.server) end
@@ -541,9 +553,9 @@ function _emit(name,ev,context,onError)
   local function dispatch(event)
     for _,fn in ipairs(handlers[event] or {}) do
       if onError then
-        local ok,err=pcall(fn,ctx,ev)
+        local ok,err=pcall(fn,callbackContext(),ev)
         if not ok then onError(err) end
-      else fn(ctx,ev) end
+      else fn(callbackContext(),ev) end
     end
   end
   local ok,err=pcall(function()
