@@ -29,6 +29,41 @@ func (s *Session) placedBlocks() []*Block {
 func (s *Session) allBlocks() []*Block {
 	return append(s.placedBlocks(), s.Detached...)
 }
+
+// A manual close of the last tab hides the whole session for Undo. Keep
+// the session's tab tree and publish the same events as session.destroy.
+func (d *Server) destroySession(s *Session, undo *undoHold) {
+	sid := s.ID
+	defer d.batchDesktopChanges()()
+	if len(s.Windows) == 0 {
+		undo = nil
+	}
+	d.clearUndo(func(u undoItem) bool { return u.session == s && (undo == nil || u.owner != undo.owner) })
+	var closed []M
+	if undo != nil {
+		d.detachForUndo(s)
+		d.remember(undoItem{session: s}, undo)
+	} else {
+		closed = d.dropSession(s)
+	}
+	d.Sessions = remove(d.Sessions, s)
+	d.tidy()
+	d.detachSession(sid)
+	// A permanent close advances once per placed pane, with just one
+	// final view event. Detached blocks only publish their close.
+	if placed := len(closed) - len(s.Detached); placed > 0 {
+		s.Revision += placed
+		d.event("session_view_changed", M{"session_id": sid, "revision": s.Revision})
+	}
+	if undo == nil {
+		s.Windows, s.Detached, s.Active = nil, nil, ""
+	}
+	for _, event := range closed {
+		d.event("block_closed", event)
+	}
+	d.event("session_destroyed", M{"session_id": sid})
+}
+
 func (d *Server) dropSession(s *Session) []M {
 	blocks := s.allBlocks()
 	closed := make([]M, len(blocks))

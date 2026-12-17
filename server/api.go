@@ -708,31 +708,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		ev["label"] = s.Label
 		return done("session_label_changed")
 	case "session.destroy":
-		defer d.batchDesktopChanges()()
-		if len(s.Windows) == 0 {
-			undo = nil
-		}
-		d.clearUndo(func(u undoItem) bool { return u.session == s && (undo == nil || u.owner != peer.ID) })
-		var closed []M
-		if undo != nil {
-			d.detachForUndo(s)
-			d.remember(undoItem{session: s}, undo)
-		} else {
-			closed = d.dropSession(s)
-		}
-		d.Sessions = remove(d.Sessions, s)
-		d.tidy()
-		d.detachSession(sid)
-		// A permanent close advances once per placed pane, with just one
-		// final view event. Detached blocks only publish their close.
-		if placed := len(closed) - len(s.Detached); placed > 0 {
-			s.Revision += placed
-			d.event("session_view_changed", M{"session_id": sid, "revision": s.Revision})
-		}
-		for _, event := range closed {
-			d.event("block_closed", event)
-		}
-		d.event("session_destroyed", M{"session_id": sid})
+		d.destroySession(s, undo)
 		return ok, nil
 	}
 	b := d.blocks[key]

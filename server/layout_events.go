@@ -32,11 +32,6 @@ func (d *Server) layoutChanged(s *Session, previous string) {
 	if previous != s.Active {
 		d.publish("active_window_changed", M{"session_id": s.ID, "window_id": s.Active}, true)
 	}
-	// The native app can remove the session with the last window. Deliver
-	// that final revision to observers which still hold the old view.
-	if d.session(s.ID) == nil {
-		s.Revision++
-	}
 	d.event("session_view_changed", M{"session_id": s.ID, "revision": s.Revision})
 }
 
@@ -54,6 +49,10 @@ func (d *Server) closingBlocks(s *Session, ids []string, undo *undoHold) []M {
 }
 
 func (d *Server) afterClose(s *Session, w *Window, previous string, closed []M) {
+	if d.session(s.ID) == nil {
+		// The final window was already handled by destroySession.
+		return
+	}
 	d.tidy()
 	if !slices.Contains(s.Windows, w) {
 		d.publish("window_closed", M{"session_id": s.ID, "window_id": w.ID}, true)

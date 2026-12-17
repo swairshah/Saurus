@@ -686,7 +686,11 @@ func (d *Server) discard(keys []string) {
 		}
 	}
 }
-func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep ...bool) {
+func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep bool) {
+	if !keep && len(s.Windows) == 1 && len(s.Detached) == 0 {
+		d.destroySession(s, undo)
+		return
+	}
 	if undo != nil {
 		d.remember(undoItem{session: s, window: w, index: slices.Index(s.Windows, w)}, undo)
 	} else {
@@ -699,14 +703,10 @@ func (d *Server) closeWindow(s *Session, w *Window, undo *undoHold, keep ...bool
 	} else if s.Active == w.ID {
 		s.Active = s.Windows[min(idx, len(s.Windows)-1)].ID
 	}
-	if len(s.Windows) == 0 && len(s.Detached) == 0 && !(len(keep) > 0 && keep[0]) {
-		d.Sessions = remove(d.Sessions, s)
-		d.detachSession(s.ID)
-	}
 }
-func (d *Server) closeBlock(s *Session, w *Window, k string, undo *undoHold, keep ...bool) {
+func (d *Server) closeBlock(s *Session, w *Window, k string, undo *undoHold, keep bool) {
 	if len(w.keys()) == 1 {
-		d.closeWindow(s, w, undo, keep...)
+		d.closeWindow(s, w, undo, keep)
 		return
 	}
 	l := w.layer(k)
