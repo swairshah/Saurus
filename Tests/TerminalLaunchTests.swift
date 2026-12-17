@@ -5,6 +5,67 @@ import Testing
 
 @testable import Saurus
 
+@Test func launchGridUsesBackingPixelsAndRejectsInvalidMeasurements() {
+  let cell = TerminalLaunch.Cell(width: 14, height: 28, scale: 2, font: "Menlo", points: 12)
+  #expect(cell.grid(content: CGSize(width: 763, height: 434)) == [
+    "columns": 109, "rows": 31, "cell_width_px": 14, "cell_height_px": 28,
+  ])
+  #expect(cell.grid(content: CGSize(width: 763.3, height: 433.6))?["rows"] == 30)
+  #expect(cell.grid(content: .zero) == nil)
+  #expect(cell.grid(content: CGSize(width: CGFloat.infinity, height: 434)) == nil)
+  #expect(cell.grid(content: CGSize(width: 8192, height: 434)) == nil)
+  let missing = TerminalLaunch.Cell(width: 0, height: 28, scale: 2, font: "Menlo", points: 12)
+  #expect(missing.grid(content: CGSize(width: 763, height: 434)) == nil)
+}
+
+@Test func launchMeasuresNewLeafWithGapsAndPendingDividers() {
+  let tree: Object = [
+    "split_id": "outer", "direction": "horizontal", "ratio": 0.5,
+    "before": ["block_id": "a"], "after": ["block_id": "b"],
+  ]
+  func pane(
+    _ anchor: String, _ axis: String, _ side: String, _ ratio: Double, balance: Bool = false,
+    pending: [String: Double] = [:]
+  ) -> CGSize? {
+    LayoutPart.newPane(
+      in: tree, anchor: anchor, axis: axis, side: side, ratio: ratio,
+      size: CGSize(width: 1212, height: 812), gap: 12, pending: pending, balance: balance)
+  }
+  #expect(pane("b", "horizontal", "after", 0) == CGSize(width: 294, height: 812))
+  #expect(pane("b", "horizontal", "after", 0.5, balance: true)?.width.rounded() == 394)
+  #expect(pane("a", "vertical", "before", 0.25, pending: ["outer": 0.25])
+    == CGSize(width: 300, height: 200))
+  #expect(pane("b", "vertical", "after", 0.25) == CGSize(width: 600, height: 600))
+  #expect(pane("", "vertical", "before", 0.5) == nil)
+  #expect(pane("missing", "horizontal", "after", 0.5) == nil)
+}
+
+@Test @MainActor func launchUsesCurrentThemeEvenWithoutAMountedSurface() throws {
+  let ws = activityFixture()
+  let remote = Host("other", "Other", "unix:///tmp/unused")
+  for dark in [true, false] {
+    ws.dark = dark
+    let mode = dark ? "dark" : "light"
+    for extended in [true, false] {
+      ws.prefs["themes.\(mode).extended_palette"] = String(extended)
+      let definition = ws.definition(dark: dark)
+      for h in [ws.local, remote] {
+        let layout = try #require(ws.terminalLayout(on: h, directory: nil))
+        let options = layout.object("block").object("options")
+        #expect(options["size"] == nil)
+        let theme = options.object("theme")
+        #expect(theme.text("scheme") == mode)
+        #expect(theme.text("background") == definition.background)
+        #expect(theme.text("foreground") == definition.foreground)
+        #expect(theme.text("cursor") == (definition.cursorColor ?? definition.foreground))
+        let palette = try #require(theme["palette"] as? [String])
+        #expect(palette.count == (extended ? 256 : 16))
+        #expect(palette == definition.palette.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })
+      }
+    }
+  }
+}
+
 @Test @MainActor func launchBeforeSidebarDetailsKeepsTheSourcePane() {
   let h = activityFixture().local
   h.sessions = [activitySession(["", "", "", ""], pending: true)]

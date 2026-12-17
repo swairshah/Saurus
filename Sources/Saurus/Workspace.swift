@@ -93,6 +93,7 @@ final class Workspace: ObservableObject {
   weak var window: NSWindow?
   // Measured content only, excluding sidebar, toolbar and window insets.
   var paneAreaSize: CGSize = .zero
+  var launchCell: TerminalLaunch.Cell?
   @Published var prefs =
     UserDefaults.standard.dictionary(forKey: "preferences") as? [String: String] ?? [:]
   @Published var shortcutOverrides =

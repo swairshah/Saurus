@@ -837,12 +837,17 @@ extension Workspace {
         perform("pane.split.auto", a.filter { $0.key != "direction" })
         return
       }
-      guard let layout = terminalLayout(on: h, directory: directory(of: key, on: h)) else { return }
+      let axis = horizontalSplit ? "horizontal" : "vertical"
+      let side = sign < 0 ? "before" : "after"
+      let ratio = (a["ratio"] as? NSNumber)?.doubleValue ?? 0.5
+      guard let layout = terminalLayout(
+        on: h, directory: directory(of: key, on: h),
+        placement: .split(anchor: key, axis: axis, side: side, ratio: ratio))
+      else { return }
       h.openTerminal(
         "session.new_split",
         [
-          "anchor_id": key, "direction": horizontalSplit ? "horizontal" : "vertical",
-          "side": sign < 0 ? "before" : "after", "focus": true, "ratio": a["ratio"] ?? 0.5,
+          "anchor_id": key, "direction": axis, "side": side, "focus": true, "ratio": a["ratio"] ?? 0.5,
           "layout": layout,
         ]
       )

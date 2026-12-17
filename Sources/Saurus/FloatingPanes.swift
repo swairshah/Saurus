@@ -160,11 +160,13 @@ extension Workspace {
     }
     let placement = FloatingPlacement(size: paneAreaSize)
     if name == "pane.new_floating" {
-      guard let layout = terminalLayout(on: h, directory: directory(of: id, on: h))
-      else { return false }
       let count = tab.layers.filter { $0.floating && !$0.minimized }.count
+      let bounds = placement.newWindow(cascade: count)
+      guard let layout = terminalLayout(
+        on: h, directory: directory(of: id, on: h), placement: .floating(bounds))
+      else { return false }
       h.openTerminal("session.new_layer", [
-        "block_id": id, "layout": layout, "focus": true, "bounds": placement.newWindow(cascade: count),
+        "block_id": id, "layout": layout, "focus": true, "bounds": bounds,
       ])
       return true
     }

@@ -12,6 +12,7 @@ import time
 
 from check_remote_latency import delayed
 from check_rex_desktop import desktop, wait_for
+from check_session_traffic import Meter, metered_profile
 from compare import REX, ROOT, SAURUS, endpoint
 from reverse import bridge
 
@@ -208,15 +209,70 @@ def packaged_restore():
             print("Packaged Saurus recovered its own tab among 12 sessions after a simulated outage.")
 
 
-def packaged():
+def startup_probe(lab):
+    # .zshrc can run after the first network resize. Record the dimensions
+    # seen by the first user startup script instead, before printing a prompt.
+    path = lab.home / "launch-sizes"
+    setup = "stty raw -echo; printf 'lab>'; exec /bin/cat"
+    (lab.home / ".zshenv").write_text('stty size >> "$ZDOTDIR/launch-sizes"\n' + setup + "\n")
+    first = json.loads(lab("new", "work", "--json", "--shell=none", "--", "/bin/sh", "-c", setup))
+    launches = 0
+
+    def verify(action, size):
+        nonlocal launches
+        launches += 1
+        wait_for("startup " + action, lambda: path.exists() and len(path.read_text().splitlines()) >= launches)
+        lines = path.read_text().splitlines()
+        assert len(lines) == launches, lines
+        measured = list(map(int, lines[-1].split()))
+        assert measured == [size["rows"], size["columns"]], (action, measured, size)
+        assert size["cell_width_px"] > 0 and size["cell_height_px"] > 0, size
+        return measured
+
+    return first, verify
+
+
+def panes(lab):
+    return {block["block_id"]: session["session_id"]
+            for session in json.loads(lab("ls", "--json"))["sessions"]
+            for window in json.loads(lab("session", "inspect", session["session_id"], "--json"))["windows"]
+            for layer in window["layers"] for block in layer["blocks"]}
+
+
+def owned_grid(lab, bid):
+    size = json.loads(lab("block", "call", "size", "-b", bid))
+    if size.get("owner") and size.get("desired"):
+        return size
+
+
+def launch_sizes(server, reference=False):
+    with endpoint(server) as lab, ExitStack() as stack:
+        meter = Meter()
+        address = stack.enter_context(delayed(lab, .120, meter=meter))
+        local = metered_profile(stack, lab, True, address)
+        first, verify = startup_probe(lab)
+        first_id = first["initial_windows"][0]["block_ids"][0]
+        with desktop(local, reference, relay_pids=meter, fresh=reference, test_actions=reference) as client:
+            wait_for("initial grid", lambda: owned_grid(lab, first_id))
+            known = {first_id}
+            grids = []
+            for action in ("client.tab.new", "pane.split.right", "pane.split.down", "client.tab.new",
+                           "session.new", "pane.split.left", "pane.new_floating"):
+                lab("-C", client, "do", action)
+                new = wait_for("create " + action, lambda: panes(lab).keys() - known)
+                assert len(new) == 1, new
+                bid = new.pop()
+                known.add(bid)
+                size = wait_for("ownership " + action, lambda: owned_grid(lab, bid))
+                grids.append(verify(action, size))
+            print("Rex" if reference else "Saurus", "launch grids on", Path(server).name, grids)
+
+
+def packaged(server=REX):
     """Drive the actions behind the Mac shortcuts, using only disposable profiles."""
-    with endpoint(SAURUS) as local, endpoint(REX) as lab, delayed(lab, .120) as address:
-        # Only the test server reads this startup file. Replace the shell with
-        # cat so a stray key in any pane can be detected without executing it.
-        setup = "stty raw -echo; printf 'lab>'; exec /bin/cat"
-        (lab.home / ".zshrc").write_text(setup + "\n")
+    with endpoint(SAURUS) as local, endpoint(server) as lab, delayed(lab, .120) as address:
         local("new", "Local", "--shell=none", "--", "/bin/cat")
-        first = json.loads(lab("new", "work", "--json", "--shell=none", "--", "/bin/sh", "-c", setup))
+        first, verify = startup_probe(lab)
         sid = first["session_id"]
         first_id = first["initial_windows"][0]["block_ids"][0]
         local("api", "call", "hosts.put", json.dumps({"host": {"label": "Delay", "endpoints": [address]}}))
@@ -224,18 +280,6 @@ def packaged():
         def client_present():
             clients = json.loads(lab("client", "ls", "--json"))["clients"]
             return any(sid in (row.get("session_ids") or []) for row in clients)
-
-        def panes():
-            return {block["block_id"]: session["session_id"]
-                    for session in json.loads(lab("ls", "--json"))["sessions"]
-                    for window in json.loads(lab("session", "inspect", session["session_id"], "--json"))["windows"]
-                    for layer in window["layers"] for block in layer["blocks"]}
-
-        def grid(bid):
-            size = json.loads(lab("block", "call", "size", "-b", bid))
-            if size["owner"] and size["desired"]:
-                assert size["cell_width_px"] > 0 and size["cell_height_px"] > 0, size
-                return size
 
         def capture(bid):
             # A login banner may wrap when the tab is split.
@@ -250,28 +294,28 @@ def packaged():
             # Allow the attachment's first public snapshot to reach the Mac.
             time.sleep(.55)
             perform("session.select", session_id=sid)
-            wait_for("selected remote session", lambda: grid(first_id))
+            wait_for("selected remote session", lambda: owned_grid(lab, first_id))
             expected = {first_id: "lab>"}
             for action, key in (("client.tab.new", "k"), ("pane.split.right", "j"), ("session.new", "m")):
                 perform(action)
                 # Type during the simulated round trip, before the client can
                 # know the new pane ID. The old shell must never see this key.
                 perform("pane.send_key", key=key)
-                new = wait_for("creation " + action, lambda: set(panes()) - expected.keys())
+                new = wait_for("creation " + action, lambda: panes(lab).keys() - expected.keys())
                 assert len(new) == 1, new
                 bid = new.pop()
-                wait_for("ownership " + action, lambda: grid(bid))
+                verify(action, wait_for("ownership " + action, lambda: owned_grid(lab, bid)))
                 assert {b: capture(b) for b in expected} == expected, action
                 expected[bid] = "lab>" + key
                 wait_for("early input " + action, lambda: capture(bid) == expected[bid])
                 perform("pane.send_key", key="x")
                 expected[bid] += "x"
                 wait_for("input " + action, lambda: capture(bid) == expected[bid])
-                locations = panes()
+                locations = panes(lab)
                 actual = {b: capture(b) for b in locations}
                 assert actual == expected, (actual, expected)
                 assert (locations[bid] == sid) == (action != "session.new")
-            print("Packaged Saurus opened and typed in each new Rex pane. Existing panes stayed unchanged.")
+            print("Packaged Saurus launched at the correct size and typed only in new panes on", Path(server).name)
 
 
 if __name__ == "__main__":
@@ -287,7 +331,10 @@ if __name__ == "__main__":
         fullscreen(server)
     if args.packaged:
         packaged_restore()
-        packaged()
+        launch_sizes(REX, reference=True)
+        for server in (REX, SAURUS):
+            launch_sizes(server)
+            packaged(server)
     if args.native:
         for server in (REX, SAURUS):
             native(server)

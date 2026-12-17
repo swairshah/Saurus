@@ -184,19 +184,19 @@ extension Workspace {
         ? item.selectionForeground : nil,
       palette: extended ? item.palette : item.palette.filter { $0.key < 16 })
   }
+  var terminalThemeArguments: Object {
+    let t = definition(dark: dark)
+    return [
+      "background": t.background, "foreground": t.foreground,
+      "cursor": t.cursorColor ?? t.foreground,
+      "palette": t.palette.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" },
+      "scheme": dark ? "dark" : "light",
+    ]
+  }
   func sendTheme(_ h: Host, to keys: Set<String>) {
     if keys.isEmpty { return }
-    let t = definition(dark: dark)
-    let palette = t.palette.map { "\($0.key)=\($0.value)" }
-    for id in keys {
-      h.terminal(
-        "set_theme",
-        [
-          "background": t.background, "foreground": t.foreground,
-          "cursor": t.cursorColor ?? t.foreground, "palette": palette,
-          "scheme": dark ? "dark" : "light",
-        ], block: id)
-    }
+    let args = terminalThemeArguments
+    for id in keys { h.terminal("set_theme", args, block: id) }
   }
 
   // A setting only edits its own mode. Change Theme searches both modes,

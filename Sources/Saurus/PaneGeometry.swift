@@ -11,6 +11,39 @@ struct LayoutPart: Identifiable {
   let extent: CGFloat
   let limits: ClosedRange<Double>
   var split: Bool { extent > 0 }
+
+  // Use the same divider gaps, outstanding moves and balance rules as
+  // LayerView. The proposed tree is only for measuring the new terminal.
+  static func newPane(
+    in root: Object, anchor: String, axis: String, side: String, ratio: Double,
+    size: CGSize, gap: CGFloat, pending: [String: Double], balance: Bool
+  ) -> CGSize? {
+    guard !anchor.isEmpty, size.width > 0, size.height > 0 else { return nil }
+    let new = "pending-pane"
+    func inserting(_ node: Object) -> Object {
+      if node.text("block_id") == anchor {
+        let leaf = ["block_id": new]
+        return [
+          "split_id": "pending-divider", "direction": axis, "ratio": ratio == 0 ? 0.5 : ratio,
+          "before": side == "before" ? leaf : node,
+          "after": side == "after" ? leaf : node,
+        ]
+      }
+      guard !node.text("split_id").isEmpty else { return node }
+      var result = node
+      result["before"] = inserting(node.object("before"))
+      result["after"] = inserting(node.object("after"))
+      return result
+    }
+    let tree = inserting(root)
+    var ratios = pending
+    if balance {
+      let plan = SplitBalance(tree).changes(since: SplitBalance(root), pending: pending)
+      for move in plan.moves where pending[move.id] == nil { ratios[move.id] = move.even }
+    }
+    return collect(tree, size: size, gap: gap, pending: ratios).first { $0.id == new }?.rect.size
+  }
+
   var center: CGFloat {
     let length = horizontal ? rect.width : rect.height
     return (horizontal ? rect.minX : rect.minY) + ratio * extent + (length - extent) / 2

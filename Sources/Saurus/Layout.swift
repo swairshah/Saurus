@@ -185,7 +185,7 @@ struct Pane: View {
   var defaultOpacity: Double {
     focused ? 1 : ws.metric(InactivePaneOpacity.surface.rawValue) / 100
   }
-  private static let headerHeight: CGFloat = 36
+  static let headerHeight: CGFloat = 36
   var paneBackground: some View {
     // An explicit OSC 11 background belongs to the program. Only the
     // default surface fades when another pane gets focus.
@@ -256,6 +256,11 @@ struct Pane: View {
           }
           .onReceive(surface.state.$surfaceSize.compactMap { $0 }) { size in
             if size.columns > 1 && size.rows > 1 {
+              if ws.host.fontOverrides[block.id] == nil, size.cellWidthPixels > 0, size.cellHeightPixels > 0 {
+                ws.launchCell = TerminalLaunch.Cell(
+                  width: Int(size.cellWidthPixels), height: Int(size.cellHeightPixels),
+                  scale: displayScale, font: ws.font, points: ws.size)
+              }
               if metrics != size { metrics = size }
               if focused, var copy = ws.copyBuffer,
                 copy.page != Int(size.rows) || copy.columns != Int(size.columns)
