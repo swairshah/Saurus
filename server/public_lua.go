@@ -16,13 +16,6 @@ func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 		}
 	}
 	scoped := str(p, "block_id") != "" || str(p, "session_id") != ""
-	// Scoped scripts still receive server-wide events. Filter session
-	// event frames against the explicit target in publishPublic.
-	if flag(p, "all", false) || cmd != nil {
-		if _, err := r.call("session.attach_all", M{"event_scope": "all"}); err != nil {
-			return nil, err
-		}
-	}
 	if scoped || (cmd == nil && !flag(p, "all", false)) {
 		sid, _, bid, err := r.scope(p)
 		if err != nil && scoped {

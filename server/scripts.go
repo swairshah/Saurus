@@ -43,6 +43,19 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		return 1
 	})
 	set("_now", func(L *lua.LState) int { return push(L, time.Since(started).Seconds(), nil) })
+	// Looking up a pane and running timers need no server-wide subscription.
+	// Waits and listeners also receive global events, even when publishPublic
+	// filters session events to the selected session.
+	subscribed := false
+	set("_listen", func(L *lua.LState) int {
+		if r.public != nil && !subscribed {
+			if _, err := r.public.call("session.attach_all", M{"event_scope": "all"}); err != nil {
+				L.RaiseError("%v", err)
+			}
+			subscribed = true
+		}
+		return 0
+	})
 	set("_stopped", func(L *lua.LState) int { return push(L, stopped, nil) })
 	set("_end_script", func(L *lua.LState) int {
 		code = L.OptInt(1, 0)

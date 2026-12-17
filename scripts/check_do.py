@@ -90,6 +90,8 @@ def check(lab, client):
     run("-s", "study", "-e", "local pane=rex.block()", status=1,
         error="-e:1: rex.block: there is no current block")
     timer = "running: 1 timer; Ctrl-C to stop\n"
+    late = 'rex.after(.001,function() rex.on("session_created",function()end) end)'
+    assert run("-e", late, stderr=timer + "Error: -e:1: rex.on: handlers are registered while the script loads\n") == ""
     # rex.wait must not re-enter the script to run timers before it returns.
     waiting = '''rex.after(.01,function()print("tick")end)
 local ev,why=rex.wait("window_label_changed",.05)

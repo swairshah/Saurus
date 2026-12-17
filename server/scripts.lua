@@ -4,6 +4,7 @@ local timers, listening = {}, 0
 local cli = _script_notice~=nil
 local on = rex.on
 function rex.on(event,fn)
+  if cli and not _loading() then error("rex.on: handlers are registered while the script loads",3) end
   on(event,fn)
   listening=listening+1
 end
@@ -87,10 +88,12 @@ local function pump(name,filter,timeout,failFast)
 end
 function rex.wait(name,filter,timeout)
   if type(filter)=="number" then timeout,filter=filter,nil end
+  _listen()
   return pump(name,filter,timeout)
 end
 function rex.sleep(seconds) pump(nil,nil,seconds) end
 function _drain(seconds,failFast,scope)
+  if listening>0 then _listen() end
   if cli then
     local count=0
     for _ in pairs(timers) do count=count+1 end
