@@ -67,6 +67,48 @@ func TestReplaceOnlyParkedDisplays(t *testing.T) {
 	}
 }
 
+func TestRestoredGridOnlyConfirmsFirstActivation(t *testing.T) {
+	grid := terminalSizeRequest{cols: 90, rows: 30, width: 8, height: 18}
+	for _, tc := range []struct {
+		name, owner string
+		cols, width int
+		confirmed   bool
+	}{
+		{"owner", "me", 90, 8, true},
+		{"peer", "other", 90, 8, false},
+		{"columns", "me", 89, 8, false},
+		{"metrics", "me", 90, 9, false},
+		{"missing", "", 90, 8, false},
+		{"resized", "me", 90, 8, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &terminalStream{clientID: "me", size: grid, initialGrid: make(chan bool, 1)}
+			h := &gridHandoff{old: s, size: grid, clientID: "me"}
+			cache := replayCache{stream: s}
+			cache.start([]byte("replay"))
+			marker := M{"type": "resize", "owner": tc.owner, "cols": tc.cols, "rows": 30,
+				"cell_width_px": tc.width, "cell_height_px": 18}
+			if err := cache.metadata(encoded(marker), nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "resized" {
+				h.size.rows++
+			}
+			if h.ownsRestoredGrid() != tc.confirmed {
+				t.Fatal("unexpected confirmation")
+			}
+			// A late marker or a second activation must use a fresh probe.
+			if tc.name == "missing" {
+				s.initialGrid <- true
+			}
+			next := &gridHandoff{old: s, size: grid, clientID: "me"}
+			if next.ownsRestoredGrid() {
+				t.Fatal("reused an earlier activation's ownership")
+			}
+		})
+	}
+}
+
 func TestAbandonedDisplayTicket(t *testing.T) {
 	t.Setenv("SAURUS_SOCKET", filepath.Join(t.TempDir(), "unused.sock"))
 	control, peer := testSocketPair(t, "rex.control.v1")

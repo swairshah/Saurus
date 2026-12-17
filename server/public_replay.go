@@ -80,6 +80,8 @@ func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error
 	var event struct {
 		Type, Owner string
 		Cols, Rows  int
+		CellWidth   int `json:"cell_width_px"`
+		CellHeight  int `json:"cell_height_px"`
 	}
 	if json.Unmarshal(data, &event) != nil {
 		s.aligned.Store(false)
@@ -103,6 +105,10 @@ func (c *replayCache) metadata(data []byte, emit func(bool, []byte) error) error
 	}
 	if c.cols == 0 {
 		c.cols, c.rows = event.Cols, event.Rows
+		if s.initialGrid != nil {
+			s.initialGrid <- matches && event.Owner == s.clientID &&
+				event.CellWidth == s.size.width && event.CellHeight == s.size.height
+		}
 		if event.Owner == s.clientID || matches {
 			s.aligned.Store(matches)
 			if !matches || !c.shared {

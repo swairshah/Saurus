@@ -119,6 +119,8 @@ type terminalStream struct {
 	clientID       string
 	candidate      atomic.Pointer[gridCandidate]
 	aligned        atomic.Bool // reader has followed the original viewport without a grid mismatch
+	initialGrid    chan bool   // first resize marker for an activation queued before replay
+	gridChecked    bool        // only accessed by sequential handoffs
 	awaitingReplay bool
 	measuring      bool // this initial snapshot may precede the first measured resize
 }

@@ -1463,6 +1463,13 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return refreshErr
 			}
 			if len(m.restoring) > 0 {
+				if m.display != nil && m.display.firstActive != "" {
+					for _, o := range m.restoring {
+						if o.bid == m.display.firstActive && o.stream != nil {
+							o.stream.initialGrid = make(chan bool, 1)
+						}
+					}
+				}
 				err := d.finishMounts(m.panes)
 				if openErr := d.finishOpens(m.restoring); err == nil {
 					err = openErr
@@ -1753,6 +1760,9 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if requests != selections && (refreshed != nil || len(writes) > 0) && d.liveSelection(method, p, mounting) {
 				if method == "saurus.watch" && mounting != nil && mounting.display != nil &&
 					mounting.restoringSession(str(p, "interactive")) == mounting.session {
+					if len(selections) == 0 {
+						mounting.display.firstActive = str(p, "interactive")
+					}
 					mounting.display.activations++
 				}
 				selections <- msg

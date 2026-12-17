@@ -16,6 +16,7 @@ type displayRestore struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	activations int // queued visibility-only watches for these same panes
+	firstActive string
 }
 
 func (d *publicDesktop) displayRestore(session string, opens []*terminalOpen) *displayRestore {

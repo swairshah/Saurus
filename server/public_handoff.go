@@ -46,10 +46,33 @@ func (batch *controlBatch) probeGrid(sid, bid string) (*controlQuery, *controlQu
 	return probe("modes"), probe("size")
 }
 
+// Only an activation already queued when the display opened can use the
+// snapshot's owner. Later switches need a fresh probe even on the same grid.
+func (h *gridHandoff) ownsRestoredGrid() bool {
+	s := h.old
+	if s.initialGrid == nil || s.gridChecked {
+		return false
+	}
+	s.gridChecked = true
+	if s.size != h.size || s.clientID != h.clientID || h.clientID == "" {
+		return false
+	}
+	select {
+	case owned := <-s.initialGrid:
+		return owned
+	case <-time.After(16 * time.Millisecond):
+		// A large snapshot or an older peer may have no marker ready.
+		return false
+	}
+}
+
 func (h *gridHandoff) run(r *publicClient, done chan struct{}) {
 	defer close(done)
 	if h.reconnect {
 		h.replace(r)
+		return
+	}
+	if h.ownsRestoredGrid() {
 		return
 	}
 	o := &h.next
