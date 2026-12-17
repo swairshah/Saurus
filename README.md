@@ -702,6 +702,8 @@ You can keep typing while Saurus checks the size of a shared full-screen app on 
 
 A Lua `session.select` action can give the selected full-screen pane control of the grid even when its window is in the background. Automatic background refreshes leave control with the current viewer.
 
+When a script creates a session or tab, wait for `session.select` to succeed before calling `pane.send_key`. Saurus waits up to five seconds for the new layout and the pane’s first size measurement. On failure, stop the script so it won’t type into the previous shell. Rex Server can deliver concurrent calls in either order.
+
 If one pane loses its display connection to Rex Server, you can keep typing while it reconnects. Saurus asks for the output since the last byte it received. If the server can’t resume there, Saurus requests a fresh screen for that pane. Other panes keep their connections as long as the host’s control connection stays up.
 
 Saurus Server also supports resuming a Rex display. It keeps up to 512 KiB of missed output per interrupted display for up to a minute. Closing a pane or detaching the viewer ends that display. If a program exits in a pane kept open, a viewer that joins later receives the exit code too.
