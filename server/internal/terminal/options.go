@@ -15,7 +15,16 @@ type ShellOptions struct {
 	Login       bool           `json:"login"`
 	Env         map[string]any `json:"env"`
 	Size        *ResizeReq     `json:"size"`
+	Theme       *DefaultColors `json:"theme"`
 	Exit        *ExitPolicy    `json:"exit"`
+}
+
+type DefaultColors struct {
+	Foreground string   `json:"foreground,omitempty"`
+	Background string   `json:"background,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Palette    []string `json:"palette,omitempty"`
+	Scheme     string   `json:"scheme,omitempty"`
 }
 
 type ExitPolicy struct {

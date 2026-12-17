@@ -595,9 +595,21 @@ func (d *Server) layout(layout M, cwd string, depth int, sid string, peer *Peer)
 	if err != nil {
 		return nil, err
 	}
+	theme, err := launchTheme(options)
+	if err != nil {
+		return nil, err
+	}
 	b := &Block{ID: newBlockID(), Session: sid, Label: first(str(spec, "label"), "shell"), Creator: terminal, Flavor: terminal + ".shell", Host: d.HostID, Cwd: first(str(options, "cwd"), cwd, home()), Cols: cols, Rows: rows}
 	if err := d.spawn(b, options); err != nil {
 		return nil, err
+	}
+	// The PTY reader acquires the same server lock before handling any
+	// output, including OSC color queries issued by the startup script.
+	if theme != nil {
+		if d.peers[peer.ID] != nil {
+			b.themes[peer.ID] = theme
+		}
+		b.applyTheme(theme)
 	}
 	// A launch size is the creator's first measurement. Record it even
 	// before session.attach, without taking ownership or emitting a resize.

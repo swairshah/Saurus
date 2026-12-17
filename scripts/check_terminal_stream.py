@@ -13,6 +13,7 @@ from contextlib import closing, contextmanager, ExitStack
 import json
 from pathlib import Path
 import socket
+import sys
 import time
 
 import websocket
@@ -29,6 +30,52 @@ def messages(data, prefix):
         assert end
         events.append(json.loads(payload))
     return events
+
+
+def launch_defaults(server):
+    # Run before any desktop connects or sends a live resize or theme.
+    probe = r"""
+import fcntl, json, os, select, struct, termios, time, tty
+tty.setraw(0)
+size = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0"*8))
+os.write(1, b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07\x1b]4;1;?\x07\x1b[?996n\x1b[16t\x1b[18t")
+reply = b""
+end = time.monotonic() + 3
+while not reply.endswith(b"\x1b[8;31;109t") and select.select([0], [], [], max(0, end-time.monotonic()))[0]:
+    reply += os.read(0, 2048)
+with open("result.tmp", "w") as out:
+    json.dump([size, reply.decode("ascii")], out)
+os.rename("result.tmp", "result")
+time.sleep(15)
+"""
+    with endpoint(server) as lab, bridge(
+        [SAURUS, "-S", lab.address, "--autostart=false"], lab.env, raw=True,
+    ) as (send, _):
+        size = dict(columns=109, rows=31, cell_width_px=14, cell_height_px=28)
+        theme = dict(foreground="#557788", background="#FFEEDD", cursor="113355",
+                     palette=["1=113355"], scheme="light")
+        options = dict(shell="none", command=[sys.executable, "-I", "-c", probe],
+                       cwd=str(lab.home), theme=theme, size=size)
+        layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
+        created = send("session.create", initial_windows=[dict(layout=layout)])
+        result = lab.home / "result"
+        deadline = time.monotonic() + 6
+        while not result.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        grid, reply = json.loads(result.read_text())
+        assert grid == [31, 109, 1526, 868], grid
+        assert reply == ("\x1b]10;rgb:5555/7777/8888\x07\x1b]11;rgb:ffff/eeee/dddd\x07"
+                         "\x1b]12;rgb:1111/3333/5555\x07\x1b]4;1;rgb:1111/3333/5555\x07"
+                         "\x1b[?997;2n\x1b[6;28;14t\x1b[8;31;109t"), repr(reply)
+        sid = created["session_id"]
+        bid = created["initial_windows"][0]["block_ids"][0]
+        send("session.attach", session_id=sid)
+        ws, prefix, snapshot = attach(lab, send, dict(session_id=sid, block_id=bid))
+        with closing(ws):
+            events = messages(snapshot, prefix)
+            assert events == [dict(type="resize", cols=109, rows=31, cell_width_px=14,
+                                   cell_height_px=28, owner=None), dict(type="theme", **theme)], events
+        print(f"{Path(server).name} answered initial color and size queries before the first attach.")
 
 
 def attach(lab, a, pane):
@@ -451,6 +498,7 @@ def resume_display(server):
 
 if __name__ == "__main__":
     for exe in REX, SAURUS:
+        launch_defaults(exe)
         check(exe)
         closures(exe)
         transfer(exe)

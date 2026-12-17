@@ -5,6 +5,35 @@ import (
 	"time"
 )
 
+func TestLaunchThemeBeforeAttachAndLiveOverride(t *testing.T) {
+	f := setup(t)
+	f.p.revision = 41
+	node := leaf("/bin/cat")
+	obj(obj(node, "block"), "options")["theme"] = M{
+		"background": "FFFFFF", "foreground": "#333333", "palette": []string{"1=123456", "1=ABCDEF"},
+	}
+	created := f.call("session.create", M{"initial_windows": []any{M{"layout": node}}})
+	bid := firstBlock(list(created, "initial_windows")[0].(M))
+	f.d.Lock()
+	b := f.d.blocks[bid]
+	initial := b.theme
+	remembered := b.themes[f.p.ID]
+	f.d.Unlock()
+	if initial == nil || remembered != initial || initial.scheme != "light" ||
+		initial.colors != [3]int32{0x333333, 0xffffff, -1} || initial.palette[1] != 0xabcdef {
+		t.Fatal("launch colors unavailable before attach")
+	}
+
+	sid := str(created, "session_id")
+	f.call("session.attach", M{"session_id": sid})
+	f.call(terminal+".set_theme", M{"session_id": sid, "block_id": bid, "args": M{"scheme": "dark"}})
+	f.d.Lock()
+	defer f.d.Unlock()
+	if b.theme == nil || b.theme.scheme != "dark" || b.theme.palette[1] != -1 || b.themes[f.p.ID] != b.theme {
+		t.Fatal("live theme did not replace launch colors")
+	}
+}
+
 func TestThemeAndClipboard(t *testing.T) {
 	f := setup(t)
 	k := f.create()

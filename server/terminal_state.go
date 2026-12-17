@@ -2,12 +2,15 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	terminalopts "saurus.local/server/internal/terminal"
 )
 
 type terminalTheme struct {
@@ -17,24 +20,58 @@ type terminalTheme struct {
 	metadata []byte
 }
 
-func parseRGB(text string) (int32, error) {
-	if text == "" {
+func parseRGB(name, text string) (int32, error) {
+	if text == "" && name != "palette" {
 		return -1, nil
 	}
-	v := strings.TrimPrefix(text, "#")
+	v := strings.TrimPrefix(strings.TrimSpace(text), "#")
 	n, e := strconv.ParseUint(v, 16, 24)
 	if e != nil || len(v) != 6 {
-		return 0, fmt.Errorf("expected RRGGBB or #RRGGBB")
+		return 0, fmt.Errorf("%s color %q must be #RRGGBB or RRGGBB", name, text)
 	}
 	return int32(n), nil
 }
 func parseTheme(a M) (*terminalTheme, error) {
-	t := &terminalTheme{scheme: str(a, "scheme")}
-	if t.scheme != "" && t.scheme != "light" && t.scheme != "dark" {
-		return nil, fmt.Errorf("invalid color scheme")
+	var colors terminalopts.DefaultColors
+	if err := json.Unmarshal(encoded(a), &colors); err != nil {
+		return nil, badRequest("decoding input: " + err.Error())
 	}
-	for i, name := range []string{"foreground", "background", "cursor"} {
-		c, e := parseRGB(str(a, name))
+	if colors.Scheme != "" && colors.Scheme != "light" && colors.Scheme != "dark" {
+		return nil, badRequest(fmt.Sprintf("input: validating: scheme %q must be \"light\" or \"dark\"", colors.Scheme))
+	}
+	t, err := terminalColors(colors)
+	if err != nil {
+		return nil, badRequest("input: validating: " + err.Error())
+	}
+	return t, nil
+}
+
+func launchTheme(options M) (*terminalTheme, error) {
+	if options["theme"] == nil {
+		return nil, nil
+	}
+	var colors terminalopts.DefaultColors
+	if err := json.Unmarshal(encoded(options["theme"]), &colors); err != nil {
+		return nil, badRequest("decoding terminal theme: " + err.Error())
+	}
+	if colors.Foreground == "" && colors.Background == "" && colors.Cursor == "" && len(colors.Palette) == 0 && colors.Scheme == "" {
+		return nil, nil
+	}
+	t, err := terminalColors(colors)
+	if err != nil {
+		return nil, &requestError{"internal", "creating \"" + terminal + ".shell\": creating terminal: setting terminal default colors: " + err.Error(), 500}
+	}
+	return t, nil
+}
+
+func terminalColors(colors terminalopts.DefaultColors) (*terminalTheme, error) {
+	t := &terminalTheme{scheme: colors.Scheme}
+	for i, field := range []struct{ name, value string }{
+		{"foreground", colors.Foreground},
+		{"background", colors.Background},
+		{"cursor", colors.Cursor},
+	} {
+		c, e := parseRGB(field.name, field.value)
 		if e != nil {
 			return nil, e
 		}
@@ -43,31 +80,27 @@ func parseTheme(a M) (*terminalTheme, error) {
 	for i := range t.palette {
 		t.palette[i] = -1
 	}
-	var palette []string
-	for _, spec := range list(a, "palette") {
-		entry, _ := spec.(string)
+	for _, entry := range colors.Palette {
 		key, v, ok := strings.Cut(entry, "=")
-		idx, e := strconv.ParseUint(key, 10, 8)
-		if !ok || e != nil || v == "" {
-			return nil, fmt.Errorf("invalid palette entry")
+		if !ok {
+			return nil, fmt.Errorf("palette entry %q must use index=color", entry)
 		}
-		rgb, e := parseRGB(v)
+		idx, e := strconv.ParseUint(strings.TrimSpace(key), 10, 8)
+		if e != nil {
+			return nil, fmt.Errorf("palette index %q must be 0-255", key)
+		}
+		rgb, e := parseRGB("palette", v)
 		if e != nil {
 			return nil, e
 		}
 		t.palette[idx] = rgb
-		palette = append(palette, entry)
 	}
 	// Preserve the original RGB spelling and any explicitly supplied scheme.
 	// A derived light/dark mode is local to this server's terminal.
 	t.metadata = encoded(struct {
-		Type       string   `json:"type"`
-		Foreground string   `json:"foreground,omitempty"`
-		Background string   `json:"background,omitempty"`
-		Cursor     string   `json:"cursor,omitempty"`
-		Palette    []string `json:"palette,omitempty"`
-		Scheme     string   `json:"scheme,omitempty"`
-	}{"theme", str(a, "foreground"), str(a, "background"), str(a, "cursor"), palette, t.scheme})
+		Type string `json:"type"`
+		terminalopts.DefaultColors
+	}{"theme", colors})
 	if t.scheme == "" {
 		t.scheme = "dark"
 		if c := t.colors[1]; c >= 0 && 299*(c>>16)+587*((c>>8)&255)+114*(c&255) >= 128000 {

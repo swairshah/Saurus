@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 
 	terminalopts "saurus.local/server/internal/terminal"
 )
@@ -137,7 +138,9 @@ func checkShellOptions(raw any) error {
 	const invalid = creating + "validating shell options: "
 	var opts terminalopts.ShellOptions
 	if err := json.Unmarshal(encoded(raw), &opts); err != nil {
-		return badRequest(creating + "decoding flavor options: " + err.Error())
+		// Preserve the public type name used by clients in diagnostics.
+		message := strings.Replace(err.Error(), "of type terminal.DefaultColors", "of type term.DefaultColors", 1)
+		return badRequest(creating + "decoding flavor options: " + message)
 	}
 	if err := opts.Validate(); err != nil {
 		return badRequest(invalid + err.Error())
@@ -159,6 +162,9 @@ func (d *Server) checkPaneOptions(spec M) error {
 	}
 	switch flavor {
 	case "", terminal + ".shell":
+		if _, err := launchTheme(options); err != nil {
+			return err
+		}
 		_, _, err := paneGrid(options)
 		return err
 	case onboarding + ".onboarding":

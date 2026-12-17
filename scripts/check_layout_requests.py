@@ -61,8 +61,14 @@ def check(server):
             (dict(block=dict(BLOCK, options=dict(OPTIONS, size=dict(columns=-1, rows=24)))),
              "ShellOptions.size.columns"),
             (dict(block=dict(BLOCK, options=123)), "terminal.ShellOptions"),
+            (dict(block=dict(BLOCK, options=dict(OPTIONS, theme=True))), "term.DefaultColors"),
+            (dict(block=dict(BLOCK, options=dict(OPTIONS, theme=dict(scheme=2)))), "ShellOptions.theme.scheme"),
         ]:
             reject("session.new_window", reason, session_id=sid, layout=layout)
+        for theme, reason in [(dict(palette=["256=ffffff"]), "palette index"),
+                              (dict(background="#12"), "background color")]:
+            reject("session.new_window", reason, "internal", session_id=sid,
+                   layout=dict(block=dict(BLOCK, options=dict(OPTIONS, theme=theme))))
         for flavor in ("com.xyz.world.shell", "com.superlogical.terminal.xxx"):
             reject("session.new_window", "block flavor not found", "not_found",
                    session_id=sid, layout=dict(block=dict(BLOCK, flavor=flavor)))
@@ -90,7 +96,7 @@ def check(server):
         while not accepted.exists() and time.monotonic() < deadline:
             time.sleep(.02)
         assert accepted.read_text() == "ran" and not rejected.exists()
-        print(f"{Path(server).name} passed 26 invalid and 4 valid requests, including command markers.")
+        print(f"{Path(server).name} passed 30 invalid and 4 valid requests, including command markers.")
 
         grid = dict(columns=66, rows=22, cell_width_px=10, cell_height_px=20)
 
