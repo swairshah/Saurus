@@ -103,19 +103,19 @@ extension Workspace {
       let target = sidebarSessions(on: host).first(where: { $0.id == destination }),
       before.map({ id in !range.ids.contains(id) && target.tabs.contains { $0.id == id } }) ?? true
     else { return }
-    let transfer = destination != range.session
-    if transfer {
-      collapsed.remove(destination)
-      tabSelection = nil
+    if destination == range.session {
+      reorderTabs(range.ids, in: destination, before: before, on: host)
+      return
     }
+    collapsed.remove(destination)
+    tabSelection = nil
     for id in range.ids {
-      var args: Object = ["session_id": range.session, "window_id": id]
+      var args: Object = [
+        "session_id": range.session, "window_id": id, "to_session_id": destination,
+        "focus": id == range.anchor,
+      ]
       if let before { args["before_window_id"] = before }
-      if transfer {
-        args["to_session_id"] = destination
-        args["focus"] = id == range.anchor
-      }
-      host.call(transfer ? "session.transfer_window" : "session.move_window", args)
+      host.call("session.transfer_window", args)
     }
   }
 

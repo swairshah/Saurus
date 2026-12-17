@@ -51,3 +51,68 @@ import Testing
   #expect(ws.tabSelection == nil)
   #expect(!range.matches(h))
 }
+
+@Test @MainActor func pendingRangeKeepsFreshMetadataAndAcceptsAuthoritativeOrder() throws {
+  let ws = activityFixture()
+  let h = Host("range", "Lab", "")
+  h.connected = true
+  h.active = "work"
+  h.sessions = [pickerSession("work")]
+  h.bridge = Bridge("")
+  ws.host = h
+  ws.hosts = [h]
+  defer { h.detach("Done") }
+
+  func receive(_ revision: Int, _ ids: [String]) {
+    let rows = ids.map { ["window_id": $0, "label": "\($0) \(revision)"] }
+    let session: Object = [
+      "session_id": "work", "revision": revision, "active_window_id": "c", "windows": rows,
+    ]
+    ws.receive(["type": "state", "state": ["sessions": [session]]], h)
+  }
+  func reply(_ revision: Int) throws {
+    let token = try #require(h.routes.keys.first)
+    ws.receive(["type": "response", "id": token, "payload": ["revision": revision]], h)
+  }
+  func order() -> [String] { h.session?.tabs.map(\.id) ?? [] }
+
+  let original = ["a", "b", "c", "d"], moved = ["b", "c", "a", "d"]
+  receive(1, original)
+  ws.extendSelection(h, through: h.sessions[0].tabs[1])
+  let selection = try #require(ws.tabSelection)
+  ws.perform("client.tab.move.backward")
+  #expect(order() == moved)
+  receive(2, ["b", "a", "c", "d"])
+  #expect(order() == moved && h.tab?.label == "c 2" && ws.tabSelection == selection)
+  // A rapid second shortcut uses the projected range, before either reply.
+  ws.perform("client.tab.move.forward")
+  #expect(order() == original && h.routes.count == 4)
+  receive(3, moved)
+  #expect(order() == original && h.tab?.label == "c 3")
+  for revision in [3, 2, 5, 4] { try reply(revision) }
+  receive(4, ["c", "a", "b", "d"])
+  #expect(order() == original && ws.tabSelection == selection)
+  receive(5, original)
+  #expect(h.pendingTabOrders.isEmpty && ws.tabSelection == selection)
+
+  // Another window's edit arrived after the last move, before its replies.
+  ws.perform("client.tab.move.backward")
+  receive(8, ["b", "d", "c", "a"])
+  try reply(6)
+  try reply(7)
+  #expect(order() == ["b", "d", "c", "a"])
+  #expect(h.pendingTabOrders.isEmpty && ws.tabSelection == nil)
+
+  #expect(ws.reorderTabs(["c"], in: "work", before: "b", on: h))
+  receive(10, ["b", "new", "d", "c", "a"])
+  try reply(9)
+  #expect(h.pendingTabOrders.isEmpty && order() == ["b", "new", "d", "c", "a"])
+  #expect(ws.reorderTabs(["b"], in: "work", before: nil, on: h))
+  let token = try #require(h.routes.keys.first)
+  ws.receive(["type": "response", "id": token, "error": ["message": "Rejected"]], h)
+  #expect(ws.notice == "Rejected" && h.pendingTabOrders.isEmpty)
+  #expect(order() == ["b", "new", "d", "c", "a"])
+  #expect(ws.reorderTabs(["b"], in: "work", before: nil, on: h))
+  h.detach("Disconnected")
+  #expect(h.pendingTabOrders.isEmpty && h.routes.isEmpty)
+}

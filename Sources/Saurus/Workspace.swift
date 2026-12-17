@@ -606,6 +606,7 @@ final class Workspace: ObservableObject {
         }
         return session
       }
+      h.reconcileTabOrders()
       if (h !== local || usesRex) && (!h.connected || !previous.elementsEqual(h.sessions, by: { $0.id == $1.id })) {
         hostPreferences.rememberSessions(h.usesPublicBridge ? h.sessions.map(\.id) : [], for: h)
       }

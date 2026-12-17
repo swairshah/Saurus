@@ -222,6 +222,9 @@ extension Workspace {
     guard h.connected, hosts.contains(where: { $0 === h }), let bridge = h.bridge else {
       return false
     }
+    if !change.isGroup && change.session == change.destination {
+      return reorderTabs([change.id], in: change.session, before: change.before, on: h)
+    }
     let selected = host === h ? tab?.id : nil
     if change.destination != change.session && selected == change.id {
       collapsed.remove(change.destination)
@@ -243,13 +246,6 @@ extension Workspace {
       let item = h.sessions.remove(at: i)
       let j = h.sessions.firstIndex { $0.id == change.before } ?? h.sessions.count
       h.sessions.insert(item, at: j)
-    } else if change.session == change.destination,
-      let s = h.sessions.firstIndex(where: { $0.id == change.session }),
-      let i = h.sessions[s].tabs.firstIndex(where: { $0.id == change.id })
-    {
-      let item = h.sessions[s].tabs.remove(at: i)
-      let j = h.sessions[s].tabs.firstIndex { $0.id == change.before } ?? h.sessions[s].tabs.count
-      h.sessions[s].tabs.insert(item, at: j)
     }
     objectWillChange.send()
     return true

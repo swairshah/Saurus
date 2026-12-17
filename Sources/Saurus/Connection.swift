@@ -433,6 +433,7 @@ final class Host: Identifiable {
   }
   var sessions = [Session]()
   var desktopSnapshots = DesktopSnapshots()
+  var pendingTabOrders: [String: PendingTabOrder] = [:]
   var sessionsEndpoint: String?
   var active = ""
   var config = Object() {
