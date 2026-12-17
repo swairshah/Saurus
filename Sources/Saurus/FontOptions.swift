@@ -16,6 +16,15 @@ struct TerminalSpacing: Equatable {
   var ghostty: String { number + (unit == "%" ? "%" : "") }
   var label: String { number + unit }
 
+  // The cursor sample caps the point size and copy mode can be zoomed.
+  // Measure the face and display that actually draw this view.
+  func preview(font: NSFont, scale: CGFloat) -> (width: CGFloat, tracking: CGFloat) {
+    let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+    let tracking = unit == "%" ? advance * amount / 100 : amount / scale
+    let width = max(1 / scale, advance + tracking)
+    return (width, width - advance)
+  }
+
   private static func limits(_ unit: String) -> ClosedRange<Double> {
     unit == "%" ? -50...100 : -5...20
   }
@@ -156,14 +165,6 @@ extension Workspace {
       unit: prefs[TerminalSpacing.units.id] ?? "px")
   }
   var characterSpacing: String { terminalSpacing.ghostty }
-  var previewCharacterSpacing: Double {
-    let spacing = terminalSpacing
-    if spacing.unit == "%" {
-      let face = typeface.preview(size: size)
-      return spacing.amount * ("0" as NSString).size(withAttributes: [.font: face]).width / 100
-    }
-    return spacing.amount / (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1)
-  }
 }
 
 extension Preferences {

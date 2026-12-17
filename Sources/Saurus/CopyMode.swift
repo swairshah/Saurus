@@ -687,8 +687,8 @@ struct CopyOverlay: View {
     let grid = ws.surface?.surfaceSize
     let size = ws.surface?.fontSize.map { CGFloat($0) } ?? ws.size
     let font = ws.typeface.preview(size: size)
-    let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
-    let cell = grid.map { CGFloat($0.cellWidthPixels) / scale } ?? advance + ws.previewCharacterSpacing
+    let cell = grid.map { CGFloat($0.cellWidthPixels) / scale }
+      ?? ws.terminalSpacing.preview(font: font, scale: scale).width
     let height = grid.map { CGFloat($0.cellHeightPixels) / scale }
       ?? ceil(font.ascender - font.descender + font.leading)
     let smoothing = ws.enabled("terminal.advanced_fonts.smoothing")

@@ -74,7 +74,28 @@ private func saveTypographyDefaults() -> () -> Void {
   ws.setPreference(TerminalSpacing.units, "%")
   ws.setPreference(item, "5.25")
   #expect(ws.characterSpacing == "5.25%")
-  #expect(ws.previewCharacterSpacing > 0)
+  #expect(ws.terminalSpacing.preview(font: ws.typeface.preview(size: ws.size), scale: 2).tracking > 0)
+}
+
+@Test @MainActor func previewSpacingFollowsRenderedFontAndDisplay() throws {
+  let face = TerminalTypeface(family: "Menlo", style: "", size: 64, prefs: [:])
+  // The cursor preview caps a 64 pt default at 36 pt. The copy overlay can
+  // also start at a pane-specific zoom before receiving its first grid.
+  for size: CGFloat in [18, 36, 64] {
+    let font = face.preview(size: size)
+    let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+    for scale: CGFloat in [1, 2] {
+      let wide = TerminalSpacing(amount: 100, unit: "%").preview(font: font, scale: scale)
+      #expect(abs(wide.tracking - advance) < 0.001)
+      #expect(abs(wide.width - 2 * advance) < 0.001)
+      let narrow = TerminalSpacing(amount: -50, unit: "%").preview(font: font, scale: scale)
+      #expect(abs(narrow.width - advance / 2) < 0.001)
+      let pixels = TerminalSpacing(amount: 4, unit: "px").preview(font: font, scale: scale)
+      #expect(abs(pixels.tracking - 4 / scale) < 0.001)
+    }
+  }
+  let tiny = TerminalSpacing(amount: -5, unit: "px").preview(font: face.preview(size: 8), scale: 1)
+  #expect(tiny.width >= 1)
 }
 
 @Test @MainActor func variableTerminalWeight() throws {

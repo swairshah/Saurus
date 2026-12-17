@@ -307,8 +307,11 @@ private struct StartFolder: View {
 
 private struct SelectionSample: View {
   @ObservedObject var ws: Workspace
+  @Environment(\.displayScale) private var scale
   var body: some View {
     let colors = TerminalSnapshotStyle(ws)
+    let font = ws.typeface.preview(size: ws.size)
+    let tracking = ws.terminalSpacing.preview(font: font, scale: scale).tracking
     return HStack(spacing: 0) {
       Text("$ git log ")
       Text("--oneline").foregroundStyle(colors.text)
@@ -317,7 +320,7 @@ private struct SelectionSample: View {
           in: RoundedRectangle(
             cornerRadius: ws.enabled("terminal.selection.corners") ? 4 : 0))
       Text(" -5")
-    }.font(Font(ws.typeface.preview(size: ws.size))).tracking(ws.previewCharacterSpacing).lineLimit(1)
+    }.font(Font(font)).tracking(tracking).lineLimit(1)
       .foregroundStyle(colors.foreground).padding(12).frame(maxWidth: .infinity, alignment: .leading)
       .background(colors.background, in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, -4)
       .accessibilityElement(children: .ignore).accessibilityLabel("Selection preview")
@@ -344,6 +347,7 @@ struct LineHeightControl: View {
 
 private struct FontSettings: View {
   @ObservedObject var ws: Workspace
+  @Environment(\.displayScale) private var scale
   @State private var showing = false
   private var style: Binding<String> {
     Binding(
@@ -358,7 +362,9 @@ private struct FontSettings: View {
     }
     let face = ws.typeface
     let styles = TerminalFontStyles(ws, typeface: face)
-    let baseFont = Font(face.preview(size: ws.size))
+    let font = face.preview(size: ws.size)
+    let baseFont = Font(font)
+    let tracking = ws.terminalSpacing.preview(font: font, scale: scale).tracking
     func sampleFont(bold: Bool) -> Font {
       if let name = styles.customName(bold: bold, italic: !bold) {
         return .custom(name, fixedSize: ws.size)
@@ -384,7 +390,7 @@ private struct FontSettings: View {
           Text("Build complete! ").font(sampleFont(bold: true)).foregroundStyle(color(2))
           Text("(1.24 sec)").font(sampleFont(bold: false)).opacity(0.6)
         }
-      }.font(baseFont).tracking(ws.previewCharacterSpacing)
+      }.font(baseFont).tracking(tracking)
       .lineLimit(1).fixedSize(horizontal: true, vertical: true).padding(10)
       .frame(width: g.size.width, height: g.size.height, alignment: .leading)
     }.frame(height: min(140, max(98, ws.size * 3.6 + spacing * 2 + 18)))

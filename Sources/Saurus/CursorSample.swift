@@ -35,6 +35,7 @@ struct CursorStyles: View {
 
 struct CursorSample: View {
   @ObservedObject var ws: Workspace
+  @Environment(\.displayScale) private var scale
   var showTrail = false
   @State private var column = 0
   @State private var row = 0
@@ -55,8 +56,7 @@ struct CursorSample: View {
       ws.option("terminal.cursor.blink"), ws.metric("terminal.cursor.interval"))
     let size = min(ws.size, 36)
     let font = ws.typeface.preview(size: size)
-    let width = max(
-      1, ("0" as NSString).size(withAttributes: [.font: font]).width + ws.previewCharacterSpacing)
+    let (width, tracking) = ws.terminalSpacing.preview(font: font, scale: scale)
     let height = max(1, ceil(
       (font.ascender - font.descender + font.leading)
         * (1 + ws.metric("terminal.typography.line_height") / 100)))
@@ -113,7 +113,7 @@ struct CursorSample: View {
           moved = Date()
         }
       }.frame(height: gridHeight)
-    }.font(Font(font)).tracking(ws.previewCharacterSpacing).lineLimit(1)
+    }.font(Font(font)).tracking(tracking).lineLimit(1)
       .padding(.horizontal, 11).padding(.vertical, 7)
       .background(ws.background, in: RoundedRectangle(cornerRadius: 9))
       .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.09), lineWidth: 0.5))
