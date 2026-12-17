@@ -5,10 +5,8 @@ import GhosttyTerminal
 // text returned by interpretKeyEvents. A composition belongs to the input
 // method. Its final key (often Return or Space) doesn't describe its text.
 @MainActor class TerminalInputView: AppTerminalView {
-  weak var session: InMemoryTerminalSession?
   weak var terminalState: TerminalViewState?
-  private var composingKey = false
-  private var interpretingKey = false
+  private var collectingKeyText = false
   private var inputMethodKeys = Set<UInt16>()
 
   // Some input utilities replace the Unicode text on a keyboard event
@@ -37,10 +35,9 @@ import GhosttyTerminal
       commitText(text)
       return
     }
-    let previous = (interpretingKey, composingKey)
-    interpretingKey = true
-    composingKey = marked
-    defer { (interpretingKey, composingKey) = previous }
+    let previous = collectingKeyText
+    collectingKeyText = !marked
+    defer { collectingKeyText = previous }
     super.keyDown(with: event)
     if marked || hasMarkedText() { inputMethodKeys.insert(event.keyCode) }
   }
@@ -52,7 +49,7 @@ import GhosttyTerminal
   }
 
   override func insertText(_ string: Any, replacementRange: NSRange) {
-    guard composingKey || !interpretingKey,
+    guard !collectingKeyText,
       let text = (string as? NSAttributedString)?.string ?? string as? String,
       Self.isText(text)
     else {
@@ -64,14 +61,18 @@ import GhosttyTerminal
   }
 
   private func commitText(_ text: String) {
-    guard let session, window?.firstResponder === self, !isHiddenOrHasHiddenAncestor else { return }
+    guard let terminalState, window?.firstResponder === self, !isHiddenOrHasHiddenAncestor else { return }
     // Match typing's viewport and selection behavior without bracketed paste.
-    if terminalState?.surface?.hasSelection() == true {
-      _ = terminalState?.performBindingAction("clear_selection")
+    if terminalState.surface?.hasSelection() == true {
+      _ = terminalState.performBindingAction("clear_selection")
     }
-    if let bar = terminalState?.scrollbar, bar.offset + bar.len < bar.total {
-      _ = terminalState?.performBindingAction("scroll_to_bottom")
+    if let bar = terminalState.scrollbar, bar.offset + bar.len < bar.total {
+      _ = terminalState.performBindingAction("scroll_to_bottom")
     }
-    session.sendInput(Data(text.utf8))
+    // Use the same Ghostty IO queue as keyDown. Direct writes to the
+    // in-memory session can overtake an earlier key. Escape every byte so
+    // backslashes, quotes and spaces are never interpreted as action syntax.
+    let literal = text.utf8.map { String(format: "\\x%02x", $0) }.joined()
+    _ = terminalState.performBindingAction("text:" + literal)
   }
 }

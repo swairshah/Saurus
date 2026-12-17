@@ -34,14 +34,17 @@ private final class InputBytes: @unchecked Sendable {
   let view = CompositionView(frame: NSRect(x: 0, y: 0, width: 450, height: 240))
   let bytes = InputBytes()
   let session = InMemoryTerminalSession(write: { bytes.append($0) }, resize: { _ in })
-  view.session = session
-  view.controller = TerminalController { $0.withCustom("macos-option-as-alt", "false") }
+  let controller = TerminalController { $0.withCustom("macos-option-as-alt", "false") }
+  let state = TerminalViewState(controller: controller)
+  view.controller = controller
+  view.terminalState = state
+  view.delegate = state
   view.configuration = TerminalSurfaceOptions(backend: .inMemory(session))
   let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
   window.contentView = view
   defer {
     view.interpret = nil
-    window.contentView = nil
+    withExtendedLifetime(state) { window.contentView = nil }
   }
   try #require(window.makeFirstResponder(view))
   func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [],
@@ -78,7 +81,14 @@ private final class InputBytes: @unchecked Sendable {
     #expect(!view.hasMarkedText())
     view.mark("🧑")
     view.commit("🧑‍💻")
+    view.commit(#" \n \x1b " : "#)
     #expect(!view.hasMarkedText())
+    // Direct session writes can pass a key that's still waiting in Ghostty's
+    // IO queue. Interleave the two paths without a run loop turn.
+    for _ in 0..<32 {
+      try key(7, "x") { $0.commit("x") }
+      try key(0, "ệ") { $0.commit("ệ") }
+    }
     try key(7, "x") { $0.commit("x") }
     #expect(view.paste(text: "test"))
     session.receive("\u{1b}[5n")
@@ -89,7 +99,8 @@ private final class InputBytes: @unchecked Sendable {
     }
     let sent = String(decoding: bytes.read().dropFirst(start), as: UTF8.self)
     let ordinary = mode == 31 ? "\u{1b}[120;;120u\u{1b}[120;1:3u" : mode == 8 ? "\u{1b}[120u" : "x"
-    let expected = ordinary + "è日本語ệ🧑‍💻" + ordinary + "\u{1b}[200~test\u{1b}[201~\u{1b}[0n"
+    let expected = ordinary + #"è日本語ệ🧑‍💻 \n \x1b " : "# + String(repeating: ordinary + "ệ", count: 32)
+      + ordinary + "\u{1b}[200~test\u{1b}[201~\u{1b}[0n"
     #expect(sent == expected, "flags \(mode) sent \(sent.debugDescription)")
   }
 }
