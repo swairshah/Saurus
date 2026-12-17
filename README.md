@@ -630,6 +630,8 @@ The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./
 
 To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to test both shortcut layouts and the command palette. Add `SAURUS_TEST_REXD_LEGACY=1` to test the compatibility wrapper. See the [test coverage and limits](docs/PARITY.md).
 
+To check how rexd itself handles Saurus, run `python3 scripts/check_rexd_upstream.py /path/to/rexd` with a trusted checkout of [rexd 0.4.0](https://github.com/swairshah/rexd/tree/f5a20cd1f5d13d2f58f9948008e8f300c73ce5ad). This runs 19 of its integration tests against `dist/saurus` in temporary profiles. It skips tests that manage macOS login services.
+
 ### Built-in service panes
 
 Lua can put a file transfer, audio device or tunnel in a tab or split. This action body opens a speaker pane in the selected session.
