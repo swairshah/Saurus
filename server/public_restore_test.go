@@ -6,6 +6,30 @@ import (
 	"time"
 )
 
+func TestPendingCloseMatchesOnlyRetiredStreams(t *testing.T) {
+	layer := M{"blocks": []any{M{"block_id": "a"}, M{"block_id": "b"}}}
+	view := M{"windows": []any{M{"window_id": "w", "layers": []any{layer}}}}
+	for _, tc := range []struct {
+		event string
+		a, b  bool
+	}{
+		{"session_view_changed", false, false},
+		{"block_closed", true, false},
+		{"window_closed", true, true},
+		{"session_destroyed", true, true},
+	} {
+		d := &publicDesktop{publicClient: &publicClient{
+			views: map[string]M{"s": view}, revisions: map[string]bool{}, closedIDs: map[string]bool{},
+			changed: make(chan struct{}, 1),
+		}}
+		d.event(wireEvent(tc.event, M{"session_id": "s", "window_id": "w", "block_id": "a"}))
+		if d.pendingClose("s", "a") != tc.a || d.pendingClose("s", "b") != tc.b ||
+			d.pendingClose("other", "c") || len(d.changed) != 1 {
+			t.Fatal("incorrect pending close or missing refresh", tc.event, d.closedIDs)
+		}
+	}
+}
+
 // Undo can restore a different pane if a close expired. Never guess its
 // creator, or race the cleanup of an existing watch on a coalesced close.
 func TestUndoPreparationRequiresMatchingTerminal(t *testing.T) {

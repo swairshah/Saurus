@@ -5,6 +5,16 @@ import (
 	"time"
 )
 
+// Only the control channel can confirm a close. Losing the data socket
+// alone still requires the normal release or recovery path. The desktop
+// loop calls this after joining any worker that replaces the view.
+func (d *publicDesktop) pendingClose(sid, bid string) bool {
+	wid := str(windowFor(d.views[sid], bid), "window_id")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closedIDs[sid] || d.closedIDs[bid] || wid != "" && d.closedIDs[wid]
+}
+
 // Start the data transport and fetch a ticket alongside the view only for
 // a confirmed terminal. A coalesced close and Undo still has a live view
 // and must go through restoreStreams to retire the old reader first.

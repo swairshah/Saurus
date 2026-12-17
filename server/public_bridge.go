@@ -1889,6 +1889,12 @@ func (r *publicClient) desktopBridge(input io.Reader, output io.Writer, desktopR
 				if d.streams[chunk.id] != chunk.source {
 					continue
 				}
+				if d.pendingClose(chunk.source.sid, chunk.id) {
+					// A close already releases the grid and schedules a view
+					// refresh. Keep the watch in case Undo beats the snapshot.
+					delete(d.streams, chunk.id)
+					continue
+				}
 				if chunk.source.canReopen(chunk.err) {
 					handoff = &gridHandoff{
 						old: chunk.source, reconnect: true, retiring: make(chan struct{}),
