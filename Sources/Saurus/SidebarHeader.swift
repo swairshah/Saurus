@@ -58,6 +58,11 @@ final class SidebarMoreButton: NSButton {
     func add(_ title: String, _ symbol: String, _ command: String) {
       let item = menu.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
       item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      // Keep the same symbols as the expanded toolbar when AppKit hides
+      // menu images by default. Older SDKs display the assigned image.
+      #if compiler(>=6.4)
+      if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+      #endif
       item.representedObject = command
       item.target = self
     }

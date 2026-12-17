@@ -170,6 +170,11 @@ extension WorkspaceInteractionTests {
         let titles = ["Activity", "Command Palette"] + (width == 167 ? ["New Tab"] : [])
         #expect(menu.items.map(\.title) == titles)
         #expect(menu.items.allSatisfy { $0.image != nil && $0.keyEquivalent.isEmpty })
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+          #expect(menu.items.allSatisfy { $0.preferredImageVisibility == .visible })
+        }
+        #endif
         menu.performActionForItem(at: 0)
         #expect(ws.showsActivity)
         menu.performActionForItem(at: 0)
