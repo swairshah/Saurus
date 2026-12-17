@@ -13,6 +13,8 @@ import AppKit
   private var held = Set<UInt16>()
   private(set) var events = [Input]()
   private(set) var overflow = false
+  // A cancelled launch drops its continuations together with its input.
+  var afterDelivery = [() -> Void]()
 
   private func append(_ event: Input) {
     guard !overflow else { return }
@@ -120,7 +122,7 @@ extension Host {
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self, weak launch] in
       guard let self, let launch, terminalLaunch === launch else { return }
       cancelSelectionRequest()
-      if !launch.events.isEmpty || launch.overflow {
+      if !launch.events.isEmpty || launch.overflow || !launch.afterDelivery.isEmpty {
         workspace?.show("The terminal took too long to open. Pending input was discarded.")
       }
     }
@@ -158,5 +160,6 @@ extension Host {
         if plain { view.pasteAsPlainText(nil) } else { view.paste(nil) }
       }
     }
+    for resume in launch.afterDelivery { resume() }
   }
 }

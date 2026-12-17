@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import Saurus
@@ -381,12 +382,25 @@ import Testing
   let suite = "saurus.queue.lab." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
-  let ws = Workspace(hostPreferences: HostPreferences(defaults), helperURL: helper)
-  let h = ws.local
-  h.address = try #require(env["SAURUS_QUEUE_ADDRESS"])
+  let profile = HostPreferences(defaults)
+  let remote = env["SAURUS_QUEUE_REMOTE"]
+  if let remote {
+    profile.macHosts = [["id": "project", "label": "Project", "endpoints": [remote]]]
+  }
+  let ws = Workspace(hostPreferences: profile, helperURL: helper)
+  ws.local.address = try #require(env["SAURUS_QUEUE_ADDRESS"])
   ws.shortcutOverrides = [:]
   ws.shortcutEdits = []
   ws.prefs = ["general.client.remote_control": "false"]
+  let window = NSWindow(
+    contentRect: CGRect(x: -8000, y: -8000, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
   ws.start()
   defer { ws.stop() }
   func recorded() -> [String] {
@@ -399,13 +413,39 @@ import Testing
       if ready() { return }
       try await Task.sleep(for: .milliseconds(20))
     }
-    throw NSError(domain: "\(h.status) \(ws.notice) \(h.configError) \(recorded())", code: 1)
+    let state = ws.hosts.map { "\($0.label) \($0.status) \($0.configError) \($0.session?.tabs.count ?? 0)" }
+    throw NSError(domain: "\(state) \(ws.notice) \(ws.palette?.title ?? "") \(recorded())", code: 1)
   }
-  try await waitFor { h.connected && h.session?.tabs.count == 3 && recorded() == ["", "", ""] }
+  try await waitFor {
+    ws.local.connected && ws.hosts.contains { $0.connected && $0.session?.tabs.count == 3 }
+      && recorded() == ["", "", ""]
+  }
+  let h = try #require(ws.hosts.first { $0.session?.tabs.count == 3 })
   let tabs = try #require(h.session?.tabs)
   ws.select(h, tabs[0])
-  try await waitFor { h.pendingTabFocus == nil }
+  try await waitFor {
+    h.pendingTabFocus == nil && h.terminalLaunch == nil && ws.surface?.attachedPlatformView?.window === window
+  }
+  func choose(_ id: String?) async throws {
+    try await waitFor { ws.palette?.title == "Choose a tab" }
+    let palette = try #require(ws.palette)
+    #expect(palette.promptHostID == ws.local.id && palette.choices.first?.id == tabs[1].id)
+    guard let id else { ws.dismiss(); return }
+    let row = try #require(palette.choices.first { $0.id == id })
+    ws.dismiss(cancel: false)
+    row.run()
+  }
   try #require(ws.shortcuts.shortcuts["queue_demo"] == "cmd+p>e")
+  if remote != nil {
+    let item = try #require(ws.choices().first { $0.id == "queue_demo" })
+    item.run()
+    try await choose(nil)
+    item.run()
+    try await choose("fail")
+    try await waitFor { ws.notice.contains("Discard this queue") }
+    #expect(h.tab?.id == tabs[0].id && recorded() == ["", "", ""])
+    ws.notice = ""
+  }
   for (letter, code, flags) in [("p", UInt16(35), NSEvent.ModifierFlags.command), ("e", 14, [])] {
     let event = try #require(NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
@@ -413,8 +453,27 @@ import Testing
       isARepeat: false, keyCode: code))
     try #require(ws.handle(event))
   }
-  try await waitFor { recorded() == ["", "b", "c"] && h.tab?.id == tabs[2].id }
-  try await MacAutomation(ws: ws).perform(MacAutomation.ID(value: "queue_demo"))
-  try await waitFor { recorded() == ["", "bb", "cc"] && h.tab?.id == tabs[2].id }
+  let final = remote == nil ? tabs[2] : tabs[0]
+  if remote != nil { try await choose(tabs[1].id) }
+  try await waitFor { recorded() == ["", "b", "c"] && h.tab?.id == final.id && h.terminalLaunch == nil }
+  async let result: Void = MacAutomation(ws: ws).perform(MacAutomation.ID(value: "queue_demo"))
+  if remote != nil { try await choose(tabs[1].id) }
+  try await result
+  try await waitFor { recorded() == ["", "bb", "cc"] && h.tab?.id == final.id && h.terminalLaunch == nil }
+  // A manual selection before SwiftUI has mounted the target cancels both
+  // its pending key and the rest of the queue. Never replay them elsewhere.
+  ws.select(h, tabs[1])
+  let interrupted: [Object] = [
+    ["action": "pane.send_key", "args": ["key": "x"]],
+    ["action": "client.tab.next"],
+    ["action": "pane.send_key", "args": ["key": "y"]],
+  ]
+  ws.performQueuedActions(interrupted[...])
+  #expect(h.terminalLaunch?.events.count == 1 && h.terminalLaunch?.afterDelivery.count == 1)
+  ws.select(h, tabs[0])
+  try await waitFor { h.terminalLaunch == nil && ws.surface?.attachedPlatformView?.window === window }
+  try #require(ws.sendPaneKey(["key": "a"]))
+  try await waitFor { recorded() == ["a", "bb", "cc"] && h.tab?.id == tabs[0].id }
+  #expect(ws.host === h && !ws.enabled("general.client.remote_control"))
   #expect(ws.notice.isEmpty)
 }

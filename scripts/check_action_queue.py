@@ -1,5 +1,6 @@
 """Run queued Lua commands from both CLIs and the Mac keyboard and automation paths."""
 
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import time
 
 from check_input import COLLECT
+from check_remote_latency import delayed
 from compare import endpoint, REX, ROOT, SAURUS
 from reverse import bridge
 
@@ -20,6 +22,31 @@ rex.action{name="queue_demo", title="Send to two tabs", run=function()
     rex.client.queue("client.tab.next")
     rex.client.queue("pane.send_key",{key="c"})
     return "sent"
+end}
+rex.bind("cmd+p>e","queue_demo")
+"""
+
+PICKER = """
+rex.action{name="queue_demo", title="Send to remote tabs", run=function(ctx)
+    assert(ctx.server == "Project")
+    local tabs = assert(rex.session.view{}).windows
+    local picked = rex.ui.pick{title="Choose a tab", items={
+        {id=tabs[2].window_id, title="Second"},
+        {id="fail", title="Abort"},
+    }}
+    if not picked then return end
+    if picked == "fail" then
+        rex.client.queue("pane.send_key", {key="x"})
+        error("Discard this queue")
+    end
+    local function select(id)
+        rex.client.queue("session.select", {session_id=ctx.session_id, window_id=id})
+    end
+    select(picked)
+    rex.client.queue("pane.send_key", {key="b"})
+    select(tabs[3].window_id)
+    rex.client.queue("pane.send_key", {key="c"})
+    select(tabs[1].window_id)
 end}
 rex.bind("cmd+p>e","queue_demo")
 """
@@ -117,31 +144,43 @@ def clients(server):
                 print("Only the selected desktop received commands with two clients connected.")
 
 
-def mac(server):
-    with endpoint(server) as lab:
-        (lab.home / "init.lua").write_text(CONFIG)
+def mac(server, destination=None):
+    with ExitStack() as stack:
+        lab = stack.enter_context(endpoint(server))
+        target = lab
+        env = dict(lab.env, SAURUS_QUEUE_ADDRESS=lab.address, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        if destination:
+            target = stack.enter_context(endpoint(destination))
+            env["SAURUS_QUEUE_REMOTE"] = stack.enter_context(delayed(target, .120))
+            lab("new", "Local", "--shell=none", "--", sys.executable, "-c", COLLECT, str(lab.home / "local"), "plain")
+        (lab.home / "init.lua").write_text(PICKER if destination else CONFIG)
         lab("config", "reload")
-        outputs = [lab.home / name for name in ("first", "second", "third")]
+        outputs = [target.home / name for name in ("first", "second", "third")]
         for i, path in enumerate(outputs):
             args = ["window", "new", path.name, "-s", "lab"] if i else ["new", "lab"]
-            lab(*args, "--shell=none", "--", sys.executable, "-c", COLLECT, str(path), "plain")
+            target(*args, "--shell=none", "--", sys.executable, "-c", COLLECT, str(path), "plain")
         for _ in range(150):
             if all(path.exists() for path in outputs):
                 break
             time.sleep(.02)
         else:
             raise TimeoutError("terminal collectors did not start")
-        env = dict(lab.env, SAURUS_QUEUE_LAB=str(lab.home), SAURUS_QUEUE_ADDRESS=lab.address,
-                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        env["SAURUS_QUEUE_LAB"] = str(target.home)
         run = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopLuaActionQueue"],
                              env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              timeout=45)
         assert run.returncode == 0 and "desktopLuaActionQueue() passed" in run.stdout, run.stdout[-1500:]
-        assert [path.read_bytes() for path in outputs] == [b"", b"bb", b"cc"]
-        print(f"Mac on {Path(server).name} sent the keys once each via ⌘P E and automation.")
+        assert [path.read_bytes() for path in outputs] == [b"a", b"bb", b"cc"]
+        if destination:
+            assert (lab.home / "local").read_bytes() == b""
+            print(f"{Path(server).name} → {Path(destination).name} picker, cancel, error and ordered keys at 120 ms RTT.")
+        else:
+            print(f"Mac on {Path(server).name} sent the keys once each via ⌘P E and automation.")
 
 
 if __name__ == "__main__":
     for server in (REX, SAURUS):
         clients(server)
         mac(server)
+        for destination in (REX, SAURUS):
+            mac(server, destination)

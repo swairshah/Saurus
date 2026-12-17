@@ -276,7 +276,7 @@ import Testing
   #expect(!ws.notice.contains("cell pixel metrics"))
 }
 
-private struct RemoteTabsView: View {
+struct RemoteTabsView: View {
   @ObservedObject var ws: Workspace
   var body: some View {
     if let tab = ws.tab { LayoutView(ws: ws, tab: tab) }

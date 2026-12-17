@@ -528,10 +528,37 @@ extension Workspace {
       ?? performSidebarToggle(name)
   }
 
+  private func resumeQueuedActions(_ items: ArraySlice<Object>, generation: UInt64) {
+    guard !items.isEmpty, local.connectionGeneration == generation else { return }
+    let destination = host
+    let connection = destination.connectionGeneration
+    let selection = destination.selectionGeneration
+    let pane = block?.id
+    let session = destination.session?.id
+    DispatchQueue.main.async { [weak self, weak destination] in
+      guard let self, let destination, local.connectionGeneration == generation,
+        host === destination, destination.connectionGeneration == connection,
+        destination.selectionGeneration == selection,
+        destination.session?.id == session, block?.id == pane
+      else { return }
+      performQueuedActions(items)
+    }
+  }
+
   func performQueuedActions(_ items: ArraySlice<Object>) {
     for (index, item) in items.enumerated() {
       let action = item.text("action")
       let args = item.object("args")
+      // Send Key joins the pane's input buffer in order. A subsequent
+      // switch would discard that buffer before the new view mounts.
+      if action != "pane.send_key", window != nil, let launch = host.terminalLaunch {
+        let generation = local.connectionGeneration
+        let rest = items.dropFirst(index)
+        launch.afterDelivery.append { [weak self] in
+          self?.resumeQueuedActions(rest, generation: generation)
+        }
+        return
+      }
       // Do not send unknown names back through the Lua action fallback.
       guard Self.offeredNames.contains(action),
         item["args"] == nil || item["args"] is Object || item["args"] is NSNull,
@@ -545,20 +572,7 @@ extension Workspace {
         selectSession(args, activate: true) { [weak self] failure in
           guard let self, local.connectionGeneration == generation else { return }
           if let failure { show(failure.text("message")); return }
-          let rest = items.dropFirst(index + 1)
-          if !rest.isEmpty {
-            let destination = host
-            let connection = destination.connectionGeneration
-            let pane = block?.id
-            let session = destination.session?.id
-            DispatchQueue.main.async { [weak self] in
-              guard let self, local.connectionGeneration == generation,
-                host === destination, destination.connectionGeneration == connection,
-                destination.session?.id == session, block?.id == pane
-              else { return }
-              performQueuedActions(rest)
-            }
-          }
+          resumeQueuedActions(items.dropFirst(index + 1), generation: generation)
         }
         return
       }
