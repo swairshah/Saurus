@@ -59,6 +59,12 @@ def check(exe):
                 i=$((i+1))
             done
             printf '\033[38;2;12;34;56mworkspace\033[0m > completed'
+            read -r more
+            read -r enter
+            printf '\033[?1049h\033[2J\033[HFULL SCREEN\033[3;1H'
+            printf 'é👩🏽‍💻🇯🇵界\033[4;1H⏰︎कि\033[32mZ\033[0m'
+            read -r leave
+            printf '\033[?1049l\r\nBACK TO SHELL'
             exec /bin/cat""")
         env = dict(lab.env, SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
                    SAURUS_COPY_ADDRESS=address)

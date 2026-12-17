@@ -584,6 +584,42 @@ private struct ScrollTestTabs: View {
   #expect(ws.copyBuffer?.top == scrolled.top)
   print("Copy Find followed reflow, excluded live output and restored the selection on Escape")
   try press("q", 12)
+
+  // A full-screen app starts a new grid. The primary buffer and its
+  // scrollbar must not change the copy cursor or the selected characters.
+  h.terminal("write", ["data": "enter\n"])
+  try await wait("alternate buffer") {
+    s.display.alternateScreen && s.session.readViewportText()?.contains("किZ") == true
+  }
+  try press("c", 8, [.command, .shift])
+  let alternate = try #require(ws.copyBuffer)
+  #expect(alternate.top == 0)
+  #expect(alternate.lines.first == "FULL SCREEN")
+  #expect(!alternate.lines.contains(where: { $0.contains("task-") }))
+  #expect(alternate.cursor == .init(row: 3, col: 3))
+  #expect(alternate.column(alternate.cursor) == 4)
+  try press("h", 4)
+  try press("v", 9, .control)
+  try press("k", 40)
+  #expect(ws.copyBuffer?.selected == "🇯🇵\nZ")
+  #expect(ws.copyBuffer?.selectedCells(3) == 3..<5)
+  try await wait("alternate buffer color") {
+    ws.copyBuffer?.spans(3).last?.style.ink == .index(2)
+  }
+  try press("q", 12)
+  h.terminal("write", ["data": "leave\n"])
+  try await wait("return to primary buffer") {
+    !s.display.alternateScreen && s.state.surface?.readScreenText()?.contains("BACK TO SHELL") == true
+  }
+  let primaryViewport = try #require(s.session.readViewportText())
+  try press("c", 8, [.command, .shift])
+  let restored = try #require(ws.copyBuffer)
+  #expect(restored.lines.contains(where: { $0.contains("task-001") }))
+  #expect(!restored.lines.contains("FULL SCREEN"))
+  #expect(restored.lines.dropFirst(restored.top).prefix(restored.page).joined(separator: "\n")
+    == primaryViewport)
+  try press("q", 12)
+  print("Copy Mode tracked Unicode cells on the alternate screen and restored shell history")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PROMPTS_ADDRESS"] != nil))

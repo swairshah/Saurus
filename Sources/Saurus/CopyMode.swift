@@ -173,6 +173,25 @@ struct CopyBuffer {
     }
     clamp()
   }
+
+  // Ghostty publishes scrollbar changes after drawing. While switching
+  // between a full-screen program and the shell the reported offset can
+  // still belong to the other screen. Only consult live rows if necessary.
+  func viewportTop(offset: Int?, total: Int?, visible: () -> String?) -> Int {
+    let last = max(0, lines.count - page)
+    guard last > 0 else { return 0 }
+    let expected = min(last, max(0, offset ?? last))
+    guard total != lines.count, let text = visible() else { return expected }
+    let rows = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    guard rows.count == page else { return expected }
+    func matches(_ row: Int) -> Bool {
+      lines[row..<(row + page)].elementsEqual(rows)
+    }
+    if matches(expected) { return expected }
+    if matches(last) { return last }
+    return (0..<last).first(where: matches) ?? expected
+  }
+
   private func cellRange(_ p: Point) -> Range<Int> {
     let x = column(p)
     let c = lines[p.row].dropFirst(p.col).first
@@ -436,11 +455,11 @@ extension Surface {
     else { return nil }
     var buf = CopyBuffer(text, columns: Int(grid.columns))
     buf.page = Int(grid.rows)
-    let last = max(0, buf.lines.count - buf.page)
     let bar = state.scrollbar
-    let scrolled = bar.map { $0.offset + $0.len < $0.total } ?? false
-    buf.top = scrolled ? min(last, Int(bar?.offset ?? 0)) : last
-    if scrolled {
+    buf.top = buf.viewportTop(offset: bar.map { Int($0.offset) }, total: bar.map { Int($0.total) }) {
+      session.readViewportText()
+    }
+    if buf.top + buf.page < buf.lines.count {
       buf.cursor = .init(row: buf.top, col: 0)
     } else if let view = state.attachedPlatformView, let window = view.window,
       grid.cellWidthPixels > 0, grid.cellHeightPixels > 0

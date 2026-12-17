@@ -446,6 +446,21 @@ import Testing
   #expect(back && b.cursor == .init(row: 3, col: 20))
 }
 
+@Test func copyViewportIgnoresOtherScreenScrollbar() {
+  var editor = CopyBuffer("title\ntext\n")
+  editor.page = 3
+  #expect(editor.viewportTop(offset: 5, total: 100) { nil } == 0)
+  var shell = CopyBuffer("1\n2\n3\n4\n5\n6\n7\n8")
+  shell.page = 3
+  #expect(shell.viewportTop(offset: 0, total: 3) { "3\n4\n5" } == 2)
+  #expect(shell.viewportTop(offset: 0, total: 3) { "6\n7\n8" } == 5)
+  #expect(shell.viewportTop(offset: 1, total: 7) { "a\nb\nc" } == 1)
+  #expect(shell.viewportTop(offset: 4, total: 8) {
+    Issue.record("The normal path should not reread the screen")
+    return nil
+  } == 4)
+}
+
 @Test func copyInsertionPositionAndShortBlockRows() {
   var b = CopyBuffer("12345678\nxy\n\nDraft > ", columns: 24)
   b.placeAtPrompt(row: 3, cell: 8)
