@@ -406,8 +406,29 @@ extension WorkspaceInteractionTests {
   }
   try await waitFor("terminal") { ws.block != nil && ws.surface?.attachedPlatformView?.window === window }
   try await Task.sleep(for: .milliseconds(200))
+  func key(_ text: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+      let event = try #require(NSEvent.keyEvent(
+        with: type, location: .zero, modifierFlags: modifiers,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text,
+        isARepeat: false, keyCode: code))
+      NSApp.sendEvent(event)
+    }
+  }
+  try key("p", 35, .command)
+  try key("h", 4)
+  try await waitFor("explicit hints") { ws.explicitHints && ws.keyHintsCard.view?.window === window }
+  // A background test process can have no key window at all. In that
+  // case deliver the notification without activating the test app.
+  let wasKey = window.isKeyWindow
+  other.makeKey()
+  if !wasKey {
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+  }
+  try await waitFor("window change cancelled hints") { !window.isKeyWindow && ws.sequence.isEmpty }
   try await click(ws.sidebarExtent - 84, fromOtherWindow: true)
-  try #require(ws.showsActivity)
+  try #require(ws.showsActivity && ws.sequence.isEmpty)
   try await click(ws.sidebarExtent - 84)
   try #require(!ws.showsActivity)
   try await click(ws.sidebarExtent - 54, fromOtherWindow: true)
@@ -416,6 +437,14 @@ extension WorkspaceInteractionTests {
   #expect(ws.palette?.id == nil, "Clicking Command Palette again should close it")
   try await click(ws.sidebarExtent - 24, fromOtherWindow: true)
   try await waitFor("plus") { ws.local.session?.tabs.count == 2 && ws.palette == nil }
+  let selected = try #require(ws.block?.id)
+  let first = try #require(ws.local.session?.tabs.first)
+  try key("p", 35, .command)
+  try await waitFor("automatic hints") { ws.showsKeyHints && ws.keyHintsCard.view?.window === window }
+  ws.select(ws.local, first)
+  try await waitFor("tab change cancelled hints") {
+    ws.block?.id != nil && ws.block?.id != selected && ws.sequence.isEmpty
+  }
 
   let probe = SidebarMenuProbe()
   NotificationCenter.default.addObserver(
@@ -458,7 +487,12 @@ extension WorkspaceInteractionTests {
   try #require(!ws.showsActivity)
   try await click(ws.sidebarExtent - 54)
   try await waitFor("restored palette") { ws.palette?.card.view?.window === window }
-  ws.dismiss()
+  try key("g", 5)
+  try await waitFor("palette hints") {
+    ws.sequence.qualified == "palette/g" && ws.keyHintsCard.view?.window === window
+  }
+  try await click(850, y: 460)
+  #expect(ws.sequence.isEmpty && ws.palette == nil)
 
   ws.prefs["interface.toolbar.layout"] = "above"
   ws.prefs["interface.toolbar.auto_hide_toolbar"] = "always_show"

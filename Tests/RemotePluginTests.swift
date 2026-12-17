@@ -72,8 +72,14 @@ import Testing
     func toggle() throws {
       try press("p", 35, flags: .command)
       try #require(ws.sequence.keys == ["cmd+p"])
+      let hints = Dictionary(uniqueKeysWithValues: ShortcutOverlay(ws: ws).choices)
+      for (letter, part) in [("e", "files"), ("m", "monitor")] {
+        let id = (perHost ? "host_stack_" : "rexstack_") + part
+        let title = ws.local.config.object("actions").object(id).text("title")
+        #expect(ws.showsKeyHints && title.lowercased().contains(part) && hints[letter] == title)
+      }
       try press(key, code)
-      try #require(ws.sequence.isEmpty)
+      try #require(ws.sequence.isEmpty && !ws.showsKeyHints)
     }
     try toggle()
     try await waitFor("open \(label)") {
