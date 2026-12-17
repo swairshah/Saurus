@@ -884,6 +884,8 @@ With Rex installed, run `python3 scripts/check_theme_palette.py --cross` to comp
 
 Run `python3 scripts/check_toolbar_layout.py --cross` to compare fresh windows, toolbar placement, sidebar toggles and split grids on both servers.
 
+Run `python3 scripts/check_tab_geometry.py` to compare the window buttons, horizontal tabs and sidebar rows in hidden copies of both Mac apps. This optional check needs PyObjC, Pillow, existing Screen Recording access and room for a 1098 × 707 point window. It captures only the temporary windows and deletes the images when the test ends.
+
 Run `python3 scripts/check_terminal_settings.py --cross` to compare cursor and typography actions in temporary Rex and Saurus profiles. It checks saved values and the cell dimensions each Mac app reports to both servers.
 
 The CLI tests need `jq`. The interoperability test also uses Python 3. The comparisons from `interop.sh` onward use Rex installed at the usual location, or `REX_CLI` set to its helper binary. The interoperability test directs the unmodified Rex CLI to a temporary Saurus server. Coverage checks method names, top-level input fields, invocation names and HTTP help on two isolated daemons. It reports known differences. The comparison script runs the same CLI checks against disposable instances of both servers. The reverse test uses Saurus as the client of a disposable Rex server and exercises the desktop bridge, Lua, file copy, forwarding and exit codes. By default, local builds use ad hoc signing and are unnotarized.
