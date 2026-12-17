@@ -131,27 +131,15 @@ enum ForwardedKey {
     else { return nil }
     return host
   }
-}
 
-// Local Lua may yield during a remote call. Replies can then arrive out of
-// order, and key-up often arrives before the response to key-down.
-@MainActor final class PendingRemoteKey {
-  let press: ForwardedPress
-  let payload: Object
-  var forward: Bool?
-  init(_ press: ForwardedPress, _ payload: Object) {
-    self.press = press
-    self.payload = payload
-  }
-
-  func deliver() {
-    guard forward == true, let host = press.destination else { return }
-    if payload.text("action") == "release" && !press.delivered { return }
-    press.delivered = true
+  func deliver(_ payload: Object) {
+    guard let host = destination else { return }
+    if payload.text("action") == "release" && !delivered { return }
+    delivered = true
     // The local configuration already had its chance to consume the key.
     // Going through client.key here would run the remote configuration too.
     host.call("block.event", [
-      "session_id": press.session, "block_id": press.block,
+      "session_id": session, "block_id": block,
       "event": ["type": "key", "payload": payload] as Object,
     ])
   }
@@ -192,12 +180,19 @@ extension Workspace {
     }
     guard let remote = press.bridge, let bridge = press.localBridge, local.bridge === bridge,
       !press.context.text("server").isEmpty else { return }
-    let item = PendingRemoteKey(press, key)
-    remote.pendingRemoteKeys[press.block, default: []].append(item)
-    remote.holdInput(press.block)
+    // Local Lua may yield. The reply for a repeat or release can precede
+    // the press, and all three can be waiting behind an image paste.
+    let input = remote.holdInput(press.block)
+    let resolve: (Bool) -> Void = { [weak self] forward in
+      input.runInOrder { [weak self] step in
+        if forward, let local = press.localBridge, self?.local.bridge === local {
+          press.deliver(key)
+        }
+        step.finish(deliver: press.destination != nil)
+      }
+    }
     if event.type == .keyUp {
-      item.forward = true
-      flushRemoteKeys(press)
+      resolve(true)
       return
     }
     var params = press.context
@@ -206,23 +201,10 @@ extension Workspace {
     params["args"] = ["payload": key, "prefix": press.prefix, "keybinding": keyName(event)] as Object
     let id = UUID().uuidString
     local.routes[id] = { [weak self] response in
-      guard let self else { return }
-      if let error = response.object("error").text("message").nonempty { self.show(error) }
-      item.forward = response.object("payload")["result"] as? Bool == false
-      self.flushRemoteKeys(press)
+      if let error = response.object("error").text("message").nonempty { self?.show(error) }
+      resolve(response.object("payload")["result"] as? Bool == false)
     }
     bridge.send("client.action", params, id: id)
-  }
-
-  private func flushRemoteKeys(_ press: ForwardedPress) {
-    guard let remote = press.bridge else { return }
-    let block = press.block
-    while let item = remote.pendingRemoteKeys[block]?.first, item.forward != nil {
-      remote.pendingRemoteKeys[block]?.removeFirst()
-      if let bridge = item.press.localBridge, local.bridge === bridge { item.deliver() }
-      remote.resumeInput(block, deliver: item.press.destination != nil)
-    }
-    if remote.pendingRemoteKeys[block]?.isEmpty == true { remote.pendingRemoteKeys[block] = nil }
   }
 
   func repeatForwardedKey(_ event: NSEvent) -> Bool {

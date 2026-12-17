@@ -131,6 +131,7 @@ extension Host {
     desktopSnapshots = DesktopSnapshots()
     pendingTabOrders.removeAll()
     let activeBridge = bridge
+    activeBridge?.cancelAllInput()
     bridge = nil
     connected = false
     serverBuild = nil

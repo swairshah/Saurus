@@ -48,6 +48,49 @@ import Testing
   }
 }
 
+@Test @MainActor func paneInputKeepsCallbackAndPasteOrderAcrossCancellation() {
+  let host = Host("remote", "Lab", "")
+  let bridge = Bridge("")
+  host.bridge = bridge
+  var deliveries = [String]()
+  let callback = bridge.holdInput("pane")
+  let paste = bridge.holdInput("pane")
+  let release = bridge.holdInput("pane")
+  // The release and the image export both finish before Lua returns.
+  release.runInOrder { step in
+    deliveries.append("release")
+    step.finish(deliver: true)
+  }
+  paste.runInOrder { _ in deliveries.append("upload") }
+  bridge.holdInput("other").runInOrder { step in
+    deliveries.append("other")
+    step.finish(deliver: true)
+  }
+  #expect(deliveries == ["other"])
+  callback.runInOrder { step in
+    deliveries.append("press")
+    step.finish(deliver: true)
+  }
+  #expect(deliveries == ["other", "press", "upload"])
+  paste.finish(deliver: true)
+  #expect(deliveries == ["other", "press", "upload", "release"])
+
+  let interrupted = bridge.holdInput("pane")
+  let queued = bridge.holdInput("pane")
+  queued.onCancel = { deliveries.append("cleanup") }
+  queued.runInOrder { _ in Issue.record("Started an upload for a closing pane") }
+  let independent = bridge.holdInput("other")
+  host.markClosing(["pane"], pending: true)
+  #expect(!interrupted.active && !queued.active && independent.active)
+  #expect(deliveries.last == "cleanup")
+  host.markClosing(["pane"], pending: false)
+  let fresh = bridge.holdInput("pane")
+  interrupted.finish(deliver: true)
+  #expect(fresh.active)
+  host.detach("Disconnected")
+  #expect(!fresh.active && !independent.active)
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_PASTE_LAB"] == "1"))
 @MainActor func desktopImagePaste() async throws {
   _ = NSApplication.shared

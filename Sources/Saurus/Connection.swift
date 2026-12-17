@@ -263,6 +263,31 @@ struct BridgeLines {
   }
 }
 
+// Reserve a place in the pane's input stream before an asynchronous action
+// starts. Lua replies can become ready in any order. An upload must wait
+// for its turn even to start, since the server inserts its path directly.
+@MainActor final class PendingPaneInput {
+  fileprivate weak var bridge: Bridge?
+  fileprivate let block: String
+  fileprivate var action: ((PendingPaneInput) -> Void)?
+  var onCancel: (() -> Void)?
+  var active: Bool { bridge != nil }
+
+  fileprivate init(_ bridge: Bridge, _ block: String) {
+    self.bridge = bridge
+    self.block = block
+  }
+
+  func runInOrder(_ action: @escaping (PendingPaneInput) -> Void) {
+    self.action = action
+    bridge?.advanceInput(block)
+  }
+
+  func finish(deliver: Bool) {
+    bridge?.resumeInput(self, deliver: deliver)
+  }
+}
+
 final class Bridge: @unchecked Sendable {
   // Readers drain independently of the main queue. At quit the app can
   // wait for all helpers together, even if a window just disappeared.
@@ -273,9 +298,10 @@ final class Bridge: @unchecked Sendable {
 
   let process = Process()
   private let writeQueue = DispatchQueue(label: "saurus.writer")
-  @MainActor var pendingRemoteKeys = [String: [PendingRemoteKey]]()
+  @MainActor private var pendingInput = [String: [PendingPaneInput]]()
+  @MainActor private var advancingInput = Set<String>()
   // Only the writer touches these buffers. Ghostty can produce text on
-  // another thread while the Mac is awaiting a local Lua callback.
+  // another thread while the Mac is awaiting a Lua callback or an upload.
   private var followingInput = [String: [Data]]()
   private let input = Pipe()
   private let output = Pipe()
@@ -362,17 +388,51 @@ final class Bridge: @unchecked Sendable {
       }
     }
   }
-  func holdInput(_ block: String) {
+  @MainActor func holdInput(_ block: String) -> PendingPaneInput {
+    let step = PendingPaneInput(self, block)
+    pendingInput[block, default: []].append(step)
     writeQueue.async { self.followingInput[block, default: []].append(Data()) }
+    return step
   }
-  func resumeInput(_ block: String, deliver: Bool) {
+
+  @MainActor fileprivate func advanceInput(_ block: String) {
+    // A ready key may finish synchronously. Drain any such run iteratively.
+    guard advancingInput.insert(block).inserted else { return }
+    defer { advancingInput.remove(block) }
+    while let step = pendingInput[block]?.first, let action = step.action {
+      step.action = nil
+      action(step)
+    }
+  }
+
+  @MainActor func cancelInput(_ block: String) {
+    guard let steps = pendingInput.removeValue(forKey: block) else { return }
+    for step in steps {
+      step.bridge = nil
+      step.onCancel?()
+    }
+    // Dropping just the failed step could submit a later Return against
+    // a partial command. Discard everything waiting behind it in this pane.
+    writeQueue.async { self.followingInput[block] = nil }
+  }
+
+  @MainActor func cancelAllInput() {
+    for block in pendingInput.keys { cancelInput(block) }
+  }
+
+  @MainActor fileprivate func resumeInput(_ step: PendingPaneInput, deliver: Bool) {
+    let block = step.block
+    guard pendingInput[block]?.first === step else { return }
+    guard deliver else { cancelInput(block); return }
+    step.bridge = nil
+    pendingInput[block]?.removeFirst()
+    if pendingInput[block]?.isEmpty == true { pendingInput[block] = nil }
     writeQueue.async {
       guard let data = self.followingInput[block]?.removeFirst() else { return }
       if self.followingInput[block]?.isEmpty == true { self.followingInput[block] = nil }
-      if deliver && !data.isEmpty {
-        try? self.input.fileHandleForWriting.write(contentsOf: data)
-      }
+      if !data.isEmpty { try? self.input.fileHandleForWriting.write(contentsOf: data) }
     }
+    advanceInput(block)
   }
   func send(_ method: String, _ args: Object?, id: String = "", keyboard: Bool = false) {
     var obj: Object = ["type": "request", "method": method, "id": id]
@@ -620,7 +680,10 @@ final class Host: Identifiable {
   func markClosing(_ ids: Set<String>, pending: Bool) {
     if pending { closingBlocks.formUnion(ids) } else { closingBlocks.subtract(ids) }
     if pending {
-      for id in ids { uploads.removeValue(forKey: id)?.stop() }
+      for id in ids {
+        bridge?.cancelInput(id)
+        uploads.removeValue(forKey: id)?.stop()
+      }
     }
     for id in ids { surfaces[id]?.output.enabled = !pending && watching.contains(id) }
   }
