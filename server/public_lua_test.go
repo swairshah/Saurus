@@ -6,6 +6,34 @@ import (
 	"time"
 )
 
+func TestLuaSplitAnchorScope(t *testing.T) {
+	leaf := func(id string) M { return M{"block_id": id} }
+	divided := func(id string, before, after M) M {
+		return M{"split": M{"split_id": id, "before": before, "after": after}}
+	}
+	inner := divided("split:inner", leaf("a"), leaf("b"))
+	layout := divided("split:root", leaf("c"), inner)
+	view := M{"windows": []any{M{
+		"window_id": "window:target", "focused_block_id": "c",
+		"layers": []any{M{"layout": layout}},
+	}}}
+	client := publicClient{active: "session:other", views: map[string]M{"session:target": view}}
+	for _, anchor := range []string{"split:root", "split:inner"} {
+		sid, wid, bid, err := client.scope(M{"anchor_id": anchor})
+		if err != nil || sid != "session:target" || wid != "window:target" || bid != "" {
+			t.Fatalf("scope for %s: %q %q %q %v", anchor, sid, wid, bid, err)
+		}
+	}
+	// An explicit session is authoritative even when its snapshot is old.
+	sid, _, bid, err := client.scope(M{"session_id": "session:new", "anchor_id": "split:fresh"})
+	if err != nil || sid != "session:new" || bid != "" {
+		t.Fatalf("uncached split: %q %q %v", sid, bid, err)
+	}
+	if _, _, _, err := client.scope(M{"anchor_id": "split:missing"}); err == nil {
+		t.Fatal("a missing split must not fall back to the active pane")
+	}
+}
+
 func TestLuaSubscribesOnlyWhenListening(t *testing.T) {
 	const sid = "session:demo"
 	for _, tt := range []struct {

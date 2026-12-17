@@ -35,6 +35,27 @@ assert(tree.split.before==editor and tree.split.after==right and editor.block==p
 assert(right.split.ratio==0.6 and tree.split.ratio==0.7)
 pane.label="Editor"
 local tab=assert(rex.session.new_window{window_label="Work",layout=tree,focus=true})
+local function current()
+ local view=assert(rex.session.view{})
+ for _,w in ipairs(view.windows) do
+  if w.window_id==tab.window_id then return w.layers[1].layout.split,view.session_id end
+ end
+ error("missing window")
+end
+-- The new hierarchy may not have reached the client's cached session yet.
+-- Address both its root and a nested branch as rex-stack does.
+local root,sid=current()
+for _,anchor in ipairs({root.split_id,root.after.split.split_id}) do
+ local added=assert(rex.session.new_split{
+   anchor_id=anchor,direction="horizontal",side="before",ratio=0.25,focus=true,
+   layout=layout.block(spec("Files"))})
+ assert(added.anchor_id==anchor and #added.block_ids==1)
+ local wrapped=current()
+ if anchor~=root.split_id then wrapped=wrapped.after.split end
+ assert(wrapped.before.block_id==added.block_ids[1] and wrapped.after.split.split_id==anchor)
+ assert(rex.call("block.close",{session_id=sid,block_id=added.block_ids[1]}))
+ assert(current().split_id==root.split_id)
+end
 return tab.window_id
 """
 
@@ -58,7 +79,7 @@ def check(server):
                 labels = {b["block_id"]: b["label"] for b in layer["blocks"]}
                 leaves = [left["before"], right["before"], right["after"]]
                 assert [labels[node["block_id"]] for node in leaves] == ["Editor", "Test", "Log"]
-            print(f"{Path(exe).name} on {Path(server).name} passed layout errors and nested split creation.")
+            print(f"{Path(exe).name} on {Path(server).name} passed layout errors, root and nested split anchors.")
 
 
 if __name__ == "__main__":

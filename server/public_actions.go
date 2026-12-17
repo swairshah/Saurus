@@ -72,6 +72,24 @@ func (r *publicClient) scope(p M) (sid, wid, bid string, err error) {
 		}
 		sid = str(m, "session_id")
 	}
+	// A plugin can open a side pane around a whole split, including one
+	// created since our last snapshot. target.resolve only resolves leaf
+	// blocks here. Let the owning session validate the original split ID.
+	if anchor := str(p, "anchor_id"); strings.HasPrefix(anchor, "split:") {
+		if sid != "" {
+			return sid, wid, bid, nil
+		}
+		for id, view := range r.views {
+			for _, w := range asMaps(view, "windows") {
+				for _, layer := range asMaps(w, "layers") {
+					if remoteNode(obj(layer, "layout")).find(anchor) != nil {
+						return id, str(w, "window_id"), bid, nil
+					}
+				}
+			}
+		}
+		return "", "", "", fmt.Errorf("no attached session contains split %q", anchor)
+	}
 	key := first(bid, str(p, "anchor_id"), str(p, "layer_id"), wid)
 	if key != "" {
 		for id, v := range r.views {
