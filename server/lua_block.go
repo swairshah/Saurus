@@ -23,11 +23,16 @@ func asLuaBlock(v lua.LValue) *luaBlock {
 	return nil
 }
 
-// Handles already contain canonical IDs. Do not run them through the CLI's
-// default target selection or implicitly attach to a different session.
-func (r *Runtime) blockRPC(L *lua.LState, server, method string, args M) (any, error) {
+// Lua supplies the public RPC arguments. Running them through the CLI
+// resolver would attach to other sessions, fill in missing targets and
+// change the response (for example, adding a focused block to a split).
+func (r *Runtime) luaRPC(L *lua.LState, server, method string, args M) (any, error) {
 	if server != "" {
 		return r.routedCall(L, server, method, args)
+	}
+	switch method {
+	case "client.action", "client.key", "client.set_script", "lua.run", "server.config_reload":
+		return nil, fmt.Errorf("recursive %s", method)
 	}
 	if r.public != nil {
 		return r.public.call(method, args)
@@ -36,6 +41,21 @@ func (r *Runtime) blockRPC(L *lua.LState, server, method string, args M) (any, e
 		return nil, fmt.Errorf("no active client")
 	}
 	return r.d.call(r.peer, method, args)
+}
+
+func (r *Runtime) luaCreatorCall(L *lua.LState, server, creator, name string, params M) int {
+	method := creator + "." + name
+	// A creator-qualified method cannot turn into a control call such as
+	// session.destroy or client.action, even when routed to another host.
+	if !strings.Contains(creator, ".") || !blockOperation(method) {
+		return push(L, nil, fmt.Errorf("netapi: no handler for method %q", method))
+	}
+	v, err := r.luaRPC(L, server, method, params)
+	return push(L, v, err)
+}
+
+func (r *Runtime) luaBlockCall(L *lua.LState) int {
+	return r.luaCreatorCall(L, L.OptString(4, ""), L.CheckString(1), L.CheckString(2), table(L, 3))
 }
 
 func (r *Runtime) resolveLuaBlock(L *lua.LState, server, query, sid, bid string) (string, string, error) {
@@ -59,7 +79,7 @@ func (r *Runtime) resolveLuaBlock(L *lua.LState, server, query, sid, bid string)
 		}
 		params["context"] = ctx
 	}
-	reply, err := r.blockRPC(L, server, "target.resolve", params)
+	reply, err := r.luaRPC(L, server, "target.resolve", params)
 	if err != nil {
 		return "", "", err
 	}
@@ -207,18 +227,12 @@ func (r *Runtime) luaBlockMethod(name string) lua.LGFunction {
 			if L.Get(pos) != lua.LNil {
 				params["args"] = fromLua(L.Get(pos), 0)
 			}
-			if h.creator == "" {
-				params["method"] = fn
-			} else {
-				method = h.creator + "." + fn
-				// A creator-qualified block method must not turn into a
-				// control call such as session.destroy or client.action.
-				if !strings.Contains(h.creator, ".") || !blockOperation(method) {
-					return push(L, nil, fmt.Errorf("netapi: no handler for method %q", method))
-				}
+			if h.creator != "" {
+				return r.luaCreatorCall(L, h.server, h.creator, fn, params)
 			}
+			params["method"] = fn
 		}
-		v, err := r.blockRPC(L, h.server, method, params)
+		v, err := r.luaRPC(L, h.server, method, params)
 		if err == nil && name == "event" {
 			v = true
 		}

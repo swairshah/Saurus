@@ -29,6 +29,15 @@ rex.action{name="inspect",title="Inspect",run=function(ctx,args)
  if args.explicit then assert(pane:process{}) else assert(pane:process()) end
  return {sid=pane.session_id,bid=pane.id}
 end}
+rex.action{name="target_defaults",title="Target Defaults",run=function(ctx)
+ local pane=assert(rex.block())
+ local lab=rex.server("Lab")
+ assert(lab.session.view{})
+ assert(lab.session.describe_block{block_id=pane})
+ assert(lab.block.call("com.superlogical.terminal","process",{block_id=pane}))
+ assert(lab.block.call("com.superlogical.terminal","process",{block_id=pane.id}))
+ return "ok"
+end}
 rex.action{name="command",title="Command",run=function(ctx,args)
  local v,e=rex.exec.session({"/bin/sh","-c",args.code},{
    block=ctx.block_id,interactive=true,env={PAGER="cat",DROP_ME=false,JOB_TEXT="a $b 'c'"},
@@ -73,7 +82,7 @@ def verify(left, right):
             remote("saurus.subscribe", label="Destination")
             routes = [dict(name="Lab", id="target"), dict(name="Second", id="s2")]
 
-            def route(method, expected, error=False):
+            def route(method, expected, error=False, response=None):
                 msg = wait(
                     lambda m: m["type"] == "event"
                     and m["payload"]["type"] == "client_call_requested"
@@ -88,7 +97,7 @@ def verify(left, right):
                         error={"code": "not_found", "message": "host went away"},
                     )
                 else:
-                    result = remote(method, **req["args"])
+                    result = remote(method, **req["args"]) if response is None else response
                     send("client.reply", call_id=req["call_id"], result=result)
 
             key = send.start("client.action", action="list", servers=routes)
@@ -140,6 +149,19 @@ def verify(left, right):
                         params["args"] = {}
                     route("block.method", params)
                 assert send.finish(key)["result"] == dict(sid=sid, bid=bid)
+
+            # The named host inherits IDs only when it is already selected.
+            # A block handle may supply its own session on either route.
+            for selected in ("Lab", "Second"):
+                key = send.start("client.action", action="target_defaults", server=selected,
+                                 servers=routes, **focus)
+                inherited = {"session_id": sid} if selected == "Lab" else {}
+                route("session.view", inherited, response={})
+                route("session.describe_block", focus)
+                route("com.superlogical.terminal.process", dict(args={}, **focus))
+                route("com.superlogical.terminal.process", dict(args={}, block_id=bid, **inherited),
+                      response={})
+                assert send.finish(key)["result"] == "ok"
 
             def command(**args):
                 key = send.start(

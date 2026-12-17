@@ -267,6 +267,7 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 	register("_encode", encodeLua)
 	register("_queue_item", luaQueueItem)
 	register("_block_handle", r.luaBlockHandle)
+	register("_block_call", r.luaBlockCall)
 	register("_setting", r.setResume)
 	register("_declare_host", r.declareHost)
 	register("_log", logLua)
@@ -293,22 +294,8 @@ func bootstrapRuntime(d *Server, L *lua.LState, kind runtimeKind) *Runtime {
 		if err := validateLayoutInput(method, params); err != nil {
 			return push(L, nil, err)
 		}
-		if target := L.OptString(3, ""); target != "" {
-			v, e := r.routedCall(L, target, method, params)
-			return push(L, v, e)
-		}
-		if method == "client.action" || method == "client.key" || method == "client.set_script" || method == "lua.run" || method == "server.config_reload" {
-			return push(L, nil, fmt.Errorf("recursive %s", method))
-		}
-		if r.peer == nil {
-			return push(L, nil, fmt.Errorf("no active client"))
-		}
-		if r.public != nil {
-			v, e := r.public.request(method, params)
-			return push(L, v, e)
-		}
-		result, e := d.call(r.peer, method, params)
-		return push(L, result, e)
+		v, err := r.luaRPC(L, L.OptString(3, ""), method, params)
+		return push(L, v, err)
 	})
 	if kind == fileRuntime {
 		register("_exec", func(L *lua.LState) int { return r.runProcess(L, false, false) })

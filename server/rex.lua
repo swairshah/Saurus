@@ -451,17 +451,33 @@ function _script_action(name,args)
 end
 function _metadata() return meta end
 function rex.call(method,args) return _rpc(method,args or {},ctx.server) end
-local function methods(prefix,default,server)
+-- Resolve a handle before the JSON encoder reduces it to a block ID.
+-- Other ID fields (including handles in a layout) never choose the session.
+local function targetSession(args,server,inherit)
+  local block=rawget(args,"block_id")
+  if type(block)=="userdata" and getmetatable(block)=="rex.block_handle" then
+    return block.session_id
+  end
+  if inherit and (not server or server==ctx.server) then return ctx.session_id end
+end
+local function methods(prefix,server)
   return setmetatable({}, {__index=function(_,key)
     return function(a)
       a=a or {}
-      if not server and default and not a[default] then a[default]=ctx[default] end
+      if prefix=="client" and rawget(a,"client_id")==nil then
+        if not ctx.client_id then return nil,"no client asked for this work: pass client_id" end
+        rawset(a,"client_id",ctx.client_id)
+      end
+      if rawget(a,"session_id")==nil then
+        local sid=targetSession(a,server,prefix=="session")
+        if sid then rawset(a,"session_id",sid) end
+      end
       return _rpc(prefix.."."..key,a,server or (prefix=="session" and ctx.server or nil))
     end
   end})
 end
-rex.session=methods("session","session_id")
-rex.client=methods("client","client_id")
+rex.session=methods("session")
+rex.client=methods("client")
 function rex.client.queue(name,args)
   if _key_handler() then error("rex.client.queue: a key handler cannot queue client actions",2) end
   local item,err=_queue_item(name,args)
@@ -473,14 +489,16 @@ local function blocks(server)
   local block={}
   function block.call(creator,method,a)
     a=a or {}
-    local sid=a.session_id or (not server and ctx.session_id or nil)
-    local bid=a.block_id or (not server and ctx.block_id or nil)
+    local sid,bid=rawget(a,"session_id"),rawget(a,"block_id")
+    if sid==nil then sid=targetSession(a,server,true) end
+    if bid==nil and (not server or server==ctx.server) then bid=ctx.block_id end
     local args={}
     for k,v in pairs(a) do if k~="session_id" and k~="block_id" then args[k]=v end end
-    return _rpc("block.method",{session_id=sid,block_id=bid,method=method,creator_name=creator,args=args},server or ctx.server)
+    return _block_call(creator,method,{session_id=sid,block_id=bid,args=args},server or ctx.server)
   end
   return setmetatable(block,{__call=function(_,target,creator)
-    return _block_handle(target,creator,server or ctx.server,ctx.session_id,ctx.block_id)
+    local current=not server or server==ctx.server
+    return _block_handle(target,creator,server or ctx.server,current and ctx.session_id or nil,current and ctx.block_id or nil)
   end})
 end
 rex.block=blocks()
@@ -493,7 +511,7 @@ function rex.servers() return _servers() end
 function rex.server(label)
   for _,name in ipairs(_servers()) do
     if label==name then
-      return {session=methods("session",nil,name),block=blocks(name),
+      return {session=methods("session",name),block=blocks(name),
         call=function(method,args) return _rpc(method,args or {},name) end}
     end
   end

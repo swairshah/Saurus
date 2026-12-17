@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -55,14 +54,6 @@ func (r *Runtime) routedCall(L *lua.LState, name, method string, args M) (any, e
 	frame := r.frame
 	if frame == nil || frame.routes.ids[name] == "" || r.L != L {
 		return nil, fmt.Errorf("unknown server %q", name)
-	}
-	if method == "block.method" && str(args, "creator_name") != "" {
-		method = str(args, "creator_name") + "." + str(args, "method")
-		args = fields(args, "args block_id session_id")
-		body := maps.Clone(obj(args, "args"))
-		delete(body, "block_id")
-		delete(body, "session_id")
-		args["args"] = body
 	}
 	started := time.Now()
 	resume := r.park(L)

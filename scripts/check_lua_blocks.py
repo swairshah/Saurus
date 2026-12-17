@@ -27,10 +27,38 @@ local denied,why=other:process()
 assert(not denied and why:find("stream is not attached to session "..other_sid,1,true),why)
 local written,problem=other:write{data="wrong-session"}
 assert(not written and problem:find("stream is not attached to session "..other_sid,1,true),problem)
+-- A handle carries its session. A string and a handle in another field
+-- do not. Reusing the argument table preserves a previously filled ID.
+local term="com.superlogical.terminal"
+local function inspect(args)
+  return rex.block.call(term,"process",args)
+end
+local function disconnected(value,err)
+  assert(not value and err:find("stream is not attached to session "..other_sid,1,true),err)
+end
+local request={block_id=other}
+disconnected(rex.session.describe_block(request))
+assert(request.session_id==other_sid and request.block_id==other)
+local typedRequest={block_id=other}
+disconnected(inspect(typedRequest))
+assert(typedRequest.session_id==nil and typedRequest.block_id==other)
+local scoped={block_id=other.id}
+assert(not rex.session.describe_block(scoped) and scoped.session_id==ctx.session_id)
+local sibling={block_id=pane,other_block_id=other}
+assert(rex.session.describe_block(sibling).block.block_id==pane.id and sibling.session_id==ctx.session_id)
+assert(not rex.block.call("wrong.creator","process",{block_id=pane}))
 if rex.wait then
   rex.wait("session_created",.01)
-  assert(other:process())
+else
+  assert(rex.session.attach{session_id=other_sid})
 end
+assert(other:process())
+assert(rex.session.describe_block{block_id=other}.block.block_id==other.id)
+assert(inspect{block_id=other})
+assert(not inspect{block_id=other,session_id=ctx.session_id})
+scoped.block_id=other
+assert(not rex.session.describe_block(scoped))
+assert(rex.call("session.describe_block",{session_id=other_sid,block_id=other}).block.block_id==other.id)
 local typed=assert(rex.block(pane,"com.superlogical.terminal"))
 assert(typed==pane and typed:process())
 assert(not rex.block(pane,"wrong"):process())
