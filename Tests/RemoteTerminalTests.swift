@@ -15,6 +15,7 @@ import Testing
   let ws = Workspace(helperURL: helper)
   let h = Saurus.Host("splits", "Lab", try #require(env["SAURUS_SPLIT_ADDRESS"]))
   ws.hosts.append(h)
+  ws.size = 12
   ws.updateAppearance()
   defer { ws.stop() }
   func waitFor(_ step: String, _ condition: () -> Bool) async throws {
@@ -36,6 +37,7 @@ import Testing
   print("Split host connected in \(start.duration(to: .now))")
   var firstViews = [ObjectIdentifier]()
   var firstIDs = [String]()
+  var zoomedID: String?
   for (turn, name) in ["first", "second", "first"].enumerated() {
     let tab = try #require(h.sessions.first { $0.label == name }?.tab)
     try #require(tab.blocks.count == 4)
@@ -72,7 +74,15 @@ import Testing
     if turn == 0 {
       firstIDs = paneIDs
       firstViews = views
+      zoomedID = try #require(ws.block?.id)
+      ws.perform("client.font.increase")
+      try await waitFor("zoom one split") {
+        zip(paneIDs, surfaces).allSatisfy { id, surface in
+          surface.state.fontSize == (id == zoomedID ? 13 : 12)
+        }
+      }
     } else if turn == 1 {
+      #expect(surfaces.allSatisfy { $0.state.fontSize == 12 })
       for (i, id) in firstIDs.enumerated() {
         let inactive = try #require(h.surfaces[id])
         #expect(inactive.state.attachedPlatformView?.window == nil)
@@ -86,6 +96,13 @@ import Testing
       }
     } else {
       #expect(views == firstViews)
+      #expect(ws.block?.id == zoomedID)
+      #expect(zip(paneIDs, surfaces).allSatisfy { id, surface in
+        surface.state.fontSize == (id == zoomedID ? 13 : 12)
+      })
+      ws.perform("client.font.reset")
+      try await waitFor("reset after returning") { surfaces.allSatisfy { $0.state.fontSize == 12 } }
+      #expect(ws.size == 12 && h.fontOverrides.isEmpty)
       for (i, text) in screens().enumerated() {
         #expect(text.components(separatedBy: "background-\(i)").count == 2)
       }
