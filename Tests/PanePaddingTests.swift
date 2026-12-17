@@ -4,6 +4,30 @@ import Testing
 
 @testable import Saurus
 
+@Test @MainActor func inactivePaneSeparatesContentAndBackgroundOpacity() {
+  _ = NSApplication.shared
+  let ws = Workspace()
+  ws.prefs = [:]
+  let content = InactivePaneOpacity.content.setting
+  let surface = InactivePaneOpacity.surface.setting
+  func pane(focused: Bool) -> Pane {
+    Pane(ws: ws, block: Block([:]), surface: nil, focused: focused,
+         layer: Layer([:]), move: { _ in }, finish: {})
+  }
+  let active = pane(focused: true)
+  let other = pane(focused: false)
+  #expect(other.contentOpacity == 0.7 && other.defaultOpacity == 0.7)
+  #expect(content.numericStep == 10 && surface.numericStep == 10)
+  ws.prefs = [content.id: "17.3", surface.id: "0"]
+  #expect(abs(other.contentOpacity - 0.173) < 0.0001 && other.defaultOpacity == 0)
+  #expect(active.contentOpacity == 1 && active.defaultOpacity == 1)
+  ws.prefs = [content.id: "0", surface.id: "250"]
+  #expect(other.contentOpacity == 0.1 && other.defaultOpacity == 1)
+  ws.prefs = [content.id: "nan", surface.id: "invalid"]
+  #expect(other.contentOpacity == 0.7 && other.defaultOpacity == 0.7)
+  #expect(!Workspace.affectsSurface(content.id) && !Workspace.affectsSurface(surface.id))
+}
+
 @Test @MainActor func panePaddingPreservesGridAndAnchor() {
   _ = NSApplication.shared
   let ws = Workspace()

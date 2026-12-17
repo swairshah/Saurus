@@ -176,6 +176,36 @@ struct Pane: View {
   var paddingBackground: Color {
     programColor ?? ws.background
   }
+  var hasHeader: Bool { ws.headers || layer.floating || ws.revealHeaders }
+  var contentOpacity: Double {
+    focused ? 1 : ws.metric(InactivePaneOpacity.content.rawValue) / 100
+  }
+  var defaultOpacity: Double {
+    focused ? 1 : ws.metric(InactivePaneOpacity.surface.rawValue) / 100
+  }
+  private static let headerHeight: CGFloat = 36
+  var paneBackground: some View {
+    // An explicit OSC 11 background belongs to the program. Only the
+    // default surface fades when another pane gets focus.
+    let opacity = programColor == nil ? defaultOpacity : 1
+    return VStack(spacing: 0) {
+      if hasHeader {
+        let tint = ws.enabled("interface.pane_padding.program_background")
+          && ws.option("interface.pane_padding.color") != "off"
+        (tint ? paddingBackground : ws.background).frame(height: Self.headerHeight)
+          .opacity(tint ? opacity : defaultOpacity)
+      }
+      paddingBackground.opacity(opacity)
+    }
+    .opacity(ws.surfaceOpacity)
+    .background {
+      // Compact panes meet edge to edge over the terminal background.
+      // Keep the small contrast of the window behind the faded surface.
+      if !focused && ws.compactPanes && !layer.floating && ws.surfaceOpacity == 1 {
+        ws.ink.opacity(0.025)
+      }
+    }
+  }
   func activate() {
     if !focused, let tab = ws.tab {
       ws.select(ws.host, tab, block: block.id)
@@ -185,12 +215,7 @@ struct Pane: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      if ws.headers || layer.floating || ws.revealHeaders {
-        header.background(
-          (ws.enabled("interface.pane_padding.program_background")
-            && ws.option("interface.pane_padding.color") != "off"
-            ? paddingBackground : ws.background).opacity(ws.surfaceOpacity))
-      }
+      if hasHeader { header }
       if block.plugin {
         PluginPane(ws: ws, block: block)
           .id(block.id)
@@ -210,11 +235,14 @@ struct Pane: View {
           .clipShape(grid)
           .contentShape(Rectangle())
           .onReceive(surface.state.$backgroundColor) { color in
+            if color == surface.state.controller.backgroundColor {
+              programColor = nil
+              return
+            }
             programColor = Color(
               ws.wideGamut ? .displayP3 : .sRGB, red: Double(color.red) / 255,
               green: Double(color.green) / 255, blue: Double(color.blue) / 255)
           }
-          .opacity(focused ? 1 : ws.metric("interface.inactive_panes.content_opacity") / 100)
           .onReceive(surface.state.$lastDesktopNotificationAt.dropFirst().compactMap { $0 }) { _ in
             // Older helpers have no live event stream. Never resubmit the
             // last published value when SwiftUI mounts the pane again.
@@ -266,7 +294,8 @@ struct Pane: View {
         }.padding(9)
       }
     }
-    .background(paddingBackground.opacity(ws.surfaceOpacity))
+    .opacity(contentOpacity)
+    .background { paneBackground }
     .closeAnchor(ws, ws.host, .pane(block.id))
     .simultaneousGesture(
       MagnifyGesture(minimumScaleDelta: 0.05).onEnded { event in
@@ -285,7 +314,7 @@ struct Pane: View {
       if hover && !ws.headers && !ws.revealHeaders && !layer.floating
         && ws.option("interface.panes.headers") == "on_hover"
       {
-        header.padding(.trailing, ws.host.uploads[block.id] == nil ? 0 : 28)
+        header.opacity(contentOpacity).padding(.trailing, ws.host.uploads[block.id] == nil ? 0 : 28)
           .background(.regularMaterial)
       }
     }
@@ -312,7 +341,6 @@ struct Pane: View {
       ws.option("interface.active_panes.active_border_animation") == "off"
         ? nil : ws.layoutAnimation, value: focused
     )
-    .opacity(focused ? 1 : ws.metric("interface.inactive_panes.surface_opacity") / 100)
     .onHover {
       hover = $0
       if $0 && !focused && ws.palette == nil
@@ -420,7 +448,7 @@ struct Pane: View {
     .foregroundStyle(ws.ink).padding(.horizontal, 7)
     .padding(.leading, topLeading && ws.usesPaneTitleBar && ws.sidebarOnRight ? 80 : 0)
     .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
-    .frame(height: 36)
+    .frame(height: Self.headerHeight)
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }
     .onTapGesture(count: 2) { ws.perform("pane.zoom", ["block_id": block.id]) }

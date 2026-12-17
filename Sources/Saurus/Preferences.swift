@@ -31,6 +31,26 @@ enum CursorShader {
   static let effect = Preference("terminal.cursor.shader", "Cursor shader", "warp", groups.flatMap(\.effects))
 }
 
+enum InactivePaneOpacity: String {
+  case content = "interface.inactive_panes.content_opacity"
+  case surface = "interface.inactive_panes.surface_opacity"
+
+  var range: ClosedRange<Double> { self == .content ? 10...100 : 0...100 }
+  var setting: Preference {
+    Preference(rawValue, self == .content ? "Content opacity" : "Surface opacity", "70")
+  }
+
+  func percentage(_ raw: String?) -> Double {
+    guard let raw, let value = Double(raw), value.isFinite else { return 70 }
+    return min(range.upperBound, max(range.lowerBound, value))
+  }
+
+  func text(_ raw: String?) -> String {
+    let value = percentage(raw)
+    return value.rounded() == value ? String(Int(value)) : String(value)
+  }
+}
+
 struct Preference: Identifiable {
   let id, title, initial: String
   var options: [String] = []
@@ -55,6 +75,7 @@ struct Preference: Identifiable {
   var action: String { "client.setting." + id }
   // These settings accept fractional values or use a non-unit step.
   var numericStep: Double? {
+    if InactivePaneOpacity(rawValue: id) != nil { return 10 }
     switch id {
     case CursorStroke.key: return CursorStroke.step
     case CursorTiming.key: return Double(CursorTiming.step)
@@ -208,9 +229,7 @@ let preferences = [
     ["accent", "red", "blue", "green", "yellow", "cyan", "magenta", "text"]),
   Preference(
     "interface.active_panes.active_border_opacity", "Highlight opacity (%)", "65", [], 0...100),
-  Preference("interface.inactive_panes.content_opacity", "Content opacity (%)", "86", [], 10...100),
-  Preference(
-    "interface.inactive_panes.surface_opacity", "Surface opacity (%)", "100", [], 10...100),
+  InactivePaneOpacity.content.setting, InactivePaneOpacity.surface.setting,
   Preference("interface.splits_focus.focus_follows_mouse", "Focus follows mouse", "false"),
   Preference("interface.splits_focus.autobalance", "Autobalance splits", "true"),
   Preference(
@@ -297,6 +316,7 @@ extension Workspace {
       return String(PanePadding.clamped(saved))
     }
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
+    if let opacity = InactivePaneOpacity(rawValue: key) { return opacity.text(prefs[key]) }
     if key == CursorStroke.key { return CursorStroke.text(cursorThickness) }
     if key == CursorTiming.key {
       let preset = CursorTiming.presets[option("terminal.cursor.blink")]
@@ -375,6 +395,7 @@ extension Workspace {
   func setPreference(_ item: Preference, _ input: String) {
     let key = item.id
     var value = key == "general.client.label" ? Self.clientLabelText(input) : input
+    if let opacity = InactivePaneOpacity(rawValue: key) { value = opacity.text(input) }
     switch key {
     case TerminalTypography.heightKey:
       value = TerminalTypography.height(input)
@@ -501,6 +522,17 @@ struct PreferenceRow: View {
       LabeledContent(item.title) { CursorControl(ws: ws, item: item) }
     } else if item.id == TerminalTypography.heightKey {
       LabeledContent(item.title) { LineHeightControl(ws: ws) }
+    } else if let opacity = InactivePaneOpacity(rawValue: item.id) {
+      LabeledContent(item.title) {
+        Slider(value: Binding(
+          get: { opacity.percentage(value.wrappedValue) },
+          set: { value.wrappedValue = String($0) }
+        ), in: opacity.range, step: 1) { Text(item.title) }
+          .labelsHidden().frame(width: 140)
+        Text((opacity.percentage(value.wrappedValue) / 100).formatted(
+          .percent.precision(.fractionLength(0...2)))).monospacedDigit()
+          .frame(minWidth: 42, alignment: .trailing)
+      }
     } else if item.toggle {
       Toggle(
         item.title,

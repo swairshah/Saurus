@@ -276,13 +276,10 @@ final class Workspace: ObservableObject {
       .custom("window-padding-balance", "equal")
       .custom("window-padding-color", padding.color)
     applyWindowOpacity()
-    // The enclosing pane draws the translucent program background. Keeping
-    // the default Ghostty background clear avoids doubling its opacity.
-    if customBackdrop != nil {
-      config = config.backgroundOpacity(surfaceOpacity < 1 ? 0 : 1)
-    } else if isQuick {
-      config = config.backgroundOpacity(quickOpacity)
-    }
+    // SwiftUI paints the program background once behind each pane. The
+    // shared renderer keeps default cells clear so changing focus can fade
+    // just that background without fading ANSI colors or reloading Ghostty.
+    config = config.backgroundOpacity(0)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     config = config.minimumContrast(textContrast)
       // Ask even for Allow so the app can reject reads from background panes.
