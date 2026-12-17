@@ -129,25 +129,27 @@ import Testing
   #expect(ws.muted.isEmpty)
   ws.perform("client.tab.move.backward")
   try await waitFor("move selected tabs backward") {
-    h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
+    h.pendingTabOrders.isEmpty &&
+      h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
   }
-  try await shiftClick(122)
+  try #require(ws.tabSelection == selected)
   ws.perform("client.tab.move.forward")
   try await waitFor("move selected tabs forward") {
-    h.sessions[0].tabs.map(\.id) == initial.map(\.id)
+    h.pendingTabOrders.isEmpty && h.sessions[0].tabs.map(\.id) == initial.map(\.id)
   }
   #expect(h.tab?.id == initial[2].id)
-  try await shiftClick(154)
+  try #require(ws.tabSelection == selected)
   try await drag("range-up", from: 154, to: 122)
   try await waitFor("lift both from first member") {
-    h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
+    h.pendingTabOrders.isEmpty &&
+      h.sessions[0].tabs.map(\.id) == [initial[1].id, initial[2].id, initial[0].id]
   }
-  try await shiftClick(122)
+  try #require(ws.tabSelection == selected)
   try await drag("range-down", from: 154, to: 186)
   try await waitFor("lift both from last member") {
-    h.sessions[0].tabs.map(\.id) == initial.map(\.id)
+    h.pendingTabOrders.isEmpty && h.sessions[0].tabs.map(\.id) == initial.map(\.id)
   }
-  try await shiftClick(154)
+  try #require(ws.tabSelection == selected)
   try await drag("range-transfer", from: 154, to: 218)
   try await waitFor("transfer selected tabs") {
     h.sessions[1].tabs.suffix(2).map(\.id) == selected.ids && h.tab?.id == initial[2].id
@@ -349,4 +351,88 @@ import Testing
     h.session?.id == target.id && h.tab?.id == selected.id && order(source) == [tabs[1].id]
   }
   #expect(!ws.collapsed.contains(target.id))
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RANGE_MOVE_LAB"] == "1"))
+@MainActor func desktopRangeMoves() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let h = Host("ranges", "Lab", try #require(env["SAURUS_REORDER_ADDRESS"]))
+  ws.prefs = [:]
+  ws.horizontal = false
+  ws.hosts = [h]
+  ws.host = h
+  ws.connect(h)
+  defer { ws.stop() }
+
+  func waitFor(_ description: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<600 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    throw NSError(
+      domain: "\(description) \(ws.notice) \(h.status) \(h.sessions.map { $0.tabs.map(\.label) })",
+      code: 1)
+  }
+  let count = Int(env["SAURUS_RANGE_COUNT"] ?? "") ?? 7
+  try #require(count >= 2)
+  try await waitFor("initial order") {
+    h.connected && h.sessions.map { $0.tabs.count } == [count + 2, 2]
+  }
+  let first = h.sessions[0], other = h.sessions[1]
+  let group = Array(first.tabs.dropFirst().dropLast())
+  let ids = group.map(\.id)
+  let anchor = try #require(group.last)
+  let left = first.tabs[0].id, right = first.tabs[count + 1].id
+  let target = other.tabs.map(\.id)
+  func order(_ index: Int) -> [String] { h.sessions[index].tabs.map(\.id) }
+  ws.select(h, anchor)
+  try await waitFor("selection") { h.tab?.id == anchor.id && h.pendingTabFocus == nil }
+  try await Task.sleep(for: .milliseconds(400))
+
+  func selectRange() throws {
+    ws.extendSelection(h, through: group[0])
+    try #require(ws.tabSelection?.ids == ids)
+  }
+  func move(
+    _ name: String, to source: [String], _ destination: [String], transfer: Bool = false,
+    action: () -> Void
+  ) async throws {
+    let start = ProcessInfo.processInfo.systemUptime
+    action()
+    try await waitFor(name) {
+      h.pendingTabOrders.isEmpty && h.sessions.count == 2
+        && order(0) == source && order(1) == destination
+        && h.tab?.id == anchor.id && h.block?.id == anchor.focused?.id
+    }
+    let elapsed = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+    print("Tab group \(name) \(elapsed) ms")
+    if !transfer { #expect(ws.tabSelection?.ids == ids) }
+    #expect(h.pendingTabFocus == nil && ws.notice.isEmpty)
+  }
+  try selectRange()
+  try await move("backward", to: ids + [left, right], target) {
+    ws.perform("client.tab.move.backward")
+  }
+  try await move("forward", to: [left] + ids + [right], target) {
+    ws.perform("client.tab.move.forward")
+  }
+  let range = try #require(ws.tabSelection)
+  try await move("transfer", to: [left, right], [target[0]] + ids + [target[1]], transfer: true) {
+    ws.moveRange(range, to: other.id, before: target[1])
+  }
+  try selectRange()
+  let back = try #require(ws.tabSelection)
+  try await move("return", to: [left] + ids + [right], target, transfer: true) {
+    ws.moveRange(back, to: first.id, before: right)
+  }
+  try selectRange()
+  try await move("back-to-back", to: [left] + ids + [right], target) {
+    ws.perform("client.tab.move.backward")
+    #expect(order(0) == ids + [left, right])
+    ws.perform("client.tab.move.forward")
+    #expect(order(0) == [left] + ids + [right])
+    #expect(h.pendingTabOrders[first.id]?.remaining == 2 * ids.count)
+  }
 }

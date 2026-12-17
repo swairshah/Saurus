@@ -241,6 +241,20 @@ With the fix, each frame stayed in place at release on both Rex Server and Sauru
 
 Previously, every tab waited for the preceding server reply. Saurus now sends adjacent closes in order on one connection. An undo or a final close that might remove the session waits for the preceding replies. After each trial, seven separate undo actions restored the tabs in reverse close order with their original process IDs. The small difference between the updated Saurus and Rex medians is below the polling interval.
 
+## Moving a selected group of tabs
+
+[The Mac workspace test](../scripts/check_remote_tab_moves.py) selected seven adjacent tabs out of nine, moved them in both directions, transferred them into a second session between two live terminals and moved them back. It then issued two opposite shortcuts without waiting for the first reply. The Mac immediately showed each new order. The measurements below include the wait for the server to confirm the layout, with 120 ms of simulated round-trip delay.
+
+| Saurus helper and server | Backward | Forward | Transfer | Return | Two consecutive shortcuts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous helper on Rex Server 2441 | 1,354 ms | 1,336 ms | 1,759 ms | 1,499 ms | 2,385 ms |
+| Updated helper on Rex Server 2441 | 301 ms | 279 ms | 425 ms | 420 ms | 422 ms |
+| Updated helper on Saurus Server | 143 ms | 142 ms | 144 ms | 149 ms | 143 ms |
+
+These are single runs of the same Mac client with different helpers. The check polls the workspace every 10 ms. It verifies the focused pane after each move, keeps the group selected within a session and checks all eleven original terminal processes from a separate client at the end. The earlier Mac client could discard the selection when part of a move arrived. The new client preserves only the requested order while accepting new titles and pane data. A change in tab membership cancels that preview.
+
+The helper sends compatible requests in order without waiting for each reply. A second run moved 35 tabs across the helper’s 32-request limit. On Rex Server the two reorders took 417 and 436 ms, and the two transfers took 692 and 677 ms. Both servers kept all 39 original processes. The server still processes one request per tab. Disconnecting partway through a move can leave only some tabs transferred.
+
 ## Reproduce on macOS
 
 Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run these commands from the repository root. The tests use private sockets and disposable sessions.
@@ -256,7 +270,9 @@ python3 scripts/check_cold_input.py --packaged --reference --native
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_remote_tab_close.py --reference
+python3 scripts/check_remote_tab_moves.py
+python3 scripts/check_remote_tab_moves.py --large
 python3 scripts/check_floating.py
 ```
 
-To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py`, `check_cold_input.py` or `check_remote_history.py --local-view`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
+To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py`, `check_cold_input.py`, `check_remote_tab_moves.py` or `check_remote_history.py --local-view`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
