@@ -1015,7 +1015,6 @@ final class Host: Identifiable {
 @MainActor
 final class AccessibleTerminal: TerminalInputView {
   weak var session: InMemoryTerminalSession?
-  weak var linkSurface: Surface?
   var pointerGesture: TerminalPointerGesture?
   var linkPress = false
   var linkMenuPress = false
@@ -1074,9 +1073,7 @@ final class AccessibleTerminal: TerminalInputView {
   private func applyScroll(_ event: NSEvent) {
     if event.scrollingDeltaY != 0 || event.scrollingDeltaX != 0 {
       if terminalState?.isMouseCaptured == true || linkSurface?.display.alternateScreen == true {
-        if terminalState?.surface?.hasSelection() == true {
-          _ = terminalState?.performBindingAction("clear_selection")
-        }
+        terminalState?.clearTerminalSelection()
       } else {
         linkSurface?.scroller?.reveal()
       }

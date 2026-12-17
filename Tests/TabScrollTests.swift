@@ -182,7 +182,13 @@ private struct ScrollTestTabs: View {
   _ = NSApplication.shared
   let env = ProcessInfo.processInfo.environment
   let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
-  ws.prefs = [:]
+  ws.prefs = ["terminal.cursor.blink": "off", "terminal.cursor.corners": "true"]
+  ws.shortcutOverrides = [:]
+  ws.shortcutEdits = []
+  ws.local.config = ["key_steps": [
+    ["op": "bind", "keys": ["ctrl+u"], "action": "pane.send_key", "args": ["key": "x"]] as Object,
+    ["op": "bind", "keys": ["ctrl+w", "y"], "action": "client.key.forward"] as Object,
+  ]]
   ws.dark = false
   ws.scrollerStyle = .overlay
   ws.updateAppearance()
@@ -316,6 +322,68 @@ private struct ScrollTestTabs: View {
   #expect(bar.alphaValue == 1)
   bar.viewDidEndLiveResize()
   try await wait("end resize") { bar.alphaValue == 0 }
+
+  // The program logs input without echoing. No output is available to
+  // clear a selection, reveal the live prompt or restart the cursor.
+  let path = try #require(env["SAURUS_SCROLLER_INPUT"])
+  let cursor = s.display.cursor
+  func event(_ letter: String, _ code: UInt16, control: Bool = false, up: Bool = false) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(
+      with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: control ? .control : [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: letter, charactersIgnoringModifiers: letter,
+      isARepeat: false, keyCode: code))
+  }
+  func selectedHistory() async throws {
+    ws.perform("client.scroll.top")
+    try await wait("history") { bar.rows.top == 0 && cursor.isHidden }
+    view.selectAll(nil)
+    try await wait("selection") { s.state.surface?.hasSelection() == true }
+    #expect(bar.rows.top == 0)
+  }
+  func received(_ text: String) async throws {
+    try await wait("recorded \(text)") {
+      (try? String(contentsOfFile: path, encoding: .utf8)) == text
+    }
+    // Allow the frame after the IO callback while staying well below
+    // the next 750 ms blink. A natural blink must not satisfy the check.
+    for _ in 0..<12 {
+      if bar.rows.top == bar.rows.last && !cursor.isHidden { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(s.state.surface?.hasSelection() == false)
+    #expect(!view.hasMarkedText())
+    #expect(bar.rows.top == bar.rows.last)
+    #expect(s.session.readViewportText()?.contains("LIVE PROMPT") == true)
+    #expect(cursor.superlayer != nil && !cursor.isHidden)
+  }
+  try await selectedHistory()
+  #expect(!ws.sendPaneKey(["key": "ctrl+"]))
+  #expect(bar.rows.top == 0 && s.state.surface?.hasSelection() == true)
+  try #require(ws.handle(try event("u", 32, control: true)))
+  try await received("x")
+  try await selectedHistory()
+  try #require(ws.handle(try event("w", 13, control: true)))
+  #expect(bar.rows.top == 0 && s.state.surface?.hasSelection() == true)
+  try #require(ws.handle(try event("y", 16)))
+  #expect(ws.releaseForwardedKey(try event("y", 16, up: true)))
+  try await received("xy")
+  ws.prefs["terminal.cursor.blink"] = "slow"
+  s.preferences(ws)
+  try await wait("blink off phase") { cursor.isHidden && s.display.blinking }
+  try #require(ws.sendPaneKey(["key": "s"]))
+  try await received("xys")
+  try await wait("second blink off phase") { cursor.isHidden && s.display.blinking }
+  view.keyDown(with: try event("z", 6))
+  view.keyUp(with: try event("z", 6, up: true))
+  try await received("xysz")
+  // Ghostty processes scrolling on its IO queue. The published scrollbar
+  // can still report the live prompt while the move into history is queued.
+  let rapid: [Object] = [
+    ["action": "client.scroll.top"], ["action": "pane.send_key", "args": ["key": "r"]],
+  ]
+  ws.performQueuedActions(rapid[...])
+  try await received("xyszr")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_COPY_ADDRESS"] != nil))

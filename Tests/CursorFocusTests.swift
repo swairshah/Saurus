@@ -66,6 +66,20 @@ final class CursorTestWindow: NSWindow {
   let frozen = try #require(surface.copySnapshot())
   #expect(frozen.column(frozen.cursor) == 7)
   let bar = cursor.frame
+  // A shortcut may arrive from another client while AppKit owns an
+  // unfinished composition. Clearing a selection must preserve that text.
+  view.setMarkedText(
+    "日本語", selectedRange: NSRange(location: 2, length: 0),
+    replacementRange: NSRange(location: NSNotFound, length: 0))
+  view.selectAll(nil)
+  try #require(surface.state.surface?.hasSelection() == true)
+  surface.sentTerminalKey()
+  #expect(view.hasMarkedText())
+  #expect(view.attributedSubstring(forProposedRange: view.markedRange(), actualRange: nil)?.string == "日本語")
+  view.unmarkText()
+  view.selectAll(nil)
+  surface.sentTerminalKey()
+  #expect(!view.hasMarkedText() && surface.state.surface?.hasSelection() == false)
   try #require(window.makeFirstResponder(nil))
   try await wait("other pane") { outline() }
   #expect(cursor.frame.width > bar.width)
@@ -88,6 +102,7 @@ final class CursorTestWindow: NSWindow {
   try await wait("active window") { filled() && surface.state.isFocused }
   display.receive(Data("\u{1b}[?25l".utf8), replay: false)
   try await wait("application hides cursor") { cursor.isHidden && !display.blinking }
+  surface.sentTerminalKey()
   try #require(window.makeFirstResponder(nil))
   try #require(window.makeFirstResponder(view))
   try await Task.sleep(for: .milliseconds(45))

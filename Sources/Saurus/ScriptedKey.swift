@@ -78,9 +78,11 @@ extension Host {
       .first { $0.id == id }
     guard let pane, !pane.session.isEmpty, !pane.onboarding, !pane.exited else { return false }
     if let surface {
-      return surface.output.enqueue(key, session: pane.session, via: surface.state)
+      guard surface.output.enqueue(key, session: pane.session, via: surface.state) else { return false }
+    } else {
+      key.send(on: bridge, session: pane.session, block: id)
     }
-    key.send(on: bridge, session: pane.session, block: id)
+    surfaces[id]?.sentTerminalKey()
     return true
   }
 }

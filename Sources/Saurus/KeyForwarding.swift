@@ -142,6 +142,7 @@ enum ForwardedKey {
       "session_id": session, "block_id": block,
       "event": ["type": "key", "payload": payload] as Object,
     ])
+    if payload.text("action") != "release" { host.surfaces[block]?.sentTerminalKey() }
   }
 }
 
@@ -175,7 +176,18 @@ extension Workspace {
         "session_id": press.session, "block_id": press.block, "key": key, "prefix": press.prefix,
       ]
       params["servers"] = press.context["servers"]
-      target.bridge?.send("client.key", params, id: UUID().uuidString, keyboard: true)
+      let token = UUID().uuidString
+      if event.type == .keyDown, let pane = target.surfaces[press.block] {
+        if press.callback == nil {
+          pane.sentTerminalKey()
+        } else {
+          // A local Lua callback can consume the chord without typing.
+          target.replies[token] = { [weak pane] result in
+            if result["handled"] as? Bool == false { pane?.sentTerminalKey() }
+          }
+        }
+      }
+      target.bridge?.send("client.key", params, id: token, keyboard: true)
       return
     }
     guard let remote = press.bridge, let bridge = press.localBridge, local.bridge === bridge,

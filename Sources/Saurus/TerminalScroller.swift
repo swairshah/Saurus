@@ -110,7 +110,13 @@ final class TerminalScroller: NSScroller {
       // reveal a hidden scroller. Only this control observes the row count.
       subscription = pane.state.$scrollbar.removeDuplicates().sink { [weak self] value in
         guard let self, self.copied == nil else { return }
-        self.reflect(ScrollRows(value))
+        let next = ScrollRows(value)
+        // Keyboard and scripted scrolling bypass the wheel handler.
+        // Resample when leaving or returning to the live cursor.
+        if (self.rows.top == self.rows.last) != (next.top == next.last) {
+          self.surface?.display.sampleAfterOutput()
+        }
+        self.reflect(next)
       }
     }
     let mode: NSAppearance.Name = ws.dark ? .darkAqua : .aqua

@@ -1,11 +1,42 @@
 import AppKit
 import GhosttyTerminal
 
+extension TerminalViewState {
+  // The pinned libghostty has no clear_selection binding. Its preedit
+  // path clears a selection on typing, then skips zero-width characters
+  // before drawing. Never replace a real input method's marked text.
+  @MainActor func clearTerminalSelection() {
+    guard surface?.hasSelection() == true, let view = attachedPlatformView,
+      !view.hasMarkedText() else { return }
+    view.setMarkedText(
+      "\u{200B}", selectedRange: NSRange(location: 0, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    view.unmarkText()
+  }
+
+  // Keys encoded outside Ghostty's keyDown path still need its local
+  // selection and scrollback behavior without sending extra PTY input.
+  @MainActor func returnToPrompt() {
+    clearTerminalSelection()
+    // A scroll may still be on Ghostty's IO queue. Queue the return
+    // behind it even when the published scrollbar is already at the end.
+    _ = performBindingAction("scroll_to_bottom")
+  }
+}
+
+extension Surface {
+  func sentTerminalKey() {
+    state.returnToPrompt()
+    display.restartBlink()
+  }
+}
+
 // Ghostty normally encodes each key using both its hardware position and the
 // text returned by interpretKeyEvents. A composition belongs to the input
 // method. Its final key (often Return or Space) doesn't describe its text.
 @MainActor class TerminalInputView: AppTerminalView {
   weak var terminalState: TerminalViewState?
+  weak var linkSurface: Surface?
   private var collectingKeyText = false
   private var inputMethodKeys = Set<UInt16>()
 
@@ -52,7 +83,11 @@ import GhosttyTerminal
     collectingKeyText = !marked
     defer { collectingKeyText = previous }
     super.keyDown(with: terminalEvent(event))
-    if marked || hasMarkedText() { inputMethodKeys.insert(event.keyCode) }
+    if marked || hasMarkedText() {
+      inputMethodKeys.insert(event.keyCode)
+    } else {
+      linkSurface?.display.restartBlink()
+    }
   }
 
   override func keyUp(with event: NSEvent) {
@@ -75,13 +110,8 @@ import GhosttyTerminal
 
   private func commitText(_ text: String) {
     guard let terminalState, window?.firstResponder === self, !isHiddenOrHasHiddenAncestor else { return }
-    // Match typing's viewport and selection behavior without bracketed paste.
-    if terminalState.surface?.hasSelection() == true {
-      _ = terminalState.performBindingAction("clear_selection")
-    }
-    if let bar = terminalState.scrollbar, bar.offset + bar.len < bar.total {
-      _ = terminalState.performBindingAction("scroll_to_bottom")
-    }
+    terminalState.returnToPrompt()
+    linkSurface?.display.restartBlink()
     // Use the same Ghostty IO queue as keyDown. Direct writes to the
     // in-memory session can overtake an earlier key. Escape every byte so
     // backslashes, quotes and spaces are never interpreted as action syntax.

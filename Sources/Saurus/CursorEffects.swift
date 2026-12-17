@@ -211,6 +211,17 @@ final class TerminalDisplay {
       pendingStyle = false
     }
   }
+  // A silent program (password prompt, TUI, or remote shell) may never
+  // echo this key. Restart the local blink without overriding DECTCEM or
+  // inserting a display escape in the middle of a program's output.
+  func restartBlink() {
+    guard delay > 0, !exited, stream.visible, stream.wantsBlink else { return }
+    if hidden {
+      reveal()
+      if custom { sampleAfterOutput() }
+    }
+    scheduleBlink(reset: true)
+  }
   private func scheduleBlink(reset: Bool = false) {
     if reset {
       tick?.cancel()
