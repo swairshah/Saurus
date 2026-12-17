@@ -195,6 +195,47 @@ def unopened_tabs(reference):
         print("Rex" if reference else "Saurus", "kept all 64 tabs after output in the final unseen pane.")
 
 
+def native_terminal_bytes():
+    """Receive identical PTY bytes on a legacy and a current subscription."""
+    with endpoint(SAURUS) as lab:
+        # Include NULs, arbitrary high bytes, ANSI colors and split Unicode.
+        pattern = bytes(range(32, 256)) + b"\x00\x1b[38;2;22;33;44m" + ("output ☕🌐" * 60).encode() + b"\x1b[0m\r\n"
+        data = (pattern * (1 + 524288 // len(pattern)))[:524288]
+        (lab.home / "out.bin").write_bytes(data)
+        script = ('stty raw -echo; printf ready; for pass in 1 2; do '
+                  '/bin/dd bs=1 count=1 of=/dev/null 2>/dev/null; /bin/cat "$HOME/out.bin"; done; exec /bin/cat')
+        row = json.loads(lab("new", "echo", "--json", "--shell=none", "--", "/bin/sh", "-c", script))
+        bid = row["initial_windows"][0]["block_ids"][0]
+        wait_for("raw mode", lambda: "ready" in lab("capture", "-b", bid, "--trim"))
+        meter = Meter()
+        with delayed(lab, .02, meter=meter) as address, bridge(
+            [SAURUS, "-S", address, "--autostart=false"], lab.env
+        ) as (send, until):
+            def read(kind):
+                msg = until(lambda m: m["type"] == kind and m["block_id"] == bid)
+                return b64decode(msg["data"])
+
+            def receive(**options):
+                send("saurus.subscribe", label="Output", state_deltas=True, **options)
+                send("saurus.watch", blocks=[bid])
+                assert read("replay")
+                before = meter.bytes
+                send("block.method", block_id=bid, method="write", args={"data": "X"})
+                received = bytearray()
+                while len(received) < len(data):
+                    received.extend(read("output"))
+                assert received == data
+                size = meter.bytes - before
+                send("saurus.watch", blocks=[])
+                return size
+
+            legacy = receive(terminal_frames=0)
+            current = receive()
+            assert legacy >= len(data) * 4 // 3
+            assert len(data) < current < legacy * .8, (current, legacy)
+            print(f"Native output matched {len(data)} PTY bytes. JSON used {legacy} bytes, binary used {current}.")
+
+
 def replace_reference_display(server):
     """Drop only the client side of a live Rex Mac display twice."""
     with ExitStack() as stack:
@@ -450,6 +491,7 @@ if __name__ == "__main__":
         unopened_tabs(False)
     if args.reference:
         measured(REX, True)
+    native_terminal_bytes()
     for executable in (REX, SAURUS):
         measured(executable, False)
         if args.reference:

@@ -537,7 +537,8 @@ func run(argv []string) error {
 		if public && options["--raw"] != "true" {
 			return publicBridge(c, host, input, os.Stdout, desktopRecovery)
 		}
-		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery)
+		frames := !public && options["--raw"] != "true" && flag(obj(hello, "server"), "terminal_frames", false)
+		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery, frames)
 	}
 	if verb == "block" && slices.Contains([]string{"call", "focus", "inspect", "rename"}, sub) {
 		return doError(publicConnection(c, host).blockCLI(sub, append(args[2:], cmd...), options, public))

@@ -174,10 +174,10 @@ func (next backgroundPanes) watch(p *Peer, b *Block, selected string, reset, def
 
 func (p *Peer) catchUp(b *Block, prior backgroundPane, reset bool) {
 	if reset || prior.paused || prior.deferred != nil && prior.deferred.grid != b.gridVersion {
-		p.send(encoded(M{"type": "replay", "block_id": b.ID, "data": b.snapshot(b.desired[p.ID])}))
+		p.send(terminalPacket(p.terminalFrames, desktopReplay, b.ID, b.snapshot(b.desired[p.ID])))
 	} else if prior.deferred != nil && len(prior.deferred.data) > 0 {
 		// Queries in this batch have already been answered while hidden.
-		p.send(encoded(M{"type": "output", "block_id": b.ID, "data": prior.deferred.data, "deferred": true}))
+		p.send(terminalPacket(p.terminalFrames, desktopDeferred, b.ID, prior.deferred.data))
 	}
 }
 

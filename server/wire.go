@@ -63,6 +63,7 @@ type Peer struct {
 	nextPreview    time.Time
 	responders     map[string]*Block
 	gui            bool
+	terminalFrames bool
 	notices        bool
 	selectExpiry   bool
 	actionReplies  bool
@@ -241,7 +242,7 @@ func (d *Server) output(b *Block, data []byte) {
 	if len(data) == 0 {
 		return
 	}
-	var packet []byte
+	var text, binary []byte
 	for _, p := range d.peers {
 		if p.watch[b.ID] == nil {
 			p.noteUnwatchedOutput(b)
@@ -250,10 +251,14 @@ func (d *Server) output(b *Block, data []byte) {
 		if p.deferOutput(b.ID, data) {
 			continue
 		}
-		if packet == nil {
-			packet = encoded(M{"type": "output", "block_id": b.ID, "data": data})
+		packet := &text
+		if p.terminalFrames {
+			packet = &binary
 		}
-		p.send(packet)
+		if *packet == nil {
+			*packet = terminalPacket(p.terminalFrames, desktopOutput, b.ID, data)
+		}
+		p.send(*packet)
 	}
 }
 
@@ -312,7 +317,16 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 		client["resumed"] = true
 	}
 	d.peers[p.ID] = p
-	p.send(encoded(M{"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41, "limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"}, "api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0, "client_id": p.ID, "host_id": d.HostID, "server": M{"name": "saurus", "version": version, "platform": runtime.GOOS, "extended_status": true, "action_replies": true}, "seq": d.seq}))
+	p.send(encoded(M{
+		"type": "welcome", "client": client, "protocol": "rex.control.v1", "api_server_revision": 41,
+		"limits": M{"max_message_bytes": 16777216}, "carriers": []string{"websocket"},
+		"api_revision": min(41, num(hello, "api_revision", 41)), "api_min_revision": 0,
+		"client_id": p.ID, "host_id": d.HostID, "seq": d.seq,
+		"server": M{
+			"name": "saurus", "version": version, "platform": runtime.GOOS,
+			"extended_status": true, "action_replies": true, "terminal_frames": true,
+		},
+	}))
 	if old != nil {
 		d.restorePeer(p, old)
 	} else {
@@ -347,7 +361,7 @@ func (d *Server) control(w http.ResponseWriter, r *http.Request) {
 			select {
 			case buf := <-p.out:
 				c.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				if c.WriteMessage(websocket.TextMessage, buf) != nil {
+				if c.WriteMessage(desktopFrameType(buf), buf) != nil {
 					return
 				}
 			case <-p.done:
@@ -747,7 +761,7 @@ func gracefulClose(c *websocket.Conn) {
 }
 
 // A stdio bridge lets a native app use the identical transport locally and over SSH.
-func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecovery bool) error {
+func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecovery, terminalFrames bool) error {
 	done := make(chan error, 2)
 	go func() {
 		dec := json.NewDecoder(input)
@@ -766,6 +780,9 @@ func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecove
 				done <- nil
 				return
 			}
+			if terminalFrames {
+				msg = withTerminalFrames(msg)
+			}
 			if e := c.WriteMessage(websocket.TextMessage, msg); e != nil {
 				done <- e
 				return
@@ -774,7 +791,10 @@ func bridge(c *websocket.Conn, localDesktop bool, input io.Reader, desktopRecove
 	}()
 	go func() {
 		for {
-			_, buf, e := c.ReadMessage()
+			kind, buf, e := c.ReadMessage()
+			if e == nil && kind == websocket.BinaryMessage {
+				buf, e = terminalJSON(buf)
+			}
 			if e != nil {
 				done <- e
 				return
