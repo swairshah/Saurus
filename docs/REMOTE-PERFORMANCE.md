@@ -39,6 +39,23 @@ These times end at the helper. The sub-millisecond result measures delivery of a
 | Four panes on Rex Server, then another session, then back | 353, 332, 10 ms |
 | Four panes on Saurus Server, then another session, then back | 201, 174, 8 ms |
 
+## Typing on the first visit to a session
+
+The [first input test](../scripts/check_cold_input.py) switches to an existing session whose terminals have never been displayed by this client. It sends three characters to each pane while the display connections open. Each remote process records the time and terminal dimensions as it reads each character, then echoes it. Both processes and the helper run on the same Mac, using a common clock and a relay with a 120 ms round trip to Rex Server build 2440.
+
+The table shows medians in milliseconds over three alternating runs per build. Time starts with the request to display the measured panes. The single-pane case keeps the previous session’s grid. The split case releases it.
+
+| What arrived | Earlier `6897187` | Updated `98664d8` |
+| --- | ---: | ---: |
+| First key at the single terminal | 194 | 66 |
+| All three characters back at the helper | 258 | 261 |
+| First key at both split terminals | 317 | 63 |
+| All six characters back at the helper | 381 | 257 |
+
+The helper now sends the new terminal sizes and ownership requests before the keys, without waiting for replies. It can release the previous grid in the same batch. Holding all server replies confirmed that both panes received the right text in order at their measured sizes. The display still needs a ticket and an authenticated connection. For one pane the earlier input made little difference to when the echo appeared at the helper.
+
+In a separate packaged Saurus run, the test selected each of four previously unopened sessions on a saved host and sent a scripted key 70 ms after selection returned. The time from the key command to the remote read was 192, 173, 177 and 168 ms before the change and 63, 62, 64 and 63 ms after it. This excludes physical keyboard and display latency. An isolated Rex Mac client also delivered each key once to the intended terminal. Its automation commands went through the delayed primary connection, so the timings are not directly comparable.
+
 ## Typing while switching panes
 
 Two visible splits ran a raw terminal echo command on Rex Server. The [bridge test](../scripts/check_remote_latency.py) sends a focus request and one character together. For an alternate screen, it also asks the server to check which client controls the grid. Each result below is the median of six switches at 120 ms simulated round-trip delay, measured until the helper returned the character from the correct terminal.
@@ -80,9 +97,10 @@ Install Rex, build Saurus with `scripts/build.sh` and run `swift test`. Run thes
 ```sh
 python3 scripts/check_remote_startup.py
 python3 scripts/check_remote_latency.py
+python3 scripts/check_cold_input.py --packaged --reference
 python3 scripts/check_pane_navigation.py --mac
 python3 scripts/check_remote_launch.py --packaged --native
 python3 scripts/check_floating.py
 ```
 
-To compare two helpers, add `--baseline /path/to/previous/saurus` to the first command. The second command also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
+To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py` or `check_cold_input.py`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.
