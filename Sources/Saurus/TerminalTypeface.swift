@@ -1,6 +1,56 @@
 import AppKit
 import CoreText
 
+// Validate on the Mac that will render the text. A remote terminal host
+// can have an entirely different set of installed families and faces.
+enum TerminalFontAction: String {
+  case family = "client.setting.terminal.typography.font"
+  case style = "client.setting.terminal.typography.style"
+  case fallbacks = "client.setting.terminal.advanced_fonts.fallback_fonts"
+
+  static let styleSetting = Preference("terminal.typography.style", "Terminal font style", "")
+  static let fallbackSetting = Preference(
+    "terminal.advanced_fonts.fallback_fonts", "Fallback fonts (comma separated)", "")
+
+  @MainActor func apply(_ raw: String, to ws: Workspace) -> String? {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch self {
+    case .family, .fallbacks:
+      let installed = NSFontManager.shared.availableFontFamilies
+      let requests = self == .family ? [value] : value.components(separatedBy: ",")
+      var families = [String]()
+      for part in requests {
+        let requested = part.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self == .fallbacks && requested.isEmpty { continue }
+        guard let name = installed.first(where: {
+          $0.caseInsensitiveCompare(requested) == .orderedSame
+        }) else {
+          return "“\(requested)” isn’t an installed font family on this Mac."
+        }
+        if !families.contains(name) { families.append(name) }
+      }
+      if self == .fallbacks {
+        // Commit only after every entry has been checked.
+        ws.setPreference(Self.fallbackSetting, families.joined(separator: ", "))
+      } else if let family = families.first, ws.font != family {
+        // Keep the requested style. TerminalTypeface uses the default face
+        // for families without that style until a compatible one is chosen.
+        ws.font = family
+        ws.commitAppearance()
+      }
+    case .style:
+      let standard = TerminalTypeface(family: ws.font, style: "", size: ws.size, prefs: ws.prefs)
+      guard let style = value.isEmpty ? standard.style : standard.styles.first(where: {
+        $0.caseInsensitiveCompare(value) == .orderedSame
+      }) else {
+        return "“\(value)” isn’t a style of \(ws.font). Choose \(standard.styles.joined(separator: ", "))."
+      }
+      ws.setPreference(Self.styleSetting, style == standard.style ? "" : style)
+    }
+    return nil
+  }
+}
+
 /// Resolve the same installed face for the settings samples and Ghostty's wght axis.
 /// A named instance can start at a different weight from the font file's default.
 struct TerminalTypeface {
@@ -43,7 +93,8 @@ struct TerminalTypeface {
       ?? choices.first { $0.name == regular?.fontName }
       ?? choices.first { $0.style == "Regular" } ?? choices.first
     style = selected?.style ?? preferred
-    styles = Array(Set(choices.map(\.style) + [style])).sorted()
+    var seen = Set<String>()
+    styles = (choices.map(\.style) + [style]).filter { seen.insert($0).inserted }
     let base =
       selected.flatMap { NSFont(name: $0.name, size: size) } ?? regular
       ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)

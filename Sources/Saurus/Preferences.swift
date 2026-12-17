@@ -231,8 +231,7 @@ let preferences = [
   Preference(
     "interface.window.sidebar_swipe", "Use a gesture to toggle the sidebar", "swipe",
     ["off", "swipe", "option_swipe"]),
-  Preference("terminal.typography.style", "Terminal font style", ""),
-  Preference("terminal.advanced_fonts.fallback_fonts", "Fallback fonts (comma separated)", ""),
+  TerminalFontAction.styleSetting, TerminalFontAction.fallbackSetting,
   TerminalSpacing.units,
   Preference("terminal.advanced_fonts.bold_face", "Bold face", ""),
   Preference("terminal.advanced_fonts.italic_face", "Italic face", ""),
@@ -495,6 +494,14 @@ extension Workspace {
     var value = args["value"].map { String(describing: $0) } ?? ""
     if item.id == AppearanceMode.key && value == "system" { value = AppearanceMode.system.rawValue }
     if let b = args["value"] as? Bool, item.toggle { value = String(b) }
+    if let fontAction = TerminalFontAction(rawValue: item.action) {
+      if let raw = args["value"] as? String {
+        if let issue = fontAction.apply(raw, to: self) { show(issue) }
+      } else {
+        input(item.title, value: current) { self.change(item, ["value": $0]) }
+      }
+      return
+    }
     if item.id == TerminalSpacing.setting.id {
       if args.isEmpty {
         input(item.title, value: terminalSpacing.label) { self.change(item, ["value": $0]) }
@@ -594,6 +601,12 @@ struct PreferenceRow: View {
       LabeledContent(item.title) { LineHeightControl(ws: ws) }
     } else if item.id == TerminalSpacing.setting.id {
       LabeledContent(item.title) { CharacterSpacingControl(ws: ws) }
+    } else if item.id == TerminalFontAction.styleSetting.id {
+      Picker(item.title, selection: Binding(
+        get: { ws.typeface.style }, set: { ws.change(item, ["value": $0]) }
+      )) {
+        ForEach(ws.typeface.styles, id: \.self) { style in Text(style).tag(style) }
+      }
     } else if let opacity = InactivePaneOpacity(rawValue: item.id) {
       LabeledContent(item.title) {
         Slider(value: Binding(

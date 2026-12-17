@@ -573,7 +573,9 @@ extension Workspace {
         if let failure { show(failure.text("message")); return }
         resumeQueuedActions(items.dropFirst(index + 1), generation: generation)
       }) { return }
-      if let applied = performClientCommand(action, args, requireKeyWindow: false)
+      if let setting = TerminalFontAction(rawValue: action), let value = args["value"] as? String {
+        if let issue = setting.apply(value, to: self) { show(issue); return }
+      } else if let applied = performClientCommand(action, args, requireKeyWindow: false)
         ?? performThemeAction(action, args)
       {
         guard applied else {
@@ -658,7 +660,9 @@ extension Workspace {
       }
       return
     }
-    if let applied = performClientCommand(action, args, requireKeyWindow: true) {
+    if let setting = TerminalFontAction(rawValue: action), let value = args["value"] as? String {
+      if let issue = setting.apply(value, to: self) { return decline("invalid_value", issue) }
+    } else if let applied = performClientCommand(action, args, requireKeyWindow: true) {
       guard applied else { return unavailable() }
     } else if let applied = performThemeAction(action, args) {
       if !applied {

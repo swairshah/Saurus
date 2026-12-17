@@ -71,7 +71,6 @@ enum ClientActions {
     case "client.theme.import": return !a.text("path").isEmpty
     case TerminalSpacing.setting.action:
       return TerminalSpacing(action: a.text("value")) != nil
-    case "client.setting.terminal.typography.font": return !a.text("value").isEmpty
     case "client.setting.terminal.typography.size": return fontSize(TerminalTypography.defaultSize, a) != nil
     default: return true
     }

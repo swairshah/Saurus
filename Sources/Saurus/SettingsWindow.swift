@@ -289,6 +289,8 @@ struct Preferences: View {
           ForEach(hits) { p in
             if p.id == "interface.quick_terminal.host" {
               quickHostPicker
+            } else if p.id == TerminalFontAction.fallbackSetting.id {
+              link("Fallback fonts", "Advanced Fonts")
             } else {
               PreferenceRow(ws: ws, item: p)
             }

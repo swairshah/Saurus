@@ -143,9 +143,50 @@ private func saveTypographyDefaults() -> () -> Void {
   #expect(ws.typeface.style == "Bold")
   ws.perform("client.setting.terminal.typography.font", ["value": "Menlo"])
   other.copyAppearance(from: ws)
-  #expect(ws.typeface.face.fontName == "Menlo-Regular")
+  #expect(ws.typeface.face.fontName == "Menlo-Bold")
   #expect(other.typeface.face.fontName == ws.typeface.face.fontName)
+  ws.perform(TerminalFontAction.style.rawValue, ["value": " Bold Italic "])
+  ws.perform(TerminalFontAction.family.rawValue, ["value": " mOnAco "])
+  #expect(ws.font == "Monaco" && ws.typeface.style == "Regular")
+  #expect(ws.option(TerminalFontAction.styleSetting.id) == "Bold Italic")
+  ws.perform(TerminalFontAction.style.rawValue, ["value": "Bold"])
+  ws.perform(TerminalFontAction.family.rawValue, ["value": "menlo"])
+  #expect(ws.typeface.face.fontName == "Menlo-BoldItalic")
   #expect(Workspace().typeface.face.fontName == ws.typeface.face.fontName)
+  ws.perform(TerminalFontAction.style.rawValue, ["value": "regular"])
+  #expect(ws.typeface.style == "Regular")
+  #expect(Workspace().option(TerminalFontAction.styleSetting.id).isEmpty)
+}
+
+@Test @MainActor func installedTerminalFontsAndQueuedActions() throws {
+  _ = NSApplication.shared
+  let restore = saveTypographyDefaults()
+  defer { restore() }
+  let ws = Workspace()
+  ws.prefs = [:]
+  ws.font = "Menlo"
+  let fallback = TerminalFontAction.fallbackSetting
+  let style = TerminalFontAction.styleSetting
+  let family = TerminalFontAction.family.rawValue
+  ws.perform(fallback.action, ["value": " Monaco, , MENLO, monaco, "])
+  #expect(ws.option(fallback.id) == "Monaco, Menlo")
+  #expect(ws.controller.renderedConfig.contains("font-family = Monaco"))
+  ws.performQueuedActions([
+    ["action": style.action, "args": ["value": "bold"]],
+    ["action": fallback.action, "args": ["value": "Menlo, NonexistentTestFont"]],
+    ["action": family, "args": ["value": "Helvetica"]],
+  ])
+  #expect(ws.option(style.id) == "Bold")
+  #expect(ws.font == "Menlo" && ws.option(fallback.id) == "Monaco, Menlo")
+  #expect(ws.notice.contains("NonexistentTestFont"))
+  ws.perform(family, ["value": "Menlo-Bold"])
+  ws.perform(style.action, ["value": "Missing Style"])
+  #expect(Workspace().font == "Menlo" && ws.typeface.face.fontName == "Menlo-Bold")
+  ws.perform(fallback.action, ["value": " , "])
+  ws.perform(style.action, ["value": ""])
+  #expect(Workspace().option(fallback.id).isEmpty)
+  #expect(!ws.controller.renderedConfig.contains("font-family = Monaco"))
+  #expect(ws.typeface.face.fontName == "Menlo-Regular")
 }
 
 @Test @MainActor func mixedTerminalFaces() throws {
