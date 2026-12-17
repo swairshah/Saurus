@@ -53,7 +53,7 @@ struct SaurusApp: App {
     }
     .handlesExternalEvents(matching: ["*"])
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 1098, height: 707)
+    .defaultSize(WorkspaceChrome.initialSize(in: NSScreen.main?.visibleFrame.size ?? .zero))
     .commands { DesktopCommands() }
     Window("Saurus Diagnostics", id: "diagnostics") {
       DiagnosticsView()
@@ -118,6 +118,15 @@ extension FocusedValues {
 // Keep the system window buttons in AppKit's normal unified title bar.
 // The app draws the controls beside them in the full-size content view.
 enum WorkspaceChrome {
+  // Fresh Rex windows occupy 80% of the usable height. Fit the measured
+  // aspect ratio to narrower displays before rounding to whole points.
+  static func initialSize(in visible: CGSize) -> CGSize {
+    guard visible.width > 0, visible.height > 0 else { return CGSize(width: 1098, height: 707) }
+    let aspect: CGFloat = 1.5527
+    let height = min(visible.height, visible.width / aspect) * 0.8
+    return CGSize(width: (height * aspect).rounded(), height: height.rounded())
+  }
+
   static let centerY: CGFloat = 26
   static let tabCenter: CGFloat = 23
   static let toggleX: CGFloat = 107

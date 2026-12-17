@@ -4,6 +4,19 @@ import Testing
 
 @testable import Saurus
 
+@Test func freshWindowFitsAvailableScreen() {
+  // WindowServer bounds from fresh Rex profiles on the same Retina display
+  // as the Dock changed height. Round only after fitting both axes.
+  for (available, width, height) in [(884, 1098, 707), (885, 1099, 708),
+                                     (886, 1101, 709), (888, 1103, 710)] {
+    let screen = CGSize(width: 1512, height: available)
+    #expect(WorkspaceChrome.initialSize(in: screen) == CGSize(width: width, height: height))
+  }
+  let narrow = WorkspaceChrome.initialSize(in: CGSize(width: 1000, height: 1600))
+  #expect(narrow.width == 800 && narrow.height == 515)
+  #expect(WorkspaceChrome.initialSize(in: .zero) == CGSize(width: 1098, height: 707))
+}
+
 @Test @MainActor func horizontalTabsShareTheStripBeforeScrolling() {
   // In a 1098 pt window the tab strip runs from x=136 to x=980.
   let available: CGFloat = 844
