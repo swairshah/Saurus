@@ -96,3 +96,37 @@ func TestBindingInspection(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestLuaEventRestoresScriptContext(t *testing.T) {
+	f := setup(t)
+	created := f.call("session.create", M{"label": "caller", "layout": leaf("/bin/cat")})
+	r := newRuntime(f.d)
+	defer r.L.Close()
+	defer r.finishWork()
+	r.peer = f.p
+	ctx := M{"session_id": created["session_id"], "block_id": created["block_id"], "client_id": f.p.ID}
+	if _, err := r.invoke("_context", ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The script's globals can look correct even when the methods close
+	// over a different context. Exercise all three implicit targets.
+	check := func() {
+		t.Helper()
+		if err := r.L.DoString(`
+local view = assert(rex.session.view{})
+assert(view.label=="caller" and view.session_id==rex.session_id)
+assert(assert(rex.block()).id==rex.block_id)
+local args = {}
+assert(rex.client.inspect(args))
+assert(args.client_id==rex.client_id)
+`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check()
+	event := M{"origin": "event", "client_id": "client:other"}
+	if _, err := r.invoke("_emit", "client_connected", M{"type": "client_connected"}, event); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

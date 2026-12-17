@@ -98,6 +98,16 @@ local ev,why=rex.wait("window_label_changed",.05)
 assert(ev==nil and why=="timeout")
 return 42'''
     assert run("-s", "study", "-e", waiting, stderr=timer) == "42\ntick\n"
+    # The attach queues a client event before the timer. Both the script
+    # globals and the implicit target of session methods must survive it.
+    scoped_timer = '''local caller=assert(rex.session_id)
+rex.after(.01,function(ctx)
+  assert(ctx.session_id==caller and rex.session_id==caller)
+  local view=assert(rex.session.view{})
+  assert(view.session_id==caller)
+  print(view.label)
+end)'''
+    assert run("-s", "study", "-e", scoped_timer, "--fail-fast", stderr=timer) == "study\n"
     assert run("-e", 'rex.after(.01,function()print("tick")end);rex.sleep(.04);return 3',
                stderr=timer) == "3\ntick\n"
     assert run("-e", 'rex.after(2,function()print("late")end);return 7',

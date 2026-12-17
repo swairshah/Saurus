@@ -587,7 +587,10 @@ function _emit(name,ev,context,onError)
       if name~="block_event" then dispatch("block_event") end
     end
   end)
-  ctx,rex.session_id,rex.block_id,rex.client_id=prev,oldSession,oldBlock,oldClient
+  -- Restore the closure separately. GopherLua loses the upvalue when
+  -- assigning it alongside table fields, leaving later helpers unscoped.
+  ctx=prev
+  rex.session_id,rex.block_id,rex.client_id=oldSession,oldBlock,oldClient
   if not ok then error(err,0) end
 end
 function _dispatch(name,fields) _emit(name,_event(name,fields)) end
