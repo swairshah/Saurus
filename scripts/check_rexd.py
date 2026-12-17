@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -29,7 +31,58 @@ def until(probe, seconds=10):
     raise AssertionError(f"Timed out waiting for {probe}")
 
 
-def verify(stack, rexd, *, live_pi=False):
+def test_claude_mcp(home, helper, agent, claude):
+    # Resolve Claude before installing the test double for the IDE launch.
+    # Only the registration command sees the real CLI, with a clean HOME.
+    node = Path(shutil.which("node")).parent
+    env = dict(HOME=str(home), SHELL="/bin/zsh", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+               PATH=f"{claude.parent}:{node}:/usr/bin:/bin")
+    subprocess.run([helper, "tui", "setup"], cwd=home, env=env, check=True, timeout=20)
+    registration = json.loads((home / ".claude.json").read_text())["mcpServers"]["rex-tui"]
+    assert Path(registration["command"]).samefile(helper) and registration["args"] == ["tui", "mcp"]
+    assert (home / ".claude/skills/rex-tui/SKILL.md").is_file()
+
+    # Use the exact agent pane identity and socket directory a tool inherits.
+    env.update(REX_BLOCK=agent["block_id"], TMPDIR=(home / "tui-temp").read_text().strip())
+    with subprocess.Popen([registration["command"], *registration["args"]], env=env, cwd=home,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        def call(number, method, **params):
+            request = dict(jsonrpc="2.0", method=method, params=params)
+            if number is not None:
+                request["id"] = number
+            print(json.dumps(request), file=proc.stdin, flush=True)
+            if number is None:
+                return
+            assert select.select([proc.stdout], [], [], 8)[0], method
+            response = json.loads(proc.stdout.readline())
+            assert response["id"] == number and "error" not in response, response
+            return response["result"]
+
+        try:
+            hello = call(1, "initialize", protocolVersion="2025-03-26", capabilities={},
+                         clientInfo=dict(name="saurus-test", version="1"))
+            assert hello["serverInfo"]["name"] == "rex-tui-" + agent["block_id"]
+            call(None, "notifications/initialized")
+            assert {t["name"] for t in call(2, "tools/list")["tools"]} >= {"snapshot", "act"}
+            state = call(3, "tools/call", name="snapshot", arguments={})
+            button, = json.loads(state["content"][0]["text"])["components"]
+            assert button["ref"] == "ok" and button["label"] == "Saurus test"
+            for number, action in enumerate(["focus", "activate"], 4):
+                step = dict(ref=button["ref"], action=action, args=[])
+                result = call(number, "tools/call", name="act", arguments=dict(steps=[step]))
+                assert not result.get("isError") and json.loads(result["content"][0]["text"])["ok"], result
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+    print("Claude Code registered rex-tui. MCP located and activated the live pane's button.")
+
+
+def verify(stack, rexd, *, live_pi=False, claude_mcp=False):
+    cli = None
+    if claude_mcp:
+        path = shutil.which("claude")
+        assert path, "--claude-mcp needs Claude Code installed"
+        cli = Path(path)
     # Never contact a logged-in agent or GitHub account in this test.
     with tempfile.TemporaryDirectory(prefix="saurus-tools.", dir="/tmp") as tmp:
         tools = Path(tmp)
@@ -43,10 +96,10 @@ def verify(stack, rexd, *, live_pi=False):
         with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                         REXSTACK_CLAUDE=str(claude), CLAUDE_CONFIG_DIR=str(tools / "claude-config"),
                         GH_CONFIG_DIR=str(tools / "gh-config")), endpoint(SAURUS) as lab:
-            exercise(lab, stack, rexd, live_pi=live_pi)
+            exercise(lab, stack, rexd, live_pi=live_pi, claude_mcp=cli)
 
 
-def exercise(lab, stack, rexd, *, live_pi=False):
+def exercise(lab, stack, rexd, *, live_pi=False, claude_mcp=None):
     home = lab.home
     env = dict(lab.env, SAURUS_HOME=str(home / "state"),
                npm_config_ignore_scripts="true", npm_config_audit="false",
@@ -216,6 +269,8 @@ def exercise(lab, stack, rexd, *, live_pi=False):
             "on": {"press": {"action": "exit", "params": {"result": "confirmed"}}}
         }}}))
         command = '"$1" tui open "$2" > "$HOME/outcome" 2> "$HOME/tui.log"; read -r end'
+        if claude_mcp:
+            command = 'echo "$TMPDIR" > "$HOME/tui-temp"; ' + command
         agent = json.loads(cli("new", "tui-test", "--json", "--shell=none", "--",
                                "/bin/sh", "-c", command, "lab", helper, spec))
 
@@ -226,7 +281,10 @@ def exercise(lab, stack, rexd, *, live_pi=False):
         try:
             tui = until(tui_pane)
             until(lambda: "Saurus test" in cli("capture", "-b", tui, "--active", "--trim"))
-            cli("send-key", "-b", tui, "enter")
+            if claude_mcp:
+                test_claude_mcp(home, helper, agent, claude_mcp)
+            else:
+                cli("send-key", "-b", tui, "enter")
             until(lambda: (home / "outcome").stat().st_size > 0)
             assert json.loads((home / "outcome").read_text())["result"] == "confirmed"
         except Exception:
@@ -277,5 +335,8 @@ if __name__ == "__main__":
     parser.add_argument("stack", type=Path)
     parser.add_argument("--rexd", type=Path, help="Use this executable instead of rexd on PATH")
     parser.add_argument("--live-pi", action="store_true", help="Test managed rexd with installed Pi and a loopback model")
+    parser.add_argument("--claude-mcp", action="store_true",
+                        help="Register tools with the real Claude CLI in a disposable profile")
     args = parser.parse_args()
-    verify(args.stack.resolve(), args.rexd.resolve() if args.rexd else None, live_pi=args.live_pi)
+    verify(args.stack.resolve(), args.rexd.resolve() if args.rexd else None,
+           live_pi=args.live_pi, claude_mcp=args.claude_mcp)
