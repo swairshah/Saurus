@@ -5,7 +5,7 @@ import shlex
 import subprocess
 import time
 
-from compare import ROOT, SAURUS, endpoint
+from compare import REX, ROOT, SAURUS, endpoint
 from reverse import bridge
 
 
@@ -56,6 +56,36 @@ def pipelined():
         print("100 pipelined close and undo pairs kept the original shell process.")
 
 
+def whole_session_range(server):
+    with endpoint(server) as lab:
+        for label in ("work", "range"):
+            lab("new", label, "--shell=none", "--", "/bin/cat")
+        for label in ("B", "C"):
+            lab("window", "new", label, "-s", "range", "--shell=none", "--", "/bin/cat")
+
+        def terminals():
+            result = []
+            for label in ("work", "range"):
+                view = json.loads(lab("session", "inspect", label, "--json"))
+                for window in view["windows"]:
+                    bid = window["focused_block_id"]
+                    proc = json.loads(lab("block", "call", "process", "-b", bid))["child"]
+                    result.append((view["session_id"], window["window_id"], bid, proc["pid"]))
+            return result
+
+        original = terminals()
+        env = dict(lab.env, SAURUS_RANGE_LAB="1", SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()),
+                   SAURUS_RANGE_ADDRESS=lab.address)
+        result = subprocess.run(
+            ["swift", "test", "--skip-build", "--filter", "desktopWholeSessionRange"],
+            env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=55)
+        assert not result.returncode and "desktopWholeSessionRange() passed" in result.stdout, result.stdout[-1400:]
+        assert len(original) == 4 and terminals() == original
+        print(f"{Path(server).name} restored both full-range selections with their original order and PIDs.")
+
+
 if __name__ == "__main__":
     pipelined()
     check()
+    for server in (SAURUS, REX):
+        whole_session_range(server)

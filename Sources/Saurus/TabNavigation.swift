@@ -91,11 +91,16 @@ extension Workspace {
       allowShell = true
     }
     let affected = Set(scope.blocks.map(\.id))
-    if h.usesPublicBridge, !keepsEmptySession, allowShell, scope.session.tabs.count == 1,
-      let tab = scope.tab, !affected.isEmpty, affected.count == tab.blocks.count
+    if h.usesPublicBridge, !keepsEmptySession, allowShell, !affected.isEmpty,
+      scope.session.tabs.allSatisfy({ tab in
+        !tab.blocks.isEmpty && tab.blocks.allSatisfy {
+          affected.contains($0.id) || h.closingBlocks.contains($0.id)
+        }
+      })
     {
-      // A Rex window close retains its parent. Ask the bridge to close
-      // the session as one undoable item only if this still covers it.
+      // Earlier closes in a range are queued before this one, even when
+      // the session snapshot still contains those tabs. Only the final
+      // request may close the parent, and only after checking it on Rex.
       args["session_id"] = scope.session.id
       args["last_tab_blocks"] = Array(affected)
     }

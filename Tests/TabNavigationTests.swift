@@ -331,3 +331,69 @@ private final class SidebarScroll: NSEvent {
   #expect(source.tab?.id == tab)
   #expect(prefs.lastWindow?.tab == tab)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RANGE_LAB"] == "1"))
+@MainActor func desktopWholeSessionRange() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let helper = URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"]))
+  let ws = Workspace(helperURL: helper)
+  let h = Host("lab", "Lab", try #require(env["SAURUS_RANGE_ADDRESS"]))
+  ws.hosts = [h]
+  ws.host = h
+  ws.horizontal = false
+  ws.prefs = ["interface.undo_close.time_limit": "30"]
+  ws.shortcutOverrides = [:]
+  ws.connect(h)
+  defer { ws.stop() }
+
+  func waitFor(_ description: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(
+      domain: "\(description) \(ws.notice) \(h.status) \(h.sessions.map { ($0.label, $0.tabs.count) })",
+      code: 1)
+  }
+  func press(_ text: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) throws {
+    let event = try #require(
+      NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 1,
+        windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+        isARepeat: false, keyCode: code))
+    #expect(ws.handle(event))
+  }
+
+  try await waitFor("initial sessions") { h.connected && h.sessions.count == 2 }
+  let work = try #require(h.sessions.first?.tab)
+  let session = try #require(h.sessions.last)
+  let tabs = session.tabs
+  try #require(tabs.count == 3)
+  func group() -> Session? { h.sessions.first { $0.id == session.id } }
+  for keep in [true, false] {
+    ws.prefs["interface.tab_closing.last_tab"] = keep ? "keep_session" : "close_session"
+    let anchor = keep ? 2 : 0
+    ws.select(h, work)
+    ws.select(h, tabs[anchor])
+    ws.extendSelection(h, through: tabs[2 - anchor])
+    try #require(ws.tabSelection?.ids == tabs.map(\.id))
+    try press("w", 13, [.option, .command])
+    if ws.pendingClose != nil { ws.confirmClose() }
+    try await waitFor("closed full range, keep=\(keep)") {
+      (keep ? group()?.tabs.isEmpty == true : group() == nil) && h.tab?.id == work.id
+    }
+    #expect(ws.tabSelection == nil)
+    // The anchor closes last. Undo should put it back first, then restore
+    // the siblings one by one in their original positions.
+    var restored = Set<String>()
+    for index in (keep ? [2, 1, 0] : [0, 2, 1]) {
+      try press("t", 17, [.shift, .command])
+      restored.insert(tabs[index].id)
+      let expected = tabs.map(\.id).filter { restored.contains($0) }
+      try await waitFor("undo \(index), keep=\(keep)") {
+        group()?.tabs.map(\.id) == expected && h.tab?.id == tabs[index].id
+      }
+    }
+    #expect(h.closingBlocks.isEmpty && ws.recentCloses.isEmpty)
+  }
+}

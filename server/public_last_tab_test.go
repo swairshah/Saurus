@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestCloseNewlyEmptySession(t *testing.T) {
 	f := setup(t)
@@ -116,5 +119,80 @@ func TestPublicEmptyTransitionRequiresPermanentClose(t *testing.T) {
 	d.trackEmptySession("s", client.views["s"], closed)
 	if len(d.emptied) != 0 {
 		t.Fatal("a reopened session must invalidate the cleanup")
+	}
+}
+
+// A previous close and an intervening remote edit both invalidate the
+// cached view. Only the latter should prevent closing the whole session.
+func TestPublicLastTabDuringRangeClose(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		edited bool
+	}{
+		{"earlier close", false},
+		{"new tab during inspection", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, server := testSocketPair(t, "rex.control.v1")
+			d := &publicDesktop{publicClient: publicConnection(conn, "")}
+			sid, wid, bid := id("session"), id("window"), id("block")
+			view := M{"session_id": sid, "windows": []any{M{"window_id": wid}}}
+			block := M{"block_id": bid, "window_id": wid, "placement": "placed"}
+			d.attached[sid] = true
+			d.views[sid] = view
+			d.revisions[sid] = true
+			done := make(chan error, 1)
+			go func() {
+				_, err := d.layoutRequest("session.close_window", M{
+					"session_id": sid, "window_id": wid, "last_tab_blocks": []any{bid}, "undoable_for_secs": 30,
+				})
+				done <- err
+			}()
+			server.SetReadDeadline(time.Now().Add(2 * time.Second))
+			read := func() M {
+				t.Helper()
+				var req M
+				if err := server.ReadJSON(&req); err != nil {
+					t.Fatal(err)
+				}
+				return req
+			}
+			write := func(msg M) {
+				t.Helper()
+				if err := server.WriteJSON(msg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, second := read(), read()
+			if str(first, "method") != "session.view" || str(second, "method") != "session.list_blocks" {
+				t.Fatal("expected a fresh view and inventory", first, second)
+			}
+			write(M{"type": "response", "id": second["id"], "payload": M{"blocks": []M{block}}})
+			if tc.edited {
+				write(M{"type": "event", "payload": M{"type": "window_created", "payload": M{
+					"session_id": sid, "window_id": id("window"),
+				}}})
+			}
+			write(M{"type": "response", "id": first["id"], "payload": view})
+			req := read()
+			args := obj(req, "payload")
+			if str(args, "session_id") != sid || num(args, "undoable_for_secs", 0) != 30 || args["last_tab_blocks"] != nil {
+				t.Fatal("wrong public close arguments", req)
+			}
+			if tc.edited {
+				if str(req, "method") != "session.close_window" || str(args, "window_id") != wid {
+					t.Fatal("a concurrent edit must preserve the new window", req)
+				}
+			} else if str(req, "method") != "session.destroy" {
+				t.Fatal("previous changes prevented a final close", req)
+			}
+			write(M{"type": "response", "id": req["id"], "payload": M{}})
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if !d.revisions[sid] {
+				t.Fatal("lost the pending desktop refresh")
+			}
+		})
 	}
 }

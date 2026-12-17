@@ -62,16 +62,24 @@ func (d *publicDesktop) closeLastTab(method string, p M) (M, error) {
 	args := M{"session_id": sid}
 	view := batch.add("session.view", args)
 	blocks := batch.add("session.list_blocks", args)
-	if err := d.exchange(batch, 12*time.Second); err != nil {
-		return nil, err
-	}
-	if view.err != nil || blocks.err != nil || !coversSession(method, p, view.result, blocks.result) {
-		return fallback()
-	}
+	// A range closes in order, often before the next desktop snapshot.
+	// Earlier closes need a refresh but are already reflected in this
+	// inspection. Only a change during the exchange invalidates its result.
+	d.mu.Lock()
+	pending := d.revisions[sid]
+	delete(d.revisions, sid)
+	d.mu.Unlock()
+	err := d.exchange(batch, 12*time.Second)
 	d.mu.Lock()
 	changed := d.revisions[sid] || d.closedIDs[sid] || d.reloadViews
+	if pending {
+		d.revisions[sid] = true
+	}
 	d.mu.Unlock()
-	if changed {
+	if err != nil {
+		return nil, err
+	}
+	if changed || view.err != nil || blocks.err != nil || !coversSession(method, p, view.result, blocks.result) {
 		return fallback()
 	}
 	return d.call("session.destroy", fields(p, "session_id undoable_for_secs"))
