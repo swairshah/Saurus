@@ -382,8 +382,9 @@ type Server struct {
 	scripts        map[*Runtime]bool
 	receipts       []receipt
 	tickets        map[string]ticket
+	liveDisplays   map[[32]byte]*displayWriter
 	pausedDisplays map[[32]byte]*pausedDisplay
-	finishedBytes  []finishedByteStream
+	endedStreams   []endedStream
 	sync.Mutex
 	State
 	blocks       map[string]*Block

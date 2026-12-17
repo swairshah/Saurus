@@ -27,8 +27,16 @@ func displayInterrupted(err error) bool {
 		errors.As(err, &closeErr) && closeErr.Code == websocket.CloseAbnormalClosure
 }
 
+// A reconnect can reach the server before the old connection reports EOF.
+// Only its writer knows the final byte offset and which message was in flight.
+type displayWriter struct {
+	principal string
+	conn      *websocket.Conn
+	handoff   chan struct{}
+}
+
 type pausedDisplay struct {
-	index   map[[32]byte]*pausedDisplay
+	server  *Server
 	key     [32]byte
 	target  *terminalTicket
 	until   time.Time
@@ -39,9 +47,14 @@ type pausedDisplay struct {
 }
 
 // Called with the server lock, including from close, detach and Undo.
-func (p *pausedDisplay) discard() {
-	delete(p.index, p.key)
+func (p *pausedDisplay) remove() {
+	delete(p.server.pausedDisplays, p.key)
 	delete(p.pane.channels, p.stream)
+}
+
+func (p *pausedDisplay) discard() {
+	p.remove()
+	p.server.endStream(p.key, p.target.principal)
 }
 
 func (p *pausedDisplay) append(data []byte) {
@@ -52,63 +65,85 @@ func (p *pausedDisplay) append(data []byte) {
 	p.backlog = append(p.backlog, data...)
 }
 
-// A finished file or tunnel connection cannot be replayed. During the
-// greeting's reconnect window distinguish a known, ended stream (3) from
-// an unknown key (1). Keep no open sockets, tickets or payload bytes.
-type finishedByteStream struct {
+// Distinguish an ended stream (3) from an unknown or rotated key (1).
+// Keep no open sockets, tickets or payload bytes.
+type endedStream struct {
 	key       [32]byte
 	principal string
 	until     time.Time
 }
 
-const maxFinishedByteStreams = 1024
+const maxEndedStreams = 1024
 
 func (d *Server) finishByteStream(key [32]byte, principal string) {
 	d.Lock()
 	defer d.Unlock()
-	if len(d.finishedBytes) == maxFinishedByteStreams {
-		d.finishedBytes = d.finishedBytes[1:]
+	d.endStream(key, principal)
+}
+
+func (d *Server) endStream(key [32]byte, principal string) {
+	if len(d.endedStreams) == maxEndedStreams {
+		d.endedStreams = d.endedStreams[1:]
 	}
-	d.finishedBytes = append(d.finishedBytes, finishedByteStream{key, principal, time.Now().Add(reconnectWindow)})
+	d.endedStreams = append(d.endedStreams, endedStream{key, principal, time.Now().Add(reconnectWindow)})
 }
 
 func (d *Server) expireStreams(now time.Time) {
-	for len(d.finishedBytes) != 0 && !now.Before(d.finishedBytes[0].until) {
-		d.finishedBytes = d.finishedBytes[1:]
+	for len(d.endedStreams) != 0 && !now.Before(d.endedStreams[0].until) {
+		d.endedStreams = d.endedStreams[1:]
 	}
 	for _, p := range d.pausedDisplays {
 		if !now.Before(p.until) {
-			p.discard()
+			p.remove()
 		}
 	}
 }
 
 // The writer has stopped. Replace the live reader with a bounded buffer
 // under the PTY lock, preserving any partial VT sequence and queued markers.
-func (d *Server) pauseDisplay(t ticket, ch *dataChannel, key [32]byte, offset uint64, now time.Time) {
+func (d *Server) pauseDisplay(t ticket, ch *dataChannel, key [32]byte, offset uint64, unsent []byte, now time.Time) {
 	if ch.overflow || len(d.pausedDisplays) >= maxPausedDisplays {
+		d.endStream(key, t.terminal.principal)
 		return
 	}
 	if d.pausedDisplays == nil {
 		d.pausedDisplays = make(map[[32]byte]*pausedDisplay)
 	}
-	p := &pausedDisplay{index: d.pausedDisplays, key: key, target: t.terminal,
+	p := &pausedDisplay{server: d, key: key, target: t.terminal,
 		until: now.Add(reconnectWindow), offset: offset, pane: t.block}
 	p.stream = &dataChannel{clientID: ch.clientID, nonce: ch.nonce, paused: p,
 		pending: ch.pending, resizeSlot: ch.resizeSlot}
 	d.pausedDisplays[key] = p
 	t.block.channels[p.stream] = true
-	for len(ch.out) > 0 {
+	p.append(unsent)
+	for len(ch.out) > 0 && d.pausedDisplays[key] == p {
 		p.append(<-ch.out)
 	}
 }
 
 func (d *Server) resumeDisplay(hello []byte, principal, protocol string, now time.Time) (ticket, *pausedDisplay, byte) {
 	key := sha256.Sum256(hello[1:17])
+	if writer := d.liveDisplays[key]; writer != nil {
+		if writer.principal != principal || writer.handoff != nil {
+			return ticket{}, nil, 1
+		}
+		if protocol != dataProtocol {
+			return ticket{}, nil, 7
+		}
+		// Stop any blocked write without holding up the PTY or other
+		// viewers. The old writer installs its backlog before signalling.
+		writer.handoff = make(chan struct{})
+		d.Unlock()
+		writer.conn.Close()
+		<-writer.handoff
+		d.Lock()
+		delete(d.liveDisplays, key)
+		now = time.Now()
+	}
 	p := d.pausedDisplays[key]
 	if p == nil {
-		for i := len(d.finishedBytes) - 1; i >= 0; i-- {
-			s := &d.finishedBytes[i]
+		for i := len(d.endedStreams) - 1; i >= 0; i-- {
+			s := &d.endedStreams[i]
 			if s.key == key && s.principal == principal && now.Before(s.until) {
 				return ticket{}, nil, 3
 			}
@@ -118,23 +153,26 @@ func (d *Server) resumeDisplay(hello []byte, principal, protocol string, now tim
 	if p.target.principal != principal {
 		return ticket{}, nil, 1
 	}
-	p.discard()
 	if !now.Before(p.until) {
+		p.remove()
 		return ticket{}, nil, 1
 	}
 	if protocol != dataProtocol {
 		return ticket{}, nil, 7
 	}
 	if b, _ := d.attachedTerminal(p.target); b == nil || b != p.pane {
+		p.discard()
 		return ticket{}, nil, 3
 	}
 	offset := binary.LittleEndian.Uint64(hello[17:])
-	if offset > p.offset {
-		return ticket{}, nil, 5
-	}
 	if offset != p.offset {
+		p.discard()
+		if offset > p.offset {
+			return ticket{}, nil, 5
+		}
 		return ticket{}, nil, 3
 	}
+	p.remove()
 	return ticket{terminal: p.target, block: p.pane}, p, 0
 }
 
@@ -190,18 +228,30 @@ func (d *Server) serveDisplay(conn *websocket.Conn, t ticket, paused *pausedDisp
 		b.channels = make(map[*dataChannel]bool)
 	}
 	b.channels[ch] = true
+	writer := &displayWriter{principal: t.terminal.principal, conn: conn}
+	if d.liveDisplays == nil {
+		d.liveDisplays = make(map[[32]byte]*displayWriter)
+	}
+	d.liveDisplays[key] = writer
 	d.Unlock()
 	lost := false
 	defer func() {
 		d.Lock()
+		defer d.Unlock()
+		if writer.handoff != nil {
+			defer close(writer.handoff)
+		} else {
+			delete(d.liveDisplays, key)
+		}
 		ch.stopBoundaryTimer()
 		if b.channels[ch] {
 			delete(b.channels, ch)
-			if lost {
-				d.pauseDisplay(t, ch, key, offset, time.Now())
+			if lost || writer.handoff != nil {
+				d.pauseDisplay(t, ch, key, offset, initial, time.Now())
+				return
 			}
 		}
-		d.Unlock()
+		d.endStream(key, writer.principal)
 	}()
 	disconnected := make(chan error, 1)
 	go func() {
@@ -221,12 +271,14 @@ func (d *Server) serveDisplay(conn *websocket.Conn, t ticket, paused *pausedDisp
 	}
 	for len(initial) > 0 {
 		n := min(len(initial), 65536)
-		if send(initial[:n]) != nil {
+		if err := send(initial[:n]); err != nil {
+			lost = displayInterrupted(err)
 			return
 		}
 		offset += uint64(n)
 		initial = initial[n:]
 	}
+	initial = nil
 	if paused != nil {
 		if conn.WriteControl(websocket.PingMessage, []byte("1"), time.Now().Add(time.Second)) != nil {
 			return
@@ -249,7 +301,11 @@ func (d *Server) serveDisplay(conn *websocket.Conn, t ticket, paused *pausedDisp
 				}
 				return
 			}
-			if send(buf) != nil {
+			if err := send(buf); err != nil {
+				// An incomplete WebSocket message is never delivered. Replay
+				// the entire message before later bytes still in the queue.
+				initial = buf
+				lost = displayInterrupted(err)
 				return
 			}
 			offset += uint64(len(buf))

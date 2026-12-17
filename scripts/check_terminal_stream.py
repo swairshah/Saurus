@@ -349,20 +349,71 @@ def display_tickets(server):
     print(f"{Path(server).name} matched named streams, duplicate and stale tickets, detach and Undo.")
 
 
+def first_display(lab, a, pane, protocol):
+    ticket = a("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)["ticket"]
+    ws, welcome = greeting(lab, protocol, b"\x01" + urlsafe_b64decode(ticket + "=="))
+    nonce = int.from_bytes(welcome[24:], "little")
+    prefix = f"\033_rex1;{nonce};".encode()
+    initial = ws.recv()
+    assert initial.startswith(b"GHOSTSNP")
+    while prefix not in initial:
+        initial += ws.recv()
+    return ws, welcome, len(initial)
+
+
+def replace_display(server):
+    protocol = "rex.data.terminal.v1"
+    with watched(server) as (lab, pane, _, viewers), ExitStack() as stack:
+        (a, original, _), (_, sibling, _) = viewers
+        original.close()
+        ws, welcome, offset = first_display(lab, a, pane, protocol)
+        stack.callback(ws.close)
+
+        def echo(text):
+            a("block.method", **pane, method="write", args={"data": text})
+            assert sibling.recv() == text.encode()
+            assert ws.recv() == text.encode()
+            return len(text.encode())
+
+        def resume(delta=0):
+            return b"\x02" + welcome[1:17] + (offset + delta).to_bytes(8, "little")
+
+        # A mismatched protocol must leave the real stream and key usable.
+        greeting(lab, "rex.data.bytes.v1", resume(), reject=7)
+        for text in ("still connected", "\x1b[38;2;"):
+            offset += echo(text)
+            old, previous, hello = ws, welcome, resume()
+            ws, welcome = greeting(lab, protocol, hello)
+            stack.callback(ws.close)
+            assert previous[1:17] != welcome[1:17] and previous[24:] == welcome[24:]
+            assert ws.recv_data(control_frame=True) == (websocket.ABNF.OPCODE_PING, b"1")
+            try:
+                old.recv()
+            except (websocket.WebSocketConnectionClosedException, ConnectionResetError):
+                pass
+            else:
+                raise AssertionError("superseded display remained connected")
+            greeting(lab, protocol, hello, reject=1)
+        offset += echo("20;30;40mcontinued\x1b[0m")
+        # Positions before or after the last complete frame retire this
+        # stream only. Neither can safely continue the client's parser.
+        for delta, reason in [(-1, 3), (1, 5)]:
+            greeting(lab, protocol, resume(delta), reject=reason)
+            greeting(lab, protocol, resume(), reject=3)
+            ws, welcome, offset = first_display(lab, a, pane, protocol)
+            stack.callback(ws.close)
+            offset += echo("fresh")
+        ws.close()
+        greeting(lab, protocol, resume(), reject=3)
+    print(f"{Path(server).name} replaced two live displays, preserved the other viewer and retired stale offsets.")
+
+
 def resume_display(server):
     protocol = "rex.data.terminal.v1"
     with watched(server) as (lab, pane, _, viewers):
         (a, original, _), (_, sibling, _) = viewers
         original.close()
-        ticket = a("data.connect", **pane, data_ref_id="terminal", subprotocol=protocol)["ticket"]
-        ws, welcome = greeting(lab, protocol, b"\x01" + urlsafe_b64decode(ticket + "=="))
-        nonce = int.from_bytes(welcome[24:], "little")
-        prefix = f"\033_rex1;{nonce};".encode()
-        initial = ws.recv()
-        assert initial.startswith(b"GHOSTSNP")
-        while prefix not in initial:
-            initial += ws.recv()
-        offset = len(initial)
+        ws, welcome, offset = first_display(lab, a, pane, protocol)
 
         def echo(text):
             a("block.method", **pane, method="write", args={"data": text})
@@ -405,4 +456,5 @@ if __name__ == "__main__":
         transfer(exe)
         child_exit(exe)
         display_tickets(exe)
+        replace_display(exe)
         resume_display(exe)
