@@ -109,6 +109,15 @@ func (s *byteSocket) inputConn() *websocket.Conn {
 }
 
 func (s *byteSocket) close() {
+	// Local cancellation (for example a dismissed preview) is final. Tell
+	// the producer to release the file instead of keeping a recovery slot.
+	if r := s.receiver; r != nil && !s.duplex && !s.eof && !r.sentEOF.Load() {
+		r.current.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(50*time.Millisecond))
+	}
+	s.disconnect()
+}
+
+func (s *byteSocket) disconnect() {
 	if r := s.receiver; r != nil && r.stop != nil {
 		r.stop()
 	}
@@ -120,7 +129,7 @@ func (s *byteSocket) resumeInput() bool {
 	if r == nil || r.key == [16]byte{} || (s.duplex && !r.sentEOF.Load()) || r.ctx.Err() != nil {
 		return false
 	}
-	s.close()
+	s.disconnect()
 	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 	defer cancel()
 	c, err := dialDataStream(ctx, r.endpoint, byteProtocol)

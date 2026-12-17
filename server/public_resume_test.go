@@ -108,3 +108,27 @@ func TestByteReceiver(t *testing.T) {
 		})
 	}
 }
+
+func TestByteReceiverCanceledDownload(t *testing.T) {
+	client, conn := testSocketPair(t, byteProtocol)
+	d := &Server{}
+	output, _ := d.startBytes(conn, "tester", nil)
+	defer output.stop()
+	output.inputDone = true
+	watched := make(chan struct{})
+	go func() {
+		output.watch(conn)
+		close(watched)
+	}()
+	// A preview window or local file writer can disappear between frames.
+	s := &byteSocket{conn: client, receiver: &byteReceiver{current: client}}
+	s.close()
+	select {
+	case <-watched:
+		if d.pausedRelays != 0 || len(d.liveBytes) != 0 {
+			t.Fatal("deliberately canceled download occupied a resume slot")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("download remained active after cancellation")
+	}
+}
