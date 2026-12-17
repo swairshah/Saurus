@@ -15,12 +15,21 @@ struct CopyMatches: Sendable {
   init(_ query: String, in lines: [String]) {
     self.query = query
     guard !query.isEmpty else { return }
-    for (row, line) in lines.enumerated() {
+    // Most scrollback is ASCII. Folding each of those rows once avoids
+    // setting up a Unicode comparison for every match. Keep the original
+    // indices for Unicode text, where folding can change the length.
+    let ascii = query.utf8.allSatisfy { $0 < 128 }
+    let folded = ascii ? query.lowercased() : query
+    for (row, original) in lines.enumerated() {
       if Task.isCancelled { return }
+      let simple = ascii && original.utf8.allSatisfy { $0 < 128 }
+      let line = simple ? original.lowercased() : original
+      let needle = simple ? folded : query
+      let options: String.CompareOptions = simple ? .literal : .caseInsensitive
       var start = line.startIndex
       var offset = 0
       while start < line.endIndex, let found = line.range(
-        of: query, options: .caseInsensitive, range: start..<line.endIndex
+        of: needle, options: options, range: start..<line.endIndex
       ) {
         if Task.isCancelled { return }
         guard !found.isEmpty else { break }

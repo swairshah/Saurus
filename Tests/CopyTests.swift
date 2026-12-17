@@ -376,3 +376,17 @@ import Testing
   #expect(b.top == expected.top && b.cursor == expected.cursor && b.anchor == expected.anchor)
   #expect(b.query.isEmpty && b.searchRanges(2).isEmpty)
 }
+
+@Test func copyFindMixedScriptsAndRepeatedResults() {
+  let lines = ["Test+TEST+test", "界Test+", "👩‍💻 e\u{301} and É", "Straße", "STRASSE"]
+  let repeated = CopyMatches("tEsT+", in: lines)
+  #expect(repeated.count == 3)
+  #expect(repeated.ranges(from: .init(row: 0, col: 0), length: 14) == [0..<5, 5..<10])
+  #expect(repeated.ranges(from: .init(row: 1, col: 2), length: 5) == [0..<4])
+  let accent = CopyMatches("é", in: lines)
+  #expect(accent.ranges(from: .init(row: 2, col: 0), length: 9) == [2..<3, 8..<9])
+  let folded = CopyMatches("Straße", in: lines)
+  #expect(folded.count == 2)
+  #expect(folded.ranges(from: .init(row: 3, col: 0), length: 20) == [0..<6])
+  #expect(folded.ranges(from: .init(row: 4, col: 0), length: 20) == [0..<7])
+}
