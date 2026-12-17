@@ -478,4 +478,8 @@ extension WorkspaceInteractionTests {
   try await waitFor("horizontal activity") { ws.activityCard.view?.window === window }
   try await press(ws.toolbarActivityButton)
   #expect(ws.activityPopup == nil)
+  try await press(ws.toolbarActivityButton)
+  try await waitFor("activity outside click") { ws.activityCard.view?.window === window }
+  try await click(850, y: 460)
+  #expect(ws.activityPopup == nil)
 }

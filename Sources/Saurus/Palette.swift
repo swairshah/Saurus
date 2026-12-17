@@ -12,10 +12,17 @@ final class ListCardBounds {
     return !view.bounds.contains(view.convert(event.locationInWindow, from: nil))
   }
 
-  @MainActor func pressed(_ event: NSEvent) -> Bool {
-    guard event.type == .leftMouseDown, let view, let window = view.window,
+  @MainActor func contains(_ event: NSEvent) -> Bool {
+    guard let view, let window = view.window,
       event.window === window, !view.isHiddenOrHasHiddenAncestor else { return false }
-    return view.visibleRect.contains(view.convert(event.locationInWindow, from: nil))
+    // An unclipped AppKit view's visibleRect may extend past its own
+    // bounds. Only the part inside the SwiftUI control is interactive.
+    return view.bounds.intersection(view.visibleRect)
+      .contains(view.convert(event.locationInWindow, from: nil))
+  }
+
+  @MainActor func pressed(_ event: NSEvent) -> Bool {
+    event.type == .leftMouseDown && contains(event)
   }
 }
 
