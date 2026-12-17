@@ -7,10 +7,17 @@ import "slices"
 func (d *Server) createdBlocks(s *Session, peer *Peer, ids []string, detached bool) {
 	for _, id := range ids {
 		b := d.blocks[id]
-		claim := (b.Creator == terminal || b.Creator == onboarding) && peer.attached[s.ID]
+		claim := (b.Creator == terminal || b.Creator == onboarding || b.service()) && peer.attached[s.ID]
+		if b.service() && detached {
+			// Native helpers can create an owned service without a public attachment.
+			claim = true
+		}
 		if claim {
 			b.Owner = peer.ID
-			if b.Creator == terminal {
+			if b.forward != nil {
+				b.forward.lastOwner = peer.ID
+			}
+			if b.tracksClaims() {
 				b.takers = []string{peer.ID}
 			}
 		}

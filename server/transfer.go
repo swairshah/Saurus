@@ -271,7 +271,9 @@ func (d *Server) releaseTransientBlocks(peer *Peer) {
 	for _, s := range d.Sessions {
 		changed := false
 		s.Detached = slices.DeleteFunc(s.Detached, func(b *Block) bool {
-			if b.Creator != files || b.Owner != peer.ID {
+			// Public file panes can be reclaimed by another attached viewer.
+			// Finder drops and legacy, connection-scoped helpers are transient.
+			if b.Creator != files || b.Owner != peer.ID || (peer.revision > 0 && !b.exclusiveUpload) {
 				return false
 			}
 			d.discard([]string{b.ID})

@@ -53,10 +53,26 @@ func (s *Session) detach(w *Window, b *Block) {
 	s.Detached = append(s.Detached, b)
 }
 
-// Session-wide own/disown and detach include both placed and detached
-// panes. Device and forwarding blocks have separate ownership rules.
-func (b *Block) sessionOwnable() bool {
-	return b.Creator == terminal || b.Creator == onboarding || b.plugin != nil
+// A tab may include a forwarding endpoint or a file transfer alongside
+// shells. A session-wide claim must respect each provider's principal.
+func (b *Block) canClaim(p *Peer) bool {
+	if !b.service() {
+		return b.Creator == terminal || b.Creator == onboarding || b.plugin != nil
+	}
+	if b.servicePrincipal != p.principal() {
+		return false
+	}
+	// A helper reconnecting by ID can reclaim an idle endpoint. A live
+	// tunnel requires an attached viewer and an explicit handoff. The
+	// session SSH agent is always private to the forwarding client.
+	if b.forward != nil && b.Owner != "" && b.Owner != p.ID {
+		return b.forward.agent == nil && p.attached[b.Session]
+	}
+	return true
+}
+
+func (b *Block) tracksClaims() bool {
+	return b.Creator == terminal || b.service()
 }
 
 func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
@@ -64,7 +80,7 @@ func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 	ids := list(args, "block_ids")
 	if len(ids) == 0 {
 		for _, b := range s.allBlocks() {
-			if b.sessionOwnable() {
+			if b.canClaim(p) {
 				blocks = append(blocks, b)
 			}
 		}
@@ -80,12 +96,8 @@ func (d *Server) claim(p *Peer, s *Session, args M, own bool) (any, error) {
 		if b == nil || b.held || b.Session != s.ID {
 			return nil, fmt.Errorf("unknown block %q", key)
 		}
-		if b.forward != nil {
-			if b.forward.principal != p.principal() || (b.Owner != "" && b.Owner != p.ID) {
-				return nil, fmt.Errorf("forward belongs to a different client")
-			}
-		} else if !b.sessionOwnable() && b.Creator != audio {
-			return nil, fmt.Errorf("unknown block %q", key)
+		if !b.canClaim(p) {
+			return nil, fmt.Errorf("block belongs to a different client")
 		}
 		blocks = append(blocks, b)
 	}
@@ -115,10 +127,10 @@ func (changes ownershipChanges) publish(d *Server) {
 	}
 }
 
-// Terminal viewers keep their claim while another desktop controls the PTY.
+// Viewers retain their place while another desktop controls the block.
 // An explicit take outranks every passive request. Within each group, prefer
 // the newest claim, including renewed requests from an existing viewer.
-func (b *Block) terminalClaim(id string, request bool) {
+func (b *Block) registerClaim(id string, request bool) {
 	if request && slices.Contains(b.takers, id) {
 		return
 	}
@@ -153,8 +165,8 @@ func (d *Server) nextViewer(b *Block) string {
 func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes ownershipChanges) {
 	old := b.Owner
 	reason := "disown"
-	if own && b.Creator == terminal {
-		b.terminalClaim(p.ID, request)
+	if own && b.tracksClaims() {
+		b.registerClaim(p.ID, request)
 	} else {
 		b.clearClaim(p.ID)
 	}
@@ -163,7 +175,7 @@ func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes owne
 			reason = "request"
 			if old == "" {
 				b.Owner = p.ID
-			} else if b.Creator != terminal && old != p.ID {
+			} else if !b.tracksClaims() && old != p.ID {
 				b.waiters = append(b.waiters, p.ID)
 			}
 		} else {
@@ -180,7 +192,7 @@ func (d *Server) setOwnership(p *Peer, b *Block, own, request bool, changes owne
 }
 
 func (d *Server) reassign(b *Block, old, reason string, changes ownershipChanges) {
-	if b.Owner == "" && b.Creator == terminal {
+	if b.Owner == "" && b.tracksClaims() {
 		b.Owner = d.nextViewer(b)
 	} else if b.Owner == "" && len(b.waiters) > 0 {
 		b.Owner = b.waiters[0]
@@ -189,6 +201,13 @@ func (d *Server) reassign(b *Block, old, reason string, changes ownershipChanges
 	if b.Owner != old {
 		if b.forward != nil {
 			d.changeForwardOwner(b)
+		}
+		if b.Creator == files {
+			for key, t := range d.tickets {
+				if t.block == b {
+					delete(d.tickets, key)
+				}
+			}
 		}
 		if b.Creator == audio {
 			// A ticket issued before a handoff must not reconnect the old owner.
@@ -227,7 +246,7 @@ func (d *Server) releaseOwnership(p *Peer, b *Block, reason string, changes owne
 		delete(b.desired, p.ID)
 		delete(b.themes, p.ID)
 	}
-	if reason != "lost" || b.Creator != terminal {
+	if reason != "lost" || !b.tracksClaims() {
 		b.clearClaim(p.ID)
 	}
 	if b.Owner != p.ID {
@@ -360,9 +379,7 @@ func (d *Server) detachClient(peer *Peer, s *Session) {
 	changes := ownershipChanges{}
 	for _, b := range s.allBlocks() {
 		b.finishStreams(peer.ID)
-		if b.sessionOwnable() {
-			d.releaseOwnership(peer, b, "disconnect", changes)
-		}
+		d.releaseOwnership(peer, b, "disconnect", changes)
 	}
 	changes.publish(d)
 	delete(peer.attached, s.ID)

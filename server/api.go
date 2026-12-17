@@ -471,7 +471,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		windows := []M{}
 		for _, spec := range specs {
 			opts, _ := spec.(M)
-			w, e := d.newWindow(s, opts, "", peer.ID)
+			w, e := d.newWindow(s, opts, "", peer)
 			if e != nil {
 				for _, old := range s.Windows {
 					d.discard(old.keys())
@@ -615,44 +615,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		if err := capacity("blocks", d.opts.maxBlocks, len(d.blocks), 1); err != nil {
 			return nil, err
 		}
-		if flavor := str(p, "flavor"); flavor == audio+".speaker" || flavor == audio+".microphone" {
-			if len(obj(p, "options")) != 0 {
-				return nil, badRequest("audio requires no options")
-			}
-			b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: peer.ID, Creator: audio, Flavor: flavor, Label: first(str(p, "label"), strings.TrimPrefix(flavor, audio+"."))}
-			d.blocks[b.ID] = b
-			s.Detached = append(s.Detached, b)
-			ok["block_id"], ev["block_id"] = b.ID, b.ID
-			return done("block_created")
+		if err := d.checkPaneOptions(p); err != nil {
+			return nil, err
 		}
-		if flavor := str(p, "flavor"); flavor == tunnel+".dial" || flavor == tunnel+".listen" {
-			b, err := d.newTunnel(peer, sid, p)
-			if err != nil {
-				return nil, err
-			}
-			d.blocks[b.ID] = b
-			if b.forward.l != nil {
-				go d.acceptForward(b)
-			}
-			s.Detached = append(s.Detached, b)
-			ok["block_id"] = b.ID
-			ev["block_id"] = b.ID
-			ev["creator_name"], ev["flavor"], ev["label"] = b.Creator, b.Flavor, b.Label
-			return done("block_created")
-		}
-		if str(p, "flavor") == files+".fs" {
-			if d.opts.noFS {
-				return nil, fmt.Errorf("file transfers disabled")
-			}
-			b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: peer.ID, Creator: files, Flavor: files + ".fs", Cwd: pathAt(home(), str(obj(p, "options"), "working_dir")), Label: str(p, "label")}
-			b.exclusiveUpload = flag(obj(p, "options"), "exclusive_upload", false)
-			d.blocks[b.ID] = b
-			s.Detached = append(s.Detached, b)
-			ok["block_id"] = b.ID
-			ev["block_id"] = b.ID
-			return done("block_created")
-		}
-		node, e := d.layout(M{"block": p}, home(), 0, s.ID, peer.ID)
+		node, e := d.layout(M{"block": p}, home(), 0, s.ID, peer)
 		if e != nil {
 			return nil, e
 		}
@@ -674,7 +640,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		return M{"blocks": publicBlocks(blocks, true)}, nil
 	case "session.new_window":
-		win, e := d.newWindow(s, p, cwd, peer.ID)
+		win, e := d.newWindow(s, p, cwd, peer)
 		if e != nil {
 			return nil, e
 		}
@@ -759,29 +725,16 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 	if b.plugin != nil && (method == "session.describe_block" || method == "block.method" || method == "block.event" || method == "client.key" || method == "data.connect" || strings.HasPrefix(method, b.Creator+".") || strings.HasPrefix(method, terminal+".")) {
 		return d.pluginRequest(b, method, p)
 	}
-	if b.Creator == audio {
-		if method == audio+".status" || (method == "block.method" && str(p, "method") == "status") {
-			if len(obj(p, "args")) != 0 {
-				return nil, badRequest("status takes no arguments")
-			}
-			return d.audioStatus(b), nil
-		}
-		if method == "session.describe_block" {
-			return M{"block": publicBlock(b, true), "api": audioAPI}, nil
-		}
-		if method != "block.close" && method != "data.connect" && method != "session.set_block_label" {
-			return nil, badRequest("unsupported audio operation")
-		}
-	}
-	if b.Creator == tunnel {
-		if method == tunnel+".info" || method == "block.method" && str(p, "method") == "info" {
-			return b.forward.info(), nil
-		}
-		if method == "session.describe_block" {
-			return M{"block": publicBlock(b, true), "api": M{"methods": M{"info": M{}}}}, nil
-		}
-		if method != "block.close" && method != "data.connect" {
-			return nil, fmt.Errorf("unsupported tunnel operation")
+	if b.service() {
+		switch {
+		case method == "session.describe_block":
+			return M{"block": publicBlock(b, true), "api": b.serviceAPI()}, nil
+		case method == "block.method":
+			return d.serviceMethod(peer, b, str(p, "method"), obj(p, "args"))
+		case strings.HasPrefix(method, b.Creator+"."):
+			return d.serviceMethod(peer, b, strings.TrimPrefix(method, b.Creator+"."), obj(p, "args"))
+		case method == "client.key", method == "block.event", strings.HasPrefix(method, terminal+"."):
+			return nil, badRequest("not a terminal")
 		}
 	}
 	if b.Creator == onboarding {
@@ -797,24 +750,6 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		if method == "client.key" || method == "block.event" || strings.HasPrefix(method, terminal+".") {
 			return nil, fmt.Errorf("not a terminal")
-		}
-	}
-	if b.Creator == files {
-		if b.Owner != peer.ID {
-			return nil, fmt.Errorf("file block belongs to another connection")
-		}
-		name := str(p, "method")
-		if strings.HasPrefix(method, files+".") {
-			name = strings.TrimPrefix(method, files+".")
-		}
-		if name == "download_begin" || name == "upload_begin" {
-			return d.prepare(peer, b, name, obj(p, "args"))
-		}
-		if method == "session.describe_block" {
-			return M{"block": publicBlock(b, true), "api": fsAPI}, nil
-		}
-		if method != "block.close" {
-			return nil, fmt.Errorf("unsupported file block operation")
 		}
 	}
 	if method == "data.connect" {
@@ -856,6 +791,10 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 		}
 		b.Label = first(label, defaultLabel("Block", b.ID))
 		ev["label"] = b.Label
+		if detached != nil {
+			d.event("block_label_changed", ev)
+			return M{"revision": s.Revision}, nil
+		}
 		return done("block_label_changed")
 	}
 	if method == "session.new_split" || method == "session.move_block" {
@@ -887,6 +826,9 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 			ok["created_split_id"] = target.ID
 			s.Detached = remove(s.Detached, b)
 			return done("session_view_changed")
+		}
+		if method == "session.focus_block" {
+			return nil, &requestError{"not_found", fmt.Sprintf("block %s not found in any window", key), 404}
 		}
 		return nil, fmt.Errorf("block is detached")
 	}
@@ -1051,7 +993,7 @@ func (d *Server) request(peer *Peer, method string, p M) (any, error) {
 				return nil, err
 			}
 		}
-		node, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, peer.ID)
+		node, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, peer)
 		if e != nil {
 			return nil, e
 		}

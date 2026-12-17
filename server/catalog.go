@@ -170,6 +170,11 @@ func creatorAPI(spec, creator string) M {
 
 var blockAPI = creatorAPI(terminalSpec, terminal)
 var fsAPI = creatorAPI(fsSpec, files)
+var tunnelAPI = func() M {
+	m := creatorAPI("info", tunnel)
+	obj(m, "events")["connection_requested"] = M{"type": "object"}
+	return m
+}()
 var apiHelp = M{"methods": signatures(interfaceSpec, ""), "block_types": []M{
 	{"creator": audio, "flavors": []string{audio + ".microphone", audio + ".speaker"}, "methods": signatures("status", audio)},
 	{"creator": files, "flavors": []string{files + ".fs"}, "methods": signatures(fsSpec, files)},

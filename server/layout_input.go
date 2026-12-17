@@ -153,7 +153,11 @@ func missingBlockFlavor(flavor string) error {
 // its lock, including every leaf of every initial window, before spawning.
 func (d *Server) checkPaneOptions(spec M) error {
 	options := obj(spec, "options")
-	switch flavor := str(spec, "flavor"); flavor {
+	flavor := str(spec, "flavor")
+	if creator := serviceCreator(flavor); creator != "" {
+		return d.checkServiceOptions(creator, spec)
+	}
+	switch flavor {
 	case "", terminal + ".shell":
 		_, _, err := paneGrid(options)
 		return err

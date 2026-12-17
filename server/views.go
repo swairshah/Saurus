@@ -181,6 +181,6 @@ func (d *Server) creators() []M {
 	add(onboarding, "Onboarding", "Set up appearance and integrations.", onboardingAPI, "onboarding")
 	result[len(result)-1]["flavors"].([]M)[0]["options_schema"] = onboardingOptions
 	add(terminal, "Terminal", "Run a shell or command in a pseudoterminal.", blockAPI, "shell")
-	add(tunnel, "Tunnel", "Forward a loopback service or a Unix socket.", M{"methods": M{"info": M{}}, "events": M{"connection_requested": M{}}}, "dial", "listen")
+	add(tunnel, "Tunnel", "Forward a loopback service or a Unix socket.", tunnelAPI, "dial", "listen")
 	return append(result, d.pluginCatalog()...)
 }

@@ -28,7 +28,8 @@ type forwarding struct {
 	l                        net.Listener
 	network, addr, path      string
 	clientAddr, clientTarget string
-	lastOwner, principal     string
+	lastOwner                string
+	options                  M
 	connections              atomic.Int32
 }
 
@@ -76,9 +77,8 @@ func forwardEndpoint(a M, listen bool) (network, address string, e error) {
 	}
 	return "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))), nil
 }
-func (d *Server) newTunnel(p *Peer, sid string, spec M) (*Block, error) {
-	a := obj(spec, "options")
-	listen := str(spec, "flavor") == tunnel+".listen"
+func (d *Server) startForward(sid, flavor string, a M) (*forwarding, error) {
+	listen := flavor == tunnel+".listen"
 	var route *agentRoute
 	var network, addr string
 	if flag(a, "ssh_agent", false) {
@@ -105,7 +105,7 @@ func (d *Server) newTunnel(p *Peer, sid string, spec M) (*Block, error) {
 		agent:   route,
 		network: network, addr: addr, path: str(a, "path"),
 		clientAddr: str(a, "client_address"), clientTarget: str(a, "client_target"),
-		lastOwner: p.ID, principal: p.principal(),
+		options: fields(a, "address host port path client_address client_target"),
 	}
 	if listen {
 		l, e := listenForward(network, addr)
@@ -122,8 +122,7 @@ func (d *Server) newTunnel(p *Peer, sid string, spec M) (*Block, error) {
 		}
 	}
 	f.ctx, f.cancel = context.WithCancel(context.Background())
-	b := &Block{ID: id("block"), Placement: "detached", Host: d.HostID, Session: sid, Owner: p.ID, Creator: tunnel, Flavor: str(spec, "flavor"), Label: str(spec, "label"), forward: f}
-	return b, nil
+	return f, nil
 }
 
 // The listener belongs to the block. Streams, pending connections and
@@ -163,7 +162,10 @@ func (d *Server) changeForwardOwner(b *Block) {
 	}
 }
 func (f *forwarding) info() M {
-	r := M{"flavor": "dial", "target": f.addr, "connections": f.connections.Load(), "last_owner": f.lastOwner}
+	r := M{"flavor": "dial", "target": f.addr, "connections": f.connections.Load()}
+	if f.lastOwner != "" {
+		r["last_owner"] = f.lastOwner
+	}
 	if f.l != nil {
 		r["flavor"] = "listen"
 		r["address"] = f.addr

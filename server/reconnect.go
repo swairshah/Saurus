@@ -63,10 +63,10 @@ func (d *Server) restorePeer(p *Peer, old *lostClient) {
 	changes := ownershipChanges{}
 	for id, epoch := range old.owners {
 		b := d.blocks[id]
-		if b == nil || b.held || (b.Creator == terminal && !b.hasClaim(p.ID)) {
+		if b == nil || b.held || (b.tracksClaims() && !b.hasClaim(p.ID)) {
 			continue
 		}
-		if b.forward != nil && (b.forward.lastOwner != p.ID || b.forward.principal != p.principal()) {
+		if b.forward != nil && (b.forward.lastOwner != p.ID || b.servicePrincipal != p.principal()) {
 			continue
 		}
 		if b.Owner != "" && b.claimEpoch != epoch {
@@ -75,14 +75,14 @@ func (d *Server) restorePeer(p *Peer, old *lostClient) {
 			continue
 		}
 		previous := b.Owner
-		if previous != "" && b.Creator != terminal {
+		if previous != "" && !b.tracksClaims() {
 			b.waiters = append([]string{previous}, remove(b.waiters, previous)...)
 		}
 		b.Owner = p.ID
 		d.reassign(b, previous, "restore", changes)
 	}
 	for id := range old.waiting {
-		if b := d.blocks[id]; b != nil && !b.held && b.Creator == terminal {
+		if b := d.blocks[id]; b != nil && !b.held && b.tracksClaims() {
 			d.reassign(b, b.Owner, "restore", changes)
 		}
 	}

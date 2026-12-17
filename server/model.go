@@ -542,17 +542,17 @@ func (d *Server) focus(peer *Peer, s *Session, w *Window, k string) {
 		w.reconcileZoom()
 	}
 }
-func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*Node, error) {
+func (d *Server) layout(layout M, cwd string, depth int, sid string, peer *Peer) (*Node, error) {
 	if depth > 16 {
 		return nil, fmt.Errorf("layout is too deep")
 	}
 	if layout["split"] != nil {
 		split := obj(layout, "split")
-		a, e := d.layout(obj(split, "before"), cwd, depth+1, sid, owner)
+		a, e := d.layout(obj(split, "before"), cwd, depth+1, sid, peer)
 		if e != nil {
 			return nil, e
 		}
-		b, e := d.layout(obj(split, "after"), cwd, depth+1, sid, owner)
+		b, e := d.layout(obj(split, "after"), cwd, depth+1, sid, peer)
 		if e != nil {
 			d.discard(a.leaves())
 			return nil, e
@@ -577,7 +577,10 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 		return &Node{Block: b.ID}, nil
 	}
 	if flavor := str(spec, "flavor"); flavor != "" && flavor != terminal+".shell" {
-		return d.newPluginBlock(spec, sid, owner)
+		if creator := serviceCreator(flavor); creator != "" {
+			return d.newServiceBlock(peer, sid, creator, spec)
+		}
+		return d.newPluginBlock(spec, sid, peer.ID)
 	}
 	options := obj(spec, "options")
 	cols, rows, err := paneGrid(options)
@@ -596,8 +599,8 @@ func (d *Server) layout(layout M, cwd string, depth int, sid, owner string) (*No
 			b.cellWidth, b.cellHeight = initial.width, initial.height
 			b.ghost.resizeCells(cols, rows, b.cellWidth, b.cellHeight)
 		}
-		if d.peers[owner] != nil {
-			b.desired[owner] = initial
+		if d.peers[peer.ID] != nil {
+			b.desired[peer.ID] = initial
 		}
 	}
 	d.blocks[b.ID] = b
@@ -643,7 +646,7 @@ func layer(root *Node, floating bool) *Layer {
 	}
 	return l
 }
-func (d *Server) newWindow(s *Session, p M, cwd, owner string) (*Window, error) {
+func (d *Server) newWindow(s *Session, p M, cwd string, peer *Peer) (*Window, error) {
 	if err := capacity("windows", d.opts.maxWindows, len(s.Windows), 1); err != nil {
 		return nil, err
 	}
@@ -654,7 +657,7 @@ func (d *Server) newWindow(s *Session, p M, cwd, owner string) (*Window, error) 
 	if e != nil {
 		return nil, e
 	}
-	root, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, owner)
+	root, e := d.layout(obj(p, "layout"), cwd, 0, s.ID, peer)
 	if e != nil {
 		return nil, e
 	}
@@ -788,7 +791,7 @@ func (d *Server) restoreClose(peer *Peer) error {
 		// Use the normal ownership path so its grid and theme also return.
 		changes := ownershipChanges{}
 		for _, id := range u.keys() {
-			if b := d.blocks[id]; b != nil && b.sessionOwnable() {
+			if b := d.blocks[id]; b != nil && b.canClaim(peer) {
 				d.setOwnership(peer, b, true, false, changes)
 			}
 		}
@@ -811,7 +814,8 @@ func expand(s string) string {
 }
 
 type diskState struct {
-	Plugins map[string]pluginState `json:"plugin_state,omitempty"`
+	Services map[string]savedService `json:"services,omitempty"`
+	Plugins  map[string]pluginState  `json:"plugin_state,omitempty"`
 	State
 	Resume map[string]*savedProgram `json:"resume,omitempty"`
 }
@@ -824,9 +828,12 @@ func (d *Server) save() error {
 	defer d.pluginMu.Unlock()
 	d.snapshotPlugins(nil)
 	d.Lock()
-	disk := diskState{State: d.State, Resume: map[string]*savedProgram{}, Plugins: map[string]pluginState{}}
+	disk := diskState{State: d.State, Services: map[string]savedService{}, Resume: map[string]*savedProgram{}, Plugins: map[string]pluginState{}}
 	for _, s := range d.Sessions {
 		for _, b := range s.allBlocks() {
+			if state, ok := b.savedService(); ok {
+				disk.Services[b.ID] = state
+			}
 			if b.plugin != nil {
 				disk.Plugins[b.ID] = b.plugin.saved
 			}
@@ -843,7 +850,10 @@ func (d *Server) save() error {
 		return err
 	}
 	for _, s := range clean.Sessions {
-		s.Detached = slices.DeleteFunc(s.Detached, func(b *Block) bool { return b.Creator == files || b.Creator == tunnel || b.Creator == audio })
+		s.filterServices(func(b *Block) bool {
+			_, ok := clean.Services[b.ID]
+			return ok
+		})
 		for _, b := range s.allBlocks() {
 			b.Title = ""
 			b.State = ""
@@ -887,7 +897,14 @@ func (d *Server) load() error {
 	d.State = disk.State
 	// Validate saved reports again against the current configuration, with plain shells as fallback.
 	for _, s := range d.Sessions {
+		s.filterServices(func(b *Block) bool {
+			return d.restoreService(s.ID, b, disk.Services[b.ID])
+		})
 		for _, b := range s.allBlocks() {
+			if b.service() {
+				d.blocks[b.ID] = b
+				continue
+			}
 			if b.Creator != terminal && b.Creator != "" {
 				if b.Creator != onboarding {
 					b.plugin = &pluginBlock{saved: disk.Plugins[b.ID]}

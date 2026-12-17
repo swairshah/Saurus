@@ -53,6 +53,9 @@ func (d *Server) remember(item undoItem, hold *undoHold) {
 		}
 		b.held = true
 		b.endAudio()
+		if b.forward != nil {
+			b.forward.release()
+		}
 		b.Owner = ""
 		b.waiters = nil
 		b.takers = nil
