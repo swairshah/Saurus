@@ -30,6 +30,7 @@ type publicDesktop struct {
 	preparedAt     time.Time
 	probedGrid     *gridCandidate
 	upgrade        *terminalDial
+	selected       *selectedDisplay
 	launchTicket   *controlQuery
 	legacyBoot     bool
 	sessions       []string
@@ -940,6 +941,9 @@ func (d *publicDesktop) prepareTab(p M, changeFocus bool) (*tabFocus, error) {
 		d.prepared, d.preparedAt = bid, time.Now()
 	}
 	if !changeFocus {
+		if prior == nil && d.upgrade == nil {
+			d.prepareDisplay(sid, bid)
+		}
 		d.active = sid
 		return nil, nil
 	}
@@ -978,6 +982,10 @@ func (d *publicDesktop) preparing(bid string) bool {
 }
 
 func (d *publicDesktop) cancelUpgrade() {
+	if d.selected != nil {
+		d.selected.cancel()
+		d.selected = nil
+	}
 	d.prepared = ""
 	d.launchTicket = nil
 	if d.upgrade != nil {
@@ -1054,6 +1062,13 @@ func (d *publicDesktop) sendMountBatch(batch controlBatch) (*pendingBatch, error
 }
 
 func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
+	early := d.selected
+	d.selected = nil
+	defer func() {
+		if early != nil {
+			early.cancel()
+		}
+	}()
 	var handoff *gridHandoff
 	desired := map[string]bool{}
 	for _, k := range list(p, "blocks") {
@@ -1219,6 +1234,18 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	// Send them together before accepting the first keystroke. A new shell
 	// with an existing ticket uses the overlapping launch greeting below.
 	if handoff == nil && d.launchTicket == nil && d.canTypeDuringOpen(opens, selected, len(changes)) {
+		if early != nil && len(opens) == 1 && opens[0].sid == early.sid && opens[0].bid == early.bid {
+			close(early.measured)
+			opens[0].selection = early
+			opens[0].queueGrid(&changes)
+			pending, err := d.sendMountBatch(changes)
+			if err != nil {
+				return nil, nil, err
+			}
+			m := &mountBatch{pending: pending, opening: early.ready, panes: promoted, restoring: opens, session: selected}
+			early = nil // mountLaunch now owns the only receive on this channel.
+			return nil, m, nil
+		}
 		for _, o := range opens {
 			d.takeUpgrade(o)
 		}

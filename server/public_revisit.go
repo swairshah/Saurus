@@ -38,35 +38,116 @@ func (m *mountBatch) restoreDisplays(r *publicClient) error {
 	var group sync.WaitGroup
 	defer group.Wait()
 	for _, o := range m.restoring {
-		var batch controlBatch
-		q := batch.terminalTicket(o.sid, o.bid)
-		reply := make(chan M, 1)
-		id, err := r.sendRequest(restorePrefix, q.method, q.params, reply)
+		open, err := r.requestDisplay(o.sid, o.bid, nil)
 		if err != nil {
-			r.restoreReplies.Delete(id)
 			m.display.cancel()
 			return err
 		}
-		dial := r.startTerminalDial()
-		group.Go(func() {
-			defer dial.cancel()
-			defer r.restoreReplies.Delete(id)
-			select {
-			case <-ctx.Done():
-				return
-			case <-r.closed:
-				o.err = r.readError
-			case <-time.After(12 * time.Second):
-				o.err = fmt.Errorf("data.connect timed out")
-			case message := <-reply:
-				q.receive(message)
-				if o.err = q.err; o.err == nil {
-					o.stream, o.err = r.greetDisplay(ctx, o.sid, dial, str(q.result, "ticket"))
-				}
-			}
-		})
+		group.Go(func() { o.stream, o.err = open(ctx) })
 	}
 	return nil
+}
+
+// Send in control order and let the caller finish each greeting independently.
+// Late tickets go only to this request, never to the following grid batch.
+func (r *publicClient) requestDisplay(sid, bid string, selection *selectedDisplay) (func(context.Context) (*terminalStream, error), error) {
+	var batch controlBatch
+	q := batch.terminalTicket(sid, bid)
+	reply := make(chan M, 1)
+	id, err := r.sendRequest(restorePrefix, q.method, q.params, reply)
+	if err != nil {
+		r.restoreReplies.Delete(id)
+		return nil, err
+	}
+	dial := r.startTerminalDial()
+	return func(ctx context.Context) (*terminalStream, error) {
+		defer dial.cancel()
+		defer r.restoreReplies.Delete(id)
+		select {
+		case <-ctx.Done():
+			return nil, nil
+		case <-r.closed:
+			return nil, r.readError
+		case <-time.After(12 * time.Second):
+			return nil, fmt.Errorf("data.connect timed out")
+		case message := <-reply:
+			q.receive(message)
+			if q.err != nil {
+				return nil, q.err
+			}
+			if selection != nil && !selection.beforeGreeting(ctx) {
+				return nil, nil
+			}
+			return r.greetDisplay(ctx, sid, dial, str(q.result, "ticket"))
+		}
+	}, nil
+}
+
+// A local session can start sending its history during AppKit layout. Only
+// the measured watch can reflow the snapshot, claim the grid and send input.
+type selectedDisplay struct {
+	sid, bid string
+	ready    chan *terminalStream
+	cancel   context.CancelFunc
+	measured chan struct{}
+	claimed  chan struct{}
+}
+
+// A forwarded Unix socket can have a long round trip. If layout beats the
+// ticket, use the usual grid-first order so a full-screen app doesn't send
+// an obsolete screen while ownership is changing.
+func (p *selectedDisplay) beforeGreeting(ctx context.Context) bool {
+	select {
+	case <-p.measured:
+		select {
+		case <-p.claimed:
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	default:
+		return true
+	}
+}
+
+func (d *publicDesktop) prepareDisplay(sid, bid string) {
+	if networkEndpoint(d.endpoint) || !d.orderedWrites || !d.orderedResizes ||
+		!d.attached[sid] || d.restored[bid] != "" || d.previews[bid] != nil ||
+		d.background[bid].paused || flag(d.details[bid], "exited", false) {
+		return
+	}
+	// Split panes need a single group of measurements. Keep their normal
+	// batched open even when one sibling reports its size early.
+	layers := asMaps(windowFor(d.views[sid], bid), "layers")
+	if len(layers) != 1 || flag(layers[0], "minimized", false) || str(layers[0], "state") == "minimized" {
+		return
+	}
+	blocks := asMaps(layers[0], "blocks")
+	if len(blocks) != 1 || str(blocks[0], "block_id") != bid || str(blocks[0], "creator_name") != terminal {
+		return
+	}
+	p := &selectedDisplay{sid: sid, bid: bid, ready: make(chan *terminalStream),
+		measured: make(chan struct{}), claimed: make(chan struct{})}
+	open, err := d.requestDisplay(sid, bid, p)
+	if err != nil {
+		return // The measured watch has the regular connection path.
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startupLifetime)
+	p.cancel = cancel
+	d.selected = p
+	go func() {
+		defer cancel()
+		defer close(p.ready)
+		stream, _ := open(ctx)
+		if stream != nil {
+			stream.startSnapshot()
+			select {
+			case p.ready <- stream:
+			case <-ctx.Done():
+				stream.close()
+			}
+		}
+	}()
 }
 
 // Never speculate about a pane that was moved, closed, evicted, or has

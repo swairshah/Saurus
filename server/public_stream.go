@@ -123,6 +123,65 @@ type terminalStream struct {
 	gridChecked    bool        // only accessed by sequential handoffs
 	awaitingReplay bool
 	measuring      bool // this initial snapshot may precede the first measured resize
+	first          <-chan snapshotRead
+}
+
+// Keep the framing cursor and any live bytes after the last record. A
+// speculative read can hand over between records or in the middle of one.
+type snapshotRead struct {
+	snapshotFrame
+	frame, rest []byte
+	err         error
+}
+
+func (v *snapshotRead) read(c *websocket.Conn, limit, ahead int) {
+	for v.err == nil && v.frame == nil && len(v.bytes) < ahead {
+		kind, data, err := c.ReadMessage()
+		switch {
+		case err != nil:
+			v.err = err
+		case kind != websocket.BinaryMessage:
+			v.err = fmt.Errorf("expected binary terminal message")
+		case len(data) > limit-len(v.bytes):
+			v.err = fmt.Errorf("terminal snapshot exceeds size limit")
+		default:
+			v.frame, v.rest, v.err = v.feed(data)
+		}
+	}
+}
+
+// Start draining the socket while AppKit measures the pane. Stop at the
+// end of the snapshot or after a bounded prefix of a long history. The
+// authenticated socket already limits each individual WebSocket message.
+func (s *terminalStream) startSnapshot() {
+	first := make(chan snapshotRead, 1)
+	s.first = first
+	c := s.c
+	go func() {
+		var initial snapshotRead
+		initial.read(c, maxSnapshot, maxReplayFrame)
+		first <- initial
+	}()
+}
+
+func (s *terminalStream) initialOutput(limit int, start func([]byte) error, feed func([]byte, bool) error) (uint64, error) {
+	var initial snapshotRead
+	if s.first != nil {
+		initial = <-s.first
+		s.first = nil
+	}
+	initial.read(s.c, limit, limit)
+	if initial.err != nil {
+		return 0, initial.err
+	}
+	if initial.frame == nil || len(initial.bytes) > limit {
+		return 0, fmt.Errorf("terminal snapshot exceeds size limit")
+	}
+	if err := start(initial.frame); err != nil {
+		return 0, err
+	}
+	s.c.SetReadDeadline(time.Time{})
+	return uint64(len(initial.bytes)), s.filter.feed(initial.rest, feed)
 }
 
 type terminalDial struct {
@@ -166,6 +225,7 @@ type terminalOpen struct {
 	sid, bid, mode, clientID    string
 	resize                      M
 	dial                        *terminalDial
+	selection                   *selectedDisplay
 	ticket, grid, screen, claim *controlQuery
 	stream                      *terminalStream
 	err                         error
@@ -223,7 +283,7 @@ func (r *publicClient) finishGrid(group []*terminalOpen) error {
 	var claims controlBatch
 	for _, o := range group {
 		if o.screen == nil || str(o.screen.result, "screen") != "alternate" ||
-			o.ticket.err != nil || o.claim.err != nil || o.grid != nil && o.grid.err != nil {
+			o.ticket != nil && o.ticket.err != nil || o.claim.err != nil || o.grid != nil && o.grid.err != nil {
 			continue
 		}
 		owner := str(findRow(o.claim.result, "blocks", "block_id", o.bid), "owner")
@@ -246,15 +306,23 @@ func (r *publicClient) finishGrid(group []*terminalOpen) error {
 	return nil
 }
 
-func cancelGroup(group []*terminalOpen) {
-	for _, o := range group {
+func (o *terminalOpen) cancel() {
+	if o.selection != nil {
+		o.selection.cancel()
+	} else if o.dial != nil {
 		o.dial.cancel()
 	}
 }
 
-// The layout query already supplied a ticket for this new shell. Overlap
-// authentication with the measured grid request on the control connection.
-// Only the mount worker reads replies. The desktop can relay addressed keys.
+func cancelGroup(group []*terminalOpen) {
+	for _, o := range group {
+		o.cancel()
+	}
+}
+
+// New shells, restored tabs and selected displays can already have tickets
+// or greetings in flight. Finish the grid in control order while the desktop
+// relays addressed keys. A late selection ticket waits for the claim.
 func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch, greeting <-chan *terminalStream) error {
 	if greeting == nil {
 		ready := make(chan *terminalStream, 1)
@@ -269,10 +337,12 @@ func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch, greet
 		err = r.finishGrid([]*terminalOpen{o})
 	}
 	if err != nil || o.err != nil {
-		o.dial.cancel()
+		o.cancel()
+	} else if o.selection != nil {
+		close(o.selection.claimed)
 	}
 	stream := <-greeting
-	o.dial.cancel()
+	o.cancel()
 	if err != nil || o.err != nil {
 		if stream != nil {
 			stream.close()
@@ -393,19 +463,21 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 	})
 }
 
-// A terminal has one reader for its entire lifetime, even if it becomes
-// visible between two fragments of a server marker or character.
+// The snapshot and the live stream share one ordered reader. A resume
+// counts all bytes, including those received before the pane was measured.
 func (s *terminalStream) readTerminal(limit int, start func([]byte) error, feed func([]byte, bool) error) error {
 	defer s.close()
-	snapshot := new(snapshotFrame)
-	var offset uint64
+	offset, err := s.initialOutput(limit, start, feed)
+	if err != nil {
+		return err
+	}
 	var resumed bool
 	for {
 		kind, data, e := s.c.ReadMessage()
 		if e != nil {
 			// Keep the parser, partial metadata, replay cache and grid alive.
 			// If no data arrives after resume, fall back to a new snapshot.
-			if snapshot == nil && !resumed && displayInterrupted(e) && s.resume(offset) {
+			if !resumed && displayInterrupted(e) && s.resume(offset) {
 				resumed = true
 				continue
 			}
@@ -417,24 +489,6 @@ func (s *terminalStream) readTerminal(limit int, start func([]byte) error, feed 
 		if len(data) > 0 {
 			resumed = false
 			offset += uint64(len(data))
-		}
-		if snapshot != nil {
-			if len(data) > limit-len(snapshot.bytes) {
-				return fmt.Errorf("terminal snapshot exceeds size limit")
-			}
-			frame, rest, err := snapshot.feed(data)
-			if err != nil {
-				return err
-			}
-			if frame == nil {
-				continue
-			}
-			if err = start(frame); err != nil {
-				return err
-			}
-			data = rest
-			snapshot = nil
-			s.c.SetReadDeadline(time.Time{})
 		}
 		if err := s.filter.feed(data, feed); err != nil {
 			return err
