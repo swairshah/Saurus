@@ -97,6 +97,8 @@ extension Preferences {
         Spacer(minLength: 4)
         if CursorControl.supports(id) {
           CursorControl(ws: ws, item: item)
+        } else if id == UndoCloseTime.key {
+          UndoCloseControl(ws: ws)
         } else if item.toggle {
           Toggle(
             item.title,

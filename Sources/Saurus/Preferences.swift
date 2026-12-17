@@ -31,6 +31,44 @@ enum CursorShader {
   static let effect = Preference("terminal.cursor.shader", "Cursor shader", "warp", groups.flatMap(\.effects))
 }
 
+// The Mac preference is in seconds. The server API independently accepts
+// longer holds for callers that manage their own undo history.
+enum UndoCloseTime {
+  static let key = "interface.undo_close.time_limit"
+  static let limits = 0...300
+  static let standard = 30
+  static let setting = Preference(key, "Time limit", String(standard), [], limits)
+
+  static func seconds(_ text: String?) -> Int {
+    guard let text, let n = Double(text), n.isFinite else { return standard }
+    return Int(min(Double(limits.upperBound), max(0, n.rounded())))
+  }
+
+  static func label(_ seconds: Int) -> String {
+    if seconds == 0 { return "Off" }
+    let (m, s) = seconds.quotientAndRemainder(dividingBy: 60)
+    if m == 0 { return "\(s) sec" }
+    return s == 0 ? "\(m) min" : "\(m) min \(s) sec"
+  }
+}
+
+struct UndoCloseControl: View {
+  @ObservedObject var ws: Workspace
+
+  var body: some View {
+    let limit = UndoCloseTime.label(ws.undoSeconds)
+    HStack(spacing: 10) {
+      Slider(value: Binding(
+        get: { Double(ws.undoSeconds) },
+        set: { ws.setPreference(UndoCloseTime.setting, String(Int($0.rounded()))) }
+      ), in: 0...Double(UndoCloseTime.limits.upperBound))
+        .frame(width: 155).accessibilityLabel("Undo Close time limit").accessibilityValue(limit)
+      Text(limit).monospacedDigit().foregroundStyle(.secondary)
+        .frame(minWidth: 84, alignment: .trailing)
+    }
+  }
+}
+
 enum InactivePaneOpacity: String {
   case content = "interface.inactive_panes.content_opacity"
   case surface = "interface.inactive_panes.surface_opacity"
@@ -77,6 +115,7 @@ struct Preference: Identifiable {
   var numericStep: Double? {
     if InactivePaneOpacity(rawValue: id) != nil { return 10 }
     switch id {
+    case UndoCloseTime.key: return 1
     case CursorStroke.key: return CursorStroke.step
     case CursorTiming.key: return Double(CursorTiming.step)
     case TerminalTypography.heightKey: return 1
@@ -184,7 +223,7 @@ let preferences = [
     "interface.tabs.shell_icon_theme", "Shell icon theme", "default",
     ["default", "theme", "theme_accent"]),
   Preference("interface.tabs.count", "Show tab icons", "3", [], 0...3),
-  Preference("interface.undo_close.time_limit", "Time limit (seconds)", "30", [], 0...600),
+  UndoCloseTime.setting,
   Preference(
     "interface.floating_windows.minimized", "Minimized floating windows", "bottom_right",
     ["top_left", "top_right", "bottom_left", "bottom_right"]),
@@ -316,6 +355,7 @@ extension Workspace {
       return String(PanePadding.clamped(saved))
     }
     if key == SidebarGrid.key { return String(sidebarGrid.points) }
+    if key == UndoCloseTime.key { return String(undoSeconds) }
     if let opacity = InactivePaneOpacity(rawValue: key) { return opacity.text(prefs[key]) }
     if key == CursorStroke.key { return CursorStroke.text(cursorThickness) }
     if key == CursorTiming.key {
@@ -343,7 +383,7 @@ extension Workspace {
   }
   func enabled(_ key: String) -> Bool { option(key) == "true" }
   func metric(_ key: String) -> Double { Double(option(key)) ?? 0 }
-  var undoSeconds: Int { max(0, min(600, Int(option("interface.undo_close.time_limit")) ?? 30)) }
+  var undoSeconds: Int { UndoCloseTime.seconds(prefs[UndoCloseTime.key]) }
   var bottomToolbar: Bool { horizontal && option(ToolbarLayout.key) == "below" }
   var sidebarOnRight: Bool { option(ToolbarLayout.key) == "right" }
   var lastSidebarSide: String { prefs[ToolbarLayout.sideKey] == "right" ? "right" : "left" }
@@ -397,6 +437,8 @@ extension Workspace {
     var value = key == "general.client.label" ? Self.clientLabelText(input) : input
     if let opacity = InactivePaneOpacity(rawValue: key) { value = opacity.text(input) }
     switch key {
+    case UndoCloseTime.key:
+      value = String(UndoCloseTime.seconds(input))
     case TerminalTypography.heightKey:
       value = TerminalTypography.height(input)
     case CursorStroke.key:
@@ -468,6 +510,18 @@ extension Workspace {
       }
       if args["reset"] as? Bool == true { value = item.initial }
       if args.isEmpty {
+        if item.id == UndoCloseTime.key {
+          input("Undo Close Time (0–300 seconds)", value: current) { raw in
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let seconds = text.lowercased() == "off" ? "0" : text
+            guard let n = Double(seconds), n.isFinite else {
+              self.show("Enter a time in seconds or Off.")
+              return
+            }
+            self.setPreference(item, seconds)
+          }
+          return
+        }
         input(item.title, value: current) { self.change(item, ["value": $0]) }
         return
       }
@@ -520,6 +574,8 @@ struct PreferenceRow: View {
     let value = Binding<String>(get: { ws.option(item.id) }, set: { ws.setPreference(item, $0) })
     if CursorControl.supports(item.id) {
       LabeledContent(item.title) { CursorControl(ws: ws, item: item) }
+    } else if item.id == UndoCloseTime.key {
+      LabeledContent(item.title) { UndoCloseControl(ws: ws) }
     } else if item.id == TerminalTypography.heightKey {
       LabeledContent(item.title) { LineHeightControl(ws: ws) }
     } else if let opacity = InactivePaneOpacity(rawValue: item.id) {

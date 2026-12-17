@@ -263,7 +263,7 @@
   {"name": "client.setting.interface.window_appearance.brightness", "keywords": "interface window appearance brightness setting preference"},
   {"name": "client.setting.interface.window_appearance.inactive", "keywords": "interface window appearance inactive setting preference"},
   {"name": "client.setting.interface.appearance_effects.specular", "keywords": "interface appearance effects specular setting preference"},
-  {"name": "client.setting.interface.undo_close.time_limit", "keywords": "interface undo close time limit setting preference"},
+  {"name": "client.setting.interface.undo_close.time_limit", "title": "Change Undo Close Time", "keywords": "interface undo close time limit setting preference reopen duration seconds minutes off", "help": "Choose how long to keep a closed pane, tab or session running for undo."},
   {"name": "client.setting.interface.floating_windows.minimized", "keywords": "interface floating windows minimized setting preference"},
   {"name": "client.setting.terminal.advanced_fonts.character_spacing_unit", "keywords": "terminal advanced fonts character spacing unit setting preference"},
   {"name": "client.setting.terminal.advanced_fonts.bold_face", "keywords": "terminal advanced fonts bold face setting preference"},
