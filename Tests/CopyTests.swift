@@ -30,6 +30,9 @@ import Testing
   b.move("right", 2)
   #expect(b.selected == "123\nbcd")
   b.move("history_bottom")
+  #expect(b.cursor == .init(row: 2, col: 0))
+  #expect(b.selected == "01\nab\n12")
+  b.move("right")
   #expect(b.selected == "1\nb\n2")
   b.toggle("line")
   #expect(b.selected == "012345\nabcdef\n12\n")
@@ -54,7 +57,7 @@ import Testing
     (123, .shift, 2, 4), (124, .shift, 2, 6), (125, .shift, 3, 5), (126, .shift, 1, 5),
     (123, [.option, .shift], 2, 4), (124, [.option, .shift], 2, 8),
     (123, [.command, .shift], 2, 0), (124, [.command, .shift], 2, 10),
-    (126, [.command, .shift], 0, 5), (125, [.command, .shift], 4, 5),
+    (126, [.command, .shift], 0, 0), (125, [.command, .shift], 4, 0),
     (115, .shift, 2, 0), (119, .shift, 2, 10), (116, .shift, 0, 5), (121, .shift, 4, 5),
   ]
   for (code, flags, row, col) in positions {
@@ -393,7 +396,9 @@ import Testing
 
 @Test func copyFindOverlappingBlockSelection() {
   var b = CopyBuffer("Releases\nAlpha\nRuby before ruby, and RUBY.\nTwo types of fruit banana")
+  b.placeAtPrompt(row: 3, cell: 8)
   b.move("history_top")
+  #expect(b.cursor == .init(row: 0, col: 0))
   b.toggle("block")
   b.move("down")
   b.move("right", 2)

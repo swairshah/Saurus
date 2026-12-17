@@ -273,8 +273,8 @@ struct CopyBuffer {
     case "screen_top": cursor.row = top
     case "screen_middle": cursor.row = top + page / 2
     case "screen_bottom": cursor.row = top + page - 1
-    case "history_top": cursor.row = n - 1
-    case "history_bottom": cursor.row = lines.count - 1
+    case "history_top": cursor = Point(row: n - 1, col: 0)
+    case "history_bottom": cursor = Point(row: lines.count - 1, col: 0)
     case "scroll_down", "scroll_up":
       top = min(max(0, lines.count - page), max(0, top + (target == "scroll_up" ? -n : n)))
       cursor.row = min(top + page - 1, max(cursor.row, top))
