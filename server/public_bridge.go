@@ -1548,8 +1548,8 @@ func (d *publicDesktop) inputParameters(p M, watchedSID string) (M, error) {
 	return args, err
 }
 
-func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Writer, desktopRecovery bool) error {
-	d := &publicDesktop{publicClient: publicConnection(c, host), details: map[string]M{}, sizes: map[string]terminalSizeRequest{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
+func (r *publicClient) desktopBridge(input io.Reader, output io.Writer, desktopRecovery bool) error {
+	d := &publicDesktop{publicClient: r, details: map[string]M{}, sizes: map[string]terminalSizeRequest{}, streams: map[string]*terminalStream{}, packets: make(chan streamPacket, 64), stopped: make(chan struct{})}
 	defer func() {
 		d.cancelUpgrade()
 		close(d.stopped)
@@ -1696,7 +1696,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if mounting != nil && mounting.display != nil {
 				mounting.display.cancel()
 			}
-			c.Close()
+			r.conn.Close()
 			<-refreshed
 			if mounting != nil {
 				mounting.discard()
@@ -1908,7 +1908,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				return nil
 			}
 			if desktopRecovery && str(msg, "type") == "saurus.disconnect" {
-				gracefulClose(c)
+				gracefulClose(r.conn)
 				return nil
 			}
 			method, p := str(msg, "method"), obj(msg, "payload")

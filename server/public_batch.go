@@ -41,6 +41,12 @@ func (r *publicClient) sendControl(prefix, method string, params M) (string, err
 }
 
 func (r *publicClient) sendRequest(prefix, method string, params M, reply chan M) (string, error) {
+	if r.apiRevision > 0 && r.apiRevision < 33 {
+		var err error
+		if params, err = legacyCloseParams(method, params); err != nil {
+			return "", err
+		}
+	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
 	r.seq++

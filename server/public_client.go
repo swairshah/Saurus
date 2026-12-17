@@ -15,14 +15,15 @@ import (
 const asyncPrefix = "async:"
 
 type publicClient struct {
-	conn      *websocket.Conn
-	endpoint  string
-	responses chan M
-	desktop   chan M
-	notices   chan M
-	closed    chan struct{}
-	changed   chan struct{}
-	writeMu   sync.Mutex
+	apiRevision int
+	conn        *websocket.Conn
+	endpoint    string
+	responses   chan M
+	desktop     chan M
+	notices     chan M
+	closed      chan struct{}
+	changed     chan struct{}
+	writeMu     sync.Mutex
 	// A pending display ticket or startup inspection must never enter
 	// the next foreground control batch. Each destination is buffered.
 	asyncReplies sync.Map // request ID -> chan M

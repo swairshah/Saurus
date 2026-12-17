@@ -1,6 +1,36 @@
 package main
 
-import "time"
+import (
+	"maps"
+	"time"
+)
+
+// Through API 32, Rex silently ignores the duration and closes the PTY
+// permanently unless undoable is set. Translate before sending any close,
+// including pipelined tab edits and last-tab upgrades to session.destroy.
+// A successful close cannot be retried with a different parameter.
+func legacyCloseParams(method string, params M) (M, error) {
+	switch method {
+	case "block.close", "session.close_window", "session.destroy":
+	default:
+		return params, nil
+	}
+	raw, ok := params["undoable_for_secs"]
+	if !ok {
+		return params, nil
+	}
+	seconds, ok := raw.(float64) // JSON from the Mac
+	if n, integer := raw.(int); integer {
+		seconds, ok = float64(n), true
+	}
+	if !ok || seconds != float64(int64(seconds)) {
+		return nil, badRequest("undoable_for_secs must be an integer")
+	}
+	args := maps.Clone(params)
+	delete(args, "undoable_for_secs")
+	args["undoable"] = seconds > 0
+	return args, nil
+}
 
 // A window can vanish while another client still holds its shell for
 // Undo. Only a permanent close sends block_closed for the missing panes.

@@ -57,9 +57,10 @@ def native(server):
               "Immediate keys, cancellation, two pending undos, a host switch and a split passed.")
 
 
-def packaged(reference, primary=True):
+def packaged(reference, primary=True, *, server=REX):
     with ExitStack() as stack:
-        lab = stack.enter_context(endpoint(REX))
+        lab = stack.enter_context(endpoint(server))
+        revision = json.loads(lab("api", "call", "server.version", "{}"))["api_revision"]
         meter = Meter()
         address = stack.enter_context(delayed(lab, .120, meter=meter))
         local = metered_profile(stack, lab, primary, address)
@@ -103,17 +104,18 @@ def packaged(reference, primary=True):
         check_log(last, "sbc")
         check_log(first, "a")
         assert pid(lab, target) == original
-        print("Rex" if reference else "Saurus", "primary" if primary else "saved host",
+        print("Rex" if reference else "Saurus", "primary" if primary else "saved host", f"API {revision}",
               round(1000 * (arrived - start)), "ms from undo to first key at the restored PTY.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", action="store_true", help="include a hidden, private Rex Mac profile")
+    parser.add_argument("--rex-server", default=REX, help="launch this Rex server binary while keeping the current CLI")
     args = parser.parse_args()
     if args.reference:
-        packaged(True)
-    packaged(False)
-    packaged(False, False)
-    for binary in (REX, SAURUS):
+        packaged(True, server=args.rex_server)
+    packaged(False, server=args.rex_server)
+    packaged(False, False, server=args.rex_server)
+    for binary in (args.rex_server, SAURUS):
         native(binary)

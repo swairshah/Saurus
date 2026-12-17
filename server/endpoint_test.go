@@ -278,7 +278,7 @@ func TestFirstInputOverTLS(t *testing.T) {
 	app.SetDeadline(time.Now().Add(6 * time.Second))
 	go func() {
 		defer helper.Close()
-		_ = publicBridge(control, endpoint, helper, helper, false)
+		_ = publicConnection(control, endpoint).desktopBridge(helper, helper, false)
 	}()
 	sid, bid := os.Getenv("SAURUS_TEST_TLS_SESSION"), os.Getenv("SAURUS_TEST_TLS_BLOCK")
 	enc, dec := json.NewEncoder(app), json.NewDecoder(app)

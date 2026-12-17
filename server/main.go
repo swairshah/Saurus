@@ -533,26 +533,33 @@ func run(argv []string) error {
 		return openItems(c, host, append(args[1:], cmd...), options)
 	}
 	public := str(obj(hello, "server"), "name") != "saurus"
+	// Only adapted clients start the public control reader. Raw API calls
+	// and native Saurus bridges continue to use their own wire format.
+	connect := func() *publicClient {
+		r := publicConnection(c, host)
+		r.apiRevision = int(num(hello, "api_revision", num(hello, "api_server_revision", 0)))
+		return r
+	}
 	if verb == "bridge" {
 		if public && options["--raw"] != "true" {
-			return publicBridge(c, host, input, os.Stdout, desktopRecovery)
+			return connect().desktopBridge(input, os.Stdout, desktopRecovery)
 		}
 		frames := !public && options["--raw"] != "true" && flag(obj(hello, "server"), "terminal_frames", false)
 		return bridge(c, host == "" && options["--raw"] != "true", input, desktopRecovery, frames)
 	}
 	if verb == "block" && slices.Contains([]string{"call", "focus", "inspect", "rename"}, sub) {
-		return doError(publicConnection(c, host).blockCLI(sub, append(args[2:], cmd...), options, public))
+		return doError(connect().blockCLI(sub, append(args[2:], cmd...), options, public))
 	}
 	if verb == "send" || verb == "send-key" || verb == "capture" {
 		parts := args[1:]
 		if len(cmd) > 0 {
 			parts = cmd
 		}
-		return doError(publicConnection(c, host).terminalCLI(verb, options, parts, keys, os.Stdin, os.Stdout))
+		return doError(connect().terminalCLI(verb, options, parts, keys, os.Stdin, os.Stdout))
 	}
 	sid := first(options["-s"], options["--session"])
 	if verb == "client" {
-		return doError(publicConnection(c, host).clientCommand(args[1:], options, str(obj(hello, "client"), "id")))
+		return doError(connect().clientCommand(args[1:], options, str(obj(hello, "client"), "id")))
 	}
 	if verb == "actions" {
 		if len(args) > 1 || len(cmd) > 0 {
@@ -562,7 +569,7 @@ func run(argv []string) error {
 		if host == "" {
 			client = first(client, os.Getenv("SAURUS_CLIENT"))
 		}
-		return doError(publicConnection(c, host).listActions(client, options["--json"] == "true"))
+		return doError(connect().listActions(client, options["--json"] == "true"))
 	}
 	if verb == "preview-stream" {
 		return previewStream(c, host, sid, first(options["-b"], options["--block"]), cmd, os.Stdout)
@@ -598,7 +605,7 @@ func run(argv []string) error {
 		return insertStream(c, host, sid, bid, os.Stdin)
 	}
 	if verb == "cp" {
-		return doError(publicConnection(c, host).copyFiles(sid, paths, upload, recursive))
+		return doError(connect().copyFiles(sid, paths, upload, recursive))
 	}
 	p := M{}
 	if verb == "forward" || verb == "fwd" {
@@ -824,7 +831,7 @@ func run(argv []string) error {
 		}
 	case "wait":
 		if public {
-			result, err := publicConnection(c, host).waitResource(sub, options)
+			result, err := connect().waitResource(sub, options)
 			if err != nil {
 				return err
 			}
@@ -918,7 +925,7 @@ func run(argv []string) error {
 		}
 	case "attach":
 		if public {
-			return publicConnection(c, host).attachTTY(p)
+			return connect().attachTTY(p)
 		}
 		return attach(c, p)
 	case "zoom":
@@ -949,7 +956,7 @@ func run(argv []string) error {
 		}
 		outKey = "bindings"
 	case "do":
-		client := publicConnection(c, host)
+		client := connect()
 		if !public && !flag(obj(hello, "server"), "action_replies", false) {
 			client.legacyActionCaller = str(hello, "client_id")
 		}
@@ -995,7 +1002,7 @@ func run(argv []string) error {
 	var result M
 	var ext *publicClient
 	if public && verb != "events" && verb != "api" {
-		ext = publicConnection(c, host)
+		ext = connect()
 		if options["--wait"] == "true" && method == "session.create" {
 			if _, e = ext.call("session.attach_all", M{"event_scope": "all"}); e != nil {
 				return e

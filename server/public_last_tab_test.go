@@ -1,9 +1,50 @@
 package main
 
 import (
+	"maps"
 	"testing"
 	"time"
 )
+
+func TestNegotiatedCloseArguments(t *testing.T) {
+	for _, revision := range []int{31, 32, 33, 41} {
+		conn, server := testSocketPair(t, "rex.control.v1")
+		r := publicConnection(conn, "")
+		r.apiRevision = revision
+		for _, method := range []string{"block.close", "session.close_window", "session.destroy"} {
+			for _, seconds := range []int{0, 1, 60, 300} {
+				params := M{"session_id": "s", "undoable_for_secs": float64(seconds)}
+				if method == "block.close" {
+					params["block_id"] = "b"
+				} else if method == "session.close_window" {
+					params["window_id"] = "w"
+				}
+				before := maps.Clone(params)
+				if _, err := r.sendControl("desktop:", method, params); err != nil {
+					t.Fatal(err)
+				}
+				var msg M
+				if err := server.ReadJSON(&msg); err != nil {
+					t.Fatal(err)
+				}
+				if !maps.Equal(params, before) {
+					t.Fatalf("changed the queued %s request", method)
+				}
+				if revision < 33 {
+					delete(before, "undoable_for_secs")
+					before["undoable"] = seconds > 0
+				}
+				if str(msg, "method") != method || !maps.Equal(obj(msg, "payload"), before) {
+					t.Fatalf("revision %d, %s(%d): %v", revision, method, seconds, msg)
+				}
+			}
+		}
+	}
+	// A malformed duration must not become a permanent close on an old server.
+	if _, err := legacyCloseParams("session.destroy", M{"undoable_for_secs": 0.5}); err == nil {
+		t.Fatal("accepted a fractional hold")
+	}
+}
 
 func TestCloseNewlyEmptySession(t *testing.T) {
 	f := setup(t)
