@@ -148,6 +148,9 @@ final class Workspace: ObservableObject {
     }
   }
   let activityCard = ListCardBounds()
+  let sidebarPaletteButton = ListCardBounds()
+  let toolbarPaletteButton = ListCardBounds()
+  let toolbarActivityButton = ListCardBounds()
   @Published var activityPopup: ActivityPopupState? {
     didSet {
       if activityPopup != nil { endFind(restoreFocus: false) }

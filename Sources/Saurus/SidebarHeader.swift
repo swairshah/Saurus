@@ -165,6 +165,7 @@ struct SidebarHeader: View {
     ) {
       ws.perform("client.palette.toggle")
     }
+    .background(ListCardAnchor(card: ws.sidebarPaletteButton).allowsHitTesting(false))
     .contextMenu { commands }
   }
 

@@ -11,6 +11,12 @@ final class ListCardBounds {
       window.attachedSheet == nil else { return false }
     return !view.bounds.contains(view.convert(event.locationInWindow, from: nil))
   }
+
+  @MainActor func pressed(_ event: NSEvent) -> Bool {
+    guard event.type == .leftMouseDown, let view, let window = view.window,
+      event.window === window, !view.isHiddenOrHasHiddenAncestor else { return false }
+    return view.visibleRect.contains(view.convert(event.locationInWindow, from: nil))
+  }
 }
 
 struct ListCardAnchor: NSViewRepresentable {
@@ -21,9 +27,14 @@ struct ListCardAnchor: NSViewRepresentable {
 
 extension Workspace {
   func dismissListIfOutside(_ event: NSEvent) {
+    // A toggle handles its own click on mouse-up. Dismissing here on
+    // mouse-down would immediately reopen the list with that same click.
     if let palette {
+      if palette.editsShortcuts && (sidebarPaletteButton.pressed(event) || toolbarPaletteButton.pressed(event)) {
+        return
+      }
       if palette.passesOutsideClicks && palette.card.outside(event) { dismiss() }
-    } else if activityPopup != nil && activityCard.outside(event) {
+    } else if activityPopup != nil && !toolbarActivityButton.pressed(event) && activityCard.outside(event) {
       dismissActivityPopup()
     }
   }

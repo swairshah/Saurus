@@ -411,14 +411,18 @@ struct TopBar: View {
         IconButton("eye", ws.shortcutHelp("Show Activity", "client.sidebar.activity.toggle")) {
           ws.toggleActivity()
         }
+          .background(ListCardAnchor(card: ws.toolbarActivityButton).allowsHitTesting(false))
           .overlay(alignment: .topTrailing) { SidebarUnreadIndicator(ws: ws) }
         IconButton("command", ws.shortcutHelp("Command Palette", "client.palette.toggle")) {
           ws.perform("client.palette.toggle")
-        }.padding(.horizontal, 4)
+        }
+        .background(ListCardAnchor(card: ws.toolbarPaletteButton).allowsHitTesting(false))
+        .padding(.horizontal, 4)
       }
       IconButton("plus", ws.shortcutHelp("New Tab", "client.tab.new")) { ws.perform("client.tab.new") }
       if !ws.horizontal {
         IconButton("ellipsis", "Command Palette") { ws.perform("client.palette.toggle") }
+          .background(ListCardAnchor(card: ws.toolbarPaletteButton).allowsHitTesting(false))
       }
     }.padding(.trailing, ws.horizontal ? 3 : 0)
     .frame(height: ws.bottomToolbar ? 44 : 2 * (ws.horizontal ? WorkspaceChrome.tabCenter : WorkspaceChrome.centerY)).background(

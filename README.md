@@ -171,7 +171,7 @@ Swipe left with two fingers to hide the left sidebar and right to show it. A rig
 
 Choose **System Settings → Appearance → Show scroll bars → Always** to keep a scroll bar beside each terminal and the sidebar. In overlay mode the terminal scroll bar appears as you scroll or resize the window. Incoming output leaves it hidden. Drag the thumb to move through terminal history or a frozen copy of the screen in Copy Mode.
 
-At the top of the sidebar, click the eye for **Activity**, ⌘ for the **Command Palette** or + for a new tab. As the sidebar narrows, the controls move into the **…** menu. The plus stays visible until the narrowest layout.
+At the top of the sidebar, click the eye for **Activity**, ⌘ for the **Command Palette** or + for a new tab. As the sidebar narrows, the controls move into the **…** menu. The plus stays visible until the narrowest layout. Click the command button again to dismiss the palette.
 
 Press **⇧⌘P** and type a session name, tab title, program or path to jump to a terminal. Results include connected machines shown by your host filter. Try `ntb` for **New Tab** or `zpb` for a session named `zephyr-build` and its tabs. Type `tab` to choose a toolbar position. Use the arrow keys and Return to open a result. For commands with editable bindings, ⌘Return opens the shortcut recorder.
 

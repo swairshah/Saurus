@@ -271,3 +271,111 @@ extension WorkspaceInteractionTests {
     #expect(!ws.collapsed.contains("work"))
   }
 }
+
+// Exercise the real terminal, list overlay and titlebar together. Only run
+// against the disposable server supplied by check_sidebar_header.py.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_HEADER_LAB"] != nil))
+@MainActor func desktopSidebarHeader() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let address = try #require(env["SAURUS_HEADER_LAB"])
+  try #require(address.hasPrefix("unix:///tmp/saurus-compare."))
+  let suite = "Saurus.header." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let ws = Workspace(
+    hostPreferences: HostPreferences(defaults),
+    helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.prefs = ["interface.toolbar.layout": "left"]
+  ws.local.address = address
+  ws.sidebar = true
+  ws.horizontal = false
+  ws.width = 355
+  ws.start()
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 1000, height: 620),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+    backing: .buffered, defer: false)
+  window.alphaValue = 0
+  window.isReleasedWhenClosed = false
+  window.isExcludedFromWindowsMenu = true
+  let root = NSHostingView(rootView: RootView(ws: ws))
+  window.contentView = root
+  window.orderBack(nil)
+  window.makeKey()
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+    window.close()
+  }
+
+  func waitFor(_ stage: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<200 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    throw NSError(domain: "\(stage) \(ws.local.status) \(ws.notice)", code: 1)
+  }
+
+  func click(_ x: CGFloat, y: CGFloat = WorkspaceChrome.centerY) async throws {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let event = try #require(NSEvent.mouseEvent(
+        with: type, location: NSPoint(x: x, y: window.frame.height - y),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      NSApp.sendEvent(event)
+      try await Task.sleep(for: .milliseconds(75))
+    }
+  }
+  try await waitFor("terminal") { ws.block != nil && ws.surface?.attachedPlatformView?.window === window }
+  try await Task.sleep(for: .milliseconds(200))
+  try await click(ws.sidebarExtent - 84)
+  try #require(ws.showsActivity)
+  try await click(ws.sidebarExtent - 84)
+  try #require(!ws.showsActivity)
+  try await click(ws.sidebarExtent - 54)
+  try await waitFor("palette") { ws.palette?.card.view?.window === window }
+  try await click(ws.sidebarExtent - 54)
+  #expect(ws.palette?.id == nil, "Clicking Command Palette again should close it")
+  try await click(ws.sidebarExtent - 24)
+  try await waitFor("plus") { ws.local.session?.tabs.count == 2 && ws.palette == nil }
+
+  let probe = SidebarMenuProbe()
+  NotificationCenter.default.addObserver(
+    probe, selector: #selector(SidebarMenuProbe.opened(_:)),
+    name: NSMenu.didBeginTrackingNotification, object: nil)
+  defer { NotificationCenter.default.removeObserver(probe) }
+  ws.width = 167
+  try await Task.sleep(for: .milliseconds(250))
+  root.layoutSubtreeIfNeeded()
+  try await click(ws.sidebarExtent - 24)
+  let menu = try #require(probe.menu)
+  try #require(menu.items.map(\.title) == ["Activity", "Command Palette", "New Tab"])
+  menu.performActionForItem(at: 0)
+  #expect(ws.showsActivity)
+  menu.performActionForItem(at: 0)
+  menu.performActionForItem(at: 1)
+  try await waitFor("menu palette") { ws.palette?.card.view?.window === window }
+  ws.dismiss()
+  menu.performActionForItem(at: 2)
+  try await waitFor("menu tab") { ws.local.session?.tabs.count == 3 }
+
+  ws.prefs["interface.toolbar.layout"] = "above"
+  ws.prefs["interface.toolbar.auto_hide_toolbar"] = "always_show"
+  ws.horizontal = true
+  ws.sidebar = false
+  try await waitFor("horizontal toolbar") { ws.toolbarPaletteButton.view?.window === window }
+  func press(_ anchor: ListCardBounds) async throws {
+    let button = try #require(anchor.view)
+    let frame = button.convert(button.bounds, to: nil)
+    try await click(frame.midX, y: window.frame.height - frame.midY)
+  }
+  try await press(ws.toolbarPaletteButton)
+  try await waitFor("horizontal palette") { ws.palette?.card.view?.window === window }
+  try await press(ws.toolbarPaletteButton)
+  #expect(ws.palette?.id == nil)
+  try await press(ws.toolbarActivityButton)
+  try await waitFor("horizontal activity") { ws.activityCard.view?.window === window }
+  try await press(ws.toolbarActivityButton)
+  #expect(ws.activityPopup == nil)
+}
