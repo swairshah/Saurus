@@ -58,6 +58,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   fi
   python3 scripts/check_image_paste.py
   python3 scripts/check_paths.py
+  python3 scripts/check_shell_drops.py
   python3 scripts/check_previews.py
   dist/saurus microphone install --dry-run
   python3 scripts/check_identity.py

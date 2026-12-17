@@ -63,6 +63,11 @@ def check(server):
         (dest / name).write_bytes(b"old")
         (dest / "Project").mkdir()
         (dest / "Project" / "keep").touch()
+        # Rex limits a directory reply by encoded size. Both conflict
+        # checks must still work when the first listing is incomplete.
+        unrelated = {f"other-{i:03d}-" + "f" * 148 for i in range(360)}
+        for item in unrelated:
+            (dest / item).touch()
         (source / name).write_bytes(b"new")
         (source / "Skip").touch()
         with (source / "Big file").open("wb") as f:
@@ -105,8 +110,8 @@ def check(server):
         assert (dest / "Project 2" / "empty").is_dir()
         assert (dest / "Project 2" / "link").is_symlink()
         assert (dest / "Project 2" / "link").read_bytes() == b"hello"
-        assert sorted(p.name for p in dest.iterdir()) == sorted(
-            [name, "Project", "report [2]' 2.pdf", "Project 2"])
+        assert {p.name for p in dest.iterdir()} == unrelated | {
+            name, "Project", "report [2]' 2.pdf", "Project 2"}
         print(f"{Path(server).name} preserved both names, canceled active and queued items, "
               "pasted two paths without Return and stopped on a directory change.", flush=True)
 

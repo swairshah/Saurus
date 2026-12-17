@@ -9,6 +9,41 @@ import (
 	"unicode/utf8"
 )
 
+func TestChooseDropNameFromLargeDirectory(t *testing.T) {
+	long := strings.Repeat("界", 83) + "x"
+	names := []string{"RÉPORT.pdf", "Re\u0301port 2.pdf", "Folder.one",
+		long + ".txt", strings.Repeat("界", 83) + " 2.txt"}
+	lookup := func(prefix string) (M, error) {
+		if prefix == "" {
+			t.Fatal("attempted to load the entire directory")
+		}
+		var entries []any
+		for _, n := range names {
+			if strings.HasPrefix(strings.ToLower(n), strings.ToLower(prefix)) {
+				entries = append(entries, M{"name": n})
+			}
+		}
+		return M{"status": "ok", "entries": entries}, nil
+	}
+	for _, tc := range []struct {
+		name, want string
+		folder     bool
+	}{
+		{"Réport.pdf", "Réport 3.pdf", false}, {"Folder.one", "Folder.one 2", true},
+		{"new.txt", "new.txt", false}, {long + ".txt", strings.Repeat("界", 83) + " 3.txt", false},
+	} {
+		got, err := chooseDropName(tc.name, tc.folder, lookup)
+		if err != nil || got != tc.want {
+			t.Fatal(tc, got, err)
+		}
+	}
+	for _, result := range []M{{"status": "ok", "truncated": true}, {"status": "denied"}} {
+		if _, err := chooseDropName("new.txt", false, func(string) (M, error) { return result, nil }); err == nil {
+			t.Fatal("accepted incomplete duplicate check", result)
+		}
+	}
+}
+
 func TestDropLiteralPathsAndDuplicateNames(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"notes[1]*", "notes1-private"} {

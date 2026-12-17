@@ -38,6 +38,14 @@ func (p *dropProgress) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func dropNameParts(name string, directory bool) (string, string) {
+	ext := filepath.Ext(name)
+	if directory || ext == name {
+		return name, ""
+	}
+	return strings.TrimSuffix(name, ext), ext
+}
+
 func distinctDropName(name string, directory bool, entries []any) (string, error) {
 	// The desktop may be sending to a case-insensitive or normalizing volume.
 	key := func(s string) string { return strings.ToLower(norm.NFC.String(s)) }
@@ -52,11 +60,7 @@ func distinctDropName(name string, directory bool, entries []any) (string, error
 	if !used[key(name)] {
 		return name, nil
 	}
-	ext := filepath.Ext(name)
-	if directory || ext == name {
-		ext = ""
-	}
-	base := strings.TrimSuffix(name, ext)
+	base, ext := dropNameParts(name, directory)
 	for i := 2; i <= len(used)+2; i++ {
 		suffix := fmt.Sprintf(" %d%s", i, ext)
 		for len(base) > 0 && len(base)+len(suffix) > 255 {
@@ -71,6 +75,42 @@ func distinctDropName(name string, directory bool, entries []any) (string, error
 		}
 	}
 	return "", os.ErrExist
+}
+
+// A large folder may not fit in a single list_dir reply. A numbered
+// alternative shares the original stem, except near the filename size
+// limit. Never rely on an incomplete listing to justify a write.
+func chooseDropName(name string, directory bool, lookup func(string) (M, error)) (string, error) {
+	stem, _ := dropNameParts(name, directory)
+	for {
+		// Query the smallest family of names that covers the requested
+		// file and its numbered variants, in both Mac normalization forms.
+		prefixes := []string{norm.NFC.String(stem)}
+		if decomposed := norm.NFD.String(stem); decomposed != prefixes[0] {
+			prefixes = append(prefixes, decomposed)
+		}
+		var matches []any
+		for _, prefix := range prefixes {
+			result, err := lookup(prefix)
+			if err != nil {
+				return "", err
+			}
+			if str(result, "status") != "ok" || flag(result, "truncated", false) {
+				return "", fmt.Errorf("could not check existing names beginning with %q", prefix)
+			}
+			matches = append(matches, list(result, "entries")...)
+		}
+		candidate, err := distinctDropName(name, directory, matches)
+		if err != nil || strings.HasPrefix(candidate, stem) {
+			return candidate, err
+		}
+		// A numbered suffix shortened the stem to fit in 255 bytes.
+		// Check again with the shared prefix before using that name.
+		for !strings.HasPrefix(candidate, stem) {
+			_, n := utf8.DecodeLastRuneInString(stem)
+			stem = stem[:len(stem)-n]
+		}
+	}
 }
 
 func dropFile(ctx context.Context, c *websocket.Conn, host, sid, bid, expectedDir string, paths []string, public bool, out io.Writer) error {
@@ -124,14 +164,9 @@ func dropFile(ctx context.Context, c *websocket.Conn, host, sid, bid, expectedDi
 		return fmt.Errorf("source changed before upload")
 	}
 	choose := func(base string) (string, error) {
-		result, err := call("list_dir", M{"path": dir, "files": true, "limit": 20000})
-		if err != nil {
-			return "", err
-		}
-		if str(result, "status") != "ok" || flag(result, "truncated", false) {
-			return "", fmt.Errorf("could not check existing names in %s", dir)
-		}
-		return distinctDropName(base, info.IsDir(), list(result, "entries"))
+		return chooseDropName(base, info.IsDir(), func(prefix string) (M, error) {
+			return call("list_dir", M{"path": dir, "prefix": prefix, "files": true, "limit": 20000})
+		})
 	}
 	name, err = choose(name)
 	if err != nil {
