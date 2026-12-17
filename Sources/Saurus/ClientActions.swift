@@ -103,3 +103,46 @@ enum ClientActions {
     return Int(min(1_000_000, max(-1_000_000, (pages * Double(rows)).rounded())))
   }
 }
+
+extension Workspace {
+  // Registration is stable for Lua and the shortcut editor. Availability
+  // depends on the live window and can change after a command was listed.
+  func commandAvailable(_ action: String, args: Object? = nil) -> Bool {
+    switch action {
+    case "client.navigate.forward", "client.navigate.back":
+      return !paneNavigation.choices(
+        forward: action == "client.navigate.forward", live: Set(navigationTargets.keys)
+      ).isEmpty
+    case "session.next", "session.previous":
+      return sidebarSessions(on: host).count > 1
+    case "session.collapse_others":
+      return sidebarHosts.contains { h in
+        h.connected && sidebarSessions(on: h).contains { h !== host || $0.id != host.session?.id }
+      }
+    case "client.tab.next", "client.tab.previous":
+      let tabs = tabOrder
+      return tabs.contains { $0.0 !== host || $0.1.id != tab?.id }
+    case "client.tab.goto":
+      guard let args, let index = ClientActions.integer(args, "index") else { return false }
+      return ClientActions.tabIndex(index, count: tabOrder.count) != nil
+    case "client.tab.move_to_previous_session", "client.tab.move_to_next_session":
+      return tab != nil && sidebarSessions(on: host).count > 1
+    case "client.tab.close_others", "client.tab.move.backward", "client.tab.move.forward",
+      "client.tab.move":
+      guard let session = host.session, tab != nil else { return false }
+      if args == nil, let range = tabSelection, range.matches(host) {
+        return session.tabs.count > range.ids.count
+      }
+      return session.tabs.count > 1
+    case "client.list.next", "client.list.previous":
+      return palette?.listMode != nil || palette?.pathPicker != nil || activityPopup != nil
+        || palette?.choices.isEmpty == false
+    case "client.notice.dismiss": return !notice.isEmpty
+    case "client.find.next", "client.find.previous": return findPanel != nil
+    case "client.mode.exit": return !modes.isEmpty
+    case "client.host.forward_port": return host !== local && host.connected
+    case "client.host.close_port_forward": return !PortForwards.shared.items.isEmpty
+    default: return true
+    }
+  }
+}

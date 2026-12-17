@@ -536,6 +536,11 @@ extension Workspace {
     guard ClientActions.accepts(action, args) else {
       return decline("bad_request", "Invalid or missing arguments for \(action).")
     }
+    func unavailable() {
+      let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
+      return decline("not_supported", "\"\(title)\" isn't available here right now.")
+    }
+    guard commandAvailable(action, args: args) else { return unavailable() }
     if action == "client.url.open" {
       let network = payload.object("requester").object("principal").text("transport") == "https"
       let generation = source.connectionGeneration
@@ -576,8 +581,7 @@ extension Workspace {
       ?? performSidebarToggle(action)
     {
       guard performed else {
-        let title = Self.offeredActions.first { $0.text("name") == action }?.text("title") ?? action
-        return decline("not_supported", "\"\(title)\" isn't available here right now.")
+        return unavailable()
       }
     } else if let setting = preferences.first(where: { $0.action == action }) {
       change(setting, args)
@@ -662,9 +666,10 @@ extension Workspace {
       }
       show("Session is unavailable on connected hosts.")
     case "session.next", "session.previous":
-      if let s, let i = h.sessions.firstIndex(where: { $0.id == s.id }) {
-        let next = h.sessions[
-          (i + (name == "session.next" ? 1 : -1) + h.sessions.count) % h.sessions.count]
+      let sessions = sidebarSessions(on: h)
+      if let s, let i = sessions.firstIndex(where: { $0.id == s.id }) {
+        let next = sessions[
+          (i + (name == "session.next" ? 1 : -1) + sessions.count) % sessions.count]
         if let t = next.tab { select(h, t) }
       }
     case "session.rename":

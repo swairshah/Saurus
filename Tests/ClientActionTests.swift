@@ -17,6 +17,7 @@ import Testing
       "requester": ["client_id": requester],
     ], host)
   }
+  ws.openCommands()
   let start = ws.paletteStep
   request("", from: local)
   local.rememberConnection(["client_id": "this-window"])
@@ -244,4 +245,43 @@ import Testing
   #expect(help("client.scroll.lines", "count").contains("rows"))
   #expect(help("client.setting.interface.tabs.count", "value").contains("numeric"))
   #expect(help("client.setting.interface.appearance.scheme", "value").contains("option"))
+}
+
+@Test @MainActor func contextualCommandsTrackTheCurrentWindow() throws {
+  let ws = activityFixture()
+  let local = ws.local
+  local.sessions = [pickerSession("work"), pickerSession("Quick Terminal")]
+  ws.refresh()
+  let disabled = [
+    "session.next", "session.previous", "session.collapse_others",
+    "client.tab.next", "client.tab.previous", "client.tab.move_to_next_session",
+    "client.tab.close_others", "client.tab.move.backward", "client.tab.move.forward",
+    "client.navigate.forward", "client.list.next", "client.mode.exit", "client.find.next",
+  ]
+  for action in disabled {
+    #expect(!ws.commandAvailable(action))
+  }
+  #expect(ws.commandAvailable("client.tab.goto", args: ["index": -1]))
+  #expect(!ws.commandAvailable("client.tab.goto", args: ["index": 2]))
+  ws.openCommands()
+  let commands = try #require(ws.palette).choices.map(\.id)
+  #expect(Set(commands).isDisjoint(with: disabled))
+  #expect(ws.commandAvailable("client.list.next"))
+  ws.dismiss()
+  local.sessions.append(pickerSession("build", count: 2))
+  ws.refresh()
+  #expect(ws.commandAvailable("session.next"))
+  #expect(ws.commandAvailable("client.tab.goto", args: ["index": 3]))
+  #expect(ws.commandAvailable("client.tab.previous"))
+  #expect(!ws.commandAvailable("client.tab.move.forward"))
+  ws.perform("session.next")
+  #expect(local.session?.id == "build")
+  #expect(ws.commandAvailable("client.tab.move.forward"))
+  #expect(ws.commandAvailable("client.tab.move.backward"))
+  ws.tabSelection = try #require(TabSelection(local, through: "build-1"))
+  #expect(!ws.commandAvailable("client.tab.move.backward"))
+  #expect(!ws.commandAvailable("client.tab.close_others"))
+  #expect(ws.commandAvailable("client.tab.move.backward", args: [:]))
+  ws.perform("session.previous")
+  #expect(local.session?.id == "work")
 }
