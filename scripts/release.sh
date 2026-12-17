@@ -89,7 +89,7 @@ if [[ -x "${REX_CLI:-/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Conte
   SAURUS_PORTABLE="$PWD/.build/portable-cli" python3 scripts/check_mouse_desktop.py
   python3 scripts/reverse.py
   python3 scripts/check_remote_latency.py
-  python3 scripts/check_cold_input.py --packaged
+  python3 scripts/check_cold_input.py --packaged --native
   python3 scripts/check_editor_replay.py
   python3 scripts/check_session_traffic.py
 fi

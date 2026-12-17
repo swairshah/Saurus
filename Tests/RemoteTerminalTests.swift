@@ -469,6 +469,69 @@ private struct RemoteTabsView: View {
   #expect(ws.notice.isEmpty)
 }
 
+// Returning to an already measured terminal sends a visibility change and
+// a separate activation. Type in the same event loop turn as the switch.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_RESUME_INPUT"] != nil))
+@MainActor func remoteResumeTyping() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let ws = Workspace(helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  let h = Host("resume", "Lab", try #require(env["SAURUS_RESUME_INPUT"]))
+  ws.hosts.append(h)
+  ws.updateAppearance()
+  let window = NSWindow(
+    contentRect: CGRect(x: 0, y: 0, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func waitFor(_ step: String, _ ready: () -> Bool) async throws {
+    for _ in 0..<1000 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    throw NSError(domain: "\(step) \(h.status) \(ws.notice)", code: 1)
+  }
+  ws.connect(h)
+  try await waitFor("two sessions") { h.connected && h.sessions.count == 2 }
+  let sessions = h.sessions.sorted { $0.label < $1.label }
+  var expected = ["ready>", "ready>"]
+  var views = [Surface]()
+  for turn in 0..<6 {
+    let i = turn % 2
+    let id = try #require(sessions[i].tab?.focused?.id)
+    let start = ContinuousClock.now
+    ws.perform("session.select", ["session_id": sessions[i].id], fromAPI: true)
+    let surface = try #require(h.surfaces[id])
+    #expect(ws.block?.id == id)
+    if turn < 2 {
+      views.append(surface)
+    } else {
+      try #require(surface === views[i])
+      let key = String(turn)
+      try #require(surface.state.paste(text: key))
+      expected[i] += key
+    }
+    try await waitFor("echo \(turn)") {
+      surface.state.attachedPlatformView?.window === window
+        && surface.session.readViewportText()?.contains(expected[i]) == true
+    }
+    if turn >= 2 {
+      print("Resumed terminal \(turn) to viewport echo \(start.duration(to: .now))")
+    }
+    #expect(surface.display.alternateScreen)
+    #expect(surface.session.readViewportText()?.trimmingCharacters(in: .whitespacesAndNewlines) == expected[i])
+    #expect(ws.notice.isEmpty)
+    try await Task.sleep(for: .milliseconds(300))
+  }
+}
+
 // Send physical press, repeat and release before a round trip to the
 // server. Exercise the real Ghostty view, including its input method.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_EARLY_INPUT"] != nil))

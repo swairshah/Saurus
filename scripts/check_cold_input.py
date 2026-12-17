@@ -1,9 +1,10 @@
-"""Type into a previously unopened Rex session over a simulated 120 ms round trip."""
+"""Type while opening and revisiting Rex sessions over a simulated 120 ms round trip."""
 import argparse
 from base64 import b64decode
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -11,7 +12,7 @@ import time
 from check_remote_latency import delayed
 from check_rex_desktop import desktop, wait_for
 from check_session_traffic import Meter, metered_profile
-from compare import endpoint, REX, SAURUS
+from compare import endpoint, REX, ROOT, SAURUS
 from reverse import bridge
 
 
@@ -21,6 +22,8 @@ RECORDER = r"""
 import os, sys, time, tty
 tty.setraw(0)
 with open(sys.argv[1], "ab", buffering=0) as log:
+    if sys.argv[2] == "alternate":
+        os.write(1, b"\x1b[?1049h\x1b[H")
     os.write(1, b"ready>")
     while True:
         key = os.read(0, 1)
@@ -32,11 +35,11 @@ with open(sys.argv[1], "ab", buffering=0) as log:
 """
 
 
-def job(lab, name, split=None):
+def job(lab, name, split=None, *, screen="primary"):
     args = ("split", "-b", split, "--split", "right") if split else ("new", name)
     path = lab.home / name
     result = json.loads(lab(*args, "--json", "--shell=none", "--",
-                            sys.executable, "-I", "-u", "-c", RECORDER, str(path)))
+                            sys.executable, "-I", "-u", "-c", RECORDER, str(path), screen))
     window = result if split else result["initial_windows"][0]
     wait_for("PTY did not start", path.exists)
     return result.get("session_id"), window["block_ids"][0], path
@@ -47,7 +50,7 @@ def check_log(path, expected, grid=None):
     assert "".join(row[3] for row in rows) == expected, rows
     if grid:
         assert all((int(row[1]), int(row[2])) == grid for row in rows), (rows, grid)
-    return float(rows[0][0])
+    return [float(row[0]) for row in rows]
 
 
 def trial(helper, *, split, hold):
@@ -104,7 +107,7 @@ def trial(helper, *, split, hold):
                 assert send.finish(key)["bytes_written"] == 1
             times = []
             for i, (bid, (path, text)) in enumerate(panes.items()):
-                first_key = check_log(path, text, (84+i, 30+i))
+                first_key = check_log(path, text, (84+i, 30+i))[0]
                 times.append(round(1000 * (first_key - start)))
                 assert b"ready>" in received[bid] and received[bid].count(text.encode()) == 1, received[bid][-100:]
                 assert owner(bid) == original
@@ -115,6 +118,77 @@ def trial(helper, *, split, hold):
                 assert owner(old) == original
             print(f"{Path(helper).name} {len(panes)} pane(s), held replies={hold}, "
                   f"first key per PTY {times} ms, all echoes at helper {echo} ms", flush=True)
+
+
+def resume(helper, *, hold):
+    """AppKit sends a second watch for keyboard focus after restoring a retained view."""
+    gate = threading.Event()
+    gate.set()
+    with endpoint(REX) as lab, delayed(lab, .120, reply_gate=gate) as address:
+        tabs = [job(lab, name, screen="alternate") for name in ("First", "Second")]
+        ids = [bid for _, bid, _ in tabs]
+        grid = dict(cols=87, rows=31, cell_width_px=9, cell_height_px=18)
+        with bridge([helper, "-S", address, "--autostart=false"], lab.env) as (send, until):
+            send("saurus.subscribe")
+            for i, (sid, bid, _) in enumerate(tabs):
+                send("saurus.watch", blocks=ids[:i+1], visible_blocks=[bid],
+                     prefetch_session_id=sid, interactive=bid, sizes={bid: grid})
+                until(lambda m: m["type"] == "replay" and m["block_id"] == bid)
+            send("saurus.state")
+            times = []
+            expected = ["", ""]
+            for i, char in enumerate("abcd"):
+                sid, bid, path = tabs[i % 2]
+                expected[i % 2] += char
+                text = expected[i % 2]
+                send("saurus.prepare_tab", block_id=bid)
+                watch = dict(blocks=ids, visible_blocks=[bid], prefetch_session_id=sid, notify_paused=True)
+                if hold:
+                    gate.clear()
+                try:
+                    start = time.monotonic()
+                    mount = send.start("saurus.watch", **watch)
+                    focus = send.start("saurus.watch", **watch, interactive=bid)
+                    key = send.start("block.method", method="write", block_id=bid, args={"data": char})
+                    if hold:
+                        wait_for("key blocked on reactivation", lambda: path.read_bytes().count(b"\n") >= len(text),
+                                 seconds=2)
+                finally:
+                    gate.set()
+                # A late echo can follow the cursor restore at the end of
+                # the snapshot. Only the first row belongs to the prompt.
+                output = b""
+                while len(output) < len(text):
+                    msg = until(lambda m: m["type"] in ("replay", "output") and m["block_id"] == bid)
+                    data = b64decode(msg["data"])
+                    if msg["type"] == "replay":
+                        assert b"ready>" in data
+                        data = data.split(b"ready>", 1)[1].split(b"\r", 1)[0].split(b"\x1b", 1)[0]
+                    output += data
+                echo = time.monotonic()
+                assert output == text.encode(), output
+                assert send.finish(key)["bytes_written"] == 1
+                send.finish(mount)
+                send.finish(focus)
+                received = check_log(path, text, (87, 31))[-1]
+                times.append(tuple(round(1000 * (t - start)) for t in (received, echo)))
+            print(f"{Path(helper).name} resumed alternate screen, held replies={hold}, "
+                  f"(key at PTY, echo at helper) ms {times}", flush=True)
+
+
+def native(helper):
+    with endpoint(REX) as lab, delayed(lab, .120) as address:
+        tabs = [job(lab, name, screen="alternate") for name in ("First", "Second")]
+        env = dict(lab.env, SAURUS_RESUME_INPUT=address, SAURUS_TEST_HELPER=str(Path(helper).resolve()))
+        proc = subprocess.run(["swift", "test", "--skip-build", "--filter", "remoteResumeTyping"],
+                              cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=45)
+        assert proc.returncode == 0 and "remoteResumeTyping() passed" in proc.stdout, proc.stdout[-1800:]
+        for (_, _, path), expected in zip(tabs, ("24", "35")):
+            check_log(path, expected)
+        for line in proc.stdout.splitlines():
+            if line.startswith("Resumed terminal "):
+                print(Path(helper).name, line, flush=True)
 
 
 def packaged(reference):
@@ -159,14 +233,24 @@ def packaged(reference):
             wait_for("key missing on new tab", lambda: path.read_bytes())
             wait_for("grid unclaimed", lambda: size(bid).get("owner"))
             time.sleep(.5)
+        # Return to each session with an activation immediately followed by
+        # an addressed input. The app must never type into the previous pane.
+        returns = []
+        for key, (sid, _, path) in zip("efgh", sessions):
+            action("session.select", session_id=sid)
+            returns.append(time.monotonic())
+            action("pane.send_key", key=key)
+            wait_for("key missing on return", lambda: path.read_bytes().count(b"\n") >= 2)
+            time.sleep(.5)
         assert not initial[2].read_bytes()
         times = []
-        for key, start, (_, bid, path) in zip("abcd", starts, sessions):
+        for first, second, start, back, (_, bid, path) in zip("abcd", "efgh", starts, returns, sessions):
             final = size(bid)
             grid = None if reference else (final["columns"], final["rows"])
-            first_key = check_log(path, key, grid)
-            times.append(round(1000 * (first_key - start)))
-        print("Rex received each key once." if reference else f"Saurus scripted key to PTY {times} ms")
+            a, b = check_log(path, first + second, grid)
+            times.append((round(1000 * (a - start)), round(1000 * (b - back))))
+        print("Rex received each key once." if reference else
+              f"Saurus scripted key to PTY (first visit, return) ms {times}")
 
 
 if __name__ == "__main__":
@@ -174,6 +258,7 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", help="alternate timing runs with an older Saurus helper")
     parser.add_argument("--packaged", action="store_true", help="also run an isolated Saurus.app")
     parser.add_argument("--reference", action="store_true", help="also check delivery with an isolated Rex.app")
+    parser.add_argument("--native", action="store_true", help="also read the rendered Ghostty view after swift test")
     args = parser.parse_args()
     for split in (False, True):
         trial(SAURUS, split=split, hold=True)
@@ -181,7 +266,15 @@ if __name__ == "__main__":
             for _ in range(3):
                 for helper in (args.baseline, SAURUS):
                     trial(helper, split=split, hold=False)
+    resume(SAURUS, hold=True)
+    if args.baseline:
+        for helper in (args.baseline, SAURUS):
+            resume(helper, hold=False)
     if args.packaged:
         packaged(False)
     if args.reference:
         packaged(True)
+    if args.native:
+        if args.baseline:
+            native(args.baseline)
+        native(SAURUS)
