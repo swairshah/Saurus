@@ -412,7 +412,9 @@ struct Pane: View {
           ws.perform("pane.close", ["block_id": block.id])
         }
           .disabled(ws.tab?.blocks.count == 1)
-      }.opacity(hover ? 1 : 0.89)
+      }.opacity(hover ? 1 : focused ? 0.58 : 0)
+        .allowsHitTesting(focused || hover)
+        .accessibilityHidden(!focused && !hover)
       if topTrailing && ws.usesPaneTitleBar && ws.sidebarOnRight && !ws.sidebar {
         IconButton("sidebar.right", ws.shortcutHelp("Show Sidebar", "client.sidebar.toggle")) {
           ws.showSidebar(true)

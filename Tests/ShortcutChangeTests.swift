@@ -78,7 +78,10 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   ws.shortcutOverrides = [:]
   ws.shortcutEdits = []
   let split = "pane.split.right"
+  #expect(ws.shortcutHelp("Split Right", split) == "Split Right (⌘D)")
+  #expect(ws.shortcutHelp("Split Down", "pane.split.down") == "Split Down (⇧⌘D)")
   #expect(ws.changeShortcut(split, from: "cmd+d", to: nil) == nil)
+  #expect(ws.shortcutHelp("Split Right", split) == "Split Right (⇧⌘→)")
   #expect(ws.shortcuts.keys(for: split) == ["shift+cmd+right"])
   #expect(ws.shortcuts.overlayAction("cmd+d", physical: "") == nil)
   #expect(ws.recordedShortcuts.problem("cmd+d", for: "client.tab.new") == nil)
@@ -88,6 +91,7 @@ private func actionMap(_ id: String = "rexstack_files", number: Int = 1) -> Obje
   let alias = try #require(ws.shortcutEdits.first)
   ws.resetShortcut(split, only: alias)
   #expect(ws.shortcuts.keys(for: split) == ["ctrl+cmd+l", "cmd+d"])
+  #expect(ws.shortcutHelp("Split Right", split) == "Split Right (⌃⌘L)")
   #expect(ws.changeShortcut("client.find.previous", from: "shift+cmd+g", to: nil) == nil)
   var menu = MenuSnapshot(ws)
   #expect(menu.shortcut("pane.go_to_directory") != nil)

@@ -396,7 +396,15 @@ extension Workspace {
   }
 
   func shortcutHelp(_ title: String, _ action: String) -> String {
-    guard let key = shortcuts.shortcuts[action]?.nonempty else { return title }
+    let available = shortcuts
+    guard var key = available.shortcuts[action]?.nonempty else { return title }
+    // The split buttons advertise the short alias when both defaults
+    // are available. A recorded shortcut or a Lua removal takes precedence.
+    if action == "pane.split.right" && key == "shift+cmd+right" && available.keys(for: action).contains("cmd+d") {
+      key = "cmd+d"
+    } else if action == "pane.split.down" && key == "shift+cmd+down" && available.keys(for: action).contains("shift+cmd+d") {
+      key = "shift+cmd+d"
+    }
     return title + " (" + pretty(key) + ")"
   }
 
