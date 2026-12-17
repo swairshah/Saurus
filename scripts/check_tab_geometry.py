@@ -97,6 +97,21 @@ def measure(reference):
             result["close-y"] = span(image, x=23, start=8, end=35)
             result["single"] = span(image, y=23, start=130, end=990)
 
+            density = "client.setting.interface.panes.density"
+            action(density, "value=compact")
+            image = snapshot()
+            result["compact-close-x"] = span(image, y=20, start=8, end=35)
+            result["compact-close-y"] = span(image, x=20, start=8, end=35)
+            result["compact-tab-x"] = span(image, y=20, start=124, end=990)
+            result["compact-tab-y"] = span(image, x=192, start=0, end=41)
+            action(layout, "value=left")
+            image = snapshot()
+            result["compact-sidebar-close"] = span(image, x=19, start=7, end=34)
+            result["compact-sidebar-row"] = span(image, x=185, start=59, end=113)
+            action(layout, "value=above")
+            action(density, "value=comfortable")
+            snapshot()
+
             for i in range(2, 15):
                 lab("window", "new", f"T{i}", "-s", sid, "--shell=none", "--", "/bin/cat")
                 if i not in (3, 4, 13, 14):

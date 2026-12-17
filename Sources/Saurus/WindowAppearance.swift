@@ -80,7 +80,7 @@ extension Workspace {
     } else {
       // One continuous surface behind both sidebar edges, the rounded
       // pane corners and the gaps between splits, even during a swipe.
-      (isQuick ? chrome : tabStrip).ignoresSafeArea()
+      (isQuick ? chrome : compactPanes ? background : tabStrip).ignoresSafeArea()
     }
   }
 

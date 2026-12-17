@@ -131,7 +131,7 @@ import Testing
       try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("bar-" + stage + ".png"))
     }
   }
-  WorkspaceChrome.configure(window, quick: false, compact: true)
+  WorkspaceChrome.configure(window, quick: false, compactCenter: WorkspaceChrome.tabCenter)
   // A late AppKit layout can move the buttons without posting a resize.
   // Reproduce the cold-launch offset before any user interaction.
   for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
@@ -156,7 +156,7 @@ import Testing
       #expect(root.hitTest(NSPoint(x: rect.midX, y: y)) === button)
     }
   }
-  WorkspaceChrome.configure(window, quick: false, compact: false)
+  WorkspaceChrome.configure(window, quick: false, compactCenter: nil)
   let close = try #require(window.standardWindowButton(.closeButton))
   let restored = close.convert(close.bounds, to: nil)
   #expect(abs(restored.midY - (window.frame.height - WorkspaceChrome.centerY)) <= 1)
@@ -178,6 +178,21 @@ private struct WindowChromeFixture: View {
         .padding(.leading, ws.sidebar ? 0 : 8).padding([.top, .bottom, .trailing], 8)
     }.background { ws.workspaceBackdrop }.background(WindowRef(ws: ws)).ignoresSafeArea(.container, edges: .top)
   }
+}
+
+@Test @MainActor func compactWindowControlPlacement() {
+  let ws = Workspace()
+  ws.prefs = ["interface.panes.density": "compact"]
+  ws.horizontal = true
+  #expect(ws.compactButtonCenter == 20)
+  #expect(ws.toolbarHeight == 40 && ws.tabHeight == 28)
+  ws.horizontal = false
+  #expect(ws.compactButtonCenter == 19 && ws.sidebarHeaderHeight == 33)
+  ws.prefs["interface.panes.density"] = "comfortable"
+  #expect(ws.compactButtonCenter == nil && ws.sidebarHeaderHeight == 44)
+  ws.horizontal = true
+  #expect(ws.compactButtonCenter == 23)
+  #expect(ws.toolbarHeight == 46 && ws.tabHeight == 30)
 }
 
 @Test func toolbarLayoutRestoresSavedAndLegacyChoices() throws {

@@ -121,13 +121,15 @@ enum WorkspaceChrome {
   static let centerY: CGFloat = 26
   static let tabCenter: CGFloat = 23
   static let toggleX: CGFloat = 107
+  static let compactTabCenter: CGFloat = 20
+  static let compactSidebarCenter: CGFloat = 19
   static let toolbarID = NSToolbar.Identifier("Saurus.Workspace")
 
-  @MainActor static func configure(_ window: NSWindow, quick: Bool, compact: Bool) {
+  @MainActor static func configure(_ window: NSWindow, quick: Bool, compactCenter: CGFloat?) {
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false
-    window.toolbarStyle = compact ? .unifiedCompact : .unified
+    window.toolbarStyle = compactCenter == nil ? .unified : .unifiedCompact
     window.tabbingMode = .disallowed
     guard !quick else { return }
     window.titlebarSeparatorStyle = .none
@@ -138,18 +140,17 @@ enum WorkspaceChrome {
       toolbar.allowsUserCustomization = false
       window.toolbar = toolbar
     }
-    alignTabControls(in: window)
+    if let compactCenter { alignTabControls(in: window, center: compactCenter) }
   }
 
-  // The compact AppKit toolbar has smaller insets than the 46 pt tab
-  // strip. Move the native buttons together, keeping their system spacing.
-  @MainActor static func alignTabControls(in window: NSWindow) {
+  // Move the native buttons together, keeping their system spacing.
+  @MainActor static func alignTabControls(in window: NSWindow, center: CGFloat) {
     guard window.toolbarStyle == .unifiedCompact, window.toolbar?.identifier == toolbarID,
       !window.styleMask.contains(.fullScreen), let close = window.standardWindowButton(.closeButton)
     else { return }
     let box = close.convert(close.bounds, to: nil)
-    let dx = tabCenter - box.midX
-    let dy = window.frame.height - tabCenter - box.midY
+    let dx = center - box.midX
+    let dy = window.frame.height - center - box.midY
     guard abs(dx) > 0.25 || abs(dy) > 0.25 else { return }
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
       guard let button = window.standardWindowButton(kind), let parent = button.superview else { continue }
@@ -157,6 +158,19 @@ enum WorkspaceChrome {
       button.setFrameOrigin(parent.convert(rect, from: nil).origin)
     }
   }
+}
+
+extension Workspace {
+  var compactButtonCenter: CGFloat? {
+    let tabsAbove = horizontal && !bottomToolbar
+    if compactPanes {
+      return tabsAbove ? WorkspaceChrome.compactTabCenter : WorkspaceChrome.compactSidebarCenter
+    }
+    return tabsAbove ? WorkspaceChrome.tabCenter : nil
+  }
+  var toolbarHeight: CGFloat { bottomToolbar ? 44 : 2 * (compactButtonCenter ?? WorkspaceChrome.centerY) }
+  var sidebarHeaderHeight: CGFloat { compactPanes ? 33 : SidebarGrid.top }
+  var tabHeight: CGFloat { compactPanes ? 28 : 30 }
 }
 
 struct WindowRef: NSViewRepresentable {
@@ -182,8 +196,9 @@ struct WindowRef: NSViewRepresentable {
       }
       attach()
     }
+    private var center: CGFloat { workspace?.compactButtonCenter ?? WorkspaceChrome.tabCenter }
     @objc private func realign(_ notification: Notification) {
-      if let window { WorkspaceChrome.alignTabControls(in: window) }
+      if let window { WorkspaceChrome.alignTabControls(in: window, center: center) }
     }
     // AppKit can restore the compact toolbar insets after the first layout
     // without resizing the window. Wait until all three buttons have moved.
@@ -194,7 +209,7 @@ struct WindowRef: NSViewRepresentable {
         guard let self else { return }
         defer { self.pendingAlignment = false }
         guard let window, window === self.window else { return }
-        WorkspaceChrome.alignTabControls(in: window)
+        WorkspaceChrome.alignTabControls(in: window, center: self.center)
       }
     }
     override func viewDidChangeEffectiveAppearance() {
@@ -213,7 +228,7 @@ struct WindowRef: NSViewRepresentable {
         guard let w, let ws, ws.window === w else { return }
         ws.applyAppearanceMode()
         ws.applyWindowOpacity()
-        WorkspaceChrome.configure(w, quick: ws.isQuick, compact: ws.horizontal && !ws.bottomToolbar)
+        WorkspaceChrome.configure(w, quick: ws.isQuick, compactCenter: ws.compactButtonCenter)
         ws.updateTitle()
       }
     }
@@ -246,6 +261,7 @@ struct RootView: View {
   }
   var body: some View {
     let menus = MenuSnapshot(ws)
+    let inset: CGFloat = ws.compactPanes ? 0 : 8
     ZStack {
       ws.workspaceBackdrop
       HStack(spacing: 0) {
@@ -257,6 +273,13 @@ struct RootView: View {
           if ws.host.connected {
             if let tab = ws.tab {
               LayoutView(ws: ws, tab: tab)
+                // In compact mode the outer stroke falls beyond the window.
+                .padding(ws.compactPanes ? -1 : 0)
+                .overlay(alignment: .top) {
+                  if ws.compactPanes && topBar && !ws.bottomToolbar {
+                    ws.ink.opacity(0.09).frame(height: 1).allowsHitTesting(false)
+                  }
+                }
             } else if ws.host.openingGuide {
               ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -273,10 +296,10 @@ struct RootView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
           }
           if topBar && ws.bottomToolbar { TopBar(ws: ws) }
-        }.padding(.leading, ws.sidebarOnRight ? 8 : max(0, 8 - ws.sidebarExtent)).padding(
-          .trailing, ws.sidebarOnRight ? max(0, 8 - ws.sidebarExtent) : 8
-        ).padding(.bottom, topBar && ws.bottomToolbar ? 0 : 8).padding(
-          .top, topBar && !ws.bottomToolbar ? 0 : ws.bottomToolbar ? 34 : 8
+        }.padding(.leading, ws.sidebarOnRight ? inset : max(0, inset - ws.sidebarExtent)).padding(
+          .trailing, ws.sidebarOnRight ? max(0, inset - ws.sidebarExtent) : inset
+        ).padding(.bottom, topBar && ws.bottomToolbar ? 0 : inset).padding(
+          .top, topBar && !ws.bottomToolbar ? 0 : ws.bottomToolbar ? 34 : inset
         )
         .overlay(alignment: ws.bottomToolbar ? .bottom : .top) {
           if !ws.isQuick && !topBar
@@ -322,10 +345,10 @@ struct RootView: View {
     .ignoresSafeArea(.container, edges: .top)
     .focusedSceneValue(\.currentWorkspace, ws)
     .focusedSceneValue(\.saurusMenus, menus)
-    .onChange(of: ws.horizontal && !ws.bottomToolbar) { _, compact in
+    .onChange(of: ws.compactButtonCenter) { _, center in
       guard !ws.isQuick, let window = ws.window else { return }
-      window.toolbarStyle = compact ? .unifiedCompact : .unified
-      WorkspaceChrome.alignTabControls(in: window)
+      window.toolbarStyle = center == nil ? .unified : .unifiedCompact
+      if let center { WorkspaceChrome.alignTabControls(in: window, center: center) }
     }
     .onChange(of: menus) { _, new in MenuContext.shared.update(new, from: ws) }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
@@ -428,7 +451,7 @@ struct HorizontalTabs: View {
           }
       }
       .mask(Rectangle().padding(.vertical, -8))
-    }.frame(height: 30)
+    }.frame(height: ws.tabHeight)
   }
 }
 struct TopBar: View {
@@ -471,8 +494,8 @@ struct TopBar: View {
           .background(ListCardAnchor(card: ws.toolbarPaletteButton).allowsHitTesting(false))
       }
     }.padding(.trailing, ws.horizontal ? 3 : 0)
-    .frame(height: ws.bottomToolbar ? 44 : 2 * (ws.horizontal ? WorkspaceChrome.tabCenter : WorkspaceChrome.centerY)).background(
-      WindowDragArea())
+    .frame(height: ws.toolbarHeight)
+    .background(WindowDragArea())
   }
 }
 struct WindowDragArea: NSViewRepresentable {
@@ -499,7 +522,7 @@ extension Workspace {
     else { return false }
     let p = event.locationInWindow
     let y = window.frame.height - p.y
-    guard y >= 0 && y < SidebarGrid.top else { return false }
+    guard y >= 0 && y < (horizontal ? toolbarHeight : sidebarHeaderHeight) else { return false }
     if event.clickCount == 1, sidebar, let more = window.contentView?.superview?.hitTest(p) as? SidebarMoreButton,
       more.workspace === self, more.isEnabled
     {

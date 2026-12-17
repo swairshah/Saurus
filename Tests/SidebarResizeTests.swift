@@ -151,7 +151,7 @@ extension WorkspaceInteractionTests {
     let view = NSHostingView(rootView: DividerFixture(ws: ws, save: { _ in })
       .ignoresSafeArea(.container, edges: .top))
     win.contentView = view
-    WorkspaceChrome.configure(win, quick: false, compact: false)
+    WorkspaceChrome.configure(win, quick: false, compactCenter: nil)
     ws.window = win
     ws.installEventMonitor()
     win.orderBack(nil)

@@ -89,6 +89,17 @@ def measure(reference, server):
             assert samples["split"] == samples["horizontal"]
             assert samples["collapsed"] != samples["right"]
             assert samples["left"] == samples["right"] == samples["reopened"] == samples["restored"]
+            density = "client.setting.interface.panes.density"
+            record("compact split left", "left", density, "value=compact")
+            record("compact split above", "above", layout, "value=above")
+            panes = [pane]
+            select(single)
+            record("compact", "above")
+            record("compact right", "right", layout, "value=right")
+            record("compact left", "left", layout, "value=left")
+            record("restore margins", "left", density, "value=comfortable")
+            assert samples["compact left"] == samples["compact right"]
+            assert samples["restore margins"] == samples["cycle left"]
             print(label, samples, flush=True)
     return samples
 

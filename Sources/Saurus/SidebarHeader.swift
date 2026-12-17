@@ -205,10 +205,10 @@ struct SidebarHeader: View {
           }.frame(width: layout.trailingWidth, alignment: .leading)
         }
       }
-      .padding(.top, 2 * WorkspaceChrome.centerY - SidebarGrid.top)
-      .frame(width: geometry.size.width, height: SidebarGrid.top)
+      .padding(.top, 2 * (ws.compactButtonCenter ?? WorkspaceChrome.centerY) - ws.sidebarHeaderHeight)
+      .frame(width: geometry.size.width, height: ws.sidebarHeaderHeight)
     }
-    .frame(height: SidebarGrid.top)
+    .frame(height: ws.sidebarHeaderHeight)
     .background(WindowDragArea())
   }
 }

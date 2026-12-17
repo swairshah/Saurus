@@ -345,7 +345,7 @@ struct TabRow: View {
         Status(block: trailing)
       }
     }
-    .padding(.horizontal, 10).frame(height: grid.row)
+    .padding(.horizontal, 10).frame(height: horizontalBar ? ws.tabHeight : grid.row)
     .background {
       if selected || lifted {
         Capsule().fill(ws.selectedTab)

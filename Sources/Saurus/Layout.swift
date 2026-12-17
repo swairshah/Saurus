@@ -172,6 +172,7 @@ struct Pane: View {
   @State var paneSize = CGSize.zero
   @State var metrics: TerminalGridMetrics?
   @Environment(\.displayScale) var displayScale
+  var cornerRadius: CGFloat { ws.compactPanes && !layer.floating ? 0 : 10 }
   var paddingBackground: Color {
     programColor ?? ws.background
   }
@@ -298,10 +299,10 @@ struct Pane: View {
           .padding(.top, ws.compactPanes ? 2 : 5).padding(.trailing, 7)
       }
     }
-    .clipShape(RoundedRectangle(cornerRadius: 10))
-    .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: 10) } }
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+    .overlay { if ws.customBackdrop?.highlights == true { EdgeHighlight(radius: cornerRadius) } }
     .overlay(
-      RoundedRectangle(cornerRadius: 10).strokeBorder(
+      RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(
         focused && ws.enabled("interface.active_panes.active_border")
           ? ws.borderColor.opacity(ws.metric("interface.active_panes.active_border_opacity") / 100)
           : ws.ink.opacity(focused ? 0.19 : 0.075), lineWidth: 0.85
@@ -419,8 +420,7 @@ struct Pane: View {
     .foregroundStyle(ws.ink).padding(.horizontal, 7)
     .padding(.leading, topLeading && ws.usesPaneTitleBar && ws.sidebarOnRight ? 80 : 0)
     .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
-    .frame(height: ws.compactPanes ? 28 : 36)
-    .padding(.top, topLeading && ws.usesPaneTitleBar && ws.compactPanes ? 6 : 0)
+    .frame(height: 36)
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }
     .onTapGesture(count: 2) { ws.perform("pane.zoom", ["block_id": block.id]) }
