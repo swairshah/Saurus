@@ -150,14 +150,22 @@ def measured(server, reference):
                      lambda: not owner(first) and not owner(second))
 
 
-def dropped_display():
+def dropped_display(*, lose_frame=False, retire=False):
     """Interrupt just one pane, holding the replacement while both PTYs receive keys."""
     meter = Meter()
     opened = []
     gate = threading.Event()
+    initial = threading.Event()
+    initial.set()
     gate.set()
+
+    def gate_for_connection():
+        if not gate.is_set():
+            return gate
+        return initial if lose_frame else None
+
     with endpoint(REX) as lab, delayed(
-        lab, .04, meter=meter, connections=opened, reply_gate=lambda: None if gate.is_set() else gate
+        lab, .04, meter=meter, connections=opened, reply_gate=gate_for_connection
     ) as address:
         command = ["--shell=none", "--", "/bin/sh", "-c", "stty raw -echo; printf 'ready>'; exec /bin/cat"]
         info = json.loads(lab("new", "Loss", "--json", *command))
@@ -184,24 +192,47 @@ def dropped_display():
             before = len(opened)
             gate.clear()
             try:
+                if lose_frame:
+                    # The server sent a byte the client never saw. A suffix
+                    # would leave a hole, so demand a fresh snapshot.
+                    initial.clear()
+                    baseline = meter.data()[1]
+                    lab("send", "-b", first, "!")
+                    wait_for("held server output", lambda: meter.data()[1] > baseline)
                 original.shutdown(socket.SHUT_RDWR)
+                initial.set()
                 wait_for("lost display socket", lambda: original not in meter.data()[0])
                 write(second, "x")
                 assert read(second, "output") == b"x"
                 wait_for("replacement display socket", lambda: len(meter.data()[0]) == 2)
+                if retire:
+                    # A tab switch while the upgrade waits must cancel the dial.
+                    send("saurus.watch", blocks=[second])
+                    wait_for("cancelled upgrade", lambda: meter.data()[0] == {sibling}, seconds=2)
+                    write(second, "z")
+                    assert read(second, "output") == b"z"
+                    assert not json.loads(lab("block", "call", "size", "-b", first))["owner"]
+                    print("Retiring the dropped display cancelled its pending upgrade and released its grid.")
+                    return
                 write(first, "y")
-                wait_for("input during reconnect", lambda: "ready>y" in lab("capture", "-b", first, "--trim"))
+                expected = "ready>!y" if lose_frame else "ready>y"
+                wait_for("input during reconnect", lambda: expected in lab("capture", "-b", first, "--trim"))
                 write(second, "z")
                 assert read(second, "output") == b"z"
             finally:
+                initial.set()
                 gate.set()
-            assert read(first, "replay").count(b"ready>y") == 1
+            if lose_frame:
+                assert read(first, "replay").count(expected.encode()) == 1
+            else:
+                assert read(first, "output") == b"y"
             write(first, "!")
             assert read(first, "output") == b"!"
-            assert sibling in meter.data()[0] and len(opened) == before + 1
+            assert sibling in meter.data()[0] and len(opened) == before + 1 + int(lose_frame)
             assert owner and all(json.loads(lab("block", "call", "size", "-b", bid))["owner"] == owner
                                  for bid in (first, second))
-            print("One dropped Rex display reconnected without interrupting either pane's input or ownership.")
+            recovery = "a snapshot" if lose_frame else "only missing output"
+            print(f"Recovered one Rex display with {recovery}. Both panes kept input and size ownership.")
 
 
 def parked_input():
@@ -316,5 +347,7 @@ if __name__ == "__main__":
     for executable in (REX, SAURUS):
         measured(executable, False)
     dropped_display()
+    dropped_display(lose_frame=True)
+    dropped_display(retire=True)
     parked_input()
     completed_history()

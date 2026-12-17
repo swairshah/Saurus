@@ -21,7 +21,7 @@ func (d *publicDesktop) restoreStreams() error {
 		}
 		if stream := d.streams[bid]; stream != nil {
 			delete(d.streams, bid)
-			stream.c.Close()
+			stream.close()
 		}
 		if !d.watched[bid] || flag(d.details[bid], "exited", false) {
 			continue

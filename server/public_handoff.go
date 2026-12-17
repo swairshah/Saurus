@@ -116,7 +116,7 @@ func (h *gridHandoff) replace(r *publicClient) {
 	// Retire the old reader before requesting a new ticket. Its queued
 	// frames and close event must never reach the replacement snapshot.
 	close(h.retiring)
-	h.old.c.Close()
+	h.old.close()
 	if err := r.openGroup([]*terminalOpen{o}); err != nil {
 		o.err = err
 	}

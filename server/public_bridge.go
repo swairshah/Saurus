@@ -975,14 +975,14 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 	for bid, s := range d.streams {
 		if !desired[bid] {
 			delete(d.streams, bid)
-			s.c.Close()
+			s.close()
 			changes.add("session.disown_block", M{"session_id": s.sid, "block_ids": []string{bid}})
 		} else if pane, hidden := background[bid]; hidden && d.background[bid].session != pane.session {
 			// Switching sessions retires every terminal data channel from
 			// the previous session. The control connection keeps ownership
 			// and delivers activity, including the completion chime.
 			delete(d.streams, bid)
-			s.c.Close()
+			s.close()
 			pane.paused = true
 			background[bid] = pane
 		}
@@ -1035,7 +1035,7 @@ func (d *publicDesktop) watch(p M) (*gridHandoff, *mountBatch, error) {
 						if err != nil {
 							preview.close()
 							if stream := <-opening; stream != nil {
-								stream.c.Close()
+								stream.close()
 							}
 							return nil, nil, err
 						}
@@ -1179,7 +1179,7 @@ func (m *mountBatch) restoringSession(bid string) string {
 func (m *mountBatch) discard() {
 	for _, o := range m.restoring {
 		if o.stream != nil {
-			o.stream.c.Close()
+			o.stream.close()
 		}
 	}
 }
@@ -1189,7 +1189,7 @@ func (d *publicDesktop) finishMounts(promoted []*terminalOpen) error {
 	for _, o := range promoted {
 		if o.grid.err != nil || o.claim.err != nil {
 			delete(d.streams, o.bid)
-			o.stream.c.Close()
+			o.stream.close()
 			d.release(o.sid, o.bid)
 			if firstErr == nil {
 				firstErr = errors.Join(o.grid.err, o.claim.err)
@@ -1278,7 +1278,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			p.close()
 		}
 		for _, s := range d.streams {
-			s.c.Close()
+			s.close()
 		}
 	}()
 	enc := json.NewEncoder(output)
@@ -1397,7 +1397,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 				mounting.discard()
 			}
 			if handoff != nil && handoff.next.stream != nil {
-				handoff.next.stream.c.Close()
+				handoff.next.stream.close()
 			}
 		}
 	}()
@@ -1539,7 +1539,7 @@ func publicBridge(c *websocket.Conn, host string, input io.Reader, output io.Wri
 			if !chunk.replay && (handoff == nil || handoff.old != chunk.source) {
 				if paused, first := d.background.pause(chunk.id, len(chunk.data)); paused {
 					delete(d.streams, chunk.id)
-					chunk.source.c.Close()
+					chunk.source.close()
 					// Control and data travel on different sockets. A completion
 					// can precede the last burst. A pending refresh will reconcile
 					// the preview set itself once its metadata is available.
@@ -1826,7 +1826,7 @@ func (r *publicClient) attachTTY(p M) error {
 	if e != nil {
 		return e
 	}
-	defer stream.c.Close()
+	defer stream.close()
 	old, e := term.MakeRaw(0)
 	if e != nil {
 		return e

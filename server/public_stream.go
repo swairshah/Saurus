@@ -104,8 +104,16 @@ func (f *metadataFilter) feed(data []byte, emit func([]byte, bool) error) error 
 }
 
 type terminalStream struct {
-	sid            string
+	sid string
+	// Only the reader replaces the socket. Retirement can race a new
+	// handshake when another tab becomes active or a pane closes.
+	mu             sync.Mutex
 	c              *websocket.Conn
+	closed         bool
+	cancelDial     context.CancelFunc
+	endpoint       string
+	resumeKey      [16]byte
+	nonce          uint64
 	filter         metadataFilter
 	size           terminalSizeRequest
 	clientID       string
@@ -261,7 +269,7 @@ func (r *publicClient) mountLaunch(o *terminalOpen, pending *pendingBatch, greet
 	o.dial.cancel()
 	if err != nil || o.err != nil {
 		if stream != nil {
-			stream.c.Close()
+			stream.close()
 		}
 		return err
 	}
@@ -315,7 +323,12 @@ func (r *publicClient) greetTerminal(sid string, dial *terminalDial, ticket stri
 		return nil, fmt.Errorf("invalid terminal greeting")
 	}
 	nonce := binary.LittleEndian.Uint64(welcome[24:])
-	return &terminalStream{sid: sid, c: c, filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}, nil
+	s := &terminalStream{sid: sid, c: c, endpoint: r.endpoint, nonce: nonce,
+		filter: metadataFilter{prefix: []byte(fmt.Sprintf("\x1b_rex1;%d;", nonce))}}
+	if binary.LittleEndian.Uint32(welcome[20:]) > 0 {
+		copy(s.resumeKey[:], welcome[1:17])
+	}
+	return s, nil
 }
 func (r *publicClient) openTerminal(sid, bid string) (*terminalStream, error) {
 	o := &terminalOpen{sid: sid, bid: bid}
@@ -364,15 +377,27 @@ func (s *terminalStream) read(emit func(bool, []byte) error) error {
 // A terminal has one reader for its entire lifetime, even if it becomes
 // visible between two fragments of a server marker or character.
 func (s *terminalStream) readTerminal(limit int, start func([]byte) error, feed func([]byte, bool) error) error {
-	defer s.c.Close()
+	defer s.close()
 	snapshot := new(snapshotFrame)
+	var offset uint64
+	var resumed bool
 	for {
 		kind, data, e := s.c.ReadMessage()
 		if e != nil {
+			// Keep the parser, partial metadata, replay cache and grid alive.
+			// If no data arrives after resume, fall back to a new snapshot.
+			if snapshot == nil && !resumed && displayInterrupted(e) && s.resume(offset) {
+				resumed = true
+				continue
+			}
 			return e
 		}
 		if kind != websocket.BinaryMessage {
 			return fmt.Errorf("expected binary terminal message")
+		}
+		if len(data) > 0 {
+			resumed = false
+			offset += uint64(len(data))
 		}
 		if snapshot != nil {
 			if len(data) > limit-len(snapshot.bytes) {

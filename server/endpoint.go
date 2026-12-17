@@ -97,26 +97,12 @@ func websocketURL(endpoint, channel string) string {
 	return "ws" + strings.TrimPrefix(endpoint, "http") + "/api/" + channel
 }
 
-// DialContext does not interrupt a blocked upgrade read on an already
-// connected socket. Cancel that read too, until ownership is transferred.
 func upgradeControl(ctx context.Context, endpoint string, dialer websocket.Dialer) (*websocket.Conn, error) {
 	dialer.Subprotocols = []string{controlProtocol}
-	dial := dialer.NetDialContext
-	if dial == nil {
-		dial = endpointDialer(endpoint)
+	if dialer.NetDialContext == nil {
+		dialer.NetDialContext = endpointDialer(endpoint)
 	}
-	var stop func() bool
-	dialer.NetDialContext = func(connectCtx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := dial(connectCtx, network, addr)
-		if err == nil {
-			stop = context.AfterFunc(ctx, func() { conn.Close() })
-		}
-		return conn, err
-	}
-	c, _, err := dialer.DialContext(ctx, websocketURL(endpoint, "control"), nil)
-	if stop != nil {
-		stop()
-	}
+	c, err := upgradeSocket(ctx, websocketURL(endpoint, "control"), dialer)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +111,25 @@ func upgradeControl(ctx context.Context, endpoint string, dialer websocket.Diale
 		return nil, fmt.Errorf("server did not select %s", controlProtocol)
 	}
 	return c, nil
+}
+
+// DialContext does not interrupt a blocked upgrade read on an already
+// connected socket. Cancel that read too, until ownership is transferred.
+func upgradeSocket(ctx context.Context, address string, dialer websocket.Dialer) (*websocket.Conn, error) {
+	dial := dialer.NetDialContext
+	var stop func() bool
+	dialer.NetDialContext = func(connectCtx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(connectCtx, network, addr)
+		if err == nil {
+			stop = context.AfterFunc(ctx, func() { conn.Close() })
+		}
+		return conn, err
+	}
+	c, _, err := dialer.DialContext(ctx, address, nil)
+	if stop != nil {
+		stop()
+	}
+	return c, err
 }
 
 func firstControl(ctx context.Context, endpoints []string, dialer websocket.Dialer) (*websocket.Conn, string, error) {

@@ -67,8 +67,7 @@ func dialDataStream(ctx context.Context, host, protocol string) (*websocket.Conn
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath())
 		}
 	}
-	c, _, e := dialer.DialContext(ctx, address, nil)
-	return c, e
+	return upgradeSocket(ctx, address, dialer)
 }
 func (s *byteSocket) ack() error {
 	s.conn.SetReadDeadline(time.Now().Add(30 * time.Second))

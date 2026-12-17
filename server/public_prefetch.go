@@ -114,7 +114,7 @@ func (p *prefetchedPane) closeLocked() {
 			p.dial.cancel()
 		}
 		if p.stream != nil {
-			p.stream.c.Close()
+			p.stream.close()
 		}
 	}
 }
@@ -469,7 +469,7 @@ func (d *publicDesktop) readAhead(p *prefetchedPane, ticket string) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		s.c.Close()
+		s.close()
 		return
 	}
 	if p.claim != nil {
