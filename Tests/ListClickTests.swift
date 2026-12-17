@@ -76,6 +76,16 @@ extension WorkspaceInteractionTests {
         clicks == before + 1 && ws.palette == nil && ws.activityPopup == nil, "outside \(name)")
     }
     #expect(clicks == 4)
+    ws.perform("client.palette.toggle")
+    try await settle()
+    let palette = try #require(ws.palette?.card.view)
+    let rect = palette.convert(palette.bounds, to: nil)
+    // The first row opens Change Session. Its click must stay in the card
+    // even though that action replaces the list under the pointer.
+    try await click(CGPoint(x: rect.minX + 65, y: rect.maxY - 59))
+    #expect(ws.palette?.listMode == .switcher && clicks == 4)
+    ws.dismiss()
+    try await settle()
     ws.input("Rename Tab") { _ in Issue.record("Unexpected rename") }
     try await settle()
     try await click(outside)
