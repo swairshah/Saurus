@@ -597,10 +597,14 @@ With rexd 0.4.0, Go, Xcode command line tools, Node.js 24 or newer and npm on PA
 ```sh
 ./dist/saurus rexd setup
 ./dist/saurus rexd install swairshah/rex-stack
-./dist/saurus rexd daemon
+./dist/saurus rexd background on
 ```
 
-Keep the last command running for automatic checkpoints and resume. In another terminal run `./dist/saurus rexd status`. Open a new Saurus pane to get the plugin environment. Press Control-Option-Shift-E to toggle Files or Control-Option-Shift-M for Monitor. For two-key shortcuts, run the following command once.
+**Background plugins** are available in source builds after 0.4.0. On a Mac that uses Saurus Server, open **Settings → Integrations → Background Plugins** and enable **Run rexd with Saurus Server**. The last command above does the same thing. Saurus starts the installed Lua event scripts, including rex-stack’s automatic checkpoints and resume. You can close the terminal. The local server remembers this choice and restarts rexd if it exits.
+
+Use `./dist/saurus rexd background status` for the managed process and `./dist/saurus rexd status` for individual scripts. Use `./dist/saurus rexd background off` to stop the managed process and disable automatic startup. If a separate `saurus rexd daemon` is already running, stop it in its original terminal before enabling management. Saurus leaves that process alone. With Homebrew 0.4.0, keep `saurus rexd daemon` running in a terminal for automatic checkpoints and resume.
+
+**Using the plugin.** Open a new Saurus pane to get the plugin environment. Press Control-Option-Shift-E to toggle Files or Control-Option-Shift-M for Monitor. For two-key shortcuts, run the following command once.
 
 ```sh
 ./dist/saurus rexd set tornikegomareli.rex-stack leader=cmd+p
@@ -626,9 +630,11 @@ If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, 
 
 The wrapper defaults to the current local Saurus socket and skips login service installation. It keeps plugins, logs, daemon state and a private `rex` link under `$SAURUS_HOME/rexd` (by default `~/.local/state/saurus/rexd`). Ordinary shells keep their PATH. With this integration enabled, new panes receive Rex block and session identifiers. On macOS they may use a shorter TMPDIR alias pointing to the same directory so the TUI can open its Unix socket. After moving the app, rerun setup to refresh the link.
 
-The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./dist/saurus rexd logs tornikegomareli.rex-stack` or `./dist/saurus rexd remove tornikegomareli.rex-stack`. To disconnect the manager as well, stop the foreground daemon and run `./dist/saurus rexd teardown`. Claude Code hook and MCP setup are separate operations that can affect other projects.
+The fork declares the plugin ID `tornikegomareli.rex-stack`. Use that ID for `./dist/saurus rexd logs tornikegomareli.rex-stack` or `./dist/saurus rexd remove tornikegomareli.rex-stack`. To disconnect the manager as well, run `./dist/saurus rexd teardown`. This disables managed startup. Stop any separate foreground daemon yourself. Claude Code hook and MCP setup are separate operations that can affect other projects.
 
 To repeat the integration test, run `python3 scripts/check_rexd.py /path/to/rex-stack` with a trusted checkout. It builds the plugin in a temporary profile and leaves the normal installation alone. After building the Mac tests with `swift test`, set `SAURUS_TEST_REXD_DESKTOP=1` to test both shortcut layouts and the command palette. Add `SAURUS_TEST_REXD_LEGACY=1` to test the compatibility wrapper. See the [test coverage and limits](docs/PARITY.md).
+
+With Pi 1.9.1 and Node available, run `python3 scripts/check_live_pi.py` to exercise the interactive agent against both servers using an isolated profile and a loopback model. Add `--live-pi` to the rex-stack integration test to check background recovery and a real Lua checkpoint. Run `python3 scripts/check_rexd_background.py --desktop` after `swift test` to verify server restart, manual daemon ownership and the Mac settings controller.
 
 To check how rexd itself handles Saurus, run `python3 scripts/check_rexd_upstream.py /path/to/rexd` with a trusted checkout of [rexd 0.4.0](https://github.com/swairshah/rexd/tree/f5a20cd1f5d13d2f58f9948008e8f300c73ce5ad). This runs 19 of its integration tests against `dist/saurus` in temporary profiles. It skips tests that manage macOS login services.
 
