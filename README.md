@@ -650,6 +650,8 @@ Use `saurus whoami --json` to inspect the current account, client credentials, s
 
 On the development branch, `saurus client ls -s work` lists the apps and agents attached to the `work` session. Add `--all` to see command line clients, `-q` for full IDs, or `--json` for the complete reply. Use `saurus client inspect Studio` to see the sessions and actions of a client named Studio. If two clients share a label, pass the six-character ID from the table to `client inspect`.
 
+A Lua script scoped to a session can receive its own `client_connected` event through `rex.on` or `rex.wait`. To track a particular desktop, match the event’s `client_id` to the ID from `saurus client ls`. A temporary outage sends `client_connection_changed`. Leaving the session sends `client_disconnected`.
+
 Set a custom client label in **Settings → General → Client Info**. Saurus uses the Mac’s display name by default. The label sent to servers fits in 64 UTF-8 bytes, including any spaces and emoji.
 
 Use `saurus server logs -n 30 --follow` to watch the detached server log. Use `--state-dir DIR` for another profile and `--all` for the full file. On launch, `--log-format json`, `--log-level warn` and `--log-max-size 50MiB` control structured logging. The detached logger clears its old contents before writing past the byte limit. Zero disables this limit. SIGHUP reopens the detached log after rotation. A foreground daemon reloads its configuration on SIGHUP.

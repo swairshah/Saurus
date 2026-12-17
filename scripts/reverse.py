@@ -14,10 +14,13 @@ from compare import REX, ROOT, SAURUS, endpoint
 
 
 @contextmanager
-def bridge(cmd, env, *, raw=False):
+def bridge(cmd, env, *, raw=False, recovery_token=None, disconnect=False):
     argv = [*cmd, "bridge"]
     if raw:
         argv.append("--raw")
+    if recovery_token is not None:
+        assert not raw
+        argv.append("--desktop-recovery")
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     inbox = queue.Queue()
@@ -73,7 +76,14 @@ def bridge(cmd, env, *, raw=False):
     send.finish = finish
 
     try:
+        if recovery_token is not None:
+            proc.stdin.write(recovery_token.encode() + b"\n")
+            proc.stdin.flush()
         yield send, until
+        if disconnect:
+            assert recovery_token is not None
+            proc.stdin.write(b'{"type":"saurus.disconnect"}\n')
+            proc.stdin.flush()
     finally:
         proc.stdin.close()
         try:
@@ -82,6 +92,8 @@ def bridge(cmd, env, *, raw=False):
             proc.kill()
             proc.wait()
             raise
+    if disconnect:
+        assert proc.returncode == 0, proc.stderr.read(2048)
 
 
 def check(rex):
