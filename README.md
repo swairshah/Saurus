@@ -385,6 +385,12 @@ Declare actions, modes, event handlers and named shortcuts when the file loads. 
 
 For the public layered shortcut list use `./dist/saurus api call client.keymap '{"server_actions":"configured"}'`. The `saurus keymap --json` command also includes the ordered configuration steps used by the Mac app.
 
+#### Find in scrollback
+
+Press **⌘F** to search the focused terminal’s local history, including output from remote hosts. The counter shows the selected match and the total. For example, **1/5** starts at the newest match. Press **Return** or **⌘G** to move back through the output, and **⇧Return** or **⇧⌘G** to go the other way. Navigation wraps at either end.
+
+The arrows are disabled when the counter reads **0/0**. Press **Escape** or click **×** to return to the terminal. Reopening Find starts with an empty field.
+
 #### Copy mode
 
 Press **⇧⌘C** in a terminal to navigate its local scrollback, including on a remote host. Use the arrows or **H J K L** to move. Hold Shift with an arrow to select text. The next plain movement clears that selection. Press **V** for a persistent character selection, **Shift-V** for lines or **Control-V** for a rectangle. Press **Y** to copy and exit or **Q** to exit. The live terminal keeps its scroll position while you navigate the snapshot.
