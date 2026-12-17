@@ -166,7 +166,7 @@ struct ProgramIcon: View {
     } else {
       if header, let glyph = ProgramArtwork.image(slug, glyph: true) {
         Image(nsImage: glyph).renderingMode(.template).resizable().interpolation(.high)
-          .scaledToFit().frame(width: 15, height: 15).foregroundStyle(ws.ink)
+          .scaledToFit().frame(width: 14, height: 14).foregroundStyle(ws.ink)
       } else if header && slug == "shell" {
         Path { path in
           path.move(to: CGPoint(x: 1, y: 2))
@@ -249,16 +249,18 @@ struct Status: View {
 }
 struct TabIconStack<Icon: View>: View {
   let count: Int
+  var horizontal = false
   @ViewBuilder var icon: (Int) -> Icon
   var body: some View {
     let total = min(max(count, 0), 3)
     if total > 0 {
       ZStack {
         ForEach((0..<total).reversed(), id: \.self) { index in
+          let step = CGFloat(index) - CGFloat(total - 1) / 2
           icon(index)
             .compositingGroup()
             .shadow(color: index + 1 < total ? .black.opacity(0.28) : .clear, radius: 0.65, y: -0.5)
-            .offset(y: CGFloat(total - 1) * 1.5 - CGFloat(index) * 3)
+            .offset(x: horizontal ? step * 6 : 0, y: -step * (horizontal ? 1 : 3))
         }
       }.frame(width: 20, height: 22)
     }
@@ -287,12 +289,17 @@ struct TabRow: View {
     let animate = !lifted && !reordering && ws.animatedAttention(trailing, on: h, reduceMotion: reduceMotion)
     let icons = tab.iconBlocks
     let count = min(max(0, Int(ws.metric("interface.tabs.count"))), icons.count)
-    let iconWidth = horizontalBar ? 24 : grid.iconWidth
-    return HStack(spacing: horizontalBar ? 8 : 7) {
-      TabIconStack(count: count) { index in
+    let compactSidebar = !horizontalBar && ws.compactPanes
+    // In the strip, reserve space for exposed tiles. Sidebar labels always
+    // align regardless of how many panes are on the stack.
+    let stackWidth: CGFloat = max(20, 19 + 6 * CGFloat(count - 1))
+    let iconWidth = horizontalBar ? stackWidth + (ws.compactPanes ? 0 : 4) : grid.iconWidth
+    return HStack(spacing: horizontalBar ? 8 : compactSidebar ? 5 : 7) {
+      TabIconStack(count: count, horizontal: horizontalBar) { index in
         let icon = icons[index]
         ProgramIcon(ws: ws, block: icon, selected: selected, focused: icon.id == tab.focus, host: h)
       }.scaleEffect(grid.iconWidth / 20)
+        .offset(x: horizontalBar && ws.compactPanes ? 2 : 0)
         .modifier(AttentionBounce(enabled: animate, scale: grid.scale))
         .frame(
           width: count > 0 ? iconWidth : indicator == nil ? nil : 8 * grid.scale,
@@ -315,9 +322,9 @@ struct TabRow: View {
               ws.ink.opacity(selected ? 0.60 : 0.42)))
             .fixedSize(horizontal: true, vertical: false)
         }
-      }.clipped().padding(.leading, count == 0 && indicator == nil ? 4 : 0)
+      }.clipped().offset(y: -1).padding(.leading, count == 0 && indicator == nil ? 4 : 0)
     }
-    .font(.system(size: grid.font, weight: .medium))
+    .font(.system(size: grid.font))
     .lineLimit(1)
     .frame(maxWidth: .infinity, alignment: .leading)
     .mask(
@@ -345,7 +352,8 @@ struct TabRow: View {
         Status(block: trailing)
       }
     }
-    .padding(.horizontal, 10).frame(height: horizontalBar ? ws.tabHeight : grid.row)
+    .padding(.leading, compactSidebar ? 8 : 10).padding(.trailing, 10)
+    .frame(height: horizontalBar ? ws.tabHeight : grid.row)
     .background {
       if selected || lifted {
         Capsule().fill(ws.selectedTab)

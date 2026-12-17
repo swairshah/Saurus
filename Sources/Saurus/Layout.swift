@@ -66,6 +66,7 @@ struct LayerView: View {
             ws: ws, block: block, surface: ws.host.surfaces[part.id], focused: tab.focus == part.id,
             layer: layer,
             move: { delta = $0 }, finish: finishMove,
+            topRow: !floating && r.minY == 0,
             topLeading: !floating && r.minX == 0 && r.minY == 0,
             topTrailing: !floating && r.maxX == size.width && r.minY == 0
           )
@@ -165,6 +166,7 @@ struct Pane: View {
   let layer: Layer
   var move: (CGSize) -> Void
   var finish: () -> Void
+  var topRow = true
   var topLeading = true
   var topTrailing = true
   @State var hover = false
@@ -372,8 +374,14 @@ struct Pane: View {
       return true
     }
   }
+  private var headerOffset: CGFloat {
+    // Align with the window buttons when the pane doubles as the title bar.
+    // Keep the terminal grid and the draggable header bounds unchanged.
+    if topRow && ws.usesPaneTitleBar { return ws.compactPanes ? 2 : -1 }
+    return ws.compactPanes && !layer.floating ? -1 : 0
+  }
   var header: some View {
-    HStack(spacing: 5) {
+    HStack(spacing: 3) {
       if topLeading && ws.inlineSidebarToggle && ws.sidebarExtent < WorkspaceChrome.toggleX + 6 {
         IconButton("sidebar.left", ws.shortcutHelp("Show Sidebar", "client.sidebar.toggle")) {
           ws.showSidebar(true)
@@ -391,21 +399,22 @@ struct Pane: View {
         }
       }
       ProgramIcon(ws: ws, block: block, selected: true, focused: focused, header: true)
-        .frame(width: ws.sidebar ? 15 : 20)
+        .frame(width: 16)
         .overlay(alignment: .topTrailing) {
           if ws.paneIndicator(ws.host, block) == .program("done") {
             ProgramIndicator(reason: .program("done"), dark: ws.dark, background: ws.chrome)
           }
         }
+        .padding(.leading, ws.compactPanes && !layer.floating ? 6 : 4)
       let title = ws.displayTitle(block)
-      let name = Text(title.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+      let name = Text(title.name).font(.system(size: 13)).lineLimit(1)
       if layer.floating {
         name
       } else {
         name.draggable(block.id)
       }
       if !title.path.isEmpty {
-        Text(title.path).font(.system(size: 13, weight: .medium)).opacity(0.6).lineLimit(1)
+        Text(title.path).font(.system(size: 13)).opacity(0.6).lineLimit(1)
           .truncationMode(.middle)
       }
       Status(block: block)
@@ -438,7 +447,8 @@ struct Pane: View {
           ws.perform("pane.close", ["block_id": block.id])
         }
           .disabled(ws.tab?.blocks.count == 1)
-      }.opacity(hover ? 1 : focused ? 0.58 : 0)
+      }.controlSize(.small)
+        .opacity(hover ? 1 : focused ? 0.53 : 0)
         .allowsHitTesting(focused || hover)
         .accessibilityHidden(!focused && !hover)
       if topTrailing && ws.usesPaneTitleBar && ws.sidebarOnRight && !ws.sidebar {
@@ -449,9 +459,10 @@ struct Pane: View {
         .modifier(NavigationOpacity())
       }
     }
-    .foregroundStyle(ws.ink).padding(.horizontal, 7)
+    .foregroundStyle(ws.ink).padding(.leading, 7).padding(.trailing, 6)
     .padding(.leading, topLeading && ws.usesPaneTitleBar && ws.sidebarOnRight ? 80 : 0)
     .padding(.leading, ws.isQuick && !layer.floating && block.id == layer.blocks.first?.id ? 67 : 0)
+    .offset(y: headerOffset)
     .frame(height: Self.headerHeight)
     .contentShape(Rectangle())
     .background { if !layer.floating { WindowDragArea() } }

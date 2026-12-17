@@ -413,6 +413,7 @@ struct RootView: View {
 struct IconButton: View {
   let symbol, title: String
   let action: () -> Void
+  @Environment(\.controlSize) private var controlSize
   @Environment(\.isEnabled) private var enabled
   @State private var hover = false
   init(_ symbol: String, _ title: String, _ action: @escaping () -> Void) {
@@ -422,8 +423,9 @@ struct IconButton: View {
   }
   var body: some View {
     Button(action: action) {
-      Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-        .foregroundStyle(.primary.opacity(!enabled ? 0.22 : hover ? 0.98 : 0.67))
+      let small = controlSize == .small
+      Image(systemName: symbol).font(.system(size: small ? 11 : 13, weight: .medium))
+        .foregroundStyle(.primary.opacity(!enabled ? (small ? 0.45 : 0.22) : hover ? 0.98 : 0.67))
         .frame(width: 24, height: 24).contentShape(Rectangle())
         .background(.primary.opacity(hover ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 6))
     }.buttonStyle(.plain).onHover { hover = $0 }.help(title).accessibilityLabel(title)
