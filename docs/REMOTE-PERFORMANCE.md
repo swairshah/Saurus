@@ -189,6 +189,27 @@ On first visits Rex delivered each key on the provisional 80×24 grid. Saurus de
 
 Saurus can now send the measured size to Rex while Ghostty finishes resizing a newly selected terminal. It holds the initial screen and live output in order until the parser matches the view. A [regression test](../Tests/SurfaceTests.swift) checks a second resize during that interval and verifies that a replacement pane never receives the old screen. Split panes continue to mount together.
 
+## Typing through a truecolor redraw
+
+The [Mac test](../Tests/RemoteRedrawTests.swift) sends native key events to a Ghostty pane in a hidden AppKit window. A [raw terminal program](../scripts/check_redraw_echo.py) redraws 3,069 cells for every input byte, then writes the accumulated keys at the top of the screen. Each update contains about 62 KB of truecolor and indexed text, including combined foreground and background colors. The test checks all 31 rows, the prompt and the exact input log.
+
+We ran optimized Saurus builds with 120 ms of simulated round-trip delay. The timer starts with the first key and ends when the complete echo appears in Ghostty's viewport text, sampled every 2 ms. Each value is a median from three runs per build and server, with six individual keys and one burst of 12 keys per run. Rex Server came from Mac build 2443.
+
+| Server | Force Theme Palette for Text | Single key before (ms) | After (ms) | 12 keys before (ms) | After (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Rex Server | Off | 137 | 136 | 147 | 146 |
+| Rex Server | On | 141 | 134 | 203 | 152 |
+| Saurus Server | Off | 136.5 | 135 | 147 | 147 |
+| Saurus Server | On | 139 | 134 | 207 | 149 |
+
+With the setting on, the previous build (`a90ca48`) converted every color code into strings on the main thread. Saurus (`0d919ac`) now reads the parameters directly from the incoming bytes. When the setting is off, it passes complete color codes straight to Ghostty. A [fragmentation test](../Tests/DisplayTests.swift) checks partial commands, mixed attributes, missing values and invalid color channels.
+
+The [packaged app comparison](../scripts/check_redraw_echo.py) times scripted input separately. A controller requests a scripted key through the same delayed connection and the program records when it reads that key. Across the two apps, two servers and both color settings, the medians for 12 individual keys ranged from 130.2 to 134.2 ms. All keys arrived once and in order.
+
+The debug configuration that `swift run` uses can spend much longer processing colors. In a separate debug run the forced-color burst took 415 ms on Rex Server and 410 ms on Saurus Server. Use an optimized build for timing comparisons.
+
+These timings exclude the physical keyboard, display refresh and real network congestion. The packaged check ends at the terminal program, so it cannot compare how quickly the two apps draw those cells on screen.
+
 ## Switching tabs while another client controls the shell
 
 The [tab comparison](../scripts/check_tab_handoff.py) ran Rex build 2441 and Saurus against private copies of both servers on one Mac. A second viewer took control at 141×43 before each selection. In the original Saurus build, the shell still saw 141×43 when it read the next key. After the fix, both apps used 167×48 for the single pane and 81×48 for each pane of a two-way split in the test window. The dimensions depend on the window and font.
@@ -348,6 +369,13 @@ python3 scripts/check_reopen_input.py --reference
 python3 scripts/check_remote_tab_moves.py
 python3 scripts/check_remote_tab_moves.py --large
 python3 scripts/check_floating.py
+```
+
+For the truecolor comparison, build the optimized test bundle before running the measurement. Use `python3 scripts/check_redraw_echo.py -c debug` after an ordinary `swift test` for a separate debug run.
+
+```sh
+swift test -c release --filter 'mixedColorsInRedraw|foregroundOnly|fragmentedVT|redrawAcrossPacketBoundaries'
+python3 scripts/check_redraw_echo.py --packaged
 ```
 
 To compare two helpers, add `--baseline /path/to/previous/saurus` to `check_remote_startup.py`, `check_cold_input.py`, `check_remote_tab_moves.py` or `check_remote_history.py --local-view`. The packaged tests use the app built in `dist`. Rebuild the app at each revision to compare those runs. The remote latency test also holds back control replies and the display upgrade to check that neighboring tabs can start loading independently without acquiring the grid.

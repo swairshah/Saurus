@@ -65,7 +65,7 @@ The standalone CLI still uses Saurus Server by default. To list local Rex sessio
 
 ### From source
 
-Open **dist/Saurus.app** on this Mac. The local server starts on demand. The CLI lives in the bundle and is linked as **dist/saurus**.
+Run `./scripts/build.sh` and open **dist/Saurus.app** on this Mac. Use this optimized build for [remote terminal performance comparisons](docs/REMOTE-PERFORMANCE.md#typing-through-a-truecolor-redraw), especially with **Force Theme Palette for Text** enabled. The local server starts on demand. The CLI lives in the bundle and is linked as **dist/saurus**.
 
 For development, run `swift run` from the checkout. Saurus wraps SwiftPM’s executable in a development app in `.build/swift-run` before starting SwiftUI. This gives macOS notifications an app identity and includes the Ghostty resources, Sparkle and server helper. The first launch builds the helper. Subsequent launches reuse the signed app if its inputs are unchanged. Quit Saurus Dev with ⌘Q to return to your shell. Saurus Dev has separate app preferences and uses the same local server by default. It leaves `dist` alone.
 
