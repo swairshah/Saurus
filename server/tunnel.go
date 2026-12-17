@@ -218,7 +218,7 @@ func (d *Server) acceptForward(b *Block) {
 	}
 }
 
-func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref string, hello []byte) {
+func (f *forwarding) serve(ctx context.Context, d *Server, socket *websocket.Conn, ref, principal string) {
 	var c net.Conn
 	if f.l == nil {
 		dialer := net.Dialer{Timeout: 8 * time.Second}
@@ -231,16 +231,18 @@ func (f *forwarding) serve(ctx context.Context, socket *websocket.Conn, ref stri
 		return
 	}
 	defer c.Close()
-	defer context.AfterFunc(ctx, func() { c.Close(); socket.Close() })()
+
 	if f.connections.Add(1) > 128 {
 		f.connections.Add(-1)
 		return
 	}
 	defer f.connections.Add(-1)
+	stream, hello := d.startBytes(socket, principal, c)
+	defer stream.stop()
 	if e := socket.WriteMessage(websocket.BinaryMessage, hello); e != nil {
 		return
 	}
-	relay(c, &byteSocket{conn: socket, duplex: true})
+	stream.relay(ctx, socket)
 }
 
 // An empty binary frame carries a half-close. Leave the reverse direction

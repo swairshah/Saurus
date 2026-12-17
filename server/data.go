@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"strings"
@@ -421,7 +422,16 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 	var reason byte
 	var paused *pausedDisplay
 	if resume {
-		t, paused, reason = d.resumeDisplay(hello, principal, conn.Subprotocol(), time.Now())
+		var entry byteEndpoint
+		entry, reason = d.claimBytes(hello, principal, conn.Subprotocol())
+		if entry.stream != nil {
+			d.Unlock()
+			entry.resume(conn, binary.LittleEndian.Uint64(hello[17:]))
+			return
+		}
+		if reason == 0 {
+			t, paused, reason = d.resumeDisplay(hello, principal, conn.Subprotocol(), time.Now())
+		}
 	} else {
 		t, reason = d.takeTicket(string(hello[1:]), principal, conn.Subprotocol())
 	}
@@ -445,11 +455,11 @@ func (d *Server) data(w http.ResponseWriter, r *http.Request) {
 			ctx = t.block.forward.ctx
 		}
 		d.Unlock()
-		welcome, key := dataWelcome(0)
-		defer d.finishByteStream(key, principal)
 		if t.ref != "" {
-			t.block.forward.serve(ctx, conn, t.ref, welcome)
+			t.block.forward.serve(ctx, d, conn, t.ref, principal)
 		} else {
+			welcome, key := dataWelcome(0)
+			defer d.finishByteStream(key, principal)
 			d.bytes(conn, t, welcome)
 		}
 		return

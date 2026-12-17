@@ -382,6 +382,8 @@ type Server struct {
 	scripts        map[*Runtime]bool
 	receipts       []receipt
 	tickets        map[string]ticket
+	liveBytes      map[[32]byte]byteEndpoint
+	pausedRelays   int
 	liveDisplays   map[[32]byte]*displayWriter
 	pausedDisplays map[[32]byte]*pausedDisplay
 	endedStreams   []endedStream
