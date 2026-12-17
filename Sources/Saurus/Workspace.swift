@@ -157,7 +157,11 @@ final class Workspace: ObservableObject {
     didSet { if filtering { endFind(restoreFocus: false) } }
   }
   @Published var copyBuffer: CopyBuffer? {
-    didSet { if copyBuffer != nil && search { endFind(restoreFocus: false) } }
+    didSet {
+      if search && copyBuffer?.snapshotID != findPanel?.snapshotID {
+        endFind(restoreFocus: false)
+      }
+    }
   }
   @Published var palette: Palette? {
     didSet {

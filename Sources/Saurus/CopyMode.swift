@@ -457,14 +457,11 @@ extension Workspace {
       focus()
       return
     case "search":
-      buf.backward = a.text("direction") == "backward"
-      input(buf.backward ? "Search backward" : "Search forward", value: buf.query, confirm: "Find")
-      { [weak self] query in
-        self?.copyBuffer?.query = query
-        self?.copyCommand("search_again")
-      }
+      copyBuffer = buf
+      openFind(backward: a.text("direction") == "backward")
+      return
     case "search_again":
-      if !buf.search(opposite: a.text("direction") == "opposite") { show("No matches") }
+      if !buf.search(opposite: a.text("direction") == "opposite", count: n) { show("No matches") }
     case "find":
       buf.count = min(n, 100000)
       buf.pending =

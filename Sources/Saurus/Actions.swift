@@ -220,7 +220,7 @@ extension Workspace {
       if !event.isARepeat { setupKeys.send(direction) }
       return true
     }
-    if copyBuffer != nil && sequence.isEmpty {
+    if copyBuffer != nil && !search && sequence.isEmpty {
       if shortcuts.overlayAction(key, physical: physical) == "pane.copy_mode.enter" {
         copyCommand("exit")
         return true
@@ -259,6 +259,10 @@ extension Workspace {
         return false
       }
       if key == "enter" || key == "shift+enter" {
+        if findPanel.snapshotID != nil {
+          findPanel.acceptCopyMatch()
+          return true
+        }
         perform(key == "enter" ? "client.find.next" : "client.find.previous")
         return true
       }
@@ -275,7 +279,7 @@ extension Workspace {
       return false
     }
     let resolved = shortcuts.resolve(
-      key, physical: physical, modes: copyBuffer != nil ? modes + [("copy", false)] : modes,
+      key, physical: physical, modes: copyBuffer != nil && !search ? modes + [("copy", false)] : modes,
       sequence: sequence, searching: search)
     if handleShortcut(resolved, key: key, event: event, inList: false) { return true }
     guard let launch = host.terminalLaunch, !canvas, !filtering, !search, copyBuffer == nil,

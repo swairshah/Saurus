@@ -56,7 +56,7 @@ import Testing
     let event = try #require(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 1,
-        windowNumber: panel.windowNumber,
+        windowNumber: (ws.findPanel ?? window).windowNumber,
         context: nil, characters: name, charactersIgnoringModifiers: name, isARepeat: false,
         keyCode: code))
     return ws.handle(event)
@@ -124,4 +124,62 @@ import Testing
   #expect(ws.search && !ws.filtering)
   ws.copyBuffer = CopyBuffer("Sample")
   #expect(state.onSearch == nil && !ws.search)
+
+  // Copy mode shares the Find field but the live surface must never receive
+  // its keys or its search commands. Switch snapshots while a scan is pending.
+  ws.shortcutOverrides = [:]
+  let text = "Releases\nAlpha\nRuby before ruby, and RUBY.\nTwo types of fruit\n\nMultiple Ruby releases ruby\nA final sentence\nDraft > "
+  ws.copyBuffer = CopyBuffer(text)
+  #expect(try key("/", 44))
+  let forward = try #require(ws.findPanel)
+  #expect(ws.search && ws.palette == nil && state.onSearch == nil)
+  #expect(forward.snapshotID == ws.copyBuffer?.snapshotID)
+  #expect(try !key("y", 16))
+  #expect(try !key("v", 9, .command))
+  #expect(try !key("c", 8, .command))
+  forward.changeQuery("le")
+  forward.changeQuery("ruby")
+  try await wait("copy query") { forward.counter.stringValue == "1/5" }
+  #expect(ws.copyBuffer?.cursor == .init(row: 2, col: 0))
+  #expect(forward.previous.sendAction(forward.previous.action, to: forward.previous.target))
+  #expect(forward.counter.stringValue == "5/5")
+  #expect(ws.copyBuffer?.cursor == .init(row: 5, col: 23))
+  #expect(try key("g", 5, .command))
+  #expect(forward.counter.stringValue == "1/5")
+  #expect(try key("g", 5, [.shift, .command]))
+  #expect(forward.counter.stringValue == "5/5")
+  #expect(try key("\u{1b}", 53))
+  #expect(ws.findPanel == nil && ws.copyBuffer?.cursor == .init(row: 7, col: 0))
+  #expect(ws.copyBuffer?.query == "" && forward.parent == nil)
+
+  #expect(try key("/", 44, .shift))
+  let backward = try #require(ws.findPanel)
+  #expect(backward.field.stringValue.isEmpty && backward.counter.isHidden)
+  backward.changeQuery("Ruby")
+  // The user doesn't have to wait for a counter before pressing Return.
+  #expect(try key("\r", 36))
+  try await wait("quick Return") { ws.findPanel == nil }
+  #expect(ws.copyBuffer?.cursor == .init(row: 5, col: 23))
+  #expect(ws.copyBuffer?.query == "Ruby" && ws.copyBuffer?.backward == true)
+  #expect(try key("v", 9))
+  #expect(try key("n", 45))
+  #expect(ws.copyBuffer?.selected == "Ruby releases r")
+  #expect(try key("n", 45, .shift))
+  #expect(ws.copyBuffer?.cursor == ws.copyBuffer?.anchor)
+
+  ws.perform("pane.copy_mode.search", ["direction": "backward"])
+  let empty = try #require(ws.findPanel)
+  empty.changeQuery("nothing-here")
+  try await wait("no results") { ws.copyBuffer?.previewMatches?.count == 0 }
+  #expect(empty.counter.stringValue == "0/0" && !empty.previous.isEnabled && !empty.next.isEnabled)
+  empty.changeQuery("Ruby")
+  try await wait("new query") { empty.counter.stringValue == "1/5" }
+  #expect(ws.copyBuffer?.selected == "Ruby releases r")
+  empty.changeQuery("")
+  #expect(empty.counter.isHidden && ws.copyBuffer?.cursor == ws.copyBuffer?.anchor)
+  empty.changeQuery("Releases")
+  ws.copyBuffer = CopyBuffer("new copy")
+  #expect(!ws.search && empty.parent == nil)
+  await Task.yield()
+  #expect(ws.copyBuffer?.query == "" && ws.copyBuffer?.previewMatches == nil)
 }

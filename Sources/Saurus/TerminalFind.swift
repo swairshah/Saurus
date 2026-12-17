@@ -7,6 +7,10 @@ import SwiftUI
 @MainActor final class TerminalFindPanel: NSPanel, NSTextFieldDelegate {
   weak var workspace: Workspace?
   let state: TerminalViewState
+  let snapshotID: UUID?
+  private var scan: Task<CopyMatches, Never>?
+  private var acceptWhenReady = false
+  private var pendingSteps = 0
   let field = NSTextField()
   let counter = NSTextField(labelWithString: "")
   let previous = NSButton()
@@ -24,6 +28,7 @@ import SwiftUI
   init(_ ws: Workspace, state: TerminalViewState, parent: NSWindow) {
     self.workspace = ws
     self.state = state
+    snapshotID = ws.copyBuffer?.snapshotID
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 38), styleMask: .borderless,
       backing: .buffered, defer: false)
@@ -80,7 +85,9 @@ import SwiftUI
     button(done, "xmark", "Done", #selector(finish))
     updateColors(ws)
     updateCounter()
-    state.onSearch = { [weak self] event in self?.report(event) }
+    if snapshotID == nil {
+      state.onSearch = { [weak self] event in self?.report(event) }
+    }
     parent.addChildWindow(self, ordered: .above)
     reposition()
     focusField()
@@ -135,9 +142,51 @@ import SwiftUI
     if field.stringValue != value { field.stringValue = value }
     total = 0
     selected = nil
-    needsFirstMatch = !value.isEmpty
+    needsFirstMatch = snapshotID == nil && !value.isEmpty
     updateCounter()
+    if let snapshotID {
+      guard let workspace, workspace.copyBuffer?.snapshotID == snapshotID else { return }
+      scan?.cancel()
+      scan = nil
+      pendingSteps = 0
+      acceptWhenReady = false
+      guard !value.isEmpty, let lines = workspace.copyBuffer?.source else {
+        workspace.copyBuffer?.previewSearch(nil)
+        return
+      }
+      // Keep the current preview on screen as the user refines the
+      // query. Jumping back to the origin here would flash the viewport.
+      counter.isHidden = true
+      layoutControls()
+      // Keep long histories off the UI thread. A cancelled scan cannot
+      // publish into a subsequent Find panel or a newer query.
+      let task = Task.detached(priority: .userInitiated) { CopyMatches(value, in: lines) }
+      scan = task
+      Task { @MainActor [weak self, weak workspace] in
+        let matches = await task.value
+        guard !task.isCancelled, let self, let workspace,
+          workspace.findPanel === self, workspace.copyBuffer?.snapshotID == snapshotID
+        else { return }
+        self.scan = nil
+        self.total = matches.count
+        self.preview(matches, step: self.pendingSteps)
+        if self.acceptWhenReady { self.acceptCopyMatch() }
+      }
+      return
+    }
     _ = state.performBindingAction("search:" + value)
+  }
+
+  private func preview(_ matches: CopyMatches, step: Int) {
+    selected = total == 0 ? nil : ((selected ?? 0) + step % total + total) % total
+    workspace?.copyBuffer?.previewSearch(matches, at: selected ?? 0)
+    updateCounter()
+  }
+
+  func acceptCopyMatch() {
+    guard snapshotID != nil else { return }
+    if scan != nil { acceptWhenReady = true }
+    else { workspace?.endFind(acceptCopy: true) }
   }
 
   private func report(_ event: TerminalSearchEvent) {
@@ -177,6 +226,14 @@ import SwiftUI
   }
 
   func navigate(previous: Bool) {
+    if snapshotID != nil {
+      let step = previous ? -1 : 1
+      if scan != nil { pendingSteps += step }
+      else if let matches = workspace?.copyBuffer?.previewMatches {
+        preview(matches, step: step)
+      }
+      return
+    }
     guard total > 0 else { return }
     needsFirstMatch = false
     _ = state.performBindingAction(previous ? "navigate_search:previous" : "navigate_search:next")
@@ -187,16 +244,20 @@ import SwiftUI
   @objc private func finish() { workspace?.endFind() }
 
   func detach() {
-    state.onSearch = nil
-    needsFirstMatch = false
-    _ = state.performBindingAction("end_search")
+    scan?.cancel()
+    scan = nil
+    if snapshotID == nil {
+      state.onSearch = nil
+      needsFirstMatch = false
+      _ = state.performBindingAction("end_search")
+    }
     parent?.removeChildWindow(self)
     close()
   }
 }
 
 extension Workspace {
-  func openFind() {
+  func openFind(backward: Bool = false) {
     guard pendingClose == nil, palette == nil, activityPopup == nil, !canvas,
       let surface, let parent = surface.attachedPlatformView?.window
     else { return }
@@ -206,16 +267,19 @@ extension Workspace {
       return
     }
     endFind(restoreFocus: false)
-    if copyBuffer != nil { copyCommand("exit") }
+    copyBuffer?.beginSearch(backward: backward)
     search = true
     findPanel = TerminalFindPanel(self, state: surface, parent: parent)
   }
 
-  func endFind(restoreFocus: Bool = true) {
+  func endFind(restoreFocus: Bool = true, acceptCopy: Bool = false) {
     guard search else { return }
     search = false
     let panel = findPanel
     findPanel = nil
+    if let snapshotID = panel?.snapshotID, copyBuffer?.snapshotID == snapshotID {
+      copyBuffer?.finishSearch(accept: acceptCopy)
+    }
     let wasKey = panel?.isKeyWindow == true
     panel?.detach()
     if wasKey { window?.makeKey() }

@@ -431,6 +431,13 @@ private struct ScrollTestTabs: View {
   try await wait("narrow") { (ws.copyBuffer?.columns ?? original) < 38 }
   #expect(ws.copyBuffer?.selected == selection)
   #expect((ws.copyBuffer?.lines.count ?? 0) > scrolled.lines.count)
+  try press("/", 44)
+  let frozen = try #require(ws.findPanel)
+  frozen.changeQuery("milestones/task-074")
+  try await wait("frozen search over a soft wrap") {
+    frozen.counter.stringValue == "1/1" && ws.copyBuffer?.selected.contains("task-073") == true
+  }
+  let preview = try #require(ws.copyBuffer?.selected)
   h.terminal("write", ["base64": Data("more output\n".utf8).base64EncodedString()])
   try await wait("background output") {
     s.state.surface?.readScreenText()?.contains("more output") == true
@@ -438,7 +445,22 @@ private struct ScrollTestTabs: View {
   resize(800)
   try await wait("wide") { ws.copyBuffer?.columns == original }
   #expect(ws.copyBuffer?.lines == scrolled.lines)
+  #expect(ws.findPanel === frozen && ws.copyBuffer?.selected == preview)
+  frozen.changeQuery("more output")
+  try await wait("live output excluded from copy Find") {
+    !frozen.counter.isHidden && frozen.counter.stringValue == "0/0"
+  }
+  frozen.changeQuery("task-")
+  try await wait("frozen search through 120 lines") { frozen.counter.stringValue == "1/120" }
+  try press("g", 5, [.command, .shift])
+  #expect(frozen.counter.stringValue == "120/120")
+  try press("\u{1b}", 53)
+  try await wait("focus after leaving copy Find") {
+    ws.findPanel == nil && window.firstResponder === s.state.attachedPlatformView
+  }
   #expect(ws.copyBuffer?.selected == selection)
+  #expect(ws.copyBuffer?.top == scrolled.top)
+  print("Copy Find followed reflow, excluded live output and restored the selection on Escape")
   try press("q", 12)
 }
 
