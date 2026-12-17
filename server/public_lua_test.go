@@ -46,6 +46,8 @@ func TestLuaSubscribesOnlyWhenListening(t *testing.T) {
 		{"sleep", "rex.sleep(.001)", false, nil},
 		{"wait", "rex.wait('session_created',.001); rex.wait('session_created',.001)", true,
 			[]string{"session.attach", "session.attach_all"}},
+		{"own attachment", "local e,c=rex.wait('client_connected',{},.1); assert(e and e.client_id=='self' and c.client_id==e.client_id and c.session_id=='session:demo')", true,
+			[]string{"session.attach", "session.attach_all"}},
 		{"listener", "rex.on('session_created',function() end); assert(rex.session.list{})", false,
 			[]string{"session.list", "session.attach_all"}},
 		{"wait and listen", "rex.on('session_created',function() end); rex.wait('session_created',.001)", false,
@@ -79,6 +81,12 @@ func TestLuaSubscribesOnlyWhenListening(t *testing.T) {
 						t.Error(p)
 					}
 					reply["view"] = M{"session_id": sid}
+					if tt.name == "own attachment" {
+						event := wireEvent("client_connected", M{"session_id": sid, "client_id": "self"})
+						if err := server.WriteJSON(M{"type": "event", "payload": event}); err != nil {
+							t.Fatal(err)
+						}
+					}
 				case "session.attach_all":
 					if str(p, "event_scope") != "all" {
 						t.Error(p)

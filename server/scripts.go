@@ -145,14 +145,8 @@ func (r *Runtime) script(peer *Peer, p M, ctx M, cmd *doInvocation) (any, error)
 		return nil, loadError
 	}
 	r.api.RawSetString("__script", chunk)
-	if !flag(p, "all", false) {
+	if r.public == nil && !flag(p, "all", false) {
 		r.eventSession = str(ctx, "session_id")
-	}
-	if r.public != nil {
-		r.public.mu.Lock()
-		r.public.script = r
-		r.public.mu.Unlock()
-		defer func() { r.public.mu.Lock(); r.public.script = nil; r.public.mu.Unlock() }()
 	}
 	d.Lock()
 	if d.scripts == nil {

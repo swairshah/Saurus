@@ -9,13 +9,31 @@ import (
 // Server actions are requested by name. No remote script source is loaded.
 func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 	ctx := M{"origin": "script"}
+	var file string
 	if cmd != nil {
+		file = cmd.scriptFile
 		ctx["origin"] = cmd.origin
 		if cmd.origin == "cli" {
 			ctx["origin"] = "api"
 		}
 	}
+	vm := newRuntimeAt(&Server{stop: r.closed}, file)
+	vm.public = r
+	vm.peer = &Peer{done: r.closed}
+	defer vm.L.Close()
+	defer vm.finishWork()
+	defer func() { r.mu.Lock(); r.script = nil; r.mu.Unlock() }()
+
+	// The CLI has its own connection. The first session.attach can deliver
+	// client_connected before its reply, while resolving a label or block.
+	// Queue it for rex.wait and rex.on just like subsequent events. A shared
+	// bridge must wait until the script's session filter is known.
 	scoped := str(p, "block_id") != "" || str(p, "session_id") != ""
+	if cmd != nil && scoped {
+		r.mu.Lock()
+		r.script = vm
+		r.mu.Unlock()
+	}
 	if scoped || (cmd == nil && !flag(p, "all", false)) {
 		sid, _, bid, err := r.scope(p)
 		if err != nil && scoped {
@@ -37,15 +55,12 @@ func (r *publicClient) runLua(p M, cmd *doInvocation) (M, error) {
 		}
 		ctx["client_id"] = t["client_id"]
 	}
-	var file string
-	if cmd != nil {
-		file = cmd.scriptFile
+	r.mu.Lock()
+	if !flag(p, "all", false) {
+		vm.eventSession = str(ctx, "session_id")
 	}
-	vm := newRuntimeAt(&Server{stop: r.closed}, file)
-	vm.public = r
-	vm.peer = &Peer{done: r.closed}
-	defer vm.L.Close()
-	defer vm.finishWork()
+	r.script = vm
+	r.mu.Unlock()
 	if _, err := vm.invoke("_context", ctx, obj(p, "args")); err != nil {
 		return nil, err
 	}
