@@ -16,10 +16,12 @@ rex.action{
     name = "agent_inbox",
     title = "Jump to an Agent That Needs Attention",
     category = "Examples",
-    run = function()
+    run = function(ctx)
         local items = {}
+        local current_tab
         local blocks = assert(rex.session.list_blocks{}).blocks
         for _, block in ipairs(blocks or {}) do
+            if block.block_id == ctx.block_id then current_tab = block.window_id end
             if block.placement == "placed" and block.creator_name == "com.superlogical.terminal" then
                 local report = attention(block)
                 if report then
@@ -33,7 +35,17 @@ rex.action{
         end
         if #items == 0 then return {count = 0} end
         local chosen = rex.ui.pick{title = "Agents needing attention", items = items}
-        if chosen then assert(rex.session.focus_block{block_id = chosen}) end
+        if chosen then
+            -- A pane can move while the picker is open. Focus its split on
+            -- the server, then reveal its current tab in the invoking window.
+            assert(rex.session.focus_block{block_id = chosen})
+            local tab = assert(rex.session.describe_block{block_id = chosen}).block.window_id
+            if tab and tab ~= current_tab then
+                rex.client.queue("session.select", {
+                    session_id = ctx.session_id, window_id = tab,
+                })
+            end
+        end
         return {count = #items, selected = chosen}
     end,
 }

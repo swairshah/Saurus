@@ -1,7 +1,80 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import Saurus
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_INBOX_LOCAL"] != nil))
+@MainActor func desktopAgentInbox() async throws {
+  _ = NSApplication.shared
+  let env = ProcessInfo.processInfo.environment
+  let suite = "local.saurus.inbox." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let profile = HostPreferences(defaults)
+  let endpoint = try #require(env["SAURUS_INBOX_REMOTE"])
+  profile.macHosts = [["id": "lab", "label": "Project", "endpoints": [endpoint]]]
+  let ws = Workspace(hostPreferences: profile,
+                     helperURL: URL(fileURLWithPath: try #require(env["SAURUS_TEST_HELPER"])))
+  ws.local.address = try #require(env["SAURUS_INBOX_LOCAL"])
+  ws.prefs = ["general.client.remote_control": "false"]
+  ws.shortcutEdits = []
+  ws.shortcutOverrides = [:]
+  let window = NSWindow(
+    contentRect: CGRect(x: -8000, y: -8000, width: 960, height: 560),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  ws.window = window
+  window.alphaValue = 0
+  window.isExcludedFromWindowsMenu = true
+  window.contentView = NSHostingView(rootView: RemoteTabsView(ws: ws).frame(width: 960, height: 560))
+  window.orderBack(nil)
+  ws.start()
+  defer {
+    ws.stop()
+    window.orderOut(nil)
+  }
+  func waitFor(_ label: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<300 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "\(label) \(ws.host.label) \(ws.notice) \(ws.local.configError)", code: 1)
+  }
+  try await waitFor("host list") {
+    ws.hosts.count == 2 && ws.hosts.allSatisfy { $0.connected && $0.session?.tabs.count == 3 }
+  }
+  for h in ws.hosts {
+    let agent = try #require(env[h === ws.local ? "SAURUS_AGENT_LOCAL" : "SAURUS_AGENT_REMOTE"])
+    let target = try #require(h.tabContaining(agent))
+    try #require(target.blocks.count == 2 && target.focused?.id != agent)
+    let other = try #require(h.session?.tabs.first)
+    let moved = try #require(h.session?.tabs.last)
+    try #require(other.id != target.id && moved.id != target.id)
+    for destination in [target, moved] {
+      ws.select(h, other)
+      try await waitFor("starting tab") { ws.tab?.id == other.id && h.terminalLaunch == nil }
+      let action = try #require(ws.choices().first { $0.id == "agent_inbox" })
+      action.run()
+      try await waitFor("agent picker") { ws.palette?.title == "Agents needing attention" }
+      if destination.id == moved.id {
+        h.call("session.move_block", [
+          "block_id": agent, "anchor_block_id": moved.focus, "direction": "horizontal",
+          "ratio": 0.5, "side": "after",
+        ])
+        try await waitFor("transfer agent") { h.tabContaining(agent)?.id == moved.id }
+      }
+      let row = try #require(ws.palette?.choices.first { $0.id == agent })
+      #expect(row.subtitle == "Approve")
+      ws.dismiss(cancel: false)
+      row.run()
+      try await waitFor("focus agent in \(destination.label)") {
+        ws.host === h && ws.tab?.id == destination.id && ws.block?.id == agent
+          && ws.surface?.attachedPlatformView?.window === window
+      }
+      #expect(ws.notice.isEmpty && !ws.enabled("general.client.remote_control"))
+    }
+  }
+}
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SAURUS_STACK_REMOTE"] != nil))
 @MainActor func desktopRemoteStack() async throws {

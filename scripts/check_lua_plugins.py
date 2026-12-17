@@ -1,11 +1,13 @@
 """Run all three sample Lua modules using disposable Saurus and Rex profiles."""
 
+import argparse
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import time
 
+from check_remote_latency import delayed
 from compare import ROOT, REX, SAURUS, endpoint
 from reverse import bridge
 
@@ -100,6 +102,36 @@ def check(server):
         print(f"{Path(server).name} passed Git titles, scratch shell reuse and agent picker cancel/focus.")
 
 
+def mac_inbox(server, destination):
+    with endpoint(server) as local, endpoint(destination) as remote, delayed(remote, .120) as address:
+        shutil.copytree(ROOT / "examples/plugins", local.home / "plugins")
+        shutil.copyfile(ROOT / "examples/plugins.lua", local.home / "init.lua")
+        local("config", "reload")
+        env = dict(local.env, SAURUS_INBOX_LOCAL=local.address, SAURUS_INBOX_REMOTE=address,
+                   SAURUS_TEST_HELPER=str(Path(SAURUS).resolve()))
+        for lab, name in ((local, "LOCAL"), (remote, "REMOTE")):
+            lab("new", "main", "--shell=none", "--", "/bin/cat")
+            # The agent is in another tab, behind a different focused split.
+            tab = json.loads(lab("window", "new", "Review", "-s", "main", "--json",
+                                 "--shell=none", "--", "/bin/sh", "-c",
+                                 r"printf '\033]7501;state=blocked:app=claude:msg=QXBwcm92ZQ\007'; exec /bin/cat"))
+            block = tab["block_ids"][0]
+            lab("split", "-b", block, "--split", "right", "--shell=none", "--", "/bin/cat")
+            lab("window", "new", "Moved", "-s", "main", "--shell=none", "--", "/bin/cat")
+            env["SAURUS_AGENT_" + name] = block
+        run = subprocess.run(["swift", "test", "--skip-build", "--filter", "desktopAgentInbox"],
+                             env=env, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=45)
+        assert run.returncode == 0 and "desktopAgentInbox() passed" in run.stdout, run.stdout[-1700:]
+        print(f"{Path(server).name} → {Path(destination).name} jumped to a blocked agent in another tab.")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mac", action="store_true", help="include native agent picker tests after swift test")
+    args = parser.parse_args()
     for server in (SAURUS, REX):
         check(server)
+        if args.mac:
+            for destination in (SAURUS, REX):
+                mac_inbox(server, destination)
