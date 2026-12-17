@@ -407,6 +407,8 @@ Open the command palette with **⇧⌘P**, select an action, then click **Change
 
 The recorder lists the active keys for that action and where each came from. Choose a key to replace it or click its minus button to remove it. **Reset** restores one key. **Restore Default** clears the app’s edits for the whole action. For example, you can move rex-stack Files from ⌘P then E to ⌃⌘L and leave ⌘P then M assigned to Monitor. Changes stay local to Saurus. If an original action or binding disappears after a reload, look under **Unavailable Shortcuts**.
 
+For a multi-key shortcut, select **Record sequence**, press the keys in order, then click **Save**. For example, press and release ⌘P, then press C. **Clear** lets you start over. Global shortcuts use a single key combination.
+
 Use **Settings → Shortcuts** to record a key or look up its current action. Search for `cmd+d`, `Command+D` or `⌘D`. The filter includes alternative bindings and sequences that start with the key. Toolbar hints follow the active assignment. To change ⇧⌘G, edit **Find Previous** for the search field or **Go to Directory** for the terminal. Changing one leaves the other available.
 
 To give a key back to the focused terminal, use `rex.unbind("cmd+t", "client.tab.new")`. If you also recorded a shortcut for that action, use **Restore Default** in the recorder to remove the override.
@@ -564,6 +566,10 @@ require("plugins.remote_stack")
 ```
 
 This optional example assigns ⌘P then E and ⌘P then M to the current host’s Files and Monitor actions. Local tabs continue to use the local plugin. Remote tabs pass the selected session and pane IDs to that host, which runs its own installed helper. A missing remote action reports an error. The other rex-stack shortcuts keep their existing bindings.
+
+**Checkpoints on remote hosts.** Select a remote tab where rex-stack is installed, open the command palette and choose **Checkpoints: Browse…** with the remote host’s name. Pick a checkpoint, then choose **Review this turn** or **Compare with now**. Press Q to close the diff. Remote Control can stay off for these pickers.
+
+To use ⌘P then C on that host, highlight its action in the palette, press ⌘Return and select **Record sequence**. Press and release ⌘P, press C, then click **Save**. You can assign the same sequence on another server. Switching back to a local tab restores the local binding.
 
 If an older server is still hosting your sessions and only sets `SAURUS_BLOCK`, run `scripts/rexstack-legacy.sh --install` after setup and installation. This wraps only the private rex-stack executable so it uses Saurus’s CLI and pane ID. Run `scripts/rexstack-legacy.sh --remove` after switching to the updated server or before updating the plugin. This preserves running shells but cannot add newer server APIs to an older process.
 
