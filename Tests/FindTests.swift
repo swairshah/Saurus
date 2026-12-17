@@ -68,6 +68,8 @@ import Testing
     #expect(panel.counter.accessibilityLabel() == "Match \(current) of \(count)")
     #expect(panel.field.frame.maxX <= panel.counter.frame.minX)
   }
+  #expect(try !key("v", 9, .command))
+  #expect(try !key("a", 0, .command))
   panel.changeQuery("birch")
   try await match(1, 5)
   #expect(try key("\r", 36))
@@ -80,9 +82,9 @@ import Testing
   #expect(try key("g", 5, .command))
   try await match(1, 5)
   #expect(try !key("g", 5))
-  panel.previous.performClick(nil)
+  #expect(panel.previous.sendAction(panel.previous.action, to: panel.previous.target))
   try await match(5, 5)
-  panel.next.performClick(nil)
+  #expect(panel.next.sendAction(panel.next.action, to: panel.next.target))
   try await match(1, 5)
   ws.shortcutOverrides = ["client.find.previous": "ctrl+g"]
   #expect(try key("g", 5, .control))
@@ -113,6 +115,13 @@ import Testing
   #expect(reopened !== panel)
   #expect(reopened.field.stringValue.isEmpty && reopened.counter.isHidden)
   reopened.changeQuery("zone")
-  ws.endFind()
+  ws.palette = Palette(title: "Commands")
+  #expect(reopened.parent == nil && !reopened.isVisible)
+  #expect(ws.findPanel == nil && state.onSearch == nil)
+  ws.palette = nil
+  ws.filtering = true
+  ws.openFind()
+  #expect(ws.search && !ws.filtering)
+  ws.copyBuffer = CopyBuffer("Sample")
   #expect(state.onSearch == nil && !ws.search)
 }

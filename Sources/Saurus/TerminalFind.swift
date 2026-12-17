@@ -197,7 +197,10 @@ import SwiftUI
 
 extension Workspace {
   func openFind() {
-    guard let surface, let parent = surface.attachedPlatformView?.window else { return }
+    guard pendingClose == nil, palette == nil, activityPopup == nil, !canvas,
+      let surface, let parent = surface.attachedPlatformView?.window
+    else { return }
+    if filtering { endTabFilter() }
     if let findPanel, findPanel.state === surface {
       findPanel.focusField()
       return

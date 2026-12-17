@@ -88,7 +88,9 @@ final class Workspace: ObservableObject {
   @Published var shortcutOverrides =
     UserDefaults.standard.dictionary(forKey: "shortcuts") as? [String: String] ?? [:]
   @Published var shortcutEdits = ShortcutEdit.load()
-  @Published var pendingClose: CloseReview?
+  @Published var pendingClose: CloseReview? {
+    didSet { if pendingClose != nil { endFind(restoreFocus: false) } }
+  }
   @Published var tabSelection: TabSelection?
   @Published var mutedByHost: [String: Set<String>] = [:]
   var muted: Set<String> { mutedByHost[host.id] ?? [] }
@@ -140,15 +142,21 @@ final class Workspace: ObservableObject {
   let activityCard = ListCardBounds()
   @Published var activityPopup: ActivityPopupState? {
     didSet {
+      if activityPopup != nil { endFind(restoreFocus: false) }
       if (oldValue == nil) != (activityPopup == nil) { endSequence() }
     }
   }
   @Published var filterFocusRequest = 0
   @Published var filter = "" { didSet { if oldValue != filter { tabSelection = nil } } }
-  @Published var filtering = false
-  @Published var copyBuffer: CopyBuffer?
+  @Published var filtering = false {
+    didSet { if filtering { endFind(restoreFocus: false) } }
+  }
+  @Published var copyBuffer: CopyBuffer? {
+    didSet { if copyBuffer != nil && search { endFind(restoreFocus: false) } }
+  }
   @Published var palette: Palette? {
     didSet {
+      if palette != nil { endFind(restoreFocus: false) }
       if oldValue?.id != palette?.id { endSequence() }
     }
   }
@@ -168,7 +176,9 @@ final class Workspace: ObservableObject {
   @Published var modes: [(String, Bool)] = []
   @Published var sequence = ShortcutSequence()
   @Published var explicitHints = false
-  @Published var canvas = false
+  @Published var canvas = false {
+    didSet { if canvas { endFind(restoreFocus: false) } }
+  }
   let canvasKeys = PassthroughSubject<String, Never>()
   let setupKeys = PassthroughSubject<Int, Never>()
   @Published var size: Double = UserDefaults.standard.double(forKey: "fontSize")
@@ -678,6 +688,7 @@ final class Workspace: ObservableObject {
     let key = block?.id ?? ""
     let address = PaneAddress(host: host.id, block: key)
     recordLocation()
+    if let findPanel, findPanel.state !== surface { endFind(restoreFocus: false) }
     if selectedBefore != address {
       selectedBefore = address
       rememberWindow()

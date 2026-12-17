@@ -236,9 +236,15 @@ extension Workspace {
         return true
       }
     }
-    if search && (key == "enter" || key == "shift+enter") {
-      perform(key == "enter" ? "client.find.next" : "client.find.previous")
-      return true
+    if let findPanel, event.window === findPanel {
+      // Let the field editor handle clipboard and undo commands locally.
+      if ["cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "shift+cmd+z"].contains(key) {
+        return false
+      }
+      if key == "enter" || key == "shift+enter" {
+        perform(key == "enter" ? "client.find.next" : "client.find.previous")
+        return true
+      }
     }
     if (filtering || search) && !event.modifierFlags.contains(.command) {
       // Keep text editing local to the field, including unmodified letters.
