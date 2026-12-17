@@ -836,8 +836,23 @@ struct TestPaneWindow: View {
   }
   ws.connect(h)
   try await wait("history host") { h.connected && h.session?.tab != nil }
+  let destination: Saurus.Tab
+  if let target = env["SAURUS_HISTORY_SWITCH"] {
+    try await wait("two sessions") { h.sessions.count == 2 }
+    let initial = try #require(h.sessions.first { $0.id != target }?.tab)
+    ws.select(h, initial)
+    let sourceID = try #require(ws.block?.id)
+    let source = try #require(h.surfaces[sourceID])
+    try await wait("source prompt") { source.session.readViewportText()?.contains("SOURCE>") == true }
+    destination = try #require(h.sessions.first { $0.id == target }?.tab)
+    let block = try #require(destination.focused?.id)
+    try #require(h.surfaces[block] == nil)
+    try await Task.sleep(for: .milliseconds(150))
+  } else {
+    destination = try #require(h.session?.tab)
+  }
   let start = ContinuousClock.now
-  ws.select(h, try #require(h.session?.tab))
+  ws.select(h, destination)
   let id = try #require(ws.block?.id)
   let pane = try #require(h.surfaces[id])
   func screen() -> String { pane.session.readViewportText() ?? "" }
