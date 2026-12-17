@@ -32,7 +32,7 @@ end
 local function matches(filter,ev,ctx)
   if type(filter)=="function" then return filter(ev,ctx) end
   for k,v in pairs(filter or {}) do
-    if type(v)=="table" and v._handle then v=v.id end
+    if type(v)=="userdata" and getmetatable(v)=="rex.block_handle" then v=v.id end
     if ev[k]~=v then return false end
   end
   return true

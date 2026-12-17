@@ -38,6 +38,7 @@ reject(rex.exec, argv, {detach=true}, "detach = true needs rex.exec.start")
 reject(rex.exec.start, argv, {stderr=1}, "stderr must be true, false or a function")
 reject(rex.exec.start, argv, {clear_env="false"}, "clear_env must be a boolean")
 reject(rex.exec.session, argv, {block={}}, "block must be a block ID")
+reject(rex.exec.session, argv, {block=rex.block()}, "got userdata")
 reject(rex.exec.session, argv, {block="block:bad"}, "invalid block ID UUID")
 reject(rex.exec.session, argv, {interactive=1}, "interactive must be a boolean")
 for _,n in ipairs({0, 0.5, 2147483648}) do

@@ -83,9 +83,13 @@ func execBlock(value lua.LValue) (string, error) {
 	if value.Type() != lua.LTString {
 		return "", fmt.Errorf("block must be a block ID or a table with an id field, got %s", value.Type())
 	}
-	raw, ok := strings.CutPrefix(value.String(), "block:")
+	return parseBlockID(value.String())
+}
+
+func parseBlockID(value string) (string, error) {
+	raw, ok := strings.CutPrefix(value, "block:")
 	if !ok {
-		return "", fmt.Errorf("block: block ID must start with \"block:\": %q", value.String())
+		return "", fmt.Errorf("block: block ID must start with \"block:\": %q", value)
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil {

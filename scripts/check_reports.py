@@ -19,11 +19,11 @@ done
 """
 
 WATCH = r"""
-local scope={block_id=rex.block_id}
+local scope={block_id=assert(rex.block())}
 local function receive(name)
   local ev,ctx=rex.wait("terminal."..name,scope,3)
   assert(ev, name..": timeout")
-  assert(ev.type=="block_event" and ev.name==name and ctx.block_id==scope.block_id)
+  assert(ev.type=="block_event" and ev.name==name and ctx.block_id==scope.block_id.id)
   assert(ev.source=="session" and ev.creator_name=="com.superlogical.terminal")
   assert(not ev.payload.block_id and not ev.payload.session_id and not ev.payload.creator_name)
   return ev

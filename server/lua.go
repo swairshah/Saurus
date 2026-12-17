@@ -66,15 +66,17 @@ func luaValue(v lua.LValue, depth int, ancestors map[*lua.LTable]bool) any {
 		return n
 	case lua.LBool:
 		return bool(x)
+	case *lua.LUserData:
+		if h := asLuaBlock(x); h != nil {
+			return h.id
+		}
+		panic("cannot encode Lua userdata as JSON")
 	case *lua.LTable:
 		if ancestors[x] {
 			panic("cannot encode a table that contains itself")
 		}
 		ancestors[x] = true
 		defer delete(ancestors, x)
-		if x.RawGetString("_handle") == lua.LTrue {
-			return x.RawGetString("id").String()
-		}
 		obj := M{}
 		array := true
 		count := 0
@@ -173,6 +175,7 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	r := &Runtime{L: L, root: L, diagnostics: []M{}, d: d, meta: M{}, stop: ctx.Done(), cancel: cancel}
 	register := func(name string, f lua.LGFunction) { L.SetGlobal(name, L.NewFunction(f)) }
 	register("_encode", encodeLua)
+	register("_block_handle", r.luaBlockHandle)
 	register("_setting", r.setResume)
 	register("_declare_host", r.declareHost)
 	register("_log", logLua)
@@ -197,7 +200,8 @@ func newRuntimeAt(d *Server, file string) *Runtime {
 	register("_rpc", func(L *lua.LState) int {
 		method := L.CheckString(1)
 		if target := L.OptString(3, ""); target != "" {
-			return r.routedRPC(L, target, method, table(L, 2))
+			v, e := r.routedCall(L, target, method, table(L, 2))
+			return push(L, v, e)
 		}
 		if method == "client.action" || method == "client.key" || method == "client.set_script" || method == "lua.run" || method == "server.config_reload" {
 			return push(L, nil, fmt.Errorf("recursive %s", method))

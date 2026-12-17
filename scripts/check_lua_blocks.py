@@ -1,0 +1,114 @@
+"""Compare the same pane handles in CLI scripts and saved actions."""
+
+import json
+from pathlib import Path
+import subprocess
+
+from compare import endpoint, REX, SAURUS
+
+
+CHECK = r"""
+local pane=assert(rex.block())
+assert(type(pane)=="userdata" and getmetatable(pane)=="rex.block_handle")
+assert(pane.id==ctx.block_id and pane.session_id==ctx.session_id and tostring(pane)==pane.id)
+assert(not pcall(function() pane.id="elsewhere" end))
+assert(not pcall(function() pane.session_id="elsewhere" end))
+assert(pane[1]==nil and not pcall(rex.block, 42))
+local cp=assert(rex.block(pane))
+assert(cp==pane and not rawequal(cp,pane))
+assert(cp.close==pane.close and cp.event==pane.event and cp.call==pane.call)
+assert(rex.block("")==pane and rex.block(pane.id)==pane)
+assert(rex.block("main")==pane and rex.block(pane.id:sub(-8))==pane)
+local missing,problem=rex.block("elsewhere")
+assert(missing==nil and problem:find("no block matches",1,true),problem)
+local other=assert(rex.block(other_id))
+assert(other~=pane and other.session_id==other_sid and other.id==other_id)
+local typed=assert(rex.block(pane,"com.superlogical.terminal"))
+assert(typed==pane and typed:process())
+assert(not rex.block(pane,"wrong"):process())
+assert(pane:call("process", {session_id="wrong",block_id="wrong"}))
+local ok,err=pcall(pane.process,{})
+assert(not ok and tostring(err):find("colon",1,true))
+assert(rex.json.decode(rex.json.encode({h=pane})).h==pane.id)
+assert(rex.json.decode(rex.json.encode({_handle=true,id="fake"})).id=="fake")
+assert(rex.session.describe_block{block_id=pane}.block.block_id==pane.id)
+assert(not pcall(pane.event,pane,{}))
+assert(not pcall(pane.close,pane,"bad"))
+assert(pane:event{type="focus",payload={action="in"}}==true)
+assert(pane:event{type="paste",text="from-handle"}==true)
+assert(pane:write{data="test"}.bytes_written==4)
+return "ok"
+"""
+
+CLOSE = r"""
+local pane=assert(rex.block())
+assert(pane:close{undoable_for_secs=3,block_id="wrong",session_id="wrong"}.block_id==pane.id)
+assert(not pane:process())
+assert(rex.block(pane)==pane and rex.block(pane.id)==pane)
+return "ok"
+"""
+
+SAVED = r"""
+local saved
+rex.action{name="save",title="Save",run=function()
+ local pane,problem=rex.block("main")
+ assert(not pane and problem:find("matches 2 blocks",1,true))
+ saved=assert(rex.block())
+ return "ok"
+end}
+rex.action{name="reuse",title="Reuse",run=function(ctx)
+ assert(saved.id~=ctx.block_id and saved.session_id==ctx.session_id)
+ assert(saved:process())
+ return "ok"
+end}
+rex.action{name="moved",title="Moved",run=function(ctx)
+ assert(saved.session_id==ctx.session_id and not saved:process())
+ assert(rex.block(saved.id).session_id~=ctx.session_id)
+ return "ok"
+end}
+"""
+
+
+def verify(server):
+    with endpoint(server) as lab:
+        def create(name, label):
+            v = json.loads(lab("new", name, "--json", "--shell=none", "--", "/bin/cat"))
+            sid, bid = v["session_id"], v["initial_windows"][0]["block_ids"][0]
+            lab("block", "rename", bid, label)
+            return sid, bid
+
+        sid, bid = create("first", "main")
+        other_sid, other_id = create("second", "elsewhere")
+        code = f'local other_id,other_sid="{other_id}","{other_sid}"\n' + CHECK
+        (lab.home / "init.lua").write_text(
+            'rex.action{name="inspect",title="Inspect",run=function(ctx)\n' + code + '\nend}\n' + SAVED
+        )
+        lab("config", "reload")
+        for i, client in enumerate((REX, SAURUS)):
+            def check(session, block, *args):
+                proc = subprocess.run(
+                    [client, "-S", lab.address, "--autostart=false", "do",
+                     "-s", session, "-b", block, *args],
+                    cwd=lab.home, env=lab.env, text=True, capture_output=True, timeout=8,
+                )
+                assert proc.returncode == 0 and json.loads(proc.stdout) == "ok", (
+                    client, server, args[0], proc.stdout, proc.stderr[:600]
+                )
+
+            check(sid, bid, "inspect")
+            check(sid, bid, "-e", "local ctx=rex\n" + code)
+            check(*create(f"close-{i}", "temporary"), "-e", CLOSE)
+            window = json.loads(lab("window", "new", "-s", sid, "extra", "--json",
+                                    "--shell=none", "--", "/bin/cat"))
+            extra = window["block_ids"][0]
+            lab("block", "rename", extra, "main")
+            check(sid, extra, "save")
+            check(sid, bid, "reuse")
+            lab("window", "move", "-s", sid, window["window_id"], "--to", other_sid)
+            check(sid, bid, "moved")
+            print(Path(client).name, "on", Path(server).name, "passed pane handles, moves and close.")
+
+
+if __name__ == "__main__":
+    for executable in (REX, SAURUS):
+        verify(executable)

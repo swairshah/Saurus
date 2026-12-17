@@ -23,6 +23,12 @@ rex.action{name="failed",title="Failed",run=function()
  local v,e=rex.server("Lab").session.list{}
  return {problem=e}
 end}
+rex.action{name="inspect",title="Inspect",run=function(ctx,args)
+ local block=args.explicit and rex.server("Lab").block or rex.block
+ local pane=assert(block(args.id,args.creator))
+ if args.explicit then assert(pane:process{}) else assert(pane:process()) end
+ return {sid=pane.session_id,bid=pane.id}
+end}
 rex.action{name="command",title="Command",run=function(ctx,args)
  local v,e=rex.exec.session({"/bin/sh","-c",args.code},{
    block=ctx.block_id,interactive=true,env={PAGER="cat",DROP_ME=false,JOB_TEXT="a $b 'c'"},
@@ -56,6 +62,7 @@ def verify(left, right):
         )
         sid = v["session_id"]
         bid = v["initial_windows"][0]["block_ids"][0]
+        run(dst, "block", "rename", bid, "target")
         (src.home / "init.lua").write_text(CONFIG)
         run(src, "config", "reload")
         with (
@@ -113,6 +120,26 @@ def verify(left, right):
             key = send.start("client.action", action="failed", servers=routes)
             route("session.list", {}, error=True)
             assert send.finish(key)["result"]["problem"] == "host went away"
+
+            # The current pane already has a canonical session and block ID.
+            # Only label lookups should require another trip to the remote.
+            focus = dict(session_id=sid, block_id=bid)
+            for args in [{}, dict(explicit=True, id="target"),
+                         dict(id=bid, creator="com.superlogical.terminal")]:
+                key = send.start(
+                    "client.action", action="inspect", args=args,
+                    server="Lab", servers=routes, **focus,
+                )
+                if args.get("id") == "target":
+                    route("target.resolve", dict(kinds=["block"], queries=["target"], context=focus))
+                if "creator" in args:
+                    route("com.superlogical.terminal.process", focus)
+                else:
+                    params = dict(method="process", **focus)
+                    if args.get("explicit"):
+                        params["args"] = {}
+                    route("block.method", params)
+                assert send.finish(key)["result"] == dict(sid=sid, bid=bid)
 
             def command(**args):
                 key = send.start(

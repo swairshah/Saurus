@@ -466,24 +466,7 @@ local function blocks(server)
     return _rpc("block.method",{session_id=sid,block_id=bid,method=method,creator_name=creator,args=args},server or ctx.server)
   end
   return setmetatable(block,{__call=function(_,target,creator)
-    local label=server or ctx.server
-    local sid=not server and ctx.session_id or nil
-    local bid=target or (not server and ctx.block_id or nil)
-    if _script_notice and not bid then
-      error('rex.block: there is no current block, so pass a block ID or label, such as rex.block("tests")',3)
-    end
-    local b,err=_rpc("session.describe_block",{block_id=bid,session_id=not target and sid or nil},label)
-    if not b then return nil,err end
-    local handle={id=b.block.block_id,session_id=b.session_id or sid,_handle=true}
-    function handle:close() return _rpc("block.close",{block_id=self.id,session_id=rawget(self,"session_id")},label) end
-    function handle:event(ev) return _rpc("block.event",{block_id=self.id,session_id=rawget(self,"session_id"),event=ev},label) end
-    function handle:call(method,a)
-      local args={}
-      for k,v in pairs(a or {}) do args[k]=v end
-      args.block_id=self.id;args.session_id=rawget(self,"session_id")
-      return block.call(creator or b.block.creator_name,method,args)
-    end
-    return setmetatable(handle,{__index=function(_,k)return function(self,a)return self:call(k,a) end end})
+    return _block_handle(target,creator,server or ctx.server,ctx.session_id,ctx.block_id)
   end})
 end
 rex.block=blocks()

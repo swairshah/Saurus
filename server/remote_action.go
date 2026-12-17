@@ -51,10 +51,10 @@ type routeResult struct {
 	err   error
 }
 
-func (r *Runtime) routedRPC(L *lua.LState, name, method string, args M) int {
+func (r *Runtime) routedCall(L *lua.LState, name, method string, args M) (any, error) {
 	frame := r.frame
 	if frame == nil || frame.routes.ids[name] == "" || r.L != L {
-		return push(L, nil, fmt.Errorf("unknown server %q", name))
+		return nil, fmt.Errorf("unknown server %q", name)
 	}
 	if method == "block.method" && str(args, "creator_name") != "" {
 		method = str(args, "creator_name") + "." + str(args, "method")
@@ -78,7 +78,7 @@ func (r *Runtime) routedRPC(L *lua.LState, name, method string, args M) int {
 		frame.cancel()
 		L.RaiseError("action timed out")
 	}
-	return push(L, answer.value, answer.err)
+	return answer.value, answer.err
 }
 
 // The action stack is parked for the duration of a routed call. Use only
